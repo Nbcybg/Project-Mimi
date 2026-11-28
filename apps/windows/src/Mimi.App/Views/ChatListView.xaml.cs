@@ -1,3 +1,4 @@
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -9,11 +10,11 @@ namespace Mimi.App.Views;
 
 public sealed partial class ChatListView : UserControl
 {
-    /// <summary>The web's nav: (key, label). The key goes to <see cref="Navigate"/>.</summary>
+    /// <summary>เมนูหน้า (nav): (key, label) — key ไปที่ <see cref="Navigate"/> และ automation id ไม่เปลี่ยน งาน 7 เปลี่ยนแค่คำบนปุ่มเป็นภาษางาน</summary>
     private static readonly (string Key, string Label)[] Pages =
     [
-        ("chat", "แชต"), ("overseer", "Overseer"), ("agents", "Agent"), ("hub", "Hub"),
-        ("workflows", "Workflow"), ("workspace", "Workspace"), ("settings", "ตั้งค่า"),
+        ("chat", "แชต"), ("overseer", "ผู้ช่วยตั้งค่า"), ("agents", "ผู้ช่วย"), ("hub", "ของกลาง"),
+        ("workflows", "งานอัตโนมัติ"), ("workspace", "ไฟล์และเบราว์เซอร์"), ("settings", "ตั้งค่า"),
     ];
 
     public ChatListView(ChatListViewModel viewModel)
@@ -23,17 +24,20 @@ public sealed partial class ChatListView : UserControl
         for (var i = 0; i < Pages.Length; i++)
         {
             var (key, label) = Pages[i];
+            // ปุ่มแค่หนึ่งในสี่ของจอแคบ: คำยาวอย่าง "ไฟล์และเบราว์เซอร์" ต้อง wrap ได้ ไม่ใช่โดนตัด
+            var text = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
             var button = new Button
             {
-                Content = label,
+                Content = text,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(0, 6, 0, 6),
+                Padding = new Thickness(2, 6, 2, 6),
                 FontSize = 12,
                 CornerRadius = new CornerRadius(7),
                 Background = key == "chat" ? Theme.Brush("Raised") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Theme.Transparent),
                 Foreground = key == "chat" ? Theme.Brush("Accent") : Theme.Brush("Ink2"),
                 BorderThickness = new Thickness(0),
             };
+            text.Text = Loc.T(label);
             AutomationProperties.SetAutomationId(button, $"nav-{key}");
             button.Tag = label;
             button.Click += (_, _) => Navigate?.Invoke(key);
@@ -41,12 +45,37 @@ public sealed partial class ChatListView : UserControl
             Grid.SetRow(button, i / 4);
             Nav.Children.Add(button);
         }
+        // งานแรกสี่การ์ด (FirstJobs): หน้าแชตว่างเป็นทางเริ่มงาน ไม่ใช่หน้าจอที่บอกแค่ว่า "ยังไม่มีแชต" (งาน 5)
+        foreach (var job in FirstJobs.All)
+        {
+            var key = job.Key;
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(new TextBlock { Text = job.Title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink") });
+            text.Children.Add(new TextBlock { Text = job.Description, FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
+            var card = new Button
+            {
+                Content = text,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(12, 9, 12, 9),
+                CornerRadius = new CornerRadius(10),
+                Background = Theme.Brush("Panel"),
+                BorderBrush = Theme.Brush("Line"),
+            };
+            AutomationProperties.SetAutomationId(card, $"FirstJob{FirstJobs.Pascal(key)}");
+            card.Click += (_, _) => JobChosen?.Invoke(key);
+            JobCards.Children.Add(card);
+        }
         // The words of this screen follow the app's language, also when it changes while the screen is up.
         void Words()
         {
-            foreach (var button in Nav.Children.OfType<Button>()) button.Content = Loc.T((string)button.Tag);
+            foreach (var button in Nav.Children.OfType<Button>())
+            {
+                if (button.Content is TextBlock text) text.Text = Loc.T((string)button.Tag);
+            }
             ChatsTitle.Text = Loc.T("แชต");
             DirectTabButton.Content = Loc.T("ตัวต่อตัว");
+            EmptyTitle.Text = Loc.T("เริ่มจากงานที่อยากให้ช่วย");
         }
         Words();
         Loc.Changed += () => DispatcherQueue.TryEnqueue(Words);
@@ -62,6 +91,12 @@ public sealed partial class ChatListView : UserControl
     /// <summary>A page from the nav (chat, overseer, agents, hub, workflows, workspace, settings) or "search".</summary>
     public event Action<string>? Navigate;
 
+    /// <summary>การ์ดงานแรกถูกเลือก (งาน 5): หน้าต่างเตรียมผู้ช่วยของงาน แล้วเปิดแชตพร้อมข้อความในช่องพิมพ์ — ไม่ส่งแทนผู้ใช้</summary>
+    public event Action<string>? JobChosen;
+
+    /// <summary>ปุ่มเล็ก "เริ่มตั้งค่า (3 ขั้น)": เปิดตัวช่วยตั้งค่าที่ขั้น 0</summary>
+    public event Action? SetupRequested;
+
     /// <summary>The line at the bottom: whether the PC agent is connected.</summary>
     public void PcAgent(bool online, string status)
     {
@@ -70,6 +105,8 @@ public sealed partial class ChatListView : UserControl
     }
 
     private void OnSearch(object sender, RoutedEventArgs e) => Navigate?.Invoke("search");
+
+    private void OnSetup(object sender, RoutedEventArgs e) => SetupRequested?.Invoke();
 
     private void OnChatClick(object sender, ItemClickEventArgs e)
     {

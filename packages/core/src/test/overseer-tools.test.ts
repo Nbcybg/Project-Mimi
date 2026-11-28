@@ -259,3 +259,36 @@ test('overseer: workflow_runs shows the newest run and its error state', async (
     await testCore.cleanup();
   }
 });
+
+test('overseer: chat_list and chat_read let it read what a user and an agent said', async () => {
+  const testCore = await makeTestCore();
+  try {
+    const { core, config } = testCore;
+    const overseer = ensureOverseer(config.agentsDir);
+    const tools = core.deps.extraTools?.(overseer, { agent: overseer }) ?? [];
+    const run = async (name: string, input: unknown) => {
+      const tool = tools.find((entry) => entry.name === name) as ToolDefinition<any> | undefined;
+      assert.ok(tool, `tool ${name}`);
+      return tool.execute(input, context);
+    };
+
+    const chat = core.chats.directChat('mimi');
+    const session = core.chats.sessions(chat.id)[0] ?? core.chats.newSession(chat.id, false);
+    core.deps.messages.append({ thread: session.thread, traceId: 't1', agent: 'user', role: 'user', content: 'hi', text: 'ช่วยสรุปอีเมลหน่อย' });
+    core.deps.messages.append({ thread: session.thread, traceId: 't1', agent: 'mimi', role: 'assistant', content: 'ok', text: 'สรุปให้แล้วค่ะ มี 3 ฉบับ' });
+
+    const listed = JSON.parse(await run('chat_list', { agent: 'mimi' })) as Array<{ sessionId: number; agents: string[] }>;
+    assert.ok(listed.some((entry) => entry.sessionId === session.id && entry.agents.includes('mimi')));
+    const all = JSON.parse(await run('chat_list', {})) as Array<{ sessionId: number }>;
+    assert.ok(all.some((entry) => entry.sessionId === session.id));
+
+    const read = JSON.parse(await run('chat_read', { sessionId: session.id })) as { messages: Array<{ from: string; text: string }> };
+    assert.deepEqual(read.messages.map((message) => message.from), ['user', 'mimi']);
+    assert.match(read.messages[1]!.text, /3 ฉบับ/);
+    const found = JSON.parse(await run('chat_read', { sessionId: session.id, query: 'อีเมล' })) as { messages: Array<{ text: string }> };
+    assert.equal(found.messages.length, 1);
+    await assert.rejects(() => run('chat_read', { sessionId: 99999 }), /No chat session/);
+  } finally {
+    await testCore.cleanup();
+  }
+});

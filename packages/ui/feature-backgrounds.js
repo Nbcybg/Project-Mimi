@@ -146,8 +146,8 @@
   }
   function targetOf(bg) {
     if (!bg || bg.type === 'none') return null;
-    if (bg.type === 'solid') return { key: `solid:${bg.color}`, css: bg.color };
-    if (bg.type === 'gradient') return { key: `gradient:${bg.from}:${bg.to}:${bg.angle}`, css: `linear-gradient(${bg.angle}deg, ${bg.from}, ${bg.to})` };
+    if (bg.type === 'solid') return { key: `solid:${bg.color}`, css: bg.color, colors: [bg.color] };
+    if (bg.type === 'gradient') return { key: `gradient:${bg.from}:${bg.to}:${bg.angle}`, css: `linear-gradient(${bg.angle}deg, ${bg.from}, ${bg.to})`, colors: [bg.from, bg.to] };
     if (bg.type === 'preset') {
       const preset = presetById(presetId(bg.preset));
       return preset ? { key: `preset:${preset.id}`, src: presetUrl(preset.id) } : null;
@@ -157,6 +157,55 @@
       return item ? { key: `upload:${item.id}:${item.image}`, path: `/api/background-image/${encodeURIComponent(item.id)}?v=${item.image}` } : null;
     }
     return null;
+  }
+
+  // ---------- how light the backdrop is ----------
+  /** Writes html[data-bgtone] = light | dark so text that sits straight on the picture (times, day dividers) can
+   *  take the opposite ink; no attribute (no backdrop, or unreadable) keeps the theme's own colour. */
+  function setTone(lum) {
+    const root = document.documentElement;
+    if (lum == null || !Number.isFinite(lum)) root.removeAttribute('data-bgtone');
+    else root.dataset.bgtone = lum > 0.52 ? 'light' : 'dark';
+  }
+  function lumOf(data) {
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i + 3 < data.length; i += 4) {
+      if (data[i + 3] < 16) continue;
+      // Perceived brightness of the sRGB value (0..1).
+      sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      count += 1;
+    }
+    return count ? sum / count : null;
+  }
+  function measureColors(colors) {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const all = [];
+      for (const color of colors) {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = '#000';
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        all.push(...ctx.getImageData(0, 0, 1, 1).data);
+      }
+      return lumOf(all);
+    } catch {
+      return null;
+    }
+  }
+  function measureImage(image) {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 24;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(image, 0, 0, 24, 24);
+      return lumOf(ctx.getImageData(0, 0, 24, 24).data);
+    } catch {
+      return null; // a picture the page may not read back
+    }
   }
 
   // ---------- the stage layer ----------
@@ -188,6 +237,7 @@
       wrap.replaceChildren();
       shownKey = '';
       pendingKey = '';
+      setTone(null);
       return;
     }
     if (target.key === shownKey || target.key === pendingKey) return;
@@ -202,6 +252,12 @@
       }
       wrap.append(node);
       shownKey = target.key;
+      const tone = () => {
+        if (shownKey === target.key) setTone(node.tagName === 'IMG' ? measureImage(node) : measureColors(target.colors || []));
+      };
+      if (node.tagName !== 'IMG') tone();
+      else if (node.complete && node.naturalWidth) tone();
+      else node.addEventListener('load', tone, { once: true });
     };
     if (target.css) {
       const fill = el('div', 'bgfill');
@@ -242,6 +298,7 @@
       wrap.replaceChildren();
       shownKey = '';
       pendingKey = '';
+      setTone(null);
       return;
     }
     if (!M().state.backgroundsLoaded) {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fromZone, parseDate, zoneParts } from '../workflows/datetime.ts';
 import { accountOf, accountSetting } from '../oauth/settings.ts';
 import { defineTool, type ToolDefinition } from '../tools/registry.ts';
 import { timeZoneName, type TimeZoneSource } from '../timezone.ts';
@@ -67,8 +68,49 @@ const recipients = (list: string) =>
     .filter(Boolean)
     .map((address) => ({ emailAddress: { address } }));
 const id = (value: string) => encodeURIComponent(value);
-/** Graph wants a wall-clock time plus a zone name; anything after the seconds is dropped. */
-const wallClock = (value: string, timeZone: string) => ({ dateTime: value.replace(/(Z|[+-]\d\d:?\d\d)$/, ''), timeZone });
+const two = (value: number) => String(value).padStart(2, '0');
+
+/**
+ * Reads a date/time the model gave: `YYYY-MM-DD` or a naive date-time is wall-clock time in the account's
+ * zone; a `Z`/offset form (the trained default of many models) is converted to that zone instead of being
+ * mislabelled. Anything else fails here with a readable message, not as a Graph 400 later.
+ */
+function readWhen(value: string, timeZone: string): Date {
+  try {
+    return parseDate(value, timeZone);
+  } catch {
+    throw new Error(
+      `Cannot read the time "${value}": write 2026-10-13 (a date) or 2026-10-13T14:00:00 (wall-clock in ${timeZone}); a Z/offset UTC form is also accepted.`,
+    );
+  }
+}
+/** The wall-clock form Graph wants: the instant read in the account's zone, at second precision. */
+function wallClock(instant: Date, timeZone: string) {
+  const parts = zoneParts(instant, timeZone);
+  return {
+    dateTime: `${two(parts.year)}-${two(parts.month)}-${two(parts.day)}T${two(parts.hour)}:${two(parts.minute)}:${two(parts.second)}`,
+    timeZone,
+  };
+}
+/** Midnight that follows `instant`'s day in the zone (an all-day event ends there). */
+function nextMidnight(instant: Date, timeZone: string): Date {
+  const parts = zoneParts(instant, timeZone);
+  const last = new Date(Date.UTC(parts.year, parts.month, 0)).getUTCDate();
+  const month = parts.day === last ? (parts.month === 12 ? 1 : parts.month + 1) : parts.month;
+  const year = parts.day === last && parts.month === 12 ? parts.year + 1 : parts.year;
+  return fromZone({ year, month, day: parts.day === last ? 1 : parts.day + 1, hour: 0, minute: 0, second: 0 }, timeZone);
+}
+/**
+ * To Do answers a due time in UTC (its reads carry no zone header), as a naive string; the day the user
+ * sees is that instant in the account's zone. An unreadable value shows as it came.
+ */
+function taskDay(raw: string, timeZone: string): string {
+  const clean = raw.replace(/\.\d+$/, '');
+  const instant = new Date(/[Zz]|[+-]\d{2}:?\d{2}$/.test(clean) ? clean : `${clean}Z`);
+  if (Number.isNaN(instant.getTime())) return raw.slice(0, 10);
+  const parts = zoneParts(instant, timeZone);
+  return `${two(parts.year)}-${two(parts.month)}-${two(parts.day)}`;
+}
 
 function messageLine(message: OutlookMessage): string {
   const flags = `${message.isRead === false ? ' [unread]' : ''}${message.hasAttachments ? ' [attachment]' : ''}`;
@@ -78,8 +120,8 @@ function eventLine(event: OutlookEvent): string {
   const place = event.location?.displayName ? ` @ ${event.location.displayName}` : '';
   return `${event.start?.dateTime?.slice(0, 16) ?? '?'} -> ${event.end?.dateTime?.slice(0, 16) ?? '?'}${event.isAllDay ? ' (all day)' : ''} | ${event.subject ?? '(no title)'}${place} [id ${event.id}]`;
 }
-function taskLine(task: TodoTask): string {
-  const due = task.dueDateTime?.dateTime ? ` (due ${task.dueDateTime.dateTime.slice(0, 10)})` : '';
+function taskLine(task: TodoTask, timeZone: string): string {
+  const due = task.dueDateTime?.dateTime ? ` (due ${taskDay(task.dueDateTime.dateTime, timeZone)})` : '';
   return `${task.status === 'completed' ? '[x]' : '[ ]'} ${task.title ?? '(untitled)'}${due} [id ${task.id}]`;
 }
 function contactLine(person: OutlookContact): string {
@@ -246,15 +288,21 @@ export function createMicrosoftTools(source: MicrosoftAuthSource, timezone: Time
     untrustedInput: true,
     settings: [accountSetting('microsoft')],
     inputSchema: z.object({
-      from: z.string().min(10).describe('Start, e.g. 2026-10-13T00:00:00'),
-      to: z.string().min(10).describe('End, e.g. 2026-10-14T00:00:00'),
+      from: z.string().min(10).describe('Start, e.g. 2026-10-13T00:00:00 (wall-clock in the zone; a Z/offset also works)'),
+      to: z.string().min(10).describe('End, after the start, e.g. 2026-10-14T00:00:00'),
       max_results: z.number().int().positive().max(50).optional(),
     }),
     summarize: (input) => `List Outlook calendar ${input.from} to ${input.to}`,
     async execute(input, _context, settings) {
       const auth = client(settings);
+      const zoneName = timeZoneName(timezone);
+      // calendarView reads a time without an offset as UTC, whatever the Prefer header says,
+      // so the window is sent as an instant (Z), not as the zone's wall clock.
+      const from = readWhen(input.from, zoneName);
+      const to = readWhen(input.to, zoneName);
+      if (to.getTime() <= from.getTime()) throw new Error('"to" must be after "from".');
       const found = await auth.request<{ value: OutlookEvent[] }>(
-        `/me/calendarView?startDateTime=${encodeURIComponent(input.from)}&endDateTime=${encodeURIComponent(input.to)}&$orderby=start/dateTime&$top=${input.max_results ?? 20}&$select=id,subject,start,end,location,bodyPreview,isAllDay`,
+        `/me/calendarView?startDateTime=${encodeURIComponent(from.toISOString())}&endDateTime=${encodeURIComponent(to.toISOString())}&$orderby=start/dateTime&$top=${input.max_results ?? 20}&$select=id,subject,start,end,location,bodyPreview,isAllDay`,
         { headers: zone() },
       );
       return found.value.length > 0 ? found.value.map(eventLine).join('\n') : 'No events in that period.';
@@ -263,28 +311,41 @@ export function createMicrosoftTools(source: MicrosoftAuthSource, timezone: Time
 
   const calendarCreate = defineTool({
     name: 'outlook_calendar_create',
-    description: `Create an event in the user's Outlook calendar. Times are wall-clock times in ${timeZoneName(timezone)}, e.g. 2026-10-13T14:00:00.`,
+    description: `Create an event in the user's Outlook calendar. Times are wall-clock times in ${timeZoneName(timezone)}, e.g. 2026-10-13T14:00:00; with all_day they are dates, e.g. 2026-10-13.`,
     risk: 'write',
     target: 'core',
     settings: [accountSetting('microsoft')],
     inputSchema: z.object({
       title: z.string().min(1),
-      start: z.string().min(10),
-      end: z.string().min(10),
+      all_day: z.boolean().optional().describe('A whole-day event: start/end are dates, and end may be left at the start day (it runs to the midnight after it)'),
+      start: z.string().min(10).describe('Start, e.g. 2026-10-13T14:00:00 (or a date with all_day)'),
+      end: z.string().min(10).describe('End, after the start'),
       location: z.string().optional(),
       description: z.string().optional(),
       attendees: z.string().optional().describe('E-mail addresses separated by commas; they receive an invitation'),
     }),
-    summarize: (input) => `Create Outlook event "${input.title}" ${input.start} to ${input.end}`,
+    summarize: (input) => `Create Outlook event "${input.title}"${input.all_day ? ' (all day)' : ''} ${input.start} to ${input.end}`,
     async execute(input, _context, settings) {
       const auth = client(settings);
+      const zoneName = timeZoneName(timezone);
+      let start = readWhen(input.start, zoneName);
+      let end = readWhen(input.end, zoneName);
+      if (input.all_day) {
+        // Outlook wants an all-day event to run midnight to midnight of the zone.
+        start = fromZone({ ...zoneParts(start, zoneName), hour: 0, minute: 0, second: 0 }, zoneName);
+        end = fromZone({ ...zoneParts(end, zoneName), hour: 0, minute: 0, second: 0 }, zoneName);
+        if (end.getTime() <= start.getTime()) end = nextMidnight(start, zoneName);
+      } else if (end.getTime() <= start.getTime()) {
+        throw new Error(`The end (${input.end}) must be after the start (${input.start}).`);
+      }
       const event = await auth.request<OutlookEvent>('/me/events', {
         method: 'POST',
         headers: zone(),
         body: {
           subject: input.title,
-          start: wallClock(input.start, timeZoneName(timezone)),
-          end: wallClock(input.end, timeZoneName(timezone)),
+          ...(input.all_day ? { isAllDay: true } : {}),
+          start: wallClock(start, zoneName),
+          end: wallClock(end, zoneName),
           ...(input.location ? { location: { displayName: input.location } } : {}),
           ...(input.description ? { body: { contentType: 'Text', content: input.description } } : {}),
           ...(input.attendees
@@ -313,10 +374,14 @@ export function createMicrosoftTools(source: MicrosoftAuthSource, timezone: Time
     summarize: (input) => `Update Outlook event${input.title ? ` "${input.title}"` : ''}${input.start ? ` to ${input.start}` : ''}`,
     async execute(input, _context, settings) {
       const auth = client(settings);
+      const zoneName = timeZoneName(timezone);
       const change: Record<string, unknown> = {};
       if (input.title !== undefined) change.subject = input.title;
-      if (input.start !== undefined) change.start = wallClock(input.start, timeZoneName(timezone));
-      if (input.end !== undefined) change.end = wallClock(input.end, timeZoneName(timezone));
+      if (input.start !== undefined) change.start = wallClock(readWhen(input.start, zoneName), zoneName);
+      if (input.end !== undefined) change.end = wallClock(readWhen(input.end, zoneName), zoneName);
+      if (change.start !== undefined && change.end !== undefined && (change.end as { dateTime: string }).dateTime <= (change.start as { dateTime: string }).dateTime) {
+        throw new Error('The end must be after the start.');
+      }
       if (input.location !== undefined) change.location = { displayName: input.location };
       if (input.description !== undefined) change.body = { contentType: 'Text', content: input.description };
       if (Object.keys(change).length === 0) throw new Error('Nothing to change: give at least one field.');
@@ -371,7 +436,7 @@ export function createMicrosoftTools(source: MicrosoftAuthSource, timezone: Time
       const list = await listId(auth, input.list_id);
       const filter = input.include_completed ? '' : `&$filter=${encodeURIComponent("status ne 'completed'")}`;
       const tasks = await auth.request<{ value: TodoTask[] }>(`/me/todo/lists/${id(list)}/tasks?$top=50${filter}`);
-      return tasks.value.length > 0 ? tasks.value.map(taskLine).join('\n') : 'No tasks.';
+      return tasks.value.length > 0 ? tasks.value.map((task) => taskLine(task, timeZoneName(timezone))).join('\n') : 'No tasks.';
     },
   });
 
@@ -395,11 +460,11 @@ export function createMicrosoftTools(source: MicrosoftAuthSource, timezone: Time
         method: 'POST',
         body: {
           title: input.title,
-          ...(input.due ? { dueDateTime: wallClock(input.due.length <= 10 ? `${input.due}T00:00:00` : input.due, timeZoneName(timezone)) } : {}),
+          ...(input.due ? { dueDateTime: wallClock(readWhen(input.due, timeZoneName(timezone)), timeZoneName(timezone)) } : {}),
           ...(input.note ? { body: { content: input.note, contentType: 'text' } } : {}),
         },
       });
-      return `Added: ${taskLine(task)}`;
+      return `Added: ${taskLine(task, timeZoneName(timezone))}`;
     },
   });
 
@@ -424,12 +489,12 @@ export function createMicrosoftTools(source: MicrosoftAuthSource, timezone: Time
       const change: Record<string, unknown> = {};
       if (input.title !== undefined) change.title = input.title;
       if (input.completed !== undefined) change.status = input.completed ? 'completed' : 'notStarted';
-      if (input.due !== undefined) change.dueDateTime = wallClock(input.due.length <= 10 ? `${input.due}T00:00:00` : input.due, timeZoneName(timezone));
+      if (input.due !== undefined) change.dueDateTime = wallClock(readWhen(input.due, timeZoneName(timezone)), timeZoneName(timezone));
       if (input.note !== undefined) change.body = { content: input.note, contentType: 'text' };
       if (Object.keys(change).length === 0) throw new Error('Nothing to change: give at least one field.');
       const list = await listId(auth, input.list_id);
       const task = await auth.request<TodoTask>(`/me/todo/lists/${id(list)}/tasks/${id(input.task_id)}`, { method: 'PATCH', body: change });
-      return `Updated: ${taskLine(task)}`;
+      return `Updated: ${taskLine(task, timeZoneName(timezone))}`;
     },
   });
 

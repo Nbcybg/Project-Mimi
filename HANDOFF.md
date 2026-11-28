@@ -3,6 +3,149 @@
 > **หมายเหตุ 2026-11-11:** แอป Android native (Kotlin, `android/`) ถูกถอดออกแล้ว Android = Tauri + Rust ดู [`docs/android.md`](docs/android.md)
 > ส่วนที่พูดถึง `android/` ด้านล่างเป็นประวัติ (โค้ดเดิมอยู่ที่ git tag `kotlin-android-final`)
 
+## รอบที่ 12 (2026-11-29) — งาน 8 ข้อของเจ้าของ: parity ข้อ 1–6 + ตรวจ tools + บั๊กตั้งค่าแอป Windows
+
+ทำบนเครื่อง Windows x64 · ผลตรวจ: `npm run typecheck` ผ่าน · ชุดเทสต์ node เต็ม (`npm test` จาก root) **818/818**
+(เพิ่ม 21 ตัว) · `dotnet build` (App x64) 0 error · `Mimi.Core.Tests` **109/109**
+
+- **1) slash commands ในช่องแชต (ทำแล้ว)**: core `chat/engine.ts` — `slashCommand()` จับ `/ชื่อ args` เฉพาะเมื่อเป็นชื่อ
+  skill ของ agent ที่ตอบ (โดเมนเดียวกับ `use_skill`) → ใส่ `instructions` บอก run ให้เรียก `use_skill` ทันที
+  โดย**ข้อความที่เก็บยังเป็นข้อความที่ผู้ใช้พิมพ์**; ไม่ใช่คำสั่ง (path แปลก ๆ, ชื่อไม่มี, `/` กลางข้อความ) = ข้อความธรรมดา ·
+  เว็บ: `renderMention` ใน `app.js` เด้งรายชื่อ skill ของแชตเมื่อพิมพ์ `/` ต้นข้อความ (กล่องเดียวกับ @mention, Tab/Enter เติม)
+  + hint ใต้ช่องพิมพ์ · แอป C#/มือถือพิมพ์ `/ชื่อ` แล้ว core จัดการให้อยู่แล้ว (autocomplete ฝั่ง C# = รอบหน้า)
+- **2) lifecycle hooks (ทำแล้ว — ช่องว่างใหญ่สุด)**: ใหม่ `hooks/hooks.ts` (`HookEngine`) + ไฟล์ **`user/hooks.json`**
+  (แก้แล้วมีผลทันที, cache ตาม mtime, ไฟล์เสีย = ใช้ลิสต์เดิมต่อ + โน้ตครั้งเดียว) · สี่ event:
+  **PreToolUse** (ประเมิน*ก่อน*ประตูสิทธิ์ `agent-loop.ts` — exit 2 (shell) / 403 (http) / `block:` (mcp) = กั้น,
+  เหตุผลไปถึงโมเดล) · **PostToolUse** (หลังรันจริง เห็น result — auto-format/log) · **SessionStart** · **TurnEnd**
+  (สองตัวหลังเสียบที่ `chat/engine.ts`) · สามชนิด shell/http/mcp (mcp hooks วิ่งผ่าน `McpHub.get().execute`)
+  · shell ได้ **env สะอาด + MIMI_* variables + payload เป็น JSON บน stdin**; hook ล้ม = โน้ตเข้าแชตเท่านั้น ไม่พัง turn
+  · เทสต์ `hooks.test.ts` 8 ตัว + integration ผ่าน core จริงใน `chat.test.ts`
+- **3) AGENTS.md / โปรเจกต์โปรไฟล์ (ทำแล้ว)**: ใหม่ `loop/project-rules.ts` — อ่าน `AGENTS.md` (opencode) / `CLAUDE.md`
+  (Claude) / **`.mimi/rules.md`** (ของ Mimi — ชิ้นแรกของ `.mimi/` ต่อโปรเจกต์) จาก projectRoots ตอนมี,
+  ไม่มีก็ top-level ของโฟลเดอร์ที่อนุญาต → เป็นบล็อก "## Project rules" ใน `promptExtras` ทุก agent
+  (cache ต่อ mtime, จำกัด 20k/ไฟล์ 40k/รวม) · เทสต์ `project-rules.test.ts` 3 ตัว + integration
+- **4) `find_symbols` (ทำแล้ว — code intelligence เบา)**: ใหม่ `pc-agent/tools/symbols.ts` — outline
+  class/interface/type/record/struct/enum/function/method พร้อม `ไฟล์:บรรทัด` ด้วย regex ต่อภาษา
+  (**TS/JS/JSX, Python, C#, Go, Java**), สแกนทั้งโฟลเดอร์หรือไฟล์เดียว, กรอง `name`/`kind`, ข้าม node_modules/จุดเริ่ม
+  ต้นโฟลเดอร์ลับ, ไฟล์ ≤ 512 KB · เทสต์ใน `coding-tools.test.ts` 2 ตัว · LSP/vector ยังเป็นทางยาว (จดไว้ใน checklist)
+- **5) pack จาก URL (ทำแล้ว)**: `fetchPackText()` ใน `packs.ts` (https เท่านั้น, 5 วิ, ≤ 4 MB, **`sha256` ตรวจได้**
+  = pin ตัวที่อ่านรีวิวไว้) · handler `pack-preview`/`pack-install {url, sha256?}` ใน `server.ts` กลายเป็น async
+  (โหลด URL แล้วเข้า resolve/plan/install เดิม) · เว็บ `feature-packs.js` มีช่อง "ลิงก์แพ็ก (.json, https)"
+  · เทสต์ `packs.test.ts` +1 · แอป C# ใช้ได้เฉพาะทางไฟล์เหมือนเดิม (URL = รอบหน้า)
+- **6) Mimi เป็น MCP server (ทำแล้ว)**: ใหม่ `mcp/server.ts` — **`POST /mcp`** MCP `2025-06-18` Streamable HTTP
+  (initialize/ping/tools/list/tools/call, notifications เงียบ, zod→JSON Schema) ด้วยโทเค็นใหม่ **`MIMI_MCP_TOKEN`**
+  (ไม่ตั้ง = endpoint ปิด; `Authorization: Bearer`, เข้า opencode/Claude Code ได้) · **read-only โดยชนิด**:
+  list เฉพาะ tool risk `read` (เมล/ปฏิทิน/memory/search/gallery/find_symbols…) — write/shell/delete ไม่ถูกเห็นเลย ·
+  ผ่าน `core.deps.executor` เดียวกับ agent (PC tools วิ่งไปเครื่องผู้ใช้ได้) + บันทึก `usage.logToolCall` · เทสต์ `mcp-server.test.ts` 4 ตัว
+- **7) ตรวจ tools ว่าขาดอะไร**: นับจาก registry จริง — **เติม `web_fetch`** ทันทีที่พอจุดขาด (อ่าน URL หนึ่งเป็นข้อความ
+  แบบ WebFetch ของ Claude Code; ผ่าน `safeFetch` กัน LAN/redirect — ระหว่างทำ**พบว่า guard จะปิดตัวเมื่อส่ง fetchFn
+  เข้าไปโดยไม่มี lookup** จึงส่ง fetchFn เฉพาะเมื่อมี injection ของเทสต์ + เพิ่ม seam `lookup`) · ผลตรวจเต็ม
+  (เหลือจริง: LSP/go-to-definition, NotebookEdit, embeddings สำหรับโค้ด, **skills จาก MCP** = ข้อสุดท้ายของลิสต์ parity)
+  จดใน `docs/parity-checklist.md` หัว "ผลตรวจ tools รอบ 2026-11-29" · เทสต์ `web-tools.test.ts` 3 ตัว
+- **8) บั๊กแอป Windows "ตั้งค่าอะไรไม่เกิดขึ้นเลย" (แก้แล้ว 4 จุด)**: (ก) `Ui.Seg` กดปุ่มที่เลือกอยู่เดิมทำให้
+  **เสีย selection** โดย handler ไม่ยิง (ทำตาม pattern tab ของ ManagePage — ปุ่มที่เลือกอยู่ถูกกดซ้ำจะถูกตรวจกลับ)
+  (ข) สวิตช์เสียง/ภาษา/ธีม **วาดครั้งเดียวตอนเปิดแอป** แล้วค่าจริงจากเซิร์ฟเวอร์ (`welcome`/`ui`) มาทีหลังไม่มีใครรับ —
+  เพิ่ม **`MimiSession.UiChanged`** event แล้ว `SettingsSections.Appearance` วาดใหม่ (ค) หน้าจัดการทุกหน้าเพิ่ม
+  **banner สถานะเชื่อมต่อ** (ออฟไลน์/หลุด/โทเค็นหมดอายุ/แอปเก่า — บอกว่ารายการจากเซิร์ฟเวอร์รอ และบันทึกจะ
+  ส่งเมื่อกลับมาเชื่อมต่อ แทนหน้าตายเงียบ + reload เมื่อ online) (ง) **เปิดหน้าตั้งค่าได้แม้ยังไม่ล็อกอิน** (tray →
+  ตั้งค่าเครื่องนี้ ไม่ใช่กดเงียบ; หน้าที่ต้องใช้เซิร์ฟเวอร์มี banner อธิบาย) + ปุ่ม Agents/Hub/ค้นหา/แจ้งเตือนตอน
+  ยังไม่ล็อกอิน **toast แจ้งแทนเงียบ** + `ShowChats` พาไปหน้าเข้าสู่ระบบเมื่อไม่ได้ล็อกอิน (ไม่ติดหลุม)
+- **เอกสาร**: `parity-checklist.md` (ตาราง + ลิสต์ 1–6 ว่าทำแล้ว + ผลตรวจ tools — **ไฟล์นี้เคยโดนล้างเป็น 0 ไบต์
+  ระหว่างแก้, สร้างคืนครบ**) · `plugins.md` หัวข้อ 9 hooks + แถวตาราง + pack-URL + ย่อหน้า "Mimi เป็น MCP server"
+  · `packs.md` หัว "ติดตั้งจาก URL" · `user-guide.md` หัว "คำสั่งลัด /ชื่อสกิล" + "กฎของโปรเจกต์ (AGENTS.md)" +
+  บูลเลต `find_symbols` ในหัวข้อ Developer task
+
+**ยังไม่ได้ทำ/รอบหน้า**: skills จาก MCP (parity ข้อ 7 ข้อเดียวที่เหลือ), autocomplete `/` บนแอป C# (โค้ดหลัง
+core รับแล้ว), หน้า UI แก้ hooks.json, pack-URL บนแอป C#, LSP/tree-sitter แทน regex outline, ทดสอบมือ
+บนแอปจริง (settings หลังแก้, slash บนเว็บ, `/mcp` กับ opencode จริง), Marionette driver + wrap i18n ที่เหลือ
+ตาม I18N.md
+
+
+## รอบที่ 11 (2026-11-28) — บนเครื่อง Windows: งาน 8 ข้อของเจ้าของ (session เก่า, parity, step 0, plugin docs, บั๊กข้อความหาย, แทรก/คิว, แกลเลอรี, tool nodes)
+
+ทำบนเครื่อง Windows x64 · ผลตรวจ: `dotnet build` (Core + App x64) 0 error · `Mimi.Core.Tests` **109/109**
+(เพิ่ม 5 ตัว) · node: `gallery.test.ts` 3/3, `chat.test.ts` 16/16
+
+- **1) agent อ่าน session เก่าได้ (check แล้ว — ได้)**: agent มี `list_sessions`/`read_session` + `search_history`
+  (`all_sessions`) · แอป Windows มีครบเท่าเว็บ: ค้นหาทุกแชต (หน้า Search + ช่องค้นในรายการแชต), เปิด session เก่า
+  (แถบ "กำลังดู session เก่า" + เมนู session), มาตรวัด context, rewind — `feature-inventory.md` #13–15 "ทำแล้ว" จริง
+- **2) เทียบ opencode/Claude Code/Cursor**: สรุปเป็น **[`docs/parity-checklist.md`](docs/parity-checklist.md)**
+  (ตาราง + สิ่งที่ควรทำเรียงคุณค่า: slash commands, hooks, โปรเจกต์โปรไฟล์, code intelligence เบา, pack-by-URL,
+  Mimi เป็น MCP server) — สรุปสั้น: หมวด agent/skills/MCP/สิทธิ์/context เทียบได้, หมวด IDE (Tab/inline diff) ไม่ใช่สินค้าเดียวกัน
+- **3) step 0 clean up**: ขั้น "เริ่มใช้งาน" ของตัวช่วยตั้งค่า — เพิ่ม pill "ยังไม่ได้เชื่อมต่อผู้ให้บริการ" ตอนยังไม่มี,
+  ทาง ChatGPT เรียก `Later()` (ถาม settings ซ้ำ) เหมือนทาง Claude ที่มีอยู่แล้ว — logic อื่นในขั้น 0 ตรวจแล้วเรียบร้อย
+  (ทางเลือกแผนรายเดือนขึ้นก่อน, API key พับไว้, error เป็นภาษาไทย)
+- **4) เอกสาร plugin**: สร้าง **[`docs/plugins.md`](docs/plugins.md)** — ทางต่อขยายทั้งหมดในที่เดียว (custom tool
+  http/code/shell + preset + `{{secret.}}`, MCP server + `runsOn: pc`, OpenAPI, pack + remote catalog, skill,
+  custom node `user/nodes`, trigger pool, plugin ยืม browser ซึ่งยังเป็นดีไซน์) พร้อมตัวอย่าง JSON และ frames ที่ใช้
+- **5) บั๊กข้อความที่ส่งแล้วหาย (แก้แล้ว + เทสต์)**: `ChatTimeline.cs` — (ก) `OnMessage` เคยทิ้ง pending ทั้งที่
+  **ไม่ได้** merge ข้อความเข้าจอ (echo เป็นตัวเดียวที่มี clientId และชุดจบ turn เอาแต่คำตอบ — ข้อความเลยหายถาวร)
+  ตอนนี้ทิ้งเฉพาะเมื่อ merge, (ข) `OnHistory` เคย prune pending ด้วยเทียบ text เปล่า ๆ (คำซ้ำจากเมื่อวางทำ pending วันนี้หาย
+  / ข้อความตอบกลับ+แนบไฟล์ที่ core เก็บเป็นข้อความประกอบ match ไม่เจอเลยซ้ำเป็นสองแถว) ตอนนี้เทียบ clientId ก่อน
+  แล้วเทียบ "คำเดิม + เก็บหลังเวลาที่พิมพ์" แบบ `pruneConfirmed` ของเว็บ (`PendingMessage` มี `CreatedAt` แล้ว),
+  (ค) `Load()` ของแชทเดิมพา pending ตาม (เดิมแทนทำให้หายตอนเปลี่ยนหน้า)
+- **6) แทรก/เข้าคิวระหว่าง AI ตอบ (ทำแล้ว)**: core มีคิวต่อแชทอยู่แล้ว (`server.ts` queueTurn) ไม่ต้องแก้เซิร์ฟเวอร์ —
+  แอป: **Enter = แทรก** (ส่ง `chat-send` แล้วตามด้วย `abort` → turn ใหม่เริ่มทันที), **Ctrl+Enter = เข้าคิว**
+  (ส่งเฉย ๆ, bubble บอก "อยู่ในคิว รอคำตอบนี้จบ…"), hint ใต้ช่องพิมพ์ปรับใหม่ · note ตอนถูกสั่งหยุด/ครบงบเป็นข้อความกลาง
+  เหมือนเว็บ ("ถูกสั่งหยุด", "ครบจำนวนรอบสูงสุด", "ใช้ token ครบงบ", "ใช้งบของรอบนี้หมด") + คำแปลอังกฤษใน `Loc.EnglishApp`
+- **7) แกลเลอรี/สถานการณ์ (check แล้ว — ใช้ได้)**: logic = agent ใช้ `gallery_search`/`gallery_show` แล้วรูปที่โชว์
+  เก็บเป็น `status.situation` ของ agent (ทุกอุปกรณ์เห็นพร้อมกัน, `status_set` ตั้งเองไม่ได้), รูปอยู่ที่
+  `agents/<ชื่อ>/gallery/` + `index.json`, หน้าจัดการ (#44) อัปโหลด/แก้/ลบ + thumbnail ที่แอปทำเอง · ไม่มีระบบ "sequence"
+  แยก (เป็นแค่ชื่ออื่นของ situation เดียวกัน) · เทสต์ core ผ่านบนเครื่องนี้ (gallery 3/3) · **ยังไม่เคยมีเทสต์/มือ
+  บน Windows UI** (SceneOverlay/ManagePage.Gallery ไม่มีเทสต์ — รายการเหลือ: ทดลองจริง + thumbnail ฝั่งเซิร์ฟเวอร์
+  ตาม server-gaps) · เพิ่มหัวข้ออธิบายใน `docs/user-guide.md`
+- **8) tool nodes**: inventory ครบใน parity-checklist + plugin docs · ตรวจแล้ว: **task tools ไม่หายจริง** —
+  `extraTools` (task/work/skill) ใส่ให้ทุก run รวมถึง agent แบบ lazy (แค่ไม่อยู่ใน catalog ของ `tool_search`
+  ตามดีไซน์: work/skill tools โชว์เสมอ) · ข้อเสนอแก้ต่ออยู่ท้าย parity-checklist (slash, hooks, AGENTS.md,
+  find_symbols, pack-by-URL, MCP server ของ Mimi, skills จาก MCP)
+
+**รอบ 11.5 (2026-11-28 ต่อ) — situation เป็นมินิเกม VN + ปลดล็อก gallery**: คำถามเจ้าของ "จะเอา situation ไปใช้ยังไง
+มันไม่มีระบบสร้างแบบ ooc.ai" → ทำ 3 อย่าง: **(ก) ปลดล็อก** — รูปแกลเลอรีเริ่มล็อกทุกรูป ครั้งแรกที่ถูกโชว์บนแชต (agent
+`gallery_show` หรือผู้ใช้ "แสดงในแชต") = ปลดล็อก (`GalleryItemView.unlockedAt` + `gallery { unlocked }` — additive),
+`gallery_search` บอก agent ว่ารูปไหนยังล็อก + เหลือกี่รูป, หน้าแกลเลอรีของแอป Windows ขึ้น 🔒 และ "ปลดล็อกแล้ว X/Y",
+ตัว mark อยู่ที่ listener ของ `status.onChange` ใน server.ts (จับทุกทาง) + `gallery_show` ทำเองเพื่อให้ถูกนอกเซิร์ฟเวอร์ด้วย
+· **(ข) skill ในตัว `storyteller`** — สอน agent เล่าเรื่องแบบ VN (ฉากสั้น, ตัวเลือก 1) 2) 3) ที่จุดพลิก, CG ที่จุดที่คุ้มค่าเท่านั้น,
+`status_set`/`memo_save` เก็บสถานะเรื่อง, "เริ่มเรื่อง" = เสนอฉากเปิด, จบหน้า cliffhanger)
+· **(ค) [`docs/situation-game.md`](docs/situation-game.md)** — แผนที่เทียบ ooc (การ์ด=agent.md, ตาราง scene=ชื่อ/แท็ก/คำอธิบาย,
+memories=memory+memo), สูตรตั้งเกม 5 ขั้น, และ prompt สำเร็จรูปให้ Overseer สร้างทั้งเกม (ตัวละคร + วาด 12 CG ด้วย
+`generate_image` แล้ว `gallery_add` — อันนี้ ooc ทำไม่ได้) · ผลตรวจ: typecheck ผ่าน, gallery+chat-server **12/12** (เทสต์ใหม่:
+markShown/unlockedCount, gallery_show ปลดล็อกครั้งเดียว, search บอก locked, status-set ของผู้ใช้ก็ปลดล็อก), แอป x64 build ผ่าน
+· **ยังไม่มี (บอกไว้ในเอกสารแล้ว)**: ตลาดแชร์เรื่อง, quick-reply ปุ่มกด, แพ็กบรรจุรูปไม่ได้, thumbnail ฝั่งเซิร์ฟเวอร์
+
+**ยังไม่ได้ทำ/รอบหน้า**: ทดสอบมือบนแอปจริง (แทรก/คิว, ำ, browser, เกม situation), hooks/slash commands/AGENTS.md ตามลิสต์ parity,
+thumbnail ฝั่งเซิร์ฟเวอร์ (sharp), Marionette driver + lending plugin, wrap สตริง i18n ที่เหลือตาม I18N.md
+
+
+## รอบที่ 10 (2026-11-28) — บนเครื่อง Windows: งาน 11 ข้อของเจ้าของ (i18n, pill, ำ, error code, Microsoft, PC agent, sub-agent, browser, คู่มือ)
+
+ทำบนเครื่อง Windows x64 · ผลตรวจ: `npm run typecheck` ผ่าน · `dotnet build` 0 error · `Mimi.Core.Tests` **104/104**
+· ชุดเทสต์ node เป้าหมาย (chat, permission-gate, skills-format, agent-features, tools, overseer-tools, chat-server,
+local-consent, pc-consent-hub) ผ่านก่อนแก้เทสต์คาดหวัง 2 ตัวที่เป็นพฤติกรรมใหม่โดยตั้งใจ
+
+- **บั๊ก "ำ"**: x:Bind TwoWay เขียน `.Text` กลับทุก keystroke กลาง TSF composition → sync เองแบบไม่เขียนค่าเดิมกลับ
+  (`ChatView.xaml` ลบ binding, `ChatView.Composer.cs` + `SearchView`) · **ยังไม่ได้ลองพิมพ์ด้วยมือบนเครื่องจริง** — FlaUI พิมพ์ไทยไม่ได้ ต้องทดสอบมือ
+- **Error code โชว์ในแชต**: turn ที่ล้มถูกเก็บเป็นข้อความ (`ผิดพลาด [E-TIMEOUT]: …` — core `chat/engine.ts`) อยู่ข้าม reload,
+  แอปหลังโน้ตชั่วคราวเมื่อข้อความจริงมา (`ChatTimeline.OnTurnMessages`), toast error แชตอื่น, Graph/Google 400 = `E-CONFIG`
+  พร้อม `error.code` + request-id ของ Graph
+- **Microsoft วันที่ shift**: `wallClock` เดิมตัด `Z` ทิ้งแล้วแปลง UTC เป็นเวลาท้องถิ่นเฉย ๆ — แก้ด้วย `parseDate` (zone-aware),
+  calendarView ส่งเป็น instant, To Do อ่านกลับแปลง UTC→วันที่โซน, `all_day` ใหม่, validate รูปแบบ/ช่วงก่อนส่ง · แกนเดียวกันที่ Google
+- **PC ถามซ้ำ**: "อนุญาตครั้งนี้" ตอนนี้ครอบคำถามของ PC ด้วย (`gate.markOnce` consume ครั้งเดียว 60 วิ) + **รีเฟรช staging pc-agent
+  ของแอป Tauri** (`npm run stage-agent`) ที่เป็นของเก่าก่อนมี `granted`
+- **อำนาจระดับ Overseer ให้ agent ได้**: frontmatter `overseer_powers: true` + สวิตช์ในหน้า Agent (C#) + `agent_save`
+  ของ Overseer รับ/ตั้งได้ · กัน untrusted+shell ทั้งตอน save และตอนรัน
+- **Skills**: คง `metadata`/`allowed-tools` ของ Claude ผ่านการแก้ได้ (`extra` + passthrough), BOM อ่านได้, zip import ตรวจ
+  model/tools แล้วรายงาน `droppedTools`/`droppedModel`, unzip cap 64 MB — **การ import .md/.zip + references ทำงานครบตามแบบ Claude อยู่แล้ว** (รอบก่อน)
+- **Pill**: `Ui.Pill` = `.pill` ของเว็บ (พื้นสีจาง 14% มุมโค้งเต็ม ตามธีม)
+- **Browser**: Workspace เลือก engine ได้ — หน้าต่างจริง Firefox/Edge/Chrome โปรไฟล์ของ Mimi (`HumanBrowser.cs`)
+  · **agent ขับ Firefox ผ่าน Marionette ยังไม่ทำ** (เครื่องนี้ไม่มี Firefox จึงยังไม่เขียน driver ที่ทดสอบไม่ได้) และ
+  **plugin ยืม browser** (extension + native messaging 3 เบราว์เซอร์) เป็นดีไซน์อยู่ที่ `docs/browser-lending.md`
+- **i18n**: รายการ hardcode ทั้งหมด (53 ไฟล์ ~1,585 ข้อความ + XAML 123) อยู่ที่ `apps/windows/I18N.md` · `Loc.T` รองรับ
+  `{…}` + ตารางใหม่ `Loc.EnglishApp` (แยกจากตารางเว็บที่ regenerate จาก i18n.js ได้) · wrap แล้ว: โน้ต error/สถานะ task/สถานะ
+  PC/กล่อง consent · **ที่เหลือใน I18N.md ยังไม่ wrap** (เว็บเองก็ยังไม่แปลหน้าจัดการ)
+- **คู่มือ**: `docs/user-guide.md` เพิ่ม Windows, Skills, รหัส E-…, Workspace · แก้ consent 15→5 นาที · `docs/error-codes.md` ปรับ
+- **ยังไม่ได้ทำ/รอบหน้า**: Marionette driver, lending plugin, wrap สตริงที่เหลือตาม I18N.md, ทดสอบมือ ำ/consent/browser จริงบนเครื่อง
+
+
 ## คำตอบ Q1–Q12 (2026-11-03) และสิ่งที่เปลี่ยน — ตารางเต็มใน `docs/native/README.md`
 
 - Q1 ลำดับ **Android → Windows → Mac → iOS** (iOS อาจไว้ท้ายสุด) — ตรงกับที่ทำมา: ถัดไปคือ Mac

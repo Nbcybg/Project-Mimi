@@ -2,6 +2,9 @@ import { NODE_TYPES, type CustomToolSpec, type OAuthAccountView, type ToolPreset
 import { z } from 'zod';
 import { MODEL_KEYS } from '../app/app-settings.ts';
 import type { AgentCatalog, AgentDefinition } from '../agents/loader.ts';
+import { stripAttachments } from '../chat/attachments.ts';
+import type { Chat, ChatStore } from '../chat/chat-store.ts';
+import type { MessagesRepo } from '../db/messages-repo.ts';
 import { ERROR_CODE_GUIDE, errorGuideFor, formatError } from '../errors.ts';
 import { saveAgent } from '../agents/loader.ts';
 import { checkModelNeeds, MODEL_CAPABILITY } from '../providers/model-requirements.ts';
@@ -39,6 +42,9 @@ export interface OverseerToolDeps {
   oauthAccounts?(): OAuthAccountView[];
   /** Starts one account's sign-in and returns the page the user must open. */
   startOAuth?(accountId: string): Promise<{ url: string }>;
+  /** The user's chats and their messages, for chat_list / chat_read (read-only). */
+  chats?: ChatStore;
+  messages?: MessagesRepo;
   /** Tool call counts and failures, for run_log. */
   toolStats?(days: number): ToolStat[];
   /** Records a tool call (tool_test included) for the Overseer's run_log. */
@@ -88,6 +94,10 @@ const agentInput = z.object({
     .record(z.string(), z.enum(['allow', 'ask', 'deny']))
     .optional()
     .describe('Per-agent policy: tool or preset name -> allow (never ask), ask (always ask), deny (never run)'),
+  overseerPowers: z
+    .boolean()
+    .optional()
+    .describe('Give this agent the Overseer powers (authoring + machine tools, any agent\'s workflows); omit to keep the current setting'),
   skills: z.array(z.string()).optional().describe('The full skill list; replaces the current list'),
   addSkills: z.array(z.string()).optional(),
   removeSkills: z.array(z.string()).optional(),
@@ -496,12 +506,17 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
 
       const tools = applyList(current?.tools ?? [], input.tools, input.addTools, input.removeTools);
       deps.tools.select(tools);
-      if (name === OVERSEER_NAME) {
+      const overseerPowers = input.overseerPowers ?? current?.overseerPowers === true;
+      if (name === OVERSEER_NAME || overseerPowers) {
         // The built-in capabilities already include run_shell; keep the untrusted/shell rule.
         for (const tool of tools) {
           const definition = deps.tools.get(tool);
           if (definition?.untrustedInput && !definition.allowWithShell) {
-            throw new Error(`The Overseer always has run_shell, so "${tool}" (third-party content) cannot be added to it. Use browser_open for web pages.`);
+            throw new Error(
+              name === OVERSEER_NAME
+                ? `The Overseer always has run_shell, so "${tool}" (third-party content) cannot be added to it. Use browser_open for web pages.`
+                : `Agent "${name}" has overseer powers, which include run_shell, so "${tool}" (third-party content) cannot be added to it. Use browser_open for web pages.`,
+            );
           }
         }
       }
@@ -535,6 +550,7 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
         lazyTools: input.lazyTools ?? current?.lazyTools,
         permissions: { ...(current?.permissions ?? {}), ...(input.permissions ?? {}) },
         ...(current?.permissionMode ? { permissionMode: current.permissionMode } : {}),
+        ...(overseerPowers && name !== OVERSEER_NAME ? { overseerPowers: true } : {}),
         skills,
         canMessage,
         character: current?.character,
@@ -759,7 +775,7 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
     summarize: () => 'Read the skill schema',
     async execute() {
       return pretty({
-        storage: 'skills/<name>.md — YAML frontmatter plus the instructions',
+        storage: 'skills/<name>/SKILL.md — YAML frontmatter plus the instructions; extra files the skill bundles (references, scripts) live beside it and travel with it',
         fields: {
           name: 'lowercase letters, digits and "-" (no underscore)',
           description: 'one line; this is what the agent sees in its skill index',
@@ -825,15 +841,19 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
       const name = input.skill.name;
       const current = deps.skills().find((skill) => skill.name === (input.renameFrom ?? name));
       if (current && !current.builtin) deps.versions.save('skill', name, skillSnapshot(current));
-      const saved = saveSkill(deps.skillsDir, {
-        name: input.skill.name,
-        description: input.skill.description,
-        ...(input.skill.model ? { model: input.skill.model } : {}),
-        tools: input.skill.tools ?? [],
-        body: input.skill.body,
-      });
+      const saved = saveSkill(
+        deps.skillsDir,
+        {
+          name: input.skill.name,
+          description: input.skill.description,
+          ...(input.skill.model ? { model: input.skill.model } : {}),
+          tools: input.skill.tools ?? [],
+          body: input.skill.body,
+        },
+        // A rename is a move: the skill's bundled files follow the new name.
+        input.renameFrom,
+      );
       if (input.renameFrom && input.renameFrom !== saved.name) {
-        deleteSkill(deps.skillsDir, input.renameFrom);
         updateAgents(deps, (agent) => {
           if (!agent.skills.includes(input.renameFrom!)) return null;
           return { ...agent, skills: agent.skills.map((skill) => (skill === input.renameFrom ? saved.name : skill)) };
@@ -1525,6 +1545,80 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
     },
   });
 
+  const chatLabel = (chat: Chat): string => chat.title || (chat.kind === 'group' ? `group of ${chat.agents.join(', ')}` : `chat with ${chat.agents[0]}`);
+
+  const chatList: ToolDefinition<any> = defineTool({
+    name: 'chat_list',
+    description:
+      "List the user's chat sessions with their agents (newest first): session id, chat, agents, title, summary. Read-only. Use it to find the conversation an agent had, then read it with chat_read. Filter with agent to see one agent's chats.",
+    risk: 'read',
+    target: 'core',
+    inputSchema: z.object({
+      agent: z.string().optional().describe('Only chats this agent takes part in'),
+      limit: z.number().int().min(1).max(50).optional().describe('Default 15'),
+    }),
+    summarize: (input) => (input.agent ? `List chats of ${input.agent}` : 'List chats'),
+    async execute(input) {
+      if (!deps.chats) throw new Error('Chats are not available in this build.');
+      const limit = input.limit ?? 15;
+      const found = input.agent
+        ? deps.chats.sessionsFor(input.agent.trim(), limit)
+        : deps.chats
+            .allSessions(limit)
+            .map((session) => ({ session, chat: deps.chats!.getChat(session.chatId) }))
+            .filter((entry): entry is { session: (typeof entry)['session']; chat: Chat } => entry.chat !== undefined);
+      if (found.length === 0) return 'There are no chat sessions yet.';
+      return pretty(
+        found.map(({ session, chat }) => ({
+          sessionId: session.id,
+          chat: chatLabel(chat),
+          agents: chat.agents,
+          title: session.title || 'untitled',
+          lastMessageAt: session.lastMessageAt,
+          summary: session.summary ? session.summary.replace(/\s+/g, ' ').slice(0, 300) : '',
+        })),
+      );
+    },
+  });
+
+  const chatRead: ToolDefinition<any> = defineTool({
+    name: 'chat_read',
+    description:
+      "Read what the user and an agent actually said in one session (by session id from chat_list): the last messages, oldest first, with who spoke. Read-only; tool calls are not included (use run_log for those). Use it to see why an agent behaved a certain way before changing its prompt. Pass query to search the session instead.",
+    risk: 'read',
+    target: 'core',
+    inputSchema: z.object({
+      sessionId: z.number().int().positive(),
+      limit: z.number().int().min(1).max(100).optional().describe('How many of the last messages; default 30'),
+      query: z.string().optional().describe('Only messages containing this text'),
+    }),
+    summarize: (input) => `Read chat session ${input.sessionId}`,
+    async execute(input) {
+      if (!deps.chats || !deps.messages) throw new Error('Chats are not available in this build.');
+      const session = deps.chats.getSession(input.sessionId);
+      const chat = session && deps.chats.getChat(session.chatId);
+      if (!session || !chat) throw new Error(`No chat session ${input.sessionId}. Call chat_list for the ids.`);
+      const limit = input.limit ?? 30;
+      const query = input.query?.trim();
+      const rows = query ? deps.messages.search(session.thread, query, limit).reverse() : deps.messages.page(session.thread, undefined, limit);
+      return pretty({
+        sessionId: session.id,
+        chat: chatLabel(chat),
+        agents: chat.agents,
+        title: session.title || 'untitled',
+        summary: session.summary || null,
+        messages: rows
+          .filter((message) => message.role === 'user' || message.role === 'assistant')
+          .map((message) => ({
+            id: message.id,
+            at: message.createdAt,
+            from: message.role === 'user' ? 'user' : message.agent,
+            text: stripAttachments(message.text).slice(0, 2000),
+          })),
+      });
+    },
+  });
+
   return [
     state,
     agentSchema,
@@ -1549,6 +1643,8 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
     triggerGet,
     workflowRuns,
     runLog,
+    chatList,
+    chatRead,
     secretAudit,
     secretSet,
     secretDelete,

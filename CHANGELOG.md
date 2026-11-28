@@ -1,5 +1,200 @@
 # Changelog
 
+## 0.9.0 - 2026-11-29
+
+The "platform parity" release: everything the coding-agent comparison (`docs/parity-checklist.md`)
+said Mimi lacked — slash commands, lifecycle hooks, project rules files, light code intelligence,
+pack-by-URL, and Mimi as an MCP server — is in, plus the Windows settings screen fix.
+
+- **Slash commands in the chat box (`/ชื่อสกิล`).** A message that is exactly `/name` (optionally
+  with arguments) naming a skill of the agent that answers now runs that skill at once: the core
+  (`chat/engine.ts` `slashCommand`) tells the run to call `use_skill` immediately, while the
+  chat keeps the message exactly as typed. Only the answering agent's own skills count — an
+  unknown name, a path like `/etc/hosts`, or a `/` in the middle of a message is plain text.
+  The web composer pops the chat's skills while you type `/` (the same box as @mention; Tab or
+  Enter completes) and the hint under the box says so. Other clients (Windows app, mobile) send
+  the same frame, so the core side works everywhere today.
+- **Lifecycle hooks (`user/hooks.json`) — the biggest platform gap, closed.** The user's own code
+  run by the core at fixed moments of an agent's life: **PreToolUse** (evaluated *before* the
+  permission gate — exit code 2 from a shell hook, HTTP 403, or an mcp hook answering `block: …`
+  refuses the call outright, deterministic, no question asked), **PostToolUse** (after the tool
+  ran, with its result: auto-format, log elsewhere), **SessionStart** and **TurnEnd**. Three
+  kinds of target: `shell`, `http` and `mcp` (a tool of a connected MCP server). Shell hooks get
+  a clean environment (PATH and friends plus `MIMI_*` variables — never Mimi's own keys) and the
+  whole payload as JSON on stdin; `{{tool}} {{agent}} {{input}} {{result}} …` templates work in
+  commands and HTTP bodies. The file re-reads on change (no restart); a broken file keeps the last
+  good list and says so once; a failing hook is only noted in the chat — it never breaks a turn.
+  Documented in `docs/plugins.md` §9.
+- **Project rules files: AGENTS.md / CLAUDE.md / .mimi/rules.md.** Drop a rules file in a project
+  root (or, without `MIMI_PROJECT_ROOTS`, the top of an allowed folder) and every agent follows it
+  automatically: a `## Project rules` block in each prompt, cached per mtime, capped at 20 000
+  chars per file and 40 000 for the whole block. `.mimi/rules.md` is the first piece of a
+  per-project `.mimi/` folder. The user guide explains it as "กฎของโปรเจกต์".
+- **`find_symbols` — light code intelligence next to `grep`.** The outline of one file or a whole
+  folder: classes, interfaces, functions, methods and types with `file:line`, a small ctags in a
+  tool. Regex-based on purpose (the parity checklist's "code intelligence เบา ๆ"), covering
+  TypeScript/JavaScript/JSX, Python, C#, Go and Java; filters by name and kind; skips
+  node_modules, dot folders and files over 512 KB.
+- **`web_fetch` — read one URL as text.** The tool Claude Code calls WebFetch: give it a specific
+  address, get the page with tags stripped (scripts, styles and comments removed, entities
+  decoded) or the raw JSON, capped at 20 000 chars by default. It goes through the same
+  `safeFetch` net guard as custom HTTP tools, so the local network and redirect tricks stay out
+  — and while wiring it we made sure the guard cannot be silently off in production (a test
+  fetch seam no longer disables it).
+- **Packs install from a URL.** Hub → แพ็ก now has a link field: paste the address of a pack
+  `.json` (https only, 5 s, ≤ 4 MB) and it goes through the same review-before-install as a file.
+  `pack-install {url, sha256?}` accepts the pack's hash so you can pin exactly what you read —
+  a mismatch is refused.
+- **Mimi as an MCP server (`POST /mcp`).** Set `MIMI_MCP_TOKEN` and other MCP clients — opencode,
+  Claude Code, anything speaking MCP `2025-06-18` over Streamable HTTP — can use Mimi's tools
+  with that token. It is **read-only by construction**: only tools whose risk is `read` are
+  listed (mail, calendar, memory, chat search, the gallery, `find_symbols`…); write, shell and
+  delete tools are not even visible. Calls go through the same executor as the agents' own (PC
+  tools reach the PC agent when one is online) and land on the cost report. Without the env var
+  the endpoint stays closed.
+- **The Windows settings screens no longer look dead.** Four causes, four fixes: a segmented
+  control lost its selection when you clicked the chosen segment again (the handler never fired);
+  the sound/language/theme switches were painted once at launch, so the server's real values
+  arriving afterwards never showed (a new `MimiSession.UiChanged` event repaints them); a
+  settings page with the socket offline was a silent no-op graveyard (every management page now
+  carries a state banner — offline, reconnecting, token expired, app too old — and reloads when
+  the connection returns); and while signed out the settings button did literally nothing (the
+  page now opens — this machine's cards work without a server — other nav buttons toast instead
+  of ignoring you, and Back leads to the sign-in screen).
+- **Docs:** `parity-checklist.md` updated row by row with 2026-11-29 marks and a tools audit
+  (what is genuinely still missing: LSP/go-to-definition, notebooks, embedding-based code index,
+  and skills-from-MCP); `plugins.md` §9 hooks + the MCP-server paragraph; `packs.md` the URL
+  section; `user-guide.md` gains "คำสั่งลัด /ชื่อสกิล", "กฎของโปรเจกต์" and the `find_symbols`
+  bullet. `HANDOFF.md` records the round.
+
+- **The situation gallery is now a collect-them-all game.** A picture that has never been laid over the chat is
+  **locked**; the first show unlocks it (whoever asked for it — the agent's `gallery_show`, or the person's
+  "แสดงในแชต"), later shows keep the original time, and hiding or deleting never relocks. `gallery-list` says
+  how many are unlocked, the Windows gallery page marks locked pictures 🔒 and counts "ปลดล็อกแล้ว X/Y",
+  `gallery_search` tells the agent which pictures are still locked and how many are left (so it can tease them
+  without spoiling), and the first unlock is told back to the agent ("ปลดล็อกแล้ว") so it knows a moment
+  mattered. A `status`-change listener on the server does the marking once for every path and broadcasts
+  `gallery-changed` on the unlock. Additive: `GalleryItemView.unlockedAt`, `gallery { unlocked }`.
+- **New built-in skill `storyteller`** — the "make it a mini-game" half of the visual-novel idea: scenes of a
+  few short paragraphs, numbered choices at turning points (open play otherwise), one event picture at most
+  per scene and only when the moment is earned, story state kept through `status_set`/`memo_save`, openings
+  offered when the player says "เริ่มเรื่อง", and cliffhangers between sessions. Ships beside
+  `workflow-builder`; a user skill of the same name overrides it.
+- **`docs/situation-game.md`: how to actually play it.** The situation system mapped against ooc.ai's creator
+  flow (character card → agent.md, scene table → title/tags/description, memories → memory+memos), a 5-step
+  setup recipe, a ready-to-paste prompt that makes the **AI Overseer build the whole game** (character, 12 CG
+  scenes drawn with `generate_image` and filed with `gallery_add`), and the honest gaps (one CG at a time,
+  direct chats only, no marketplace, packs cannot carry pictures yet). The user guide's gallery section now
+  points there.
+
+- **A message sent while the answer streams: Enter interrupts, Ctrl+Enter queues (Windows app).** The core has
+  always queued a `chat-send` behind the running turn of the same chat; the app now says so. Enter sends the
+  message and then stops the current answer (the queued turn starts at once — "แทรก"), Ctrl+Enter just queues it
+  (the pending bubble says "อยู่ในคิว รอคำตอบนี้จบ…"), and the composer hint documents both. An aborted answer now
+  ends in the same quiet note the web shows ("ถูกสั่งหยุด", and round/budget stops get their Thai lines too)
+  instead of a red "หยุด: aborted".
+- **The sent message no longer vanishes (Windows app).** Three reducer defects could eat the optimistic bubble:
+  the echo of a message dropped the pending even when the message was not merged into the on-screen session
+  (frame `chat-message` is the only echo, and the end-of-turn batch carries only the assistant replies, so the
+  user's message was gone for good); a full reload pruned pendings by bare text equality (a repeated "ok" from
+  yesterday dropped today's pending, while a reply/attachment send — whose stored text is composed with the
+  quote and file blocks — never matched and duplicated); and opening the chat again dropped every in-flight
+  pending. The echo now replaces the pending only in the branch that shows it, the reload confirms by client id
+  or by the same words stored at/after the moment they were typed (the web's `pruneConfirmed` rule), and a
+  reload of the same chat keeps its pendings.
+- **Setup wizard step 0 says its state.** The provider step shows a "ยังไม่ได้เชื่อมต่อผู้ให้บริการโมเดล" pill when
+  nothing is connected yet (instead of only telling you when you try to continue), and the ChatGPT-plan path
+  re-asks settings after a moment like the Claude path already did, so a missed settings broadcast cannot leave
+  the wizard looking stuck.
+- **Docs: plugin surfaces and the coding-agent parity checklist.** `docs/plugins.md` is the one place that
+  explains every way to extend Mimi (custom tools http/code/shell with presets and secret templating, MCP
+  servers incl. `runsOn: "pc"`, OpenAPI connectors, packs and the remote catalog, Claude-format skills, custom
+  workflow nodes under `user/nodes`, the trigger pool, and the still-designed browser-lending plugin).
+  `docs/parity-checklist.md` compares Mimi against opencode / Claude Code / Cursor (Nov 2026 features) and ends
+  with a prioritized gap list (slash commands, lifecycle hooks, project profiles/AGENTS.md, light code
+  intelligence, pack-by-URL install, Mimi as an MCP server). The user guide gains the interject/queue keys and a
+  "แกลเลอรีภาพสถานการณ์" section.
+
+- **A turn that fails keeps its error code in the chat.** The code (E-TIMEOUT, E-BUDGET…) used to live only in
+  the live event's note, which the web's log merge deleted and a reload lost everywhere. The engine now also
+  stores the failure as a message of the chat — `ผิดพลาด [E-TIMEOUT]: …` — so it stays after a reload on every
+  client, and the agent sees it too and can explain it (the Windows app drops the transient note when the same
+  text arrives as a stored message, toasts errors of chats that are not on screen, and shows the code in the
+  composer banner and on a failed send). Tool failures now carry their code as well (`Tool failed: E-TIMEOUT: …`),
+  and workflow agent-nodes and scheduled tasks report the code of the run they lost.
+- **Errors are classified better.** A Graph/Google `400` is `E-CONFIG` (bad input, e.g. a date the model
+  misformatted), not a blind `E-INTERNAL`; the request's status now rides on `Microsoft Graph error …` /
+  `Google API error …` and "revoked" maps to `E-AUTH`. The Graph error message also keeps Graph's own
+  `error.code` (InvalidRequest…) and the request id, so a 400 says more than "Invalid request".
+- **Outlook calendar dates stop shifting a day.** `wallClock` used to strip a trailing `Z`/offset and relabel
+  UTC as Bangkok wall-clock: a model writing the trained-default UTC form stored the event 7 hours early — a
+  whole day for midnight/all-day ones, and To Do (whose due times come back in UTC) read back due one day
+  early for every UTC+ user. Times are now read zone-aware (`parseDate`: date-only, wall-clock in the zone, or
+  a Z/offset converted to the zone), the `calendarView` window is sent as an instant (Graph reads a no-offset
+  time as UTC whatever the Prefer header says), To Do read-backs are converted to the zone's day,
+  `outlook_calendar_create` grows `all_day` (midnight to midnight; an end on the start day means that one day),
+  and unparseable or inverted times are refused with a readable message instead of a Graph 400. The Google
+  calendar list reads its window the same zone-aware way (a date-only `2026-10-20` used to become UTC midnight,
+  listing the wrong day for UTC+ users).
+- **Any agent can be given the AI Overseer's powers.** A new agent frontmatter flag
+  `overseer_powers: true` (a switch on the Windows agent page, or the Overseer's own `agent_save`) gives an
+  agent the whole Overseer set: the 44 authoring tools, the machine tools (run_shell, browser_*, notify…) and
+  any agent's workflows. Everything still asks for approval as before, and the untrusted-content-next-to-shell
+  rule is enforced at save and at run: a powers agent cannot also carry a web reader. The reserved `overseer`
+  name keeps its own protections (cannot be renamed, deleted or duplicated).
+- **"Allow this once" now covers the PC's own question too.** The previous change skipped the PC agent's
+  dialog for task/session/always grants but not for "once": a user who kept tapping "อนุญาตครั้งนี้" got the PC's
+  dialog for the very call they had just approved. The gate keeps a one-shot approval (60 s, consumed by the
+  call it was given for, never for always-ask tools) and hands it to the PC agent.
+- **Skills: Claude metadata survives an edit; a zip import validates like the hub.** Frontmatter keys Mimi does
+  not model (`metadata`, `license`…) ride along through load/save/rename instead of being stripped, a BOM'd
+  `SKILL.md` parses (Windows editors write one; it used to poison the whole hub list), and importing a `.zip`
+  drops the tools/model this server cannot run and says so (`droppedTools`, `droppedModel`) instead of importing
+  something whose tools silently vanish at call time. `unzip` caps inflated size at 64 MB (zip bombs stop there).
+- **Skills follow Anthropic's folder format, and the Windows skill hub imports and exports.** A skill is now
+  `skills/<name>/SKILL.md` (YAML frontmatter `name` / `description` plus Mimi's `model` / `tools`) with whatever
+  files it bundles beside it — `references/`, `scripts/`, `assets/` — the layout of Claude's Agent Skills
+  (Claude's `allowed-tools` is read as the tool list, so a skill written for Claude loads as is). The legacy flat
+  `skills/<name>.md` still loads; saving it moves it into the folder, a rename moves its bundled files, deleting
+  takes the folder. `read_skill_file` is the tool half of the deal: `use_skill` / `load_skill` list the files under
+  the instructions and the agent reads one only when it is referred to (progressive disclosure). Skills travel
+  whole: `GET /api/skill-archive/<name>` answers the folder as a .zip, `POST /api/skill-archive` unpacks one (this
+  app's zips and Claude-style zips alike); the Windows hub gets "นำเข้า" (.md / .json / .zip, many at once),
+  "ส่งออก .md" per skill, "ส่งออก .zip" for one that bundles files and "ส่งออกทั้งหมด" — the same import/export the
+  web client has, and a built-in skill can no longer be "deleted" without an error (the button is not offered).
+  `skills` frames carry `files: []`; additive, no API bump.
+- **"Allow always / for this session" now skips the PC's own question too.** The core's approval and the PC agent's
+  on-screen question were two separate gates, and only the first one knew about the grant, so the PC kept asking
+  every time. The core now tells the PC agent which chat approval already covers a call (`granted`: `task` /
+  `session` / `always` on `tool-exec`); the PC agent skips its dialog for it. Tools that always ask (vault secret,
+  money) never carry a grant. Needs the core **and** the PC agent (desktop apps) updated; either one alone changes
+  nothing. Additive, no API bump. (The Tauri app's staged PC agent — checked in predating this — was refreshed.)
+- **AI Overseer can read chats.** New read-only tools `chat_list` (sessions of any agent) and `chat_read` (a session's
+  messages, or a search inside it), so it can see what an agent really said before editing its prompt.
+- **Windows app: clicking the tray icon showed nothing.** `NOTIFYICON_VERSION_4` delivers one left click twice
+  (`WM_LBUTTONUP` + `NIN_SELECT`); the second hid the window the first had just shown. Clicks within 400 ms are one
+  click now, and a window saved off-screen is moved back before it is shown.
+- **Windows app: typing Thai "ำ" could freeze the composer.** The composer's `x:Bind` TwoWay binding wrote
+  `.Text` back on every keystroke with no equality guard; the write landed inside the Windows text services'
+  composition of SARA AM (จำ คำ นำ — worst once the message had two lines) and killed further input. The draft is
+  synced by hand now, never written back with the value the box already holds (the search box had the same latent
+  bug and got the same fix).
+- **Windows app: the status pill looks like the web's.** `Ui.Pill` is the web's `.pill` — a 14% tinted
+  background of its colour (ok/todo/bad/warn classes), all-round corners, 11px text — and follows the theme,
+  instead of an outlined box.
+- **Windows app: the Workspace browser can be a real Firefox, Edge or Chrome window.** The browser pane's
+  engine picker: the embedded WebView2 as before, or a real window of Firefox / Edge / Chrome with a profile of
+  its own (`-profile`/`--user-data-dir`; Firefox runs `-no-remote` so it never mixes with the machine's profile),
+  remembered in config.json. Gecko has no official embeddable WebView for WinUI, so the pane opens the window
+  instead of embedding it — the human browses and logs in there; the agent keeps its own driven browser.
+  The design for the next step (agent driving Firefox via Marionette, and a "borrow the user's real browser"
+  extension for all three engines) is written up in `docs/browser-lending.md`.
+- **Windows app: first i18n batch beyond the web's table.** `Loc.T` interpolates `{…}` placeholders (the six web
+  entries that were skipped for lacking them are in), and a separate `Loc.EnglishApp` table carries the app's
+  own strings the web never translated: the error notes with their codes, reply/delegation/task statuses, PC
+  agent states and the machine's consent dialog. The full audit of what is still hardcoded (per file, ~1,600
+  strings, with the wrap order) is in `apps/windows/I18N.md`.
+
 ## 0.8.5 - 2026-11-17
 
 ### The PC's own permission question reaches the phone, waits at most 5 minutes, and every chat shows what waits

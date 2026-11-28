@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { accountOf, accountSetting } from '../oauth/settings.ts';
+import { parseDate } from '../workflows/datetime.ts';
 import { defineTool, type ToolDefinition } from '../tools/registry.ts';
 import { timeZoneName, type TimeZoneSource } from '../timezone.ts';
 import { googleAuthResolver, type GoogleAuth, type GoogleAuthSource } from './auth.ts';
@@ -250,9 +251,11 @@ export function createGoogleTools(source: GoogleAuthSource, timezone: TimeZoneSo
     }),
     summarize: (input) => `List calendar ${input.from} to ${input.to}`,
     async execute(input, _context, settings) {
+      // Read zone-aware like the Outlook side: a date-only or naive "2026-10-20" is that
+      // day in the account's zone, not UTC midnight (which lists the wrong day for UTC+ users).
       const params = new URLSearchParams({
-        timeMin: new Date(input.from).toISOString(),
-        timeMax: new Date(input.to).toISOString(),
+        timeMin: parseDate(input.from, timeZoneName(timezone)).toISOString(),
+        timeMax: parseDate(input.to, timeZoneName(timezone)).toISOString(),
         singleEvents: 'true',
         orderBy: 'startTime',
         maxResults: String(input.max_results ?? 20),

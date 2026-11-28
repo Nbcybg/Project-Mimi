@@ -34,7 +34,7 @@ function rawCodeOf(error: ErrorShape): string | null {
 }
 
 function baseCode(message: string, status: number | null, raw: string | null): string {
-  if (status === 401 || status === 403 || /unauthori[sz]ed|forbidden|invalid (?:api|access) key|authentication|api key/i.test(message)) return 'E-AUTH';
+  if (status === 401 || status === 403 || /unauthori[sz]ed|forbidden|invalid (?:api|access) key|authentication|api key|revoked/i.test(message)) return 'E-AUTH';
   if (status === 429 || /rate[ _-]?limit|too many requests|quota (?:exceeded|exhausted)|resource[ _-]?exhausted/i.test(message)) return 'E-RATE';
   if (/context (?:length|window)|maximum context|too many tokens|token limit|prompt is too long/i.test(message)) return 'E-CONTEXT';
   if (/model .*(?:not found|does not exist|unsupported)|unknown model|no such model/i.test(message)) return 'E-MODEL';
@@ -43,6 +43,8 @@ function baseCode(message: string, status: number | null, raw: string | null): s
   if (/fetch failed|network|socket hang up|getaddrinfo|connection (?:refused|reset)/i.test(message)) return 'E-NETWORK';
   if (/budget|spending limit|daily limit|over (?:the )?limit/i.test(message)) return 'E-BUDGET';
   if (/unknown tool|unknown agent|no agent|not configured|missing api key|does not exist|invalid .*(?:config|setting|input)|required/i.test(message)) return 'E-CONFIG';
+  // A 400 is the caller's own request being wrong (Graph's "Invalid request" and the like).
+  if (status === 400 || /bad request|invalid request/i.test(message)) return 'E-CONFIG';
   if (status && status >= 500) return 'E-PROVIDER';
   return 'E-INTERNAL';
 }

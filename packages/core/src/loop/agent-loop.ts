@@ -21,7 +21,8 @@ import {
 import { z } from 'zod';
 import type { AgentDefinition } from '../agents/loader.ts';
 import type { MessagesRepo } from '../db/messages-repo.ts';
-import { classifyError } from '../errors.ts';
+import { classifyError, formatError } from '../errors.ts';
+import type { HookEngine } from '../hooks/hooks.ts';
 import type { ThreadRepo } from '../db/thread-repo.ts';
 import type { MemoryStore } from '../memory/store.ts';
 import type { TraceBudget } from '../mesh/budget.ts';
@@ -84,6 +85,8 @@ export interface AgentLoopDeps {
   tools: ToolSource;
   executor: ToolExecutor;
   gate: PermissionGate;
+  /** Lifecycle hooks (`user/hooks.json`): PreToolUse can stop a call before the gate; PostToolUse watches results. */
+  hooks?: HookEngine;
   /** The agent's own allow / ask / deny policy, read at call time so edits apply next turn. */
   agentPermissions?: (agent: string) => Record<string, 'allow' | 'ask' | 'deny'> | undefined;
   /** The agent's default for tools that need approval: ask, allow, deny or plan. */
@@ -179,10 +182,6 @@ function textOnly(message: ModelMessage): ModelMessage | null {
   return parts.length > 0 ? { ...message, content: parts } : null;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * Runs a tool while forwarding the events it emits (sub-agent activity) as they happen.
  * Returns the tool's output, or throws what the tool threw.
@@ -254,24 +253,42 @@ async function* runToolCall(
       overrides: deps.agentPermissions?.(context.agent) ?? {},
       mode: deps.agentPermissionMode?.(context.agent),
     };
-    const mode = deps.gate.modeFor(definition.name, definition.risk, context.traceId, modeOptions);
-    if (mode === 'deny') {
-      denial = DENIAL_TEXT.policy;
-    } else if (mode === 'ask') {
-      const request = deps.gate.createRequest({
-        traceId: context.traceId,
-        thread: context.thread,
-        agent: context.agent,
-        tool: definition.name,
-        risk: definition.risk,
-        input: definition.redactInput ? definition.redactInput(parsed.data) : parsed.data,
-        summary: definition.summarize(parsed.data),
-        ...(definition.alwaysAsk ? { noGrant: true } : {}),
-      });
-      yield { type: 'permission-request', request };
-      const decision = await deps.gate.decide(request, context.signal, modeOptions);
-      yield { type: 'permission-decision', requestId: request.id, decision };
-      if (!decision.allow) denial = DENIAL_TEXT[decision.reason];
+    // The hook policy runs before the permission gate: a PreToolUse hook can stop a call
+    // outright (deterministic, no model, no question asked) — the parity checklist's hooks.
+    const hooked = deps.hooks
+      ? await deps.hooks.preToolUse({
+          event: 'PreToolUse',
+          tool: definition.name,
+          risk: definition.risk,
+          summary: definition.summarize(parsed.data),
+          input: definition.redactInput ? definition.redactInput(parsed.data) : parsed.data,
+          agent: context.agent,
+          thread: context.thread,
+          traceId: context.traceId,
+        })
+      : null;
+    if (hooked?.blocked) {
+      denial = hooked.blocked;
+    } else {
+      const mode = deps.gate.modeFor(definition.name, definition.risk, context.traceId, modeOptions);
+      if (mode === 'deny') {
+        denial = DENIAL_TEXT.policy;
+      } else if (mode === 'ask') {
+        const request = deps.gate.createRequest({
+          traceId: context.traceId,
+          thread: context.thread,
+          agent: context.agent,
+          tool: definition.name,
+          risk: definition.risk,
+          input: definition.redactInput ? definition.redactInput(parsed.data) : parsed.data,
+          summary: definition.summarize(parsed.data),
+          ...(definition.alwaysAsk ? { noGrant: true } : {}),
+        });
+        yield { type: 'permission-request', request };
+        const decision = await deps.gate.decide(request, context.signal, modeOptions);
+        yield { type: 'permission-decision', requestId: request.id, decision };
+        if (!decision.allow) denial = DENIAL_TEXT[decision.reason];
+      }
     }
 
     if (denial) {
@@ -280,7 +297,23 @@ async function* runToolCall(
       try {
         result = finish(true, yield* executeStreaming(deps, definition, parsed.data, context));
       } catch (error) {
-        result = finish(false, `Tool failed: ${errorMessage(error)}`);
+        // With the stable code, so a timeout or a rate limit says so in the tool row.
+        result = finish(false, `Tool failed: ${formatError(error)}`);
+      }
+      // A PostToolUse hook watches what the tool did (auto-format the edited file, log
+      // elsewhere); it cannot change the result, and a failure is only noted.
+      if (deps.hooks) {
+        await deps.hooks.postToolUse({
+          event: 'PostToolUse',
+          tool: definition.name,
+          risk: definition.risk,
+          summary: definition.summarize(parsed.data),
+          input: definition.redactInput ? definition.redactInput(parsed.data) : parsed.data,
+          result: { ok: result.ok, output: result.output },
+          agent: context.agent,
+          thread: context.thread,
+          traceId: context.traceId,
+        });
       }
     }
   }

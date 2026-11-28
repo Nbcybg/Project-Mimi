@@ -289,6 +289,63 @@ public class ChatViewModelTests
         Assert.Equal("AI กำลังดูรูป…", ChatViewModel.PendingStatusOf(busy: true, transcribing: false, viewing: true, ["image"], null));
         Assert.Equal("AI กำลังดูรูป…", ChatViewModel.PendingStatusOf(busy: true, transcribing: true, viewing: true, ["image"], null));
         Assert.Equal("ส่งไม่ได้", ChatViewModel.PendingStatusOf(busy: false, transcribing: false, viewing: false, null, "ส่งไม่ได้"));
+        // Ctrl+Enter ระหว่างตอบ: เข้าคิวรอคำตอบปัจจุบันจบ ไม่ใช่กำลังส่งหรือกำลังตอบ
+        Assert.Equal("อยู่ในคิว รอคำตอบนี้จบ…", ChatViewModel.PendingStatusOf(busy: true, transcribing: false, viewing: false, null, null, queued: true));
+    }
+
+    [Fact]
+    public async Task Sending_while_the_answer_streams_interrupts_it_and_ctrl_sends_queued()
+    {
+        var (session, socket) = await Online();
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        socket.Push("""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[],"hasMore":false}""");
+        await Until(() => chat.Timeline.Loaded);
+
+        // คำตอบกำลังมา: Enter ส่งแล้วสั่งหยุดทันที (chat-send ก่อน abort เพื่อให้ turn ใหม่รออยู่ในคิวแล้ว)
+        socket.Push("""{"type":"busy","chatId":1}""");
+        socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-start","agent":"mimi","model":"m"}}""");
+        await Until(() => chat.Busy);
+        chat.Draft = "แทรกหน่อย";
+        chat.Send();
+        var order = socket.SentTypes().ToList();
+        Assert.True(order.IndexOf("chat-send") < order.LastIndexOf("abort"), "chat-send ต้องไปก่อน abort");
+        Assert.Equal("กำลังตอบ…", chat.Items.OfType<PendingItem>().Single().Status);
+
+        // คำตอบที่ถูกหยุดจบลง แล้ว turn ของเราเริ่ม: Ctrl+Enter ตอน busy เป็นการเข้าคิว — ไม่มี abort เพิ่ม
+        socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-finish","reason":"aborted","text":""}}""");
+        socket.Push("""{"type":"chat-turn-messages","chatId":1,"sessionId":1,"messages":[]}""");
+        socket.Push("""{"type":"busy","chatId":1,"done":true}""");
+        await Until(() => !chat.Busy);
+        socket.Push("""{"type":"busy","chatId":1}""");
+        await Until(() => chat.Busy);
+        var aborts = socket.Sent.Count(text => text.Contains("abort"));
+        chat.Draft = "ต่อคิวนะ";
+        chat.Send(queued: true);
+        Assert.Equal(aborts, socket.Sent.Count(text => text.Contains("abort")));
+        var queued = chat.Items.OfType<PendingItem>().Single(item => item.Text == "ต่อคิวนะ");
+        Assert.Equal("อยู่ในคิว รอคำตอบนี้จบ…", queued.Status);
+        session.End();
+    }
+
+    [Fact]
+    public async Task A_pending_bubble_survives_reloading_the_same_chat()
+    {
+        var (session, socket) = await Online();
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        socket.Push("""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[],"hasMore":false}""");
+        await Until(() => chat.Timeline.Loaded);
+        chat.Draft = "ยังไม่ถึงไหน";
+        chat.Send();
+        var clientId = chat.Items.OfType<PendingItem>().Single().Key;
+
+        // กลับไป session ล่าสุด/เปิดแชทเดิมใหม่: ข้อความที่ยังไม่ถูก echo ต้องยังอยู่บนจอ
+        chat.BackToLatest();
+        socket.Push("""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[],"hasMore":false}""");
+        await Until(() => chat.Items.OfType<PendingItem>().Any());
+        Assert.Equal(clientId, chat.Items.OfType<PendingItem>().Single().Key);
+        session.End();
     }
 
     [Fact]

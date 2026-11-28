@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -263,6 +264,37 @@ export function packSummary(pack: MimiPack, builtin: boolean, installedAt?: stri
   };
 }
 
+/**
+ * Downloads a pack from a URL — the "pack-by-URL" of the parity checklist: one address the
+ * user pastes into the Hub installs a pack, with the same rules as a file: https only, 5
+ * seconds, at most 4 MB, and an optional `sha256` of the exact bytes so the user can pin
+ * what they read about (a signature that survives the URL being repointed).
+ */
+export async function fetchPackText(url: string, sha256?: string, fetchFn: typeof fetch = fetch): Promise<string> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    throw new Error(`"${url}" is not a URL`);
+  }
+  if (parsed.protocol !== 'https:') throw new Error('a pack URL must use https');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetchFn(parsed, { signal: controller.signal, headers: { accept: 'application/json' } });
+    if (!response.ok) throw new Error(`the pack URL answered HTTP ${response.status}`);
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_SOURCE_BYTES) throw new Error('the pack is larger than 4 MB');
+    if (sha256 !== undefined && sha256.trim() !== '') {
+      const digest = createHash('sha256').update(text, 'utf8').digest('hex');
+      if (digest !== sha256.trim().toLowerCase()) throw new Error(`sha256 mismatch: the URL serves a pack that hashes to ${digest}`);
+    }
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class PackInstaller {
   private readonly deps: PackDeps;
   private readonly catalog: Map<string, MimiPack>;
@@ -283,7 +315,7 @@ export class PackInstaller {
     }));
   }
 
-  /** A catalog pack by id, or a pack from JSON text; throws when neither works. */
+  /** A catalog pack by id, a pack from JSON text, or one downloaded from a URL; throws when none works. */
   resolve(input: { id?: string; source?: string }): { pack: MimiPack; builtin: boolean } {
     if (input.source !== undefined) {
       const pack = parsePack(input.source);

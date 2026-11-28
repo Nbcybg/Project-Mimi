@@ -49,6 +49,13 @@ export interface HttpApiDeps {
   ): Promise<WebhookReply | null>;
   /** Folder of backup files offered for download. */
   backupsDir?: string;
+  /** Skill hub archives: one skill and its bundled files as a .zip, both ways. */
+  skillArchive?: {
+    /** The zip of one skill (SKILL.md plus its bundled files), or null when there is none. */
+    build(name: string): Buffer | null;
+    /** Unpacks a zip into the skills folder; answers the name it stored under and its files. */
+    import(data: Buffer): { name: string; files: string[] };
+  };
   /** The newest chats for the Android home-screen widget, with the unread replies of each. */
   widgetChats?(since: string | null): unknown;
   /** Unread notifications for the Android app to post natively while the page is closed. */
@@ -134,7 +141,8 @@ function sendJson(response: http.ServerResponse, status: number, body: unknown):
 }
 
 
-async function readJson(request: http.IncomingMessage): Promise<Record<string, unknown>> {
+/** Reads a small JSON body (the MCP endpoint reuses it for its requests). */
+export async function readJson(request: http.IncomingMessage): Promise<Record<string, unknown>> {
   const raw = (await readBody(request, 2 * 1024 * 1024)).toString('utf8').trim();
   if (!raw) return {};
   let parsed: unknown;
@@ -146,6 +154,9 @@ async function readJson(request: http.IncomingMessage): Promise<Record<string, u
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new HttpError(400, 'The request body must be a JSON object.');
   return parsed as Record<string, unknown>;
 }
+
+/** A skill folder to move between machines is text and a few assets, not a media library. */
+const MAX_SKILL_ARCHIVE_BYTES = 32 * 1024 * 1024;
 
 /**
  * The part of the server that moves bytes: files the user attaches and the agents'
@@ -268,6 +279,19 @@ export async function handleHttpApi(
         'cache-control': 'no-store',
       });
       fs.createReadStream(file).pipe(response);
+    } else if (resource === 'skill-archive' && deps.skillArchive) {
+      // GET /api/skill-archive/<name> -> the skill's folder as a zip. POST /api/skill-archive
+      // (body = a zip) unpacks it as a skill: SKILL.md plus everything the skill bundles.
+      if (rest.length === 1 && request.method === 'GET') {
+        const data = deps.skillArchive.build(rest[0]!);
+        if (!data) throw new HttpError(404, `No skill "${rest[0]}".`);
+        sendBytes(response, data, 'application/zip', `${rest[0]}.zip`);
+      } else if (rest.length === 0 && request.method === 'POST') {
+        const data = await readBody(request, MAX_SKILL_ARCHIVE_BYTES);
+        sendJson(response, 200, { ok: true, ...deps.skillArchive.import(data) });
+      } else {
+        throw new HttpError(404, 'Not found.');
+      }
     } else if (resource === 'widget' && request.method === 'GET' && rest.length === 0 && deps.widgetChats) {
       sendJson(response, 200, deps.widgetChats(url.searchParams.get('since')));
     } else if (resource === 'notifications' && request.method === 'GET' && rest.length === 0 && deps.notificationsSync) {

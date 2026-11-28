@@ -56,6 +56,9 @@ Your authoring tools:
 - run_log: which tools were called, how often they failed and how slow they were, for choosing a smaller tool list.
 - workflow_runs: recent workflow runs and their result/error, or one run with every node's input/output. Use it before
   guessing why a workflow "does not work".
+- chat_list / chat_read: read the user's real conversations with any agent (read-only): list sessions (optionally per
+  agent), then read one session's messages or search inside it. Use them to see what an agent actually said or got
+  wrong before you change its prompt. They are private: summarise what matters, do not repeat whole chats.
 - tool_test: run a tool or preset once with sample input and see the real output. Shell/delete tools are refused; write
   tools need confirmWrite: true. Use it to check a preset's spreadsheet id or an HTTP endpoint instead of sending an agent.
 - config_validate: check the whole setup for dangling agents/tools/skills/workflows/plugins, missing vault secrets,

@@ -20,6 +20,19 @@ public sealed partial class SearchView : UserControl
         typing.Interval = TimeSpan.FromMilliseconds(220);
         typing.IsRepeating = false;
         typing.Tick += (_, _) => ViewModel.Run();
+        // The query is synced by hand and never written back with the value the box already
+        // holds: a programmatic .Text assignment during Thai composition kills input.
+        ViewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(SearchViewModel.Query) || string.Equals(Field.Text, ViewModel.Query, StringComparison.Ordinal)) return;
+            Field.Text = ViewModel.Query;
+            Field.Select(ViewModel.Query.Length, 0);
+        };
+        if (ViewModel.Query.Length > 0)
+        {
+            Field.Text = ViewModel.Query;
+            Field.Select(ViewModel.Query.Length, 0);
+        }
     }
 
     public SearchViewModel ViewModel { get; }
@@ -32,6 +45,7 @@ public sealed partial class SearchView : UserControl
 
     private void OnTextChanged(object sender, TextChangedEventArgs e)
     {
+        if (!string.Equals(Field.Text, ViewModel.Query, StringComparison.Ordinal)) ViewModel.Query = Field.Text;
         typing.Stop();
         typing.Start();
     }

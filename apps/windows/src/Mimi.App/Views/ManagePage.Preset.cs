@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Mimi.App.Controls;
@@ -8,29 +9,31 @@ using Mimi.Core.Hub;
 namespace Mimi.App.Views;
 
 /// <summary>
-/// The web's model-preset editor (app.js hubModels): the sampling knobs as sliders with their
-/// meaning, instead of three bare number fields.
+/// ฟอร์มแก้ preset ของกองโมเดล (app.js hubModels): preset ใหม่เห็นแค่ชื่อกับโมเดล — ค่าปรับละเอียด
+/// (token ที่ตอบ ค่าลงโทษ ความคิดก่อนตอบ และ temperature / top_p / top_k เป็นสไลเดอร์พร้อมความหมาย)
+/// อยู่หลัง Expander "ขั้นสูง" (งาน 6) ค่าที่บันทึกเหมือนเดิมทุกช่อง
 /// </summary>
 public sealed partial class ManagePage
 {
     private FrameworkElement PresetExtras(JsonObject preset)
     {
-        var card = new Border
-        {
-            Background = Brush("MimiPanelBrush"),
-            BorderBrush = Brush("MimiLineBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(12, 10, 12, 12),
-        };
-        var body = new StackPanel { Spacing = 10 };
+        var body = new StackPanel { Spacing = 10, Padding = new Thickness(2, 6, 2, 2) };
+        // ช่องของ Catalog.Presets.Fields ที่ย้ายมารวมกับ temperature (ฟอร์มย่อยบน item เดิม แก้แล้วเก็บที่เดิม)
+        body.Children.Add(new JsonForm(preset, Catalog.PresetAdvancedFields, lookups));
         body.Children.Add(Ui.Section("ค่าการสุ่ม"));
         body.Children.Add(Ui.Hint("temperature / top_p / top_k — ว่างไว้ = ใช้ค่าเริ่มต้นของโมเดล"));
         body.Children.Add(Knob(preset, "temperature", "temperature", 0, 2, 0.05, 1, "ต่ำ = ตรงไปตรงมา, สูง = คิดสร้างสรรค์", "0.00"));
         body.Children.Add(Knob(preset, "topP", "top_p", 0, 1, 0.01, 1, "เลือกคำจากความน่าจะเป็นสะสม", "0.00"));
         body.Children.Add(Knob(preset, "topK", "top_k", 1, 1000, 1, 0, "เลือกจาก K คำแรกที่ใกล้ที่สุด", "0"));
-        card.Child = body;
-        return card;
+        var expander = new Expander
+        {
+            Header = "ขั้นสูง (temperature / top_p / top_k)",
+            IsExpanded = false,
+            Content = body,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetAutomationId(expander, "preset-extras");
+        return expander;
     }
 
     private FrameworkElement Knob(JsonObject preset, string key, string label, double min, double max, double step, double fallback, string hint, string format)

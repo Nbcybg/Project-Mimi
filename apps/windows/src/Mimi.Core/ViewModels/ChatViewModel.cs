@@ -188,19 +188,19 @@ public sealed partial class ChatViewModel : ObservableObject
         get
         {
             var looks = new List<string>();
-            if (Viewing) looks.Add("กำลังดูรูป…");
-            if (Transcribing) looks.Add("กำลังถอดเสียง…");
+            if (Viewing) looks.Add(Loc.T("กำลังดูรูป…"));
+            if (Transcribing) looks.Add(Loc.T("กำลังถอดเสียง…"));
             if (looks.Count > 0) return string.Join(" · ", looks);
             if (!Busy) return "";
             if (timeline.HandoffTo is { } to)
             {
-                return $"{session.AgentName(timeline.HandoffFrom ?? to)} กำลังส่งต่อให้ {session.AgentName(to)}…";
+                return $"{session.AgentName(timeline.HandoffFrom ?? to)} {Loc.T("กำลังส่งต่อให้")} {session.AgentName(to)}…";
             }
             if (timeline.SubAgent is { } sub && timeline.Live is { } main)
             {
-                return $"{session.AgentName(main.Agent)} → {session.AgentName(sub)} กำลังทำงาน…";
+                return $"{session.AgentName(main.Agent)} → {session.AgentName(sub)} {Loc.T("กำลังทำงาน…")}";
             }
-            return timeline.Live is { Finished: false } live ? $"{session.AgentName(live.Agent)} กำลังตอบ…" : "กำลังตอบ…";
+            return timeline.Live is { Finished: false } live ? $"{session.AgentName(live.Agent)} {Loc.T("กำลังตอบ…")}" : Loc.T("กำลังตอบ…");
         }
     }
     public bool HasStatus => Status.Length > 0;
@@ -227,7 +227,9 @@ public sealed partial class ChatViewModel : ObservableObject
     {
         var same = ChatId == id;
         ChatId = id;
-        timeline = new ChatTimeline(id, Busy: session.BusyChats.Contains(id), Pins: same ? timeline.PinList : null);
+        // A send that is still in flight survives navigating around the same chat (the web keeps
+        // its pending echoes the same way: they belong to the chat, not to the screen).
+        timeline = new ChatTimeline(id, Busy: session.BusyChats.Contains(id), Pins: same ? timeline.PinList : null, Pending: same ? timeline.PendingList : null);
         jumpTo = messageId;
         jumpPages = 0;
         if (!same)
@@ -319,7 +321,8 @@ public sealed partial class ChatViewModel : ObservableObject
                 UpdateTitle();
                 break;
             case ServerFrame.Error error when error.RequestType is "chat-send" or "rewind" or "message-pin" or "message-react" && error.ClientId is null:
-                Error = error.Message;
+                // The code says why (E-TIMEOUT, E-BUDGET…); the note in the chat log has it too.
+                Error = error.Code is null ? error.Message : $"[{error.Code}] {error.Message}";
                 break;
             case ServerFrame.Rewound rewound when rewound.ChatId == ChatId:
                 // The message comes back into the composer to edit and send again (app.js 'rewound').
@@ -425,7 +428,7 @@ public sealed partial class ChatViewModel : ObservableObject
 
     /// <summary>The whole turn ended: the stored answer replaces the streaming one, and the pending row goes.</summary>
     private string PendingStatus(PendingMessage pending) =>
-        PendingStatusOf(timeline.Busy, timeline.Transcribing, timeline.Viewing, pending.AttachmentKinds, pending.Failed);
+        PendingStatusOf(timeline.Busy, timeline.Transcribing, timeline.Viewing, pending.AttachmentKinds, pending.Failed, pending.Queued);
 
     /// <summary>How much of the chat shows over the character (the web's data-bubbles): 0 = only questions,
     /// 1 = the two newest message blocks, 2 = everything. The rows are really filtered, not cropped.</summary>
@@ -443,14 +446,15 @@ public sealed partial class ChatViewModel : ObservableObject
     }
 
     /// <summary>The same rule without the timeline, so a test can hold it to every case.</summary>
-    internal static string PendingStatusOf(bool busy, bool transcribing, bool viewing, IReadOnlyList<string>? kinds, string? failed)
+    internal static string PendingStatusOf(bool busy, bool transcribing, bool viewing, IReadOnlyList<string>? kinds, string? failed, bool queued = false)
     {
         if (failed is not null) return failed;
-        if (!busy) return "กำลังส่ง…";
+        if (queued) return Loc.T("อยู่ในคิว รอคำตอบนี้จบ…");
+        if (!busy) return Loc.T("กำลังส่ง…");
         var list = kinds ?? [];
-        if (transcribing && list.Contains("audio")) return "กำลังถอดเสียง…";
-        if (viewing && list.Contains("image")) return "AI กำลังดูรูป…";
-        return "กำลังตอบ…";
+        if (transcribing && list.Contains("audio")) return Loc.T("กำลังถอดเสียง…");
+        if (viewing && list.Contains("image")) return Loc.T("AI กำลังดูรูป…");
+        return Loc.T("กำลังตอบ…");
     }
 
     private static readonly Dictionary<string, string> TaskStatus = new()
@@ -464,6 +468,8 @@ public sealed partial class ChatViewModel : ObservableObject
         ["failed"] = "ไม่สำเร็จ ✗",
         ["undone"] = "ย้อนแล้ว",
     };
+
+    private static string TaskStatusOf(string status) => TaskStatus.TryGetValue(status, out var thai) ? Loc.T(thai) : status;
 
     private static string Str(System.Text.Json.JsonElement json, string key) =>
         json.ValueKind == System.Text.Json.JsonValueKind.Object && json.TryGetProperty(key, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() ?? "" : "";
@@ -494,9 +500,9 @@ public sealed partial class ChatViewModel : ObservableObject
         }
         if (task.TryGetProperty("undoReceipt", out var undone) && undone.ValueKind == System.Text.Json.JsonValueKind.Object) summary.Add($"ย้อน: {Str(undone, "summary")}");
         if (task.TryGetProperty("verification", out var check) && check.ValueKind == System.Text.Json.JsonValueKind.Object) summary.Add($"ตรวจผล: {Str(check, "summary")}");
-        if (Str(task, "error") is { Length: > 0 } error) summary.Add($"ผิดพลาด: {error}");
+        if (Str(task, "error") is { Length: > 0 } error) summary.Add($"{Loc.T("ผิดพลาด")}: {error}");
         var undoable = status == "completed" && receipt.ValueKind == System.Text.Json.JsonValueKind.Object && receipt.TryGetProperty("undoable", out var can) && can.ValueKind == System.Text.Json.JsonValueKind.True;
-        return new TaskItem($"task:{card.Id}", card.Id, Str(task, "goal"), TaskStatus.GetValueOrDefault(status, status), steps, string.Join("\n", summary),
+        return new TaskItem($"task:{card.Id}", card.Id, Str(task, "goal"), TaskStatusOf(status), steps, string.Join("\n", summary),
             CanPause: status is "running" or "queued", CanResume: status == "paused", CanCancel: status is "running" or "queued" or "paused" or "awaiting_confirmation", CanUndo: undoable);
     }
 
@@ -662,7 +668,13 @@ public sealed partial class ChatViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void Send()
+    public void Send() => Send(queued: false);
+
+    /// <summary>
+    /// ส่งข้อความ ระหว่าง AI กำลังตอบ: <paramref name="queued"/> เป็น false คือ "แทรก" — หยุดคำตอบที่กำลังมา
+    /// แล้ว turn ของข้อความนี้เริ่มทันที, true คือ "เข้าคิว" — core ต่อคิวให้อยู่แล้ว รอคำตอบปัจจุบันจบก่อน
+    /// </summary>
+    public void Send(bool queued)
     {
         var text = Draft.Trim();
         if ((text.Length == 0 && Staged.Count == 0) || ChatId == 0 || Uploading) return;
@@ -674,8 +686,18 @@ public sealed partial class ChatViewModel : ObservableObject
             Load(ChatId, null, null);
         }
         var before = timeline;
-        timeline = timeline.AddPending(new PendingMessage(clientId, text, files.Select(file => file.Name).ToList(), null, files.Select(file => file.Kind).ToList()));
+        var interrupt = !queued && timeline.Busy;
+        timeline = timeline.AddPending(new PendingMessage(
+            clientId,
+            text,
+            files.Select(file => file.Name).ToList(),
+            null,
+            files.Select(file => file.Kind).ToList(),
+            DateTimeOffset.UtcNow.ToString("o"),
+            queued && timeline.Busy));
         session.Send(ClientFrames.ChatSend(ChatId, text, files.Select(file => file.Id).ToList(), clientId, Replying?.Id));
+        // แทรก: ข้อความเข้าคิวฝั่ง core ไปแล้ว คำสั่งหยุดจะปิด turn ปัจจุบัน แล้วคิวเริ่ม turn ของเราทันที
+        if (interrupt) Stop();
         Draft = "";
         Replying = null;
         Staged.Clear();

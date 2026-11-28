@@ -39,6 +39,9 @@ export class PcHub implements PcLink {
   /** Told when a question goes up on the PC's screen and when it ends (the server tells every client). */
   onConsent: (event: { kind: 'pending'; request: PendingConsent } | { kind: 'done'; request: PendingConsent; outcome: PcConsentOutcome }) => void = () => {};
 
+  /** Which approval the user already gave for a call (set by the server from the permission gate). */
+  grantFor: (tool: string, context: ToolContext) => PcRequest['granted'] = () => undefined;
+
   constructor(onStatus: (online: boolean, name?: string) => void = () => {}) {
     this.onStatus = onStatus;
   }
@@ -130,6 +133,12 @@ export class PcHub implements PcLink {
     }
 
     const id = randomUUID();
+    let granted: PcRequest['granted'];
+    try {
+      granted = this.grantFor(tool, context);
+    } catch {
+      granted = undefined; // when in doubt the PC asks
+    }
     const request: PcRequest = {
       type: 'tool-exec',
       id,
@@ -139,6 +148,7 @@ export class PcHub implements PcLink {
       thread: context.thread,
       agent: context.agent,
       ...(context.taskId ? { taskId: context.taskId } : {}),
+      ...(granted ? { granted } : {}),
       ...(context.projectRoots?.length ? { projectRoots: context.projectRoots } : {}),
     };
     return new Promise<string>((resolve, reject) => {

@@ -160,7 +160,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
         {
             SignIn(window);
             // Every page of the menu and every tab: each list says what it has, or that it is empty, without an error.
-            foreach (var (item, page) in new[] { ("Agent", "Agent"), ("Hub", "Hub"), ("Workflow", "Workflow"), ("AI Overseer", "AI Overseer"), ("ตั้งค่า Mimi", "ตั้งค่า") })
+            foreach (var (item, page) in new[] { ("ผู้ช่วย", "ผู้ช่วย"), ("ของกลาง", "ของกลาง"), ("งานอัตโนมัติ", "งานอัตโนมัติ"), ("ผู้ช่วยตั้งค่า", "ผู้ช่วยตั้งค่า"), ("ตั้งค่า Mimi", "ตั้งค่า") })
             {
                 ById(window, "MoreButton").AsButton().Invoke();
                 MenuItem(window, item);
@@ -189,7 +189,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
 
             // A skill through the generic form: add, edit, remove.
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "Hub");
+            MenuItem(window, "ของกลาง");
             Press(ById(window, "tab-skills"));
             var name = "uitest-" + DateTime.Now.ToString("HHmmss");
             ById(window, "add-skills").AsButton().Invoke();
@@ -222,7 +222,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
             Shot(window, "pack-report");
             DialogButton(window, "ปิด");
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "Workflow");
+            MenuItem(window, "งานอัตโนมัติ");
             Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Button)).FirstOrDefault(button => (button.Properties.Name.ValueOrDefault ?? "").StartsWith("○", StringComparison.Ordinal)), "a workflow", 30).AsButton().Invoke();
             ById(window, "SaveWorkflow");
             var cards = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))
@@ -232,7 +232,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
             Assert.True(cards.Count >= 2);
             ById(window, "BackButton").AsButton().Invoke();
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "Hub");
+            MenuItem(window, "ของกลาง");
             Press(ById(window, "tab-packs"));
             Retry(() => window.FindFirstDescendant(cf => cf.ByName("สรุปเช้า (อากาศ)").And(cf.ByControlType(ControlType.Button))), "the pack", 30).AsButton().Invoke();
             DialogButton(window, "ถอนการติดตั้ง");

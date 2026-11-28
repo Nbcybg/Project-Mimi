@@ -25,7 +25,7 @@ import { createMailTools } from '../mail/tools.ts';
 import { createTriggerTools } from '../scheduler/trigger-tools.ts';
 import type { TriggerStore } from '../scheduler/triggers.ts';
 import { createSkillAuthorTools, type SkillAuthorDeps } from '../skills/author-tools.ts';
-import { createSkillTool, type Skill } from '../skills/skills.ts';
+import { createSkillTool, createSkillFileTool, type Skill } from '../skills/skills.ts';
 import { createDocumentTools } from './document-tools.ts';
 import { createMailAttachmentTools } from './mail-attachments.ts';
 import { createMediaTools, type MediaToolDeps } from './media-tools.ts';
@@ -96,6 +96,7 @@ export function createToolRegistry(services: ToolServices): ToolRegistry {
     ...(services.notifyUser ? createNotifyTools(services.notifyUser) : []),
     ...createWebTools({ key: services.key ?? ((name) => process.env[name]) }),
     createSkillTool(services.skills),
+    createSkillFileTool(services.skills),
     ...(services.skillAuthor ? createSkillAuthorTools(services.skillAuthor) : []),
     ...(services.knowledge ? createKnowledgeTools(services.knowledge) : []),
     ...(services.profile ? createProfileTools(services.profile, () => services.agents.names()) : []),

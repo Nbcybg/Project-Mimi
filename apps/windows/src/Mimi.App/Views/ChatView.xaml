@@ -288,9 +288,13 @@
                                   Visibility="{x:Bind local:ChatView.MicVisibility(ViewModel.CanSend, ViewModel.Busy), Mode=OneWay}" />
                     <Button x:Name="AttachButton" Grid.Column="1" Style="{StaticResource MimiHeaderButton}" Content="&#xE723;" ToolTipService.ToolTip="แนบไฟล์" AutomationProperties.Name="แนบไฟล์" Click="OnAttach" VerticalAlignment="Bottom"
                             Foreground="{StaticResource MimiMutedBrush}" />
+                    <!-- No x:Bind on Text on purpose: a TwoWay binding writes .Text back on every keystroke,
+                         which lands in the middle of the Windows text services' Thai composition and kills
+                         input (typing จำ คำ นำ on a second line froze the box). SetUpComposer keeps the box
+                         and ViewModel.Draft in step by hand, and never writes the same text back. -->
                     <TextBox Grid.Column="2" x:Name="Composer" AutomationProperties.AutomationId="Composer" AutomationProperties.Name="พิมพ์ข้อความ"
                              PlaceholderText="พิมพ์ข้อความ…" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160" BorderThickness="0" Background="Transparent"
-                             Text="{x:Bind ViewModel.Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PreviewKeyDown="OnComposerKey" IsSpellCheckEnabled="False" />
+                             PreviewKeyDown="OnComposerKey" IsSpellCheckEnabled="False" />
                     <Button Grid.Column="3" x:Name="EmojiButton" Content="🙂" Background="Transparent" BorderThickness="0" Padding="6,4" VerticalAlignment="Bottom"
                             AutomationProperties.Name="อีโมจิ" ToolTipService.ToolTip="อีโมจิ (หรือกด Win + .)">
                         <Button.Flyout>
@@ -308,7 +312,7 @@
                     </Grid>
                 </Grid>
             </Border>
-            <TextBlock x:Name="ComposerHint" Text="Enter ส่ง · Shift+Enter ขึ้นบรรทัดใหม่" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" Margin="8,0,0,0" />
+            <TextBlock x:Name="ComposerHint" Text="Enter ส่ง · ระหว่างตอบ: Enter แทรก / Ctrl+Enter เข้าคิว · Shift+Enter ขึ้นบรรทัดใหม่" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" Margin="8,0,0,0" TextWrapping="Wrap" />
         </StackPanel>
         </StackPanel>
 

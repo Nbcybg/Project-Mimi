@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { AgentEvent, StoredMessage } from '@mimi/shared';
+import type { Skill } from '../skills/skills.ts';
+import { MockLanguageModelV4 } from 'ai/test';
 import { stripAttachments } from '../chat/attachments.ts';
 import { ChatStore } from '../chat/chat-store.ts';
-import { type ChatTurnEvent, mentionedAgents } from '../chat/engine.ts';
+import { type ChatTurnEvent, mentionedAgents, slashCommand } from '../chat/engine.ts';
 import { MemoStore, StatusStore } from '../chat/state-store.ts';
 import { openDb } from '../db/db.ts';
 import { MessagesRepo } from '../db/messages-repo.ts';
@@ -184,6 +186,33 @@ test('one-to-one chat: the turn lands in a session; the agent keeps its own stat
   await target.cleanup();
 });
 
+test('a turn that fails stores the error with its code, so it survives a reload', async () => {
+  // The live event's note is transient; the chat used to show nothing at all after a
+  // reload, because a failed turn stored no message of its own.
+  const failing = new MockLanguageModelV4({
+    doStream: async () => {
+      throw new Error('E-TIMEOUT: the model sent nothing for 120 s, so the call was cut');
+    },
+  });
+  const target = await makeTestCore({ models: { mimi: failing } });
+  setAgent(target, 'mimi', 'model: test/mimi');
+  const chat = target.core.chats.directChat('mimi');
+
+  const failed = await turn(target, { chatId: chat.id, text: 'สวัสดี' });
+  const finish = failed.events.find((event) => event.type === 'run-finish') as Extract<AgentEvent, { type: 'run-finish' }> | undefined;
+  assert.equal(finish?.reason, 'error');
+  assert.equal(finish?.errorCode, 'E-TIMEOUT');
+  const [session] = target.core.chats.sessions(chat.id);
+  assert.deepEqual(
+    target.core.deps.messages.page(session!.thread, undefined, 10).map((message) => [message.role, message.text]),
+    [
+      ['user', 'สวัสดี'],
+      ['assistant', 'ผิดพลาด [E-TIMEOUT]: the model sent nothing for 120 s, so the call was cut'],
+    ],
+  );
+  await target.cleanup();
+});
+
 test('group chat is two-way: agents address each other with @name and answer back', async () => {
   const mimi = reactiveModel((_prompt, call) =>
     call === 0 ? textStep('ฉันว่าไปเชียงใหม่ @tim คิดว่าไง') : textStep('โอเค งั้นไปหัวหิน'),
@@ -343,6 +372,82 @@ test('skills from the hub: one without a model hands over instructions, one with
   assert.match(index, /call use_skill\(name, input\) first/);
   assert.match(index, /- deep: Careful analysis\\n- poem: Write poems/);
   assert.doesNotMatch(index, /night-quiz/, 'only the skills given to this agent are listed');
+  await target.cleanup();
+});
+
+test('slash command: "/name" runs that skill at once, and the message stays as typed', async () => {
+  const poem: Skill = { name: 'poem', description: 'Write poems', tools: [], file: '(test)' };
+  assert.deepEqual(slashCommand('/poem ขอบทกลอนหนึ่งบท', [poem]), { name: 'poem', args: 'ขอบทกลอนหนึ่งบท' });
+  assert.deepEqual(slashCommand('/poem', [poem]), { name: 'poem', args: '' });
+  assert.deepEqual(
+    [slashCommand('/etc/hosts หายไปไหน', [poem]), slashCommand('/night-quiz', [poem]), slashCommand('ใช้ /poem หน่อย', [poem])],
+    [null, null, null],
+    'a path, a skill the agent does not have, and a "/" mid-message are not commands',
+  );
+
+  const mimi = scriptedModel([
+    toolStep('use_skill', { name: 'poem' }, 'c1'),
+    textStep('บทกลอนเสร็จแล้ว'),
+    // The next turn is plain text: no command, so nothing about a slash command in the prompt.
+    textStep('ค่ะ'),
+  ]);
+  const target = await makeTestCore({ models: { mimi } });
+  fs.mkdirSync(path.join(target.root, 'user', 'skills'), { recursive: true });
+  fs.writeFileSync(path.join(target.root, 'user', 'skills', 'poem.md'), `---\nname: poem\ndescription: Write poems\n---\nPOEM RULES: three lines.`);
+  setAgent(target, 'mimi', 'model: test/mimi\nskills: [poem]');
+  const chat = target.core.chats.directChat('mimi');
+
+  const first = await turn(target, { chatId: chat.id, text: '/poem ขอบทกลอนหนึ่งบท' });
+  assert.equal(first.userMessage?.text, '/poem ขอบทกลอนหนึ่งบท', 'the chat shows what was typed, not a rewritten message');
+  const results = first.events.flatMap((event) => (event.type === 'tool-result' ? [event.result] : []));
+  assert.match(results[0]!.output, /Instructions of skill "poem" \(follow them now\):\n\nPOEM RULES: three lines\./);
+  assert.match(promptOf(mimi, 0), /## Slash command/);
+  assert.match(promptOf(mimi, 0), /Call use_skill as your first action/);
+
+  await turn(target, { chatId: chat.id, text: 'การ์ด /etc/hosts ของเครื่องหายไปไหน' });
+  assert.doesNotMatch(promptOf(mimi, 2), /slash command/, 'an unknown name is plain text');
+  await target.cleanup();
+});
+
+test('hooks: a PreToolUse hook can stop a tool call before the permission gate', async () => {
+  const mimi = scriptedModel([toolStep('use_skill', { name: 'night-quiz' }, 'c1'), textStep('คืนนี้สกิลถูกกั้นไว้ค่ะ')]);
+  const target = await makeTestCore({ models: { mimi } });
+  setAgent(target, 'mimi', 'model: test/mimi\nskills: [night-quiz]');
+  fs.writeFileSync(
+    path.join(target.root, 'user', 'hooks.json'),
+    JSON.stringify({
+      hooks: [
+        {
+          name: 'no-quiz-tonight',
+          event: 'PreToolUse',
+          matcher: 'use_skill',
+          type: 'shell',
+          command: `node -e "console.error('quizzes are off today'); process.exit(2)"`,
+        },
+      ],
+    }),
+  );
+  const chat = target.core.chats.directChat('mimi');
+
+  const { events } = await turn(target, { chatId: chat.id, text: 'เล่นเกมตอบคำถามหน่อย' });
+  const results = events.flatMap((event) => (event.type === 'tool-result' ? [event.result] : []));
+  assert.deepEqual([results[0]?.ok, results[0]?.output], [
+    false,
+    'Blocked by hook "no-quiz-tonight": quizzes are off today. It was not run.',
+  ]);
+  await target.cleanup();
+});
+
+test('project rules: AGENTS.md of the working folders reaches every agent prompt', async () => {
+  const mimi = scriptedModel([textStep('ค่ะ')]);
+  const target = await makeTestCore({ models: { mimi } });
+  fs.writeFileSync(path.join(target.root, 'user', 'workspace', 'AGENTS.md'), 'This workspace answers in Thai and always ends with "ค่ะ".');
+  const chat = target.core.chats.directChat('mimi');
+
+  await turn(target, { chatId: chat.id, text: 'ทดสอบหน่อย' });
+  const prompt = promptOf(mimi, 0);
+  assert.match(prompt, /## Project rules/);
+  assert.match(prompt, /This workspace answers in Thai/);
   await target.cleanup();
 });
 

@@ -29,7 +29,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { deleteAgent, saveAgent, withoutRetiredTools } from '../agents/loader.ts';
 import { classifyError } from '../errors.ts';
 import { ensureOverseer, OVERSEER_NAME, overseerView as toOverseerView } from '../overseer/overseer.ts';
-import { readSkillBody } from '../skills/skills.ts';
+import { readSkillArchive, saveSkillArchive, skillArchive } from '../skills/skill-archive.ts';
+import { parseSkill, readSkillBody, saveSkill } from '../skills/skills.ts';
 import { checkModelNeeds } from '../providers/model-requirements.ts';
 import { importN8n } from '../workflows/n8n-import.ts';
 import { importMake } from '../workflows/make-import.ts';
@@ -76,13 +77,14 @@ import { resolveModelName } from '../providers/routing.ts';
 import { resolveAllowedPath } from '@mimi/pc-agent';
 import { toTriggerInfo } from '../scheduler/triggers.ts';
 import { createChatApi } from './chat-api.ts';
-import { handleHttpApi, type WebhookReply } from './http-api.ts';
+import { handleHttpApi, readJson, type WebhookReply } from './http-api.ts';
 import { type PendingConsent, PcHub } from './pc-hub.ts';
 import { WsBroker } from './ws-broker.ts';
 import { agentPresets } from '../agents/presets.ts';
 import { QuickTunnel } from '../app/tunnel.ts';
 import { PACK_CATALOG } from '../packs/catalog.ts';
-import { type MimiPack, PackInstaller, parsePackList } from '../packs/packs.ts';
+import { type MimiPack, fetchPackText, PackInstaller, parsePackList } from '../packs/packs.ts';
+import { handleMcpMessage } from '../mcp/server.ts';
 
 export interface MimiServer {
   core: Core;
@@ -173,6 +175,8 @@ export async function startServer(
     ...coreOptions,
     pc,
   });
+  // "Allow for this task / session / always" chosen in the chat also covers the PC agent's own question.
+  pc.grantFor = (tool, context) => core.deps.gate.grantScopeFor(tool, context.traceId, context.thread, context.agent);
   /** Node types as the editor sees them: the plugin node names the user's custom nodes. */
   const nodeTypesView = () => {
     const nodes = core.customNodes.list();
@@ -201,7 +205,15 @@ export async function startServer(
   );
   const images = new AgentImages(config.agentsDir);
   const assets = new AgentAssets(config.agentsDir);
-  core.status.onChange = (agent, status) => broadcast({ type: 'status', agent, status });
+  core.status.onChange = (agent, status) => {
+    broadcast({ type: 'status', agent, status });
+    // The gallery game: whoever lays a picture over the chat (the agent's gallery_show, or the
+    // user's "แสดงในแชต") unlocks it on its first show. Say so once so open gallery pages refresh.
+    const shown = status.situation;
+    if (shown && core.gallery.get(agent, shown) && core.gallery.markShown(agent, shown)) {
+      broadcast({ type: 'gallery-changed', agent });
+    }
+  };
 
   const hasKey = (provider: string) => {
     try {
@@ -374,6 +386,15 @@ export async function startServer(
     const permissionMode: AgentPermissionMode = AGENT_PERMISSION_MODES.includes(view.permissionMode as AgentPermissionMode)
       ? (view.permissionMode as AgentPermissionMode)
       : (current?.permissionMode ?? 'ask');
+    const overseerPowers = view.overseerPowers === undefined ? Boolean(current?.overseerPowers) : view.overseerPowers === true;
+    if (overseerPowers) {
+      // The same rule the Overseer lives by: the powers include run_shell, and third-party
+      // content next to shell is how a prompt-injected page would reach the machine.
+      const untrusted = core.tools.select(tools).find((tool) => tool.untrustedInput && !tool.allowWithShell);
+      if (untrusted) {
+        throw new Error(`Overseer powers include run_shell, so "${untrusted.name}" (third-party content) cannot be added to this agent. Use browser_open for web pages.`);
+      }
+    }
     saveAgent(config.agentsDir, {
       name,
       displayName: String(view.displayName ?? '').trim(),
@@ -385,6 +406,7 @@ export async function startServer(
       ...(lazyTools ? { lazyTools: true } : {}),
       permissions,
       ...(permissionMode !== 'ask' ? { permissionMode } : {}),
+      ...(overseerPowers ? { overseerPowers: true } : {}),
       skills,
       canMessage,
       character,
@@ -1165,17 +1187,7 @@ export async function startServer(
     broadcast({ type: 'calendar-sync', calendar: core.calendarSync.view() });
   };
   core.listeners.skillsChanged = () => {
-    broadcast({
-      type: 'skills',
-      skills: core.skills().map((skill) => ({
-        name: skill.name,
-        description: skill.description,
-        model: skill.model ?? '',
-        tools: skill.tools,
-        body: readSkillBody(skill),
-        ...(skill.builtin ? { builtin: true } : {}),
-      })),
-    });
+    broadcast(chatApi.skillsMessage());
     broadcast(agentsMessage());
   };
 
@@ -1212,6 +1224,12 @@ export async function startServer(
           ...(request.thread ? { thread: request.thread } : {}),
         });
       }
+    }
+    if (allow && (scope === 'once' || !scope)) {
+      // "This once" has to reach the PC agent for the very call it was given for, or the
+      // machine asks a second time about a call the user just approved.
+      const request = broker.pending().find((entry) => entry.id === requestId);
+      if (request) core.deps.gate.markOnce(request.traceId, request.tool, request.agent);
     }
     return broker.respond(requestId, allow);
   };
@@ -1309,7 +1327,8 @@ export async function startServer(
               }
             }
           } catch (error) {
-            broadcast({ type: 'error', message: (error as Error).message });
+            const classified = classifyError(error);
+            broadcast({ type: 'error', message: classified.message, code: classified.code });
           }
         })();
         break;
@@ -1883,7 +1902,8 @@ export async function startServer(
         const query = String(message.query ?? '');
         const offset = Math.max(0, Number(message.offset) || 0);
         const { total, items } = core.gallery.list(agent, { query, offset, limit: Number(message.limit) || 60 });
-        reply({ type: 'gallery', agent, query, offset, total, items });
+        // The collection game's progress: how many pictures the player has unlocked so far.
+        reply({ type: 'gallery', agent, query, offset, total, items, unlocked: core.gallery.unlockedCount(agent) });
         break;
       }
       case 'gallery-update':
@@ -2035,34 +2055,46 @@ export async function startServer(
       case 'pack-install': {
         const install = message.type === 'pack-install';
         const reqId = Number(message.reqId) || 0;
-        let resolved: ReturnType<PackInstaller['resolve']>;
-        try {
-          resolved = packs.resolve({
-            ...(typeof message.id === 'string' ? { id: message.id } : {}),
-            ...(typeof message.source === 'string' ? { source: message.source } : {}),
+        const fail = (error: Error) =>
+          reply({ type: 'pack-report', reqId, action: install ? 'install' : 'preview', ok: false, errors: [error.message] });
+        // A URL is downloaded first (it may take a moment; the handler itself stays sync),
+        // then the pack text goes through exactly the same resolve/plan/install as a file.
+        void (async () => {
+          let resolved: ReturnType<PackInstaller['resolve']>;
+          try {
+            const downloaded =
+              typeof message.url === 'string'
+                ? await fetchPackText(message.url, typeof message.sha256 === 'string' ? message.sha256 : undefined)
+                : undefined;
+            resolved = packs.resolve({
+              ...(typeof message.id === 'string' ? { id: message.id } : {}),
+              ...(typeof message.source === 'string' || downloaded !== undefined
+                ? { source: typeof message.source === 'string' ? message.source : downloaded! }
+                : {}),
+            });
+          } catch (error) {
+            fail(error as Error);
+            return;
+          }
+          const result = install ? packs.install(resolved.pack, resolved.builtin) : packs.plan(resolved.pack);
+          reply({
+            type: 'pack-report',
+            reqId,
+            action: install ? 'install' : 'preview',
+            ok: result.errors.length === 0,
+            ...(result.report ? { report: result.report } : {}),
+            errors: result.errors,
           });
-        } catch (error) {
-          reply({ type: 'pack-report', reqId, action: install ? 'install' : 'preview', ok: false, errors: [(error as Error).message] });
-          break;
-        }
-        const result = install ? packs.install(resolved.pack, resolved.builtin) : packs.plan(resolved.pack);
-        reply({
-          type: 'pack-report',
-          reqId,
-          action: install ? 'install' : 'preview',
-          ok: result.errors.length === 0,
-          ...(result.report ? { report: result.report } : {}),
-          errors: result.errors,
-        });
-        // A refused plan changed nothing; an install (even a partial one) did.
-        if (result.installed) {
-          broadcast(agentsMessage());
-          broadcast({ type: 'settings', settings: settingsView() });
-          broadcast(toolsMessage());
-          broadcast(connectionsMessage());
-          broadcast({ type: 'workflows', workflows: core.workflows.list(), pool: core.triggerPool.list(), nodeTypes: nodeTypesView(), customNodes: core.customNodes.names() });
-          broadcast(packsMessage());
-        }
+          // A refused plan changed nothing; an install (even a partial one) did.
+          if (result.installed) {
+            broadcast(agentsMessage());
+            broadcast({ type: 'settings', settings: settingsView() });
+            broadcast(toolsMessage());
+            broadcast(connectionsMessage());
+            broadcast({ type: 'workflows', workflows: core.workflows.list(), pool: core.triggerPool.list(), nodeTypes: nodeTypesView(), customNodes: core.customNodes.names() });
+            broadcast(packsMessage());
+          }
+        })();
         break;
       }
       case 'pack-remove-preview':
@@ -2232,6 +2264,54 @@ export async function startServer(
     agentExists: (name: string) => core.agents.names().includes(name),
     imagesChanged: () => broadcast(agentsMessage()),
     backupsDir: config.backupsDir,
+    // The skill hub's folder skills: one skill and its bundled files as a .zip, both ways.
+    skillArchive: {
+      build: (name: string) => skillArchive(core.skills().find((skill) => skill.name === name) ?? null),
+      import: (data: Buffer) => {
+        const saved = saveSkillArchive(config.skillsDir, readSkillArchive(data));
+        // A zip is the one import that does not go through the hub's save, which is where a
+        // model and a tool list are checked. A skill written for another system (Claude's
+        // allowed-tools) keeps only what this server can actually run, instead of importing
+        // as something whose tools silently vanish at call time.
+        const dir = path.join(config.skillsDir, saved.name);
+        const skill = parseSkill(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8'), path.join(dir, 'SKILL.md'), dir);
+        const droppedTools = skill.tools.filter((tool) => {
+          try {
+            core.deps.tools.select([tool]);
+            return false;
+          } catch {
+            return true;
+          }
+        });
+        let droppedModel = false;
+        if (skill.model) {
+          try {
+            core.registry.info(modelRef(skill.model));
+          } catch {
+            droppedModel = true;
+          }
+        }
+        if (droppedTools.length > 0 || droppedModel) {
+          saveSkill(config.skillsDir, {
+            name: skill.name,
+            description: skill.description,
+            ...(droppedModel ? {} : { model: skill.model }),
+            tools: skill.tools.filter((tool) => !droppedTools.includes(tool)),
+            body: readSkillBody(skill),
+            ...(skill.extra ? { extra: skill.extra } : {}),
+          });
+        }
+        // What a skill-save over the socket does: every open skill hub and agent page refreshes.
+        broadcast(chatApi.skillsMessage(saved.name));
+        broadcast(agentsMessage());
+        return {
+          name: saved.name,
+          files: saved.files ?? [],
+          ...(droppedTools.length > 0 ? { droppedTools } : {}),
+          ...(droppedModel ? { droppedModel: skill.model } : {}),
+        };
+      },
+    },
     chatCsv: (chatId?: number) => chatCsv(core.db, chatId),
     userMedia: {
       usedBytes: () => assetBytes([config.agentsDir, config.backgroundsDir, config.wardrobeDir]),
@@ -2395,6 +2475,26 @@ export async function startServer(
       // a calendar provider notification or the Graph validation handshake
     } else if (await handleHttpApi(httpApi, request, response)) {
       // answered by the file API
+    } else if (request.method === 'POST' && url.pathname === '/mcp' && config.mcpToken) {
+      // Mimi as an MCP server: other MCP clients (opencode, Claude Code…) use Mimi's read-only
+      // tools with this token. Not a browser endpoint: the token comes in Authorization.
+      if (!sameToken(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1], config.mcpToken)) {
+        response.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'this endpoint needs MIMI_MCP_TOKEN as a bearer token' }));
+      } else {
+        const answer = await handleMcpMessage(await readJson(request), {
+          tools: () =>
+            core.tools
+              .names()
+              .map((name) => core.tools.get(name))
+              .filter((tool): tool is NonNullable<typeof tool> => tool !== undefined && tool.risk === 'read'),
+          executor: core.deps.executor,
+          usage: core.deps.usage,
+          allowedDirs: config.allowedDirs,
+          version: APP_VERSION,
+        }).catch((error: Error) => ({ jsonrpc: '2.0' as const, id: null, error: { code: -32603, message: error.message } }));
+        if (answer === null) response.writeHead(202).end();
+        else response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(answer));
+      }
     } else if (request.method === 'POST' && /^\/app\/[a-z-]+$/.test(url.pathname)) {
       const authorized = sameToken(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1], config.token);
       if (!authorized || !mimi.onAppAction) {

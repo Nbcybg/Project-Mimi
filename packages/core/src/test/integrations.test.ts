@@ -49,7 +49,10 @@ test('skills: only name and description are indexed; load_skill returns the body
   assert.equal(await tool.execute({ name: 'song-writer' }, context), '# Song Writer\nBODY-A');
   fs.writeFileSync(path.join(dir, 'song-writer.md'), '---\nname: song-writer\ndescription: Write lyrics\n---\nEDITED');
   assert.equal(await tool.execute({ name: 'song-writer' }, context), 'EDITED', 'edits apply without a restart');
-  await assert.rejects(tool.execute({ name: 'nope' }, context), /No skill "nope". Available: night-quiz, song-writer, workflow-builder/);
+  // The available list also carries whatever builtins ship (workflow-builder, storyteller…):
+  // match the user skills and that builtins are offered, not the exact set.
+  await assert.rejects(tool.execute({ name: 'nope' }, context), (error: Error) =>
+    error.message.startsWith('No skill "nope". Available: night-quiz, song-writer') && error.message.includes('workflow-builder'));
 });
 
 test('skills: broken files fail loudly; a missing folder or persona is simply empty', () => {

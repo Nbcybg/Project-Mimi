@@ -64,7 +64,7 @@
 | 43 | VRM 3D (อัปโหลด, ท่า Mixamo, expression, lipsync, idle motion) | Agent (`feature-vrm.js`) | `/api/agent-model/*`, `/api/agent-motion(s)/*` | L | 3D engine (ดู `media.md` ข้อ 5) | C |
 | 44 | แกลเลอรีของ agent (ค้นหา, หน้า, อัปโหลดหลายรูป, แก้, ลบ) | Agent (`feature-gallery.js`) | `gallery-*`, `/api/gallery/*` | M | photo picker หลายรูป, ทำ thumbnail | B |
 | 45 | กองโมเดล (preset: temperature, top_p, …) | Hub → models | `preset-save`, `preset-delete`, `settings.presets` | S | – | B |
-| 46 | Skill (แก้, import/export .md) | Hub → skills | `skills-list`, `skill-save`, `skill-delete` | M | file picker | B |
+| 46 | Skill (แก้, import/export .md หลายไฟล์ + .json ทั้งชุด + .zip ทั้งโฟลเดอร์แบบ Anthropic `skills/<name>/SKILL.md` + ไฟล์ประกอบ) | Hub → skills | `skills-list`, `skill-save`, `skill-delete`, `/api/skill-archive` | M | file picker | B |
 | 47 | Node & เครื่องมือ (เครื่องมือ custom, preset, MCP, connector, import OpenAPI) | Hub → nodes (`feature-tools.js`, `feature-agent-tools.js`) | `tools-list`, `tool-*`, `mcp-*`, `connector-import-*` | L | file picker | C |
 | 48 | Trigger (เตือน, agent task, cron, webhook, mail, calendar) | Hub → triggers (`feature-triggers.js`) | `triggers-list`, `trigger-*`, `trigger-pool-*`, `calendar-*`, `mail-watch` | M | date/time picker, copy webhook URL | B |
 | 49 | บัญชี (Google/Microsoft OAuth, connector connection, กล่องเมล IMAP/POP3/SMTP) | Hub → accounts (`feature-accounts.js`, `feature-mail.js`) | `oauth-*`, `connector-connection-*`, `mail-watch*`, `mail-account-test` | M | เบราว์เซอร์ระบบ | B |

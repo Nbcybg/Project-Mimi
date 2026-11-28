@@ -15,6 +15,8 @@ export const DEFAULT_POLICY: RiskPolicy = {
 /** Assistant work waits for a person to read the summary; two minutes was too short. */
 const DEFAULT_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_GRANT_TTL_MS = 30 * 60_000;
+/** "Allow this once" is for the one call it was given for; if that call never runs, it fades fast. */
+const ONCE_TTL_MS = 60_000;
 
 /**
  * Puts a permission request in front of the user. The CLI implements this with a
@@ -80,6 +82,8 @@ export class PermissionGate {
   private readonly sessionGrants = new Map<string, number>();
   /** Agent -> tool families allowed forever. `*` is the old, global list. */
   private readonly alwaysGrants = new Map<string, Set<string>>();
+  /** `${traceId}\0${agent}\0${toolFamily}` -> epoch ms: "allow this once", consumed by the call itself. */
+  private readonly onceAllowed = new Map<string, number>();
 
   constructor(broker: PermissionBroker, options: PermissionGateOptions = {}) {
     this.broker = broker;
@@ -173,6 +177,39 @@ export class PermissionGate {
     return agent !== undefined && this.sessionGrants.has(this.sessionKey(thread, tool));
   }
 
+  /**
+   * "Allow this once" in the chat: the one call it was given for then carries the approval
+   * to the PC agent too, so the machine does not ask a second time for a call the user just
+   * approved. Consumed by the first matching call, and never offered for always-ask tools.
+   */
+  markOnce(traceId: string | undefined, tool: string, agent?: string): void {
+    if (!traceId || this.overrides[tool] === 'deny' || isAlwaysAskTool(tool)) return;
+    this.prune();
+    this.onceAllowed.set(this.key(traceId, tool, agent), this.now() + ONCE_TTL_MS);
+  }
+
+  /**
+   * Which kind of approval the user already gave for this call, widest first, or undefined.
+   * The PC agent asks again on its own screen; this lets it honour what the user chose in the chat.
+   */
+  grantScopeFor(tool: string, traceId: string | undefined, thread?: string, agent?: string): 'always' | 'session' | 'task' | undefined {
+    if (isAlwaysAskTool(tool) || this.overrides[tool] === 'deny') return undefined;
+    if (this.alwaysFor(agent).has(toolFamily(tool))) return 'always';
+    if (this.grantedFor(tool, thread, agent)) return 'session';
+    if (traceId && this.granted(traceId, tool, agent)) return 'task';
+    if (traceId && this.onceAllowed.size > 0) {
+      const keyed = this.key(traceId, tool, agent);
+      const loose = this.key(traceId, tool);
+      if (this.onceAllowed.has(keyed) || (agent !== undefined && this.onceAllowed.has(loose))) {
+        // One approval, one call: used up by the call it was given for.
+        this.onceAllowed.delete(keyed);
+        this.onceAllowed.delete(loose);
+        return 'task';
+      }
+    }
+    return undefined;
+  }
+
   /** Tool families the user allowed forever for one agent (and the old global list). */
   alwaysAllowed(agent?: string): string[] {
     return [...this.alwaysFor(agent)].sort();
@@ -262,6 +299,9 @@ export class PermissionGate {
     const now = this.now();
     for (const [key, expiresAt] of this.grants) {
       if (expiresAt <= now) this.grants.delete(key);
+    }
+    for (const [key, expiresAt] of this.onceAllowed) {
+      if (expiresAt <= now) this.onceAllowed.delete(key);
     }
   }
 

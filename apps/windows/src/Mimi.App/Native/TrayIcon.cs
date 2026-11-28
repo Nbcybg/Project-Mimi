@@ -85,13 +85,27 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
+    private long lastClick = long.MinValue;
+
+    /// <summary>
+    /// With NOTIFYICON_VERSION_4 one left click arrives twice (WM_LBUTTONUP and NIN_SELECT). The click toggles the
+    /// window, so the second one used to hide what the first had just shown: the window never appeared.
+    /// </summary>
+    private void RaiseClicked()
+    {
+        var now = Environment.TickCount64;
+        if (now - lastClick < 400) return;
+        lastClick = now;
+        Clicked?.Invoke();
+    }
+
     private nint Handle(nint hWnd, uint msg, nint wParam, nint lParam)
     {
         if (msg == CallbackMessage)
         {
             // NOTIFYICON_VERSION_4: the event is in the low word of lParam.
             var what = (int)(lParam & 0xFFFF);
-            if (what is WM_LBUTTONUP or NIN_SELECT or NIN_KEYSELECT) Clicked?.Invoke();
+            if (what is WM_LBUTTONUP or NIN_SELECT or NIN_KEYSELECT) RaiseClicked();
             else if (what is WM_RBUTTONUP or WM_CONTEXTMENU) ShowMenu();
             return 0;
         }

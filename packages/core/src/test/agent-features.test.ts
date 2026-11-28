@@ -27,6 +27,14 @@ test('agent file: intro card round-trips; old effort is accepted but no longer s
   assert.throws(() => parseAgentFile('---\nname: tim\neffort: insane\n---\nทิม'), /effort/);
 });
 
+test('overseer_powers: off by default, round-trips through the agent file', () => {
+  assert.equal(parseAgentFile('---\nname: tim\n---\nทิม').overseerPowers, undefined);
+  const powered = parseAgentFile('---\nname: tim\noverseer_powers: true\n---\nทิมระดับผู้ดูแล');
+  assert.equal(powered.overseerPowers, true);
+  assert.match(serializeAgent(powered), /^overseer_powers: true$/m);
+  assert.equal(parseAgentFile(serializeAgent(powered)).overseerPowers, true);
+});
+
 test('old agent effort no longer overrides the model preset', async () => {
   const legacy = parseAgentFile('---\nname: karen\nmodel: test/chat\neffort: high\n---\nคุณคือคาเรน');
   const model = scriptedModel([textStep('ok')]);

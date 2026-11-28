@@ -1,11 +1,14 @@
 # Error codes
 
-Every error a user can see in a chat, a toast or the CLI carries a stable code. The
-AI Overseer can explain them with the `error_codes` tool; this file is the same catalog
-for people reading the repository.
+Every error a user can see in a chat, a toast or the CLI carries a stable code. A turn that fails also
+stores the coded line in the chat itself, so it is still there after a reload — tell the Overseer the
+code and it explains it. The AI Overseer can do that with the `error_codes` tool; this file is the same
+catalog for people reading the repository.
 
 HTTP statuses are appended where they make the code more actionable (`E-AUTH-401`,
-`E-RATE-429`, `E-MODEL-404`, `E-PROVIDER-500`).
+`E-RATE-429`, `E-MODEL-404`, `E-PROVIDER-500`). A `400` from a service the app calls
+(Microsoft Graph, Google) is `E-CONFIG`: the request itself was wrong, most often a
+malformed input the model produced.
 
 | Code | Meaning | What to do |
 | --- | --- | --- |

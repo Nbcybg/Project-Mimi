@@ -161,11 +161,22 @@ export class MicrosoftAuth {
     if (!response.ok) {
       let detail = text.slice(0, 300);
       try {
-        detail = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? detail;
+        const parsed = JSON.parse(text) as { error?: { code?: string; message?: string; innerError?: Record<string, string> } };
+        if (parsed.error) {
+          // Graph's own code (InvalidRequest, ErrorPropertyValidationFailure…) and the request id
+          // are the diagnostic part; the message alone often says no more than "Invalid request".
+          const requestId = parsed.error.innerError?.['request-id'] ?? parsed.error.innerError?.['request-id'];
+          detail = [parsed.error.code, parsed.error.message, requestId ? `(request-id ${requestId})` : '']
+            .filter(Boolean)
+            .join(' — ');
+        }
       } catch {
         // keep the raw text
       }
-      throw new Error(`Microsoft Graph error ${response.status}: ${detail}`);
+      const failure = new Error(`Microsoft Graph error ${response.status}: ${detail}`);
+      // So the error classifier sees the status (E-AUTH-401, E-RATE-429, E-CONFIG for a 400, E-PROVIDER-5xx).
+      (failure as Error & { status?: number }).status = response.status;
+      throw failure;
     }
     return (text ? JSON.parse(text) : {}) as T;
   }

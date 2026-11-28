@@ -80,10 +80,16 @@
             </ListView.ItemTemplate>
         </ListView>
 
-        <StackPanel Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Visibility="{x:Bind ViewModel.Empty, Mode=OneWay}">
-            <TextBlock Text="ยังไม่มีแชต" HorizontalAlignment="Center" Foreground="{StaticResource MimiMutedBrush}" />
-            <TextBlock Text="กด &quot;+ ใหม่&quot; เพื่อเริ่มคุยกับ agent" Style="{StaticResource MimiCaption}" HorizontalAlignment="Center" />
-        </StackPanel>
+        <!-- แชตว่าง: งานแรกสี่การ์ด (FirstJobs) กับทางไปตัวช่วยตั้งค่า — ไม่ใช่ทางตัน (งาน 5) การ์ดวาดในโค้ด -->
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Visibility="{x:Bind ViewModel.Empty, Mode=OneWay}">
+            <StackPanel Spacing="8" Padding="12,12" MaxWidth="430">
+                <TextBlock x:Name="EmptyTitle" Text="เริ่มจากงานที่อยากให้ช่วย" Style="{StaticResource MimiSectionTitle}" HorizontalAlignment="Center" Margin="0" />
+                <StackPanel x:Name="JobCards" Spacing="6" />
+                <Button x:Name="EmptySetup" AutomationProperties.AutomationId="EmptySetupButton" Content="เริ่มตั้งค่า (3 ขั้น)" Click="OnSetup"
+                        Style="{StaticResource MimiGhostButton}" FontSize="12" HorizontalAlignment="Center" />
+                <TextBlock Text="ใช้เวลาไม่ถึง 3 นาที" Style="{StaticResource MimiCaption}" HorizontalAlignment="Center" />
+            </StackPanel>
+        </ScrollViewer>
 
         <!-- The pages (index.html nav#nav), four to a row. -->
         <Border Grid.Row="4" BorderBrush="{StaticResource MimiLineBrush}" BorderThickness="0,1,0,0" Padding="8">

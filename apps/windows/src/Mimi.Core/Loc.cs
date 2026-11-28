@@ -23,8 +23,22 @@ public static class Loc
         Changed?.Invoke();
     }
 
-    /// <summary>The text in the chosen language (Thai when it has no translation).</summary>
-    public static string T(string thai) => Language == "en" && English.TryGetValue(thai, out var english) ? english : thai;
+    /// <summary>The text in the chosen language (Thai when it has no translation; the app's own table included).</summary>
+    public static string T(string thai) => Translate(thai);
+
+    /// <summary>
+    /// The text with its <c>{…}</c> placeholders filled in order (the web's i18n entries with variables,
+    /// e.g. <c>Loc.T("ตอบกลับ {who}", who)</c>). The translation keeps the placeholders in its own order.
+    /// </summary>
+    public static string T(string thai, params object?[] args)
+    {
+        var text = T(thai);
+        if (args.Length == 0) return text;
+        var at = 0;
+        return Placeholder.Replace(text, _ => at < args.Length ? args[at++]?.ToString() ?? "" : "");
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex Placeholder = new(@"\{[^{}]*\}", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static readonly Dictionary<string, string> English = new()
     {
@@ -107,5 +121,62 @@ public static class Loc
         ["ซ้าย - ขวา"] = "Left - right",
         ["ลง - ขึ้น"] = "Down - up",
         ["รีเซ็ตตำแหน่ง"] = "Reset position",
+        // The web has these with {placeholders} (i18n.js); the placeholders ride in the translated text.
+        ["กลุ่ม · {members} agent"] = "Group · {members} agents",
+        ["ตอบกลับ {who}"] = "Reply to {who}",
+        ["ไปที่ {chat}"] = "To {chat}",
     };
+
+    /// <summary>
+    /// Strings only this app shows (the web has not translated them): kept apart from <see cref="English"/>
+    /// so that table can still be regenerated from the web's i18n.js as its header says.
+    /// </summary>
+    private static readonly Dictionary<string, string> EnglishApp = new()
+    {
+        ["ผิดพลาด"] = "Failed",
+        ["หยุด"] = "Stopped",
+        ["ส่งต่อให้"] = "handed to",
+        ["กำลังตอบ…"] = "Replying…",
+        ["กำลังดูรูป…"] = "Looking at the pictures…",
+        ["กำลังถอดเสียง…"] = "Transcribing…",
+        ["กำลังส่งต่อ"] = "Delegating",
+        ["กำลังส่งต่อให้"] = "is handing to",
+        ["กำลังทำงาน…"] = "is working…",
+        ["ถูกสั่งหยุด"] = "stopped on request",
+        ["ครบจำนวนรอบสูงสุด"] = "reached the round limit",
+        ["ใช้ token ครบงบ"] = "reached the token budget",
+        ["ใช้งบของรอบนี้หมด"] = "used up this turn's budget",
+        ["อยู่ในคิว รอคำตอบนี้จบ…"] = "queued behind the current reply…",
+        ["รอคิว"] = "queued",
+        ["กำลังทำ"] = "running",
+        ["รอให้ยืนยัน"] = "waiting for approval",
+        ["หยุดชั่วคราว"] = "paused",
+        ["ยกเลิกแล้ว"] = "cancelled",
+        ["เสร็จแล้ว ✓"] = "done ✓",
+        ["ไม่สำเร็จ ✗"] = "failed ✗",
+        ["ย้อนแล้ว"] = "rewound",
+        ["กำลังส่ง…"] = "Sending…",
+        ["AI กำลังดูรูป…"] = "AI is looking at the pictures…",
+        ["กำลังพิมพ์"] = "typing",
+        ["เข้าสู่ระบบเพื่อใช้เครื่องนี้"] = "Sign in to use this computer",
+        ["อนุญาตแล้ว"] = "allowed",
+        ["ไม่ได้รับการอนุญาต"] = "not allowed",
+        ["เชื่อมต่อแล้ว"] = "connected",
+        ["เซิร์ฟเวอร์ไม่รับ"] = "refused by the server",
+        ["หลุด กำลังต่อใหม่…"] = "dropped, reconnecting…",
+        ["กำลังเชื่อมต่อ…"] = "connecting…",
+        ["ยังไม่ได้เชื่อมต่อ"] = "not connected",
+        ["Mimi ขออนุญาตบนเครื่องนี้"] = "Mimi asks permission on this computer",
+        ["Mimi ขอใช้ {tool} บนเครื่องนี้"] = "Mimi wants to use {tool} on this computer",
+        ["จาก agent: {agent}"] = "From agent: {agent}",
+        ["เครื่องมือ"] = "Tool",
+        ["คำขอนี้มาจาก Mimi บนเซิร์ฟเวอร์ และจะทำบนเครื่องนี้เท่านั้น อ่านรายละเอียดก่อนกดอนุญาต (Yes = อนุญาต · ไม่ตอบภายใน 5 นาทีจะถือว่าไม่อนุญาต)"] =
+            "This request comes from Mimi on the server and only acts on this computer. Read it before allowing (Yes = allow · no answer within 5 minutes counts as no)",
+    };
+
+    /// <summary>Looks in the app's own table too (T and its interpolating overload use this).</summary>
+    private static string Translate(string thai) =>
+        Language == "en" && English.TryGetValue(thai, out var web) ? web
+        : Language == "en" && EnglishApp.TryGetValue(thai, out var own) ? own
+        : thai;
 }

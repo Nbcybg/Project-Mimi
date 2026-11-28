@@ -39,6 +39,9 @@ public sealed class MimiSession : IDisposable
     /// <summary>Every frame but pongs and chat events as JSON (type, frame), on the UI thread: the management screens.</summary>
     public event Action<string, System.Text.Json.JsonElement>? Raw;
 
+    /// <summary>The shared screen settings changed (a welcome or a `ui` frame), on the UI thread — screens repaint from them.</summary>
+    public event Action? UiChanged;
+
     private readonly List<(Func<string, System.Text.Json.JsonElement, bool> Match, TaskCompletionSource<System.Text.Json.JsonElement> Done)> asks = [];
 
     private readonly Dictionary<string, string> shared = [];
@@ -59,6 +62,7 @@ public sealed class MimiSession : IDisposable
 
     private void OnRaw(string type, System.Text.Json.JsonElement json)
     {
+        var uiChanged = false;
         if (type is "welcome" or "ui" && json.TryGetProperty(type == "welcome" ? "ui" : "values", out var values) && values.ValueKind == System.Text.Json.JsonValueKind.Object)
         {
             if (type == "welcome") shared.Clear();
@@ -67,7 +71,9 @@ public sealed class MimiSession : IDisposable
                 if (entry.Value.ValueKind == System.Text.Json.JsonValueKind.String) shared[entry.Name] = entry.Value.GetString()!;
                 else shared.Remove(entry.Name);
             }
+            uiChanged = true;
         }
+        if (uiChanged) UiChanged?.Invoke();
         foreach (var ask in asks.ToList())
         {
             if (!ask.Match(type, json)) continue;

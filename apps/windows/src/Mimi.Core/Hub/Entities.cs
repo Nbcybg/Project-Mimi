@@ -178,6 +178,8 @@ public sealed record EntityDef(
     /// <summary>The frame that stores an item: (edited item, id it had before or null when new).</summary>
     Func<JsonObject, string?, string>? Save = null,
     Func<JsonElement, string>? Delete = null,
+    /// <summary>False hides the delete button for one item (a built-in skill is never deleted).</summary>
+    Func<JsonElement, bool>? CanDelete = null,
     IReadOnlyList<FieldSpec>? Fields = null,
     IReadOnlyList<EntityAction>? Actions = null,
     /// <summary>Frame types (besides <see cref="Reply"/>) whose error is about this list.</summary>

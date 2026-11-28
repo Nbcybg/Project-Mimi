@@ -101,7 +101,7 @@ public sealed partial class SignInChatMusicTests
 
             // The agent form's own parts: avatar/portrait previews, emoji sprites and the permission matrix.
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "Agent");
+            MenuItem(window, "ผู้ช่วย");
             var agentRow = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
                 .FirstOrDefault(button => (button.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("agents-row-", StringComparison.Ordinal)), "an agent row", 30);
             agentRow.AsButton().Invoke();
@@ -116,7 +116,7 @@ public sealed partial class SignInChatMusicTests
 
             // A new workflow: add a node after the agent, save, test one node alone.
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "Workflow");
+            MenuItem(window, "งานอัตโนมัติ");
             ById(window, "add-workflows").AsButton().Invoke();
             ById(window, "SaveWorkflow");
             var cards = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Where(element => (element.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("node-", StringComparison.Ordinal)).ToList() is { Count: 3 } found ? found : null, "the new workflow's three nodes");
@@ -148,7 +148,7 @@ public sealed partial class SignInChatMusicTests
             Shot(window, "tour-workflow");
             ById(window, "BackButton").AsButton().Invoke();
 
-            // The setup wizard: its steps, then closed.
+            // The setup wizard: three steps now (เริ่มใช้งาน → งานแรก → ลองเลย), then closed.
             ById(window, "MoreButton").AsButton().Invoke();
             MenuItem(window, "ตัวช่วยตั้งค่า");
             ById(window, "setup-step-0");
@@ -156,13 +156,25 @@ public sealed partial class SignInChatMusicTests
             Shot(window, "tour-setup-provider");
             ById(window, "setup-step-1").AsButton().Invoke();
             Thread.Sleep(800);
-            Shot(window, "tour-setup-agent");
-            ById(window, "SetupClose").AsButton().Invoke();
+            Shot(window, "tour-setup-jobs");
+            ById(window, "setup-step-2").AsButton().Invoke();
+            Thread.Sleep(800);
+            Shot(window, "tour-setup-try");
+            // ขั้น "ลองเลย": ข้อความของงานอยู่ในช่องพิมพ์แล้ว แต่ไม่มีอะไรถูกส่งไปเอง (งาน 1)
+            ById(window, "SetupTest").AsButton().Invoke();
+            var composer = ById(window, "Composer", 30);
+            Retry(() => (composer.AsTextBox().Text ?? "").Contains("ช่วยร่างคำตอบลูกค้า", StringComparison.Ordinal) ? composer : null, "the job's draft in the composer", 30);
+            Thread.Sleep(1500);
+            Shot(window, "tour-setup-drafted");
+            // ไม่มี bubble ของข้อความนี้ (ส่งแล้วจะมี) และไม่มีคำตอบกำลังมา
+            Assert.Null(window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).FirstOrDefault(element => (element.Properties.Name.ValueOrDefault ?? "").Contains("ช่วยร่างคำตอบลูกค้า", StringComparison.Ordinal)));
+            Assert.Null(TextContaining(window, "กำลังตอบ"));
+            ById(window, "BackButton").AsButton().Invoke();
             ById(window, "ChatList");
 
             // The Workspace window: the folder tree and a live terminal.
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "Workspace (เบราว์เซอร์ · ไฟล์ · เทอร์มินัล)");
+            MenuItem(window, "ไฟล์และเบราว์เซอร์");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             // xterm.js is up when its input is (UI Automation does not reach the labels beside a WebView2 reliably).
             Retry(() => workspace.FindFirstDescendant(cf => cf.ByName("Terminal input")), "the terminal", 30);

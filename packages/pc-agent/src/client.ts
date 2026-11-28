@@ -163,6 +163,7 @@ export class PcAgent {
       agent: request.agent,
       thread: request.thread,
       ...(request.taskId ? { taskId: request.taskId } : {}),
+      ...(request.granted ? { granted: request.granted } : {}),
     });
     if (allowed === false) {
       return respond(

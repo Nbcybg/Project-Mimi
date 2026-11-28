@@ -77,6 +77,12 @@ export interface GalleryItemView {
   source: 'user' | 'agent';
   /** True when a small preview exists (the grid uses it). */
   thumb: boolean;
+  /**
+   * The moment this picture was first laid over the chat — the "unlocked" of the gallery
+   * game. Missing/null on pictures that were never shown; every show after the first
+   * keeps the original time. Old index files have no field: they start as locked.
+   */
+  unlockedAt?: string | null;
 }
 
 /** A backdrop for the chat stage. */

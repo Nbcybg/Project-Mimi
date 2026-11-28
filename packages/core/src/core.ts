@@ -40,6 +40,7 @@ import type { ReceiverFactory } from './oauth/callback.ts';
 import { publicBaseUrl } from './oauth/callback.ts';
 import { ConnectorConnections } from './oauth/connections.ts';
 import { type AgentLoopDeps, runAgent, type RunInput } from './loop/agent-loop.ts';
+import { ProjectRules } from './loop/project-rules.ts';
 import { buildPromptVars } from './loop/prompt-vars.ts';
 import { WardrobeStore } from './wardrobe/wardrobe-store.ts';
 import { GalleryStore } from './gallery/gallery-store.ts';
@@ -69,14 +70,17 @@ import { TriggerFiles } from './scheduler/trigger-files.ts';
 import { type Trigger, TriggerStore } from './scheduler/triggers.ts';
 import { CalendarSync } from './calendar/sync.ts';
 import {
+  createSkillFileTool,
   createUseSkillTool,
   loadPersona,
   loadSkills,
   readSkillBody,
+  renderSkillFiles,
   renderSkillIndex,
   type Skill,
   type SkillRunner,
 } from './skills/skills.ts';
+import { HookEngine } from './hooks/hooks.ts';
 import { makePcRunner, type PcLink, RoutingExecutor } from './tools/executor.ts';
 import { createToolRegistry } from './tools/index.ts';
 import { createExportTools } from './tools/export-tools.ts';
@@ -494,6 +498,8 @@ export async function createCore(
   const skillsOf = (agent: { skills: string[] }) =>
     currentSkills().filter((skill) => agent.skills.includes(skill.name));
   const persona = loadPersona(config.personaPath);
+  /** AGENTS.md / CLAUDE.md / .mimi/rules.md of the folders an agent may work in, into every prompt. */
+  const projectRules = new ProjectRules();
   const profile = new UserProfileStore(config.userProfilePath, config.userProfileLocalPath);
 
   /** Start of today in the configured zone, as a UTC timestamp (for "spent today"). */
@@ -806,6 +812,24 @@ export async function createCore(
     alwaysLoad: () => options.app?.permissionGrants ?? {},
     alwaysSave: (grants) => options.app?.setPermissionGrants(grants),
   });
+  // Lifecycle hooks (`user/hooks.json`): the user's own code at the fixed moments of an agent's
+  // life. mcp hooks call a tool of a connected MCP server; failures are noted, never fatal.
+  const hooks = new HookEngine({
+    file: config.hooksPath,
+    callMcp: async (tool, input, timeoutMs) => {
+      const definition = mcp.get(tool);
+      if (!definition) throw new Error(`unknown MCP tool "${tool}"`);
+      return definition.execute(input, {
+        traceId: `hook-${Date.now().toString(36)}`,
+        thread: 'hooks',
+        agent: 'hooks',
+        allowedDirs: config.allowedDirs,
+        ...(config.projectRoots.length ? { projectRoots: config.projectRoots } : {}),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    },
+    note: (text) => jobs.note(text),
+  });
   const tasks = new TaskRepo(db);
   const interruptedTasks = tasks.markInterrupted();
   if (interruptedTasks > 0) console.error(`tasks: marked ${interruptedTasks} interrupted task(s) paused; resume or cancel them.`);
@@ -865,6 +889,7 @@ export async function createCore(
     tools: toolPool,
     executor,
     gate: permissionGate,
+    hooks,
     agentPermissions: (name) => {
       try {
         return agents.get(name).permissions;
@@ -892,7 +917,10 @@ export async function createCore(
           : agent.tools.includes('load_skill')
             ? renderSkillIndex(currentSkills())
             : '';
-      return [persona, profileBlock(agent.name), index, agent.tools.includes('status_set') ? wardrobe.renderIndex() : '']
+      // Repo rules (AGENTS.md / CLAUDE.md / .mimi/rules.md) of the folders the agent may
+      // work in: project roots when set, else every allowed folder's top level.
+      const rules = projectRules.render(config.projectRoots.length > 0 ? config.projectRoots : config.allowedDirs);
+      return [persona, profileBlock(agent.name), index, agent.tools.includes('status_set') ? wardrobe.renderIndex() : '', rules]
         .filter(Boolean)
         .join('\n\n');
     },
@@ -919,8 +947,23 @@ export async function createCore(
     media: attachments,
     extraTools: (agent, runInput) => {
       const own = skillsOf(agent);
+      // The Overseer's powers: the reserved agent has them by construction; any other agent
+      // only when its file says `overseer_powers: true`.
+      const powers = agent.name === OVERSEER_NAME || agent.overseerPowers === true;
+      if (powers && agent.name !== OVERSEER_NAME) {
+        // The powers carry run_shell, so the untrusted/shell rule has to hold here too —
+        // a shell in the injected capabilities would otherwise slip past the tool selection.
+        for (const name of agent.tools) {
+          const definition = toolPool.get(name);
+          if (definition?.untrustedInput && !definition.allowWithShell) {
+            throw new Error(
+              `Agent "${agent.name}" has overseer powers, which include run_shell, so "${name}" (third-party content) cannot be added to it. Use browser_open for web pages.`,
+            );
+          }
+        }
+      }
       const overseer =
-        agent.name === OVERSEER_NAME
+        powers
           ? createOverseerTools({
               agentsDir: config.agentsDir,
               skillsDir: config.skillsDir,
@@ -935,6 +978,8 @@ export async function createCore(
               triggerPool,
               workflowRuns,
               versions: overseerVersions,
+              chats,
+              messages,
               toolStats: (days) => usage.toolStats(days),
               logTool: (record) => usage.logToolCall(record),
               oauthAccounts: () => oauth.views(),
@@ -1018,7 +1063,7 @@ export async function createCore(
       };
       const authoring = createWorkflowAuthorTools({
         agent: agent.name,
-        ...(agent.name === OVERSEER_NAME ? { allowTarget: true, runFor: runOwnedWorkflow, versions: overseerVersions } : {}),
+        ...(powers ? { allowTarget: true, runFor: runOwnedWorkflow, versions: overseerVersions } : {}),
         workflows,
         triggerPool,
         hasAgent: (name) => agents.names().includes(name),
@@ -1036,9 +1081,8 @@ export async function createCore(
       // The setup helper works on the machine itself: read files, run commands, look at the
       // web, take a screenshot, notify and schedule itself. Browser tools are the shell-safe
       // exception, so the Overseer can use them next to run_shell.
-      const overseerCapabilities =
-        agent.name === OVERSEER_NAME
-          ? [
+      const overseerCapabilities = powers
+        ? [
               'read_file',
               'run_shell',
               'shell_output',
@@ -1084,7 +1128,7 @@ export async function createCore(
         ...overseer,
         ...overseerCapabilities,
         ...workTools,
-        ...(own.length > 0 ? [createUseSkillTool(own, runSkill)] : []),
+        ...(own.length > 0 ? [createUseSkillTool(own, runSkill), createSkillFileTool(own)] : []),
         ...flows,
         ...authoring,
       ];
@@ -1116,7 +1160,7 @@ export async function createCore(
       if (event.type === 'run-finish') finish = event;
     }
     if (!finish || finish.reason === 'error' || finish.reason === 'aborted') {
-      throw new Error(`The developer agent failed: ${finish?.error ?? finish?.reason ?? 'no result'}`);
+      throw new Error(`The developer agent failed: [${finish?.errorCode ?? 'E-INTERNAL'}] ${finish?.error ?? finish?.reason ?? 'no result'}`);
     }
     return finish.text.trim() || '(the developer agent returned no text)';
   };
@@ -1155,7 +1199,7 @@ export async function createCore(
     }
     const done = finish as RunFinish | undefined;
     if (!done || done.reason === 'error' || done.reason === 'aborted') {
-      throw new Error(`agent "${agentName}" failed: ${done?.error ?? done?.reason ?? 'no result'}`);
+      throw new Error(`agent "${agentName}" failed: [${done?.errorCode ?? 'E-INTERNAL'}] ${done?.error ?? done?.reason ?? 'no result'}`);
     }
     return done.text.trim() || '(the agent returned no text)';
   };
@@ -1567,9 +1611,11 @@ export async function createCore(
     const owner = agents.get(context.agent);
     const worker = {
       ...owner,
-      systemPrompt: readSkillBody(skill),
+      systemPrompt: `${readSkillBody(skill)}${renderSkillFiles(skill)}`,
       models: { ...owner.models, model: skill.model },
-      tools: skill.tools,
+      // A skill that runs as its own job reads its own bundled files through the registry's
+      // read_skill_file; no other tool is added to the skill's list.
+      tools: [...skill.tools, ...((skill.files ?? []).length > 0 ? ['read_skill_file'] : [])],
       skills: [],
       canMessage: [],
     };
@@ -1736,7 +1782,7 @@ export async function createCore(
       mesh.endTrace(traceId);
     }
     const done = finish as RunFinish | undefined;
-    const result = done?.text.trim() || `(no report; the run ended with: ${done?.error ?? done?.reason ?? 'no result'})`;
+    const result = done?.text.trim() || `(no report; the run ended with: [${done?.errorCode ?? 'E-INTERNAL'}] ${done?.error ?? done?.reason ?? 'no result'})`;
     const chatId = speakAs(speaker, `[Scheduled task "${trigger.title}"]\n${result}`, traceId);
     if (notifiedItself) {
       if (chatId !== undefined) listeners.chatChanged?.(chatId);
@@ -1855,6 +1901,9 @@ export async function createCore(
     attachments,
     models,
     usage,
+    // The chat's slash commands run one of the answering agent's skills (the use_skill domain).
+    skills: (agent) => skillsOf(agent),
+    hooks,
     language: () => options.app?.ui['mimi.lang'],
     get idleMs() {
       return sessionIdleMs();

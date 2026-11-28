@@ -152,7 +152,10 @@ export class GoogleAuth {
       } catch {
         // keep the raw text
       }
-      throw new Error(`Google API error ${response.status}: ${detail}`);
+      const failure = new Error(`Google API error ${response.status}: ${detail}`);
+      // So the error classifier sees the status (E-AUTH-401, E-RATE-429, E-CONFIG for a 400, E-PROVIDER-5xx).
+      (failure as Error & { status?: number }).status = response.status;
+      throw failure;
     }
     return (text ? JSON.parse(text) : {}) as T;
   }

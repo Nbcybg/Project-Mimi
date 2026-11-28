@@ -48,7 +48,12 @@
     if (!review || review.busy) return;
     review.busy = true;
     review.reqId = ++reqSeq;
-    M().send({ type: install ? 'pack-install' : 'pack-preview', reqId: review.reqId, ...(review.id ? { id: review.id } : { source: review.source }) });
+    // A URL pack goes as {url} and the core downloads it (https only); the review is the same.
+    M().send({
+      type: install ? 'pack-install' : 'pack-preview',
+      reqId: review.reqId,
+      ...(review.id ? { id: review.id } : review.url ? { url: review.url, ...(review.sha256 ? { sha256: review.sha256 } : {}) } : { source: review.source }),
+    });
     showReview();
   }
 
@@ -219,6 +224,25 @@
       openReview({ source: await picked.text(), label: picked.name });
     };
     catalog.append(M().labelled('ติดตั้งจากไฟล์แพ็ก (.json) — อ่าน system prompt และเครื่องมือในหน้าตรวจก่อนยืนยันทุกครั้ง', file));
+    // Pack-by-URL (parity-checklist item 5): one address installs a pack, checked like a file.
+    const urlRow = el('div', 'hstack');
+    const urlInput = el('input');
+    urlInput.type = 'url';
+    urlInput.placeholder = 'https://example.com/morning-brief.json';
+    urlInput.setAttribute('aria-label', 'ลิงก์แพ็ก (.json, https)');
+    const openUrl = () => {
+      const value = urlInput.value.trim();
+      if (!value) return;
+      openReview({ url: value, label: value.length > 60 ? `${value.slice(0, 60)}…` : value });
+    };
+    urlInput.onkeydown = (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        openUrl();
+      }
+    };
+    urlRow.append(urlInput, button('btn', 'ดูและติดตั้ง', openUrl, 'โหลดแพ็กจากลิงก์ (https) แล้วเปิดหน้าตรวจก่อนยืนยัน'));
+    catalog.append(M().labelled('หรือลิงก์แพ็ก (.json, https) — โหลดจากที่นั้นแล้วตรวจเหมือนไฟล์', urlRow));
     wrap.append(catalog);
 
     const installed = el('div', 'panel');

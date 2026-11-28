@@ -44,15 +44,15 @@
                 <Button x:Name="ChatsButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE8BD;" AutomationProperties.AutomationId="ChatsButton"
                         AutomationProperties.Name="แชต" ToolTipService.ToolTip="แชต" Click="OnChats" />
                 <Button x:Name="MoreButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE700;" AutomationProperties.AutomationId="MoreButton"
-                        AutomationProperties.Name="เมนู" ToolTipService.ToolTip="Agent, Hub, Workflow, Overseer, Workspace, ตั้งค่า">
+                        AutomationProperties.Name="เมนู" ToolTipService.ToolTip="ผู้ช่วย · ของกลาง · งานอัตโนมัติ · ผู้ช่วยตั้งค่า · ไฟล์และเบราว์เซอร์ · ตั้งค่า">
                     <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
-                            <MenuFlyoutItem Text="Agent" Click="OnAgents"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77B;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="Hub" Click="OnHub"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="Workflow" Click="OnWorkflows"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="AI Overseer" Click="OnOverseer"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE99A;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="คุยกับ AI Overseer" Click="OnOverseerChat"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BD;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="Workspace (เบราว์เซอร์ · ไฟล์ · เทอร์มินัล)" Click="OnWorkspace"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="ผู้ช่วย" Click="OnAgents"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77B;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="ของกลาง" Click="OnHub"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="งานอัตโนมัติ" Click="OnWorkflows"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="ผู้ช่วยตั้งค่า" Click="OnOverseer"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE99A;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="คุยกับผู้ช่วยตั้งค่า" Click="OnOverseerChat"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BD;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="ไฟล์และเบราว์เซอร์" Click="OnWorkspace"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem Text="ตัวช่วยตั้งค่า" Click="OnSetup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE82F;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="ตั้งค่า Mimi" Click="OnMimiSettings"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>

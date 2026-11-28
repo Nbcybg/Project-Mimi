@@ -104,6 +104,8 @@ public sealed class AppConfig
     public bool LocalServer { get; set; }
     /// <summary>The Workspace window's folder.</summary>
     public string WorkspaceRoot { get; set; } = "";
+    /// <summary>The Workspace browser pane's engine: "webview2" (embedded, the default), "firefox", "edge" or "chrome".</summary>
+    public string WorkspaceBrowser { get; set; } = "webview2";
 
     /// <summary>The look of a chat, created on first change.</summary>
     public ChatLook Look(long chatId, bool create = false)
@@ -173,6 +175,7 @@ public sealed class AppConfig
             config.TextSize = mine["textSize"] is null ? 1 : Math.Clamp(Int(mine["textSize"]), 0, 2);
             config.Character = mine["character"] is null || Bool(mine["character"]);
             config.WorkspaceRoot = mine["workspaceRoot"]?.GetValue<string>() ?? "";
+            config.WorkspaceBrowser = HumanBrowser.Known(mine["workspaceBrowser"]?.GetValue<string>()) ? mine["workspaceBrowser"]!.GetValue<string>()! : "webview2";
             if (mine["looks"] is JsonObject looks)
             {
                 foreach (var (id, look) in looks)
@@ -206,6 +209,7 @@ public sealed class AppConfig
             ["textSize"] = TextSize,
             ["character"] = Character,
             ["workspaceRoot"] = WorkspaceRoot,
+            ["workspaceBrowser"] = WorkspaceBrowser,
             ["looks"] = JsonSerializer.SerializeToNode(Looks.Where(entry => !entry.Value.IsEmpty).ToDictionary(), Options),
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);

@@ -1,47 +1,13 @@
-import zlib from 'node:zlib';
-
 /**
  * Reads .xlsx files without a library: an .xlsx is a zip of XML parts. This covers
  * what a household / office sheet needs: every sheet's cell values (shared strings,
  * inline strings, numbers, booleans, formulas' cached results). Styles, merged cells
  * and charts are ignored; dates stay as Excel serial numbers unless asked to convert.
  */
+import { unzip } from '../zip.ts';
 
-/** The files inside a zip archive (stored or deflated entries). */
-export function unzip(data: Buffer): Map<string, Buffer> {
-  // The end-of-central-directory record sits in the last 64 KB.
-  let end = -1;
-  for (let at = data.length - 22; at >= Math.max(0, data.length - 65_558); at--) {
-    if (data.readUInt32LE(at) === 0x06054b50) {
-      end = at;
-      break;
-    }
-  }
-  if (end < 0) throw new Error('not a zip file (no central directory)');
-  const count = data.readUInt16LE(end + 10);
-  let at = data.readUInt32LE(end + 16);
-  const files = new Map<string, Buffer>();
-  for (let index = 0; index < count; index++) {
-    if (data.readUInt32LE(at) !== 0x02014b50) throw new Error('broken zip central directory');
-    const method = data.readUInt16LE(at + 10);
-    const compressed = data.readUInt32LE(at + 20);
-    const nameLength = data.readUInt16LE(at + 28);
-    const extraLength = data.readUInt16LE(at + 30);
-    const commentLength = data.readUInt16LE(at + 32);
-    const local = data.readUInt32LE(at + 42);
-    const name = data.toString('utf8', at + 46, at + 46 + nameLength);
-    at += 46 + nameLength + extraLength + commentLength;
-    if (name.endsWith('/')) continue;
-    const localName = data.readUInt16LE(local + 26);
-    const localExtra = data.readUInt16LE(local + 28);
-    const start = local + 30 + localName + localExtra;
-    const body = data.subarray(start, start + compressed);
-    if (method === 0) files.set(name, Buffer.from(body));
-    else if (method === 8) files.set(name, zlib.inflateRawSync(body));
-    else throw new Error(`zip entry ${name} uses an unsupported compression (${method})`);
-  }
-  return files;
-}
+/** Kept for the callers that still import the zip reader from here. */
+export { unzip };
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const decode = (text: string) =>

@@ -104,7 +104,37 @@ public sealed partial class ManagePage : UserControl
         AutomationProperties.SetAutomationId(this, id);
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        // Without a connection the server-driven lists sit still and saving waits: say so on the page, never a dead screen.
+        var offlineText = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Services.Theme.Brush("Warn") };
+        var offline = new Border
+        {
+            Child = offlineText,
+            Background = Services.Theme.Brush("WarnTint"),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(11, 7, 11, 7),
+            Margin = new Thickness(10, 6, 10, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(offline, $"{id}-offline");
+        Grid.SetRow(offline, 0);
+        root.Children.Add(offline);
+        void PaintOffline(Mimi.Core.Net.SocketState state)
+        {
+            var text = state switch
+            {
+                Mimi.Core.Net.SocketState.Online => "",
+                Mimi.Core.Net.SocketState.Connecting => "กำลังเชื่อมต่อเซิร์ฟเวอร์… รายการจากเซิร์ฟเวอร์จะแสดงเมื่อเชื่อมต่อได้ และการกดบันทึกจะถูกส่งเมื่อกลับมาเชื่อมต่อ",
+                Mimi.Core.Net.SocketState.Offline => "หลุดการเชื่อมต่อจากเซิร์ฟเวอร์ — รายการจากเซิร์ฟเวอร์จะแสดงเมื่อเชื่อมต่อได้ และการกดบันทึกจะถูกส่งเมื่อกลับมาเชื่อมต่อ",
+                Mimi.Core.Net.SocketState.RateLimited => "เชื่อมต่อถูกระงับชั่วคราว (ใส่รหัสผิดหลายครั้ง) — รอสักครู่แล้วจะลองใหม่เอง",
+                Mimi.Core.Net.SocketState.AppTooOld => "เซิร์ฟเวอร์ต้องการแอปเวอร์ชันใหม่กว่านี้ — อัปเดต Mimi ก่อนจึงใช้หน้านี้ได้",
+                Mimi.Core.Net.SocketState.SignedOut => "โทเค็นหมดอายุ — เข้าสู่ระบบใหม่จึงจะใช้รายการจากเซิร์ฟเวอร์ได้",
+                _ => "ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์ — หัวข้อที่ต้องใช้เซิร์ฟเวอร์จะแสดงเมื่อเข้าสู่ระบบ",
+            };
+            offlineText.Text = text;
+            offline.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
         if (tabs.Count > 1 && !menu)
         {
             foreach (var tab in tabs)
@@ -123,13 +153,16 @@ public sealed partial class ManagePage : UserControl
                 };
                 tabBar.Children.Add(button);
             }
+            Grid.SetRow(tabBar, 1);
             root.Children.Add(tabBar);
         }
-        Grid.SetRow(body, 1);
+        Grid.SetRow(body, 2);
         root.Children.Add(body);
         Content = root;
+        PaintOffline(session.State);
         session.StateChanged += state =>
         {
+            PaintOffline(state);
             if (state is Mimi.Core.Net.SocketState.Online && Visibility == Visibility.Visible) Reload();
         };
     }
@@ -264,6 +297,20 @@ public sealed partial class ManagePage : UserControl
             AutomationProperties.SetAutomationId(add, $"add-{def.Key}");
             add.Click += (_, _) => Safe(list, Edit(list, null));
             tools.Children.Add(add);
+        }
+        // The skill hub takes files in and out: SKILL.md, the hub's .json and a zipped skill folder.
+        if (def.Key == "skills")
+        {
+            var import = new Button { Content = "นำเข้า", Style = (Style)Application.Current.Resources["MimiGhostButton"] };
+            AutomationProperties.SetAutomationId(import, $"import-{def.Key}");
+            ToolTipService.SetToolTip(import, "ไฟล์ .md / .json หลายไฟล์พร้อมกัน หรือ .zip ทั้งโฟลเดอร์ skill (ของ Claude ก็ได้)");
+            import.Click += (_, _) => Safe(list, ImportSkills(list));
+            tools.Children.Add(import);
+            var exportAll = new Button { Content = "ส่งออกทั้งหมด", Style = (Style)Application.Current.Resources["MimiGhostButton"] };
+            AutomationProperties.SetAutomationId(exportAll, $"export-{def.Key}");
+            ToolTipService.SetToolTip(exportAll, "skill ที่เขียนเองทุกตัวเป็นไฟล์ .json");
+            exportAll.Click += (_, _) => Safe(list, ExportAllSkills(list));
+            tools.Children.Add(exportAll);
         }
         var pageActions = def.Actions?.Where(action => !action.ForItem).ToList() ?? [];
         var refresh = new Button { Content = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Padding = new Thickness(8, 5, 8, 5) };
@@ -511,20 +558,31 @@ public sealed partial class ManagePage : UserControl
     }
 
     /// <summary>An item in a form: save, delete, and its actions (the form closes first; one dialog at a time).</summary>
-    private async Task Edit(EntityList list, EntityRow? row)
+    private async Task Edit(EntityList list, EntityRow? row, JsonObject? draft = null)
     {
         var def = list.Def;
         if (Opener?.Invoke(def, row) == true) return;
         lookups.Refresh();
-        var item = row is null ? def.New!() : row.Item.Obj();
+        var item = row is null ? draft ?? def.New!() : row.Item.Obj();
         if (row is not null && row.Item.ValueKind == JsonValueKind.String) item = J.O(("name", JsonValue.Create(row.Item.GetString())));
         var form = new JsonForm(item, def.Fields, lookups);
         var content = new StackPanel { Spacing = 12 };
+        // ชื่อที่แสดงกับชื่อภายใน (slug) ขึ้นก่อนฟอร์มอื่น (งาน 4) — ไม่อยู่ใน AgentFields จะได้ไม่มีสองช่องแก้ค่าเดียวกัน
+        if (def.Key == "agents") content.Children.Add(AgentNames(list, item, row?.Id));
         content.Children.Add(form);
         // The web's agent page keeps its pictures, emoji sprites and per-tool policy in the form itself.
         if (def.Key == "agents" && row is not null) content.Children.Add(AgentExtras(list, item));
         if (def.Key == "presets") content.Children.Add(PresetExtras(item));
+        // The files bundled with a skill (the Anthropic folder format) are the skill's own; the form only reads them.
+        if (def.Key == "skills" && row is not null && row.Item.A("files").Any())
+        {
+            var files = new StackPanel { Spacing = 2 };
+            files.Children.Add(new TextBlock { Text = $"ไฟล์ประกอบในโฟลเดอร์ของ skill ({row.Item.A("files").Count()} ไฟล์ — agent อ่านได้ตอนทำตาม skill และติดตัวตอนส่งออก .zip)", FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
+            foreach (var file in row.Item.A("files")) files.Children.Add(new TextBlock { Text = $"· {file.GetString()}", FontSize = 12, IsTextSelectionEnabled = true, Foreground = Brush("MimiInkBrush") });
+            content.Children.Add(files);
+        }
         EntityAction? chosen = null;
+        var exportMarkdown = false;
         var dialog = new ContentDialog
         {
             Title = row is null ? $"เพิ่ม: {def.Label}" : row.Title,
@@ -532,8 +590,15 @@ public sealed partial class ManagePage : UserControl
             DefaultButton = ContentDialogButton.Primary,
         };
         if (def.Save is not null) dialog.PrimaryButtonText = "บันทึก";
-        if (def.Delete is not null && row is not null && !def.Single) dialog.SecondaryButtonText = "ลบ";
+        if (def.Delete is not null && row is not null && !def.Single && (def.CanDelete?.Invoke(row.Item) ?? true)) dialog.SecondaryButtonText = "ลบ";
         var actions = row is null ? [] : def.Actions?.Where(action => action.ForItem && (action.When?.Invoke(row.Item) ?? true)).ToList() ?? [];
+        EntityAction? markdownAction = null;
+        if (def.Key == "skills" && row is not null)
+        {
+            // The .md export is the skill's own two parts — frontmatter and instructions — built on this computer.
+            markdownAction = new("ส่งออก .md", (_, _) => null);
+            actions = [.. actions, markdownAction];
+        }
         if (actions.Count > 0)
         {
             var bar = new StackPanel { Spacing = 6 };
@@ -543,7 +608,8 @@ public sealed partial class ManagePage : UserControl
                 var button = new Button { Content = action.Label, Margin = new Thickness(0, 0, 6, 6) };
                 button.Click += (_, _) =>
                 {
-                    chosen = action;
+                    if (ReferenceEquals(action, markdownAction)) exportMarkdown = true;
+                    else chosen = action;
                     dialog.Hide();
                 };
                 bar.Children.Add(button);
@@ -557,6 +623,14 @@ public sealed partial class ManagePage : UserControl
             {
                 args.Cancel = true;
                 list.Error = $"แก้ JSON ก่อน: {string.Join(", ", form.Problems)}";
+                return;
+            }
+            // ชื่อที่แสดงเป็นภาษาไทยล้วนไม่เหลือ a-z เลย: สร้างชื่อภายในให้ตอนบันทึก (งาน 4)
+            if (def.Key == "agents" && item.Str("name").Length == 0)
+            {
+                var self = row?.Id;
+                var taken = list.Rows.Select(entry => entry.Id).Where(id => id != self).Append("overseer").ToHashSet();
+                item["name"] = AgentSlug.Unique(AgentSlug.Slug(item.Str("displayName"), "agent"), taken);
             }
         };
         var result = await ShowDialog(dialog);
@@ -569,6 +643,12 @@ public sealed partial class ManagePage : UserControl
         if (result == ContentDialogResult.Secondary && row is not null)
         {
             if (await Confirm($"ลบ \"{row.Title}\"?")) list.Delete(row);
+            return;
+        }
+        if (exportMarkdown && row is not null)
+        {
+            await Task.Delay(150); // the form closes first
+            await ExportSkillMarkdown(list, row);
             return;
         }
         if (chosen is not null && row is not null)
@@ -711,5 +791,104 @@ public sealed partial class ManagePage : UserControl
             list.Note = "";
             list.Error = $"{action.Label}: {problem.Message}";
         }
+    }
+
+    // ---------- skills in and out ----------
+
+    /// <summary>
+    /// Skills from files the person picks: <c>.md</c> (Mimi's or Claude's — <c>allowed-tools</c>) and the hub's
+    /// <c>.json</c> become drafts; a <c>.zip</c> is a whole skill folder and goes up as is. One draft opens in
+    /// the editor first; several are saved at once, keeping only tools this server has (the web's rules).
+    /// </summary>
+    private async Task ImportSkills(EntityList list)
+    {
+        var picker = new FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, window());
+        foreach (var extension in new[] { ".md", ".markdown", ".json", ".zip" }) picker.FileTypeFilter.Add(extension);
+        var picked = await picker.PickMultipleFilesAsync();
+        if (picked.Count == 0) return;
+        list.Error = "";
+        list.Note = picked.Any(file => file.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ? "กำลังนำเข้า…" : "";
+        var drafts = new List<JsonObject>();
+        var fromZip = new List<string>();
+        foreach (var file in picked)
+        {
+            if (file.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                await using var stream = await file.OpenStreamForReadAsync();
+                var reply = await session.Api.SendBody(HttpMethod.Post, "/api/skill-archive", stream, "application/zip");
+                if (reply.ValueKind == JsonValueKind.Object && reply.TryGetProperty("name", out var saved) && saved.ValueKind == JsonValueKind.String)
+                    fromZip.Add(saved.GetString()!);
+                continue;
+            }
+            var text = await File.ReadAllTextAsync(file.Path);
+            if (file.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) drafts.AddRange(Skills.ParseJson(text));
+            else if (Skills.ParseMarkdown(text, file.Name) is { } draft) drafts.Add(draft);
+        }
+        if (drafts.Count == 0 && fromZip.Count == 0)
+        {
+            list.Note = "";
+            list.Error = "ไม่พบ skill ในไฟล์ — ต้องมีชื่อและคำสั่ง (หรือเป็น .zip ที่มี SKILL.md)";
+            return;
+        }
+        if (drafts.Count == 1 && fromZip.Count == 0)
+        {
+            list.Note = "";
+            await Edit(list, null, drafts[0]);
+            return;
+        }
+        var known = lookups.Items("tools").Select(tool => tool.S("name")).ToHashSet();
+        var clash = drafts.Where(draft => list.Rows.Any(row => row.Id == draft.Str("name"))).Select(draft => draft.Str("name")).ToList();
+        if (clash.Count > 0 && !await Confirm($"มี skill ชื่อซ้ำ จะเขียนทับ: {string.Join(", ", clash)}"))
+        {
+            list.Note = "";
+            return;
+        }
+        foreach (var draft in drafts)
+        {
+            // A skill without its own model never uses tools; an unknown one on a server is dropped, not refused.
+            var kept = new JsonArray();
+            if (draft.Str("model").Length > 0 && draft["tools"] is JsonArray listed)
+            {
+                foreach (var tool in listed.Where(tool => tool is JsonValue text && text.TryGetValue<string>(out var name) && known.Contains(name)))
+                    kept.Add(tool!.DeepClone());
+            }
+            draft["tools"] = kept;
+            list.Save(draft, null);
+        }
+        var parts = new List<string>();
+        if (drafts.Count > 0) parts.Add($"นำเข้า {drafts.Count} skill");
+        if (fromZip.Count > 0) parts.Add($"จาก zip: {string.Join(", ", fromZip)}");
+        list.Note = string.Join(" · ", parts);
+    }
+
+    /// <summary>One skill as a SKILL.md the person can share or hand to Claude.</summary>
+    private async Task ExportSkillMarkdown(EntityList list, EntityRow row)
+    {
+        var picker = new FileSavePicker { SuggestedFileName = $"{row.Id}.md" };
+        picker.FileTypeChoices.Add("Skill (.md)", [".md"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, window());
+        var target = await picker.PickSaveFileAsync();
+        if (target is null) return;
+        await File.WriteAllTextAsync(target.Path, Skills.BuildMarkdown(row.Item));
+        list.Note = $"บันทึกที่ {target.Path} แล้ว";
+    }
+
+    /// <summary>Every skill the person wrote as one .json (the web client's export-all).</summary>
+    private async Task ExportAllSkills(EntityList list)
+    {
+        var mine = list.Rows.Where(row => !row.Item.B("builtin")).ToList();
+        if (mine.Count == 0)
+        {
+            list.Error = "ยังไม่มี skill ที่เขียนเอง — ส่งออกได้เฉพาะ skill ของคุณ";
+            return;
+        }
+        var picker = new FileSavePicker { SuggestedFileName = $"mimi-skills-{DateTime.Now:yyyyMMdd-HHmm}.json" };
+        picker.FileTypeChoices.Add("JSON", [".json"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, window());
+        var target = await picker.PickSaveFileAsync();
+        if (target is null) return;
+        await File.WriteAllTextAsync(target.Path, Skills.BuildExportJson(mine.Select(row => row.Item)));
+        list.Note = $"บันทึก {mine.Count} skill ที่ {target.Path} แล้ว";
     }
 }

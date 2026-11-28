@@ -5,9 +5,11 @@
     xmlns:vm="using:Mimi.Core.ViewModels"
     xmlns:controls="using:Mimi.App.Controls">
     <Grid RowDefinitions="Auto,Auto,*">
+        <!-- No x:Bind TwoWay on Text: its per-keystroke write-back kills the Windows text services'
+             Thai composition (the same bug the composer had). OnTextChanged syncs by hand. -->
         <TextBox x:Name="Field" Margin="12,8,12,4" AutomationProperties.AutomationId="SearchField" AutomationProperties.Name="ค้นหา"
                  PlaceholderText="ค้นหาในทุกแชตและทุก session…" IsSpellCheckEnabled="False"
-                 Text="{x:Bind ViewModel.Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextChanged="OnTextChanged" KeyDown="OnKey" />
+                 TextChanged="OnTextChanged" KeyDown="OnKey" />
         <TextBlock Grid.Row="1" Margin="14,0,14,4" Text="{x:Bind ViewModel.Status, Mode=OneWay}" Style="{StaticResource MimiCaption}" />
         <ListView Grid.Row="2" AutomationProperties.AutomationId="SearchResults" ItemsSource="{x:Bind ViewModel.Results}" SelectionMode="None"
                   IsItemClickEnabled="True" ItemClick="OnHitClick" Padding="4,0,4,8">

@@ -17,7 +17,7 @@ export function createGalleryTools(gallery: GalleryStore, status: StatusStore, a
   const search = defineTool({
     name: 'gallery_search',
     description:
-      'Look through your situation gallery (pictures you may show over the chat, like the event pictures of a visual novel). Give a few words to match against titles, tags and descriptions; with no words you get the newest. Returns each picture\'s id, title, tags and description.',
+      'Look through your situation gallery (pictures you may show over the chat, like the event pictures of a visual novel). Give a few words to match against titles, tags and descriptions; with no words you get the newest. Returns each picture\'s id, title, tags and description, and marks the ones never shown yet ("locked") — the player unlocks a picture the first time you show it, so save those for moments that deserve one.',
     risk: 'read',
     target: 'core',
     inputSchema: z.object({
@@ -28,15 +28,23 @@ export function createGalleryTools(gallery: GalleryStore, status: StatusStore, a
     async execute(input, context) {
       const { total, items } = gallery.list(context.agent, { query: input.query, limit: input.limit ?? 10 });
       if (total === 0) return input.query ? `Nothing in your gallery matches "${input.query}".` : 'Your gallery is empty.';
-      const lines = items.map((item) => `- ${item.id}: ${item.title}${item.tags.length ? ` [${item.tags.join(', ')}]` : ''}${item.description ? ` - ${item.description.slice(0, 160)}` : ''}`);
-      return `${total} match${total === 1 ? '' : 'es'}${total > items.length ? `, showing ${items.length}` : ''}:\n${lines.join('\n')}`;
+      const locked = gallery.list(context.agent, { limit: 200 }).items.filter((item) => !item.unlockedAt).length;
+      const lines = items.map(
+        (item) =>
+          `- ${item.id}: ${item.title}${item.tags.length ? ` [${item.tags.join(', ')}]` : ''}${item.description ? ` - ${item.description.slice(0, 160)}` : ''}${
+            item.unlockedAt ? '' : ' [locked: never shown yet]'
+          }`,
+      );
+      return `${total} match${total === 1 ? '' : 'es'}${total > items.length ? `, showing ${items.length}` : ''}${
+        locked > 0 ? ` (${locked} picture${locked === 1 ? '' : 's'} in the whole gallery not unlocked yet)` : ' (all unlocked)'
+      }:\n${lines.join('\n')}`;
     },
   });
 
   const show = defineTool({
     name: 'gallery_show',
     description:
-      'Lay one picture of your gallery over the chat, like an event picture in a visual novel. It stays until you show another or call gallery_hide; the user can also minimise or close it. Use it for a moment that deserves a picture, not for every message.',
+      'Lay one picture of your gallery over the chat, like an event picture in a visual novel. It stays until you show another or call gallery_hide; the user can also minimise or close it. Use it for a moment that deserves a picture, not for every message. The first time you show a picture the player collects (unlocks) it — make that count.',
     risk: 'read',
     target: 'core',
     inputSchema: z.object({ id: z.string().min(1).describe('Picture id from gallery_search, e.g. g12') }),
@@ -45,7 +53,8 @@ export function createGalleryTools(gallery: GalleryStore, status: StatusStore, a
       const item = gallery.get(context.agent, input.id.trim());
       if (!item) throw new Error(`No picture "${input.id}" in your gallery. Use gallery_search to find ids.`);
       status.set(context.agent, 'situation', item.id);
-      return `Showing ${item.id}: ${item.title}`;
+      const unlocked = gallery.markShown(context.agent, item.id);
+      return `Showing ${item.id}: ${item.title}${unlocked ? ' — ปลดล็อกแล้ว: นี่เป็นครั้งแรกที่ผู้เล่นเห็นรูปนี้' : ''}`;
     },
   });
 

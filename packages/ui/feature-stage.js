@@ -176,8 +176,11 @@
       };
       number.onblur = show;
       // While a slider is held the panel fades, so the character can be seen behind it.
-      slider.addEventListener('pointerdown', () => peek(true));
-      for (const type of ['pointerup', 'pointercancel', 'change', 'blur']) slider.addEventListener(type, () => peek(false));
+      // pointercancel can fire mid-drag on a phone (the browser claims the gesture), so touch events keep it faded too.
+      for (const type of ['pointerdown', 'touchstart']) slider.addEventListener(type, () => peek(true), { passive: true });
+      for (const type of ['pointerup', 'touchend', 'touchcancel', 'change', 'blur']) slider.addEventListener(type, () => peek(false));
+      number.addEventListener('focus', () => peek(true));
+      number.addEventListener('blur', () => peek(false));
       inputs.push([key, slider, show]);
       line.append(el('span', 'l', t(label)), slider, shown);
       box.append(line);

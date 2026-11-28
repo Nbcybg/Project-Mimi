@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { PACK_CATALOG } from '../packs/catalog.ts';
-import { parsePack, parsePackList } from '../packs/packs.ts';
+import { fetchPackText, parsePack, parsePackList } from '../packs/packs.ts';
 
 test('packs: the catalog parses as packs and every OpenAPI connector is https', () => {
   assert.ok(PACK_CATALOG.length >= 3);
@@ -48,4 +49,19 @@ test('packs: a remote catalog is an array or { packs }, with duplicate and broke
 
   assert.match(parsePackList({ nope: true }).errors.join('\n'), /JSON array/);
   assert.match(parsePackList([{ format: 1, id: 'bad id' }]).errors.join('\n'), /packs\[0\]/);
+});
+
+test('packs: a pack URL is downloaded, checked against sha256 and refused when not https', async () => {
+  const body = JSON.stringify({ format: 1, id: 'from-url', name: 'From URL', description: 'A pack from a link' });
+  const sha256 = createHash('sha256').update(body, 'utf8').digest('hex');
+  const fakeFetch = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+  assert.equal(await fetchPackText('https://example.com/pack.json', undefined, fakeFetch), body);
+  assert.equal(await fetchPackText('https://example.com/pack.json', sha256, fakeFetch), body, 'the hash of the exact bytes');
+  await assert.rejects(fetchPackText('https://example.com/pack.json', 'deadbeef', fakeFetch), /sha256 mismatch: the URL serves a pack that hashes to/);
+  await assert.rejects(fetchPackText('http://example.com/pack.json', undefined, fakeFetch), /must use https/);
+  await assert.rejects(fetchPackText('not a url', undefined, fakeFetch), /is not a URL/);
+  const large = (async () => new Response('x'.repeat(5 * 1024 * 1024), { status: 200 })) as unknown as typeof fetch;
+  await assert.rejects(fetchPackText('https://example.com/big.json', undefined, large), /larger than 4 MB/);
+  const broken = (async () => new Response('missing', { status: 404 })) as unknown as typeof fetch;
+  await assert.rejects(fetchPackText('https://example.com/gone.json', undefined, broken), /HTTP 404/);
 });

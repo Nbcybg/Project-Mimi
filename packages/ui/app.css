@@ -19,6 +19,8 @@
   --glass-shadow: inset 0 1px 0 rgba(255,255,255,.34), inset 0 -1px 0 rgba(255,255,255,.05), 0 6px 18px rgba(0,0,0,.18);
   /* Cards inside a message (content-visibility clips their backdrop): a see-through fill, no blur. */
   --glass-card: rgba(22,20,26,.68);
+  /* Panels that carry text (settings card, chat list, pinned bar): near-opaque so the picture behind never fights the words. */
+  --glass-sheet: rgba(26,21,26,.95);
   --ui: "Segoe UI", "Leelawadee UI", "Noto Sans Thai", system-ui, sans-serif;
   --mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
@@ -41,6 +43,7 @@
   --glass-blur: blur(22px) saturate(1.7) brightness(1.08); --glass-blur-soft: blur(16px) saturate(1.5) brightness(1.05);
   --glass-shadow: inset 0 1px 0 rgba(255,255,255,.8), inset 0 -1px 0 rgba(255,255,255,.2), 0 6px 18px rgba(80,40,60,.14);
   --glass-card: rgba(255,255,255,.8);
+  --glass-sheet: rgba(255,250,252,.96);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--ui); overflow: hidden; }
@@ -1070,15 +1073,7 @@ html[data-mode="mobile"] .solo #hints { display: none; }
    its last frame and its shadow is dropped. In mobile character mode the glass buttons also
    stop re-blurring the stage behind them, so Thai typing keeps up. */
 body:has(#input:focus) .stage .figure { animation: none !important; filter: none; }
-html[data-mode="mobile"] .solo:has(#input:focus) #mic,
-html[data-mode="mobile"] .solo:has(#input:focus) #attach,
-html[data-mode="mobile"] .solo:has(#input:focus) #back,
-html[data-mode="mobile"] .solo:has(#input:focus) #toggle-rail,
-html[data-mode="mobile"] .solo:has(#input:focus) .typing-chip,
-html[data-mode="mobile"] .solo:has(#input:focus) .pinbar {
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-  background: var(--glass-focus);
-}
+/* Typing no longer recolours or un-blurs the buttons: they look the same focused or not. */
 
 /* ---------- the mic: hold to talk, tap for hands-free ---------- */
 #mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -1536,19 +1531,11 @@ html[data-mode="mobile"] .rail-top,
 html[data-mode="mobile"] .rail-top { box-shadow: none; }
 html[data-mode="mobile"] .rail { border-color: var(--glass-line); box-shadow: var(--glass-shadow), 0 18px 50px rgba(0,0,0,.35); }
 .attach-quick .aq-dot { background: var(--glass); border-color: var(--glass-line); }
-/* While typing the keyboard owns the compositor: drop the blur, keep it see-through and neutral. */
-html[data-mode="mobile"] .solo:has(#input:focus) #mic,
-html[data-mode="mobile"] .solo:has(#input:focus) #attach,
-html[data-mode="mobile"] .solo:has(#input:focus) #back,
-html[data-mode="mobile"] .solo:has(#input:focus) #toggle-rail,
-html[data-mode="mobile"] .solo:has(#input:focus) #input,
-html[data-mode="mobile"] .solo:has(#input:focus) .typing-chip,
-html[data-mode="mobile"] .solo:has(#input:focus) .pinbar {
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-  background: var(--glass-focus);
-}
+/* Typing no longer recolours or un-blurs the buttons: they look the same focused or not. */
 .typing-chip { background: var(--glass-bg); border-color: var(--glass-line); color: var(--glass-ink); -webkit-backdrop-filter: var(--glass-blur-soft); backdrop-filter: var(--glass-blur-soft); }
-.solo .composer .box { -webkit-backdrop-filter: var(--glass-blur-soft); backdrop-filter: var(--glass-blur-soft); }
+html:not([data-mode="mobile"]) .solo .composer .box { -webkit-backdrop-filter: var(--glass-blur-soft); backdrop-filter: var(--glass-blur-soft); }
+/* The box is full width and has no fill of its own: blurring behind it painted a glass strip across the screen under the round buttons. */
+html[data-mode="mobile"] .solo .composer .box, html[data-mode="mobile"] .solo .box { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; background: none; }
 html:not([data-mode="mobile"]) .solo .box,
 html[data-mode="mobile"] #app:not(.solo) #view-chat:has(.stage.has-bg) .box {
   -webkit-backdrop-filter: var(--glass-blur-soft); backdrop-filter: var(--glass-blur-soft); box-shadow: var(--glass-shadow);
@@ -1638,3 +1625,41 @@ html[data-mode="mobile"] .solo .note.pending-status {
 html[data-mode="mobile"] .solo .note.pending-status.bad { color: #ffb3ba; border-color: rgba(255,120,130,.6); }
 [data-theme="light"] .solo .note.pending-status.bad { color: var(--bad); }
 html[data-mode="mobile"] .solo .row-user .col { align-items: flex-end; }
+
+/* ====================================================================
+   Chat setting on the phone: a plain solid card (no glass), and the session list is a fixed-height scroller
+   ==================================================================== */
+html[data-mode="mobile"] .rail,
+html[data-mode="mobile"] .rail-top {
+  background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html[data-mode="mobile"] .rail { color: var(--ink); border-color: var(--line); box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+html[data-mode="mobile"] .rail-top { box-shadow: none; border-bottom: 1px solid var(--line-soft); }
+/* Text-carrying bars over the stage stay near-opaque so the picture never fights the words. */
+html[data-mode="mobile"] .solo .pinbar,
+html[data-mode="mobile"] .solo .staged,
+html[data-mode="mobile"] #app.solo :is(.msgbar, .reactpick) {
+  background: var(--glass-sheet); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.sess-list { display: flex; flex-direction: column; gap: 2px; height: min(260px, 38vh); height: min(260px, 38dvh); overflow-y: auto;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.sess-list::-webkit-scrollbar { width: 5px; }
+.sess-list::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 3px; }
+.sess-list > .sess { flex: none; }
+.rail .muted, .rail .faint { color: var(--ink-2); }
+
+/* Adjusting the character (size / position sliders): the panel melts away so the character can be seen;
+   only the sliders stay, on a small see-through card. */
+html[data-mode="mobile"] .rail.peek { opacity: 1; background: transparent; border-color: transparent; box-shadow: none; }
+html[data-mode="mobile"] .rail.peek > :not(.viewctl) { opacity: 0; pointer-events: none; transition: opacity .12s; }
+html[data-mode="mobile"] .rail.peek > .viewctl { background: var(--glass-sheet); opacity: .78; border-radius: 14px; padding: 10px 12px; }
+.viewrow input[type="range"] { touch-action: none; }
+
+/* ====================================================================
+   Text that sits straight on the backdrop (times, day dividers): the opposite ink of the picture.
+   html[data-bgtone] is set from the picture's average brightness (feature-backgrounds.js).
+   ==================================================================== */
+html[data-bgtone="light"] { --solo-time: rgba(38,24,34,.82); --bg-ink: rgba(38,24,34,.8); --bg-halo: 0 0 3px rgba(255,255,255,.75), 0 0 8px rgba(255,255,255,.45); }
+html[data-bgtone="dark"] { --solo-time: rgba(255,255,255,.88); --bg-ink: rgba(255,255,255,.85); --bg-halo: 0 0 3px rgba(0,0,0,.7), 0 0 8px rgba(0,0,0,.4); }
+.solo .mrow .time { text-shadow: var(--bg-halo, none); font-weight: 500; }
+.solo .divider { color: var(--bg-ink, inherit); opacity: 1; text-shadow: var(--bg-halo, none); }

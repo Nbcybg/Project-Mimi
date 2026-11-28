@@ -45,6 +45,11 @@
             <SolidColorBrush x:Key="MimiWarnBrush" Color="{StaticResource MimiWarn}" />
             <SolidColorBrush x:Key="MimiBadBrush" Color="{StaticResource MimiBad}" />
             <SolidColorBrush x:Key="MimiInfoBrush" Color="{StaticResource MimiInfo}" />
+            <!-- The web's .pill tinted backgrounds (Ui.Pill); recoloured with the theme like every other brush. -->
+            <SolidColorBrush x:Key="MimiOkTintBrush" Color="#247FCF9F" />
+            <SolidColorBrush x:Key="MimiWarnTintBrush" Color="#24E1B96C" />
+            <SolidColorBrush x:Key="MimiBadTintBrush" Color="#24F08995" />
+            <SolidColorBrush x:Key="MimiInfoTintBrush" Color="#248DB8E8" />
             <SolidColorBrush x:Key="MimiUserBrush" Color="{StaticResource MimiUserBg}" />
             <SolidColorBrush x:Key="MimiUserLineBrush" Color="{StaticResource MimiUserLine}" />
             <SolidColorBrush x:Key="MimiCodeBrush" Color="{StaticResource MimiCode}" />

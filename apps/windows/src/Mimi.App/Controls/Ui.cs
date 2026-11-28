@@ -92,6 +92,8 @@ internal static class Ui
         var perRow = columns > 0 ? columns : options.Count;
         for (var c = 0; c < perRow; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var buttons = new List<ToggleButton>();
+        // The chosen segment stays chosen: clicking it again must not unchoose it (a one-of-several control always has one).
+        ToggleButton? selected = null;
         for (var i = 0; i < options.Count; i++)
         {
             var (value, label) = options[i];
@@ -105,12 +107,18 @@ internal static class Ui
                 FontSize = 13,
                 IsChecked = Equals(value, current),
             };
+            if (button.IsChecked == true) selected = button;
             if (id is not null) AutomationProperties.SetAutomationId(button, $"{id}-{value}");
             // Checked, not Click: UI Automation toggles the button, and a programmatic toggle must pick too.
             button.Checked += (_, _) =>
             {
+                selected = button;
                 foreach (var other in buttons) if (!ReferenceEquals(other, button)) other.IsChecked = false;
                 pick(value);
+            };
+            button.Unchecked += (_, _) =>
+            {
+                if (ReferenceEquals(selected, button)) button.IsChecked = true;
             };
             buttons.Add(button);
             Grid.SetRow(button, i / perRow);
@@ -138,16 +146,30 @@ internal static class Ui
         return box;
     }
 
-    /// <summary>A coloured pill (status: ok / warn / bad / info).</summary>
-    public static Border Pill(string text, string brush = "Muted") => new()
+    /// <summary>
+    /// The web's status pill (<c>.pill ok/todo/bad/warn</c>): a 14% tinted background, all-round corners, 11px text.
+    /// <paramref name="brush"/> "Ok" is ok, "Todo"/"Warn" the web's amber todo, "Bad" bad, "Info" the web's blue warn
+    /// (the web's class <c>warn</c> is blue); anything else (the default "Muted") is the plain pill — no background.
+    /// </summary>
+    public static Border Pill(string text, string brush = "Muted")
     {
-        Child = new TextBlock { Text = text, FontSize = 11, Foreground = Theme.Brush(brush) },
-        BorderBrush = Theme.Brush(brush),
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(9),
-        Padding = new Thickness(7, 1, 7, 1),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
+        var (tint, ink) = brush switch
+        {
+            "Ok" => ("OkTint", "Ok"),
+            "Todo" or "Warn" => ("WarnTint", "Warn"),
+            "Bad" => ("BadTint", "Bad"),
+            "Info" => ("InfoTint", "Info"),
+            _ => ((string?)null, "Ink2"),
+        };
+        return new Border
+        {
+            Child = new TextBlock { Text = text, FontSize = 11, Foreground = Theme.Brush(ink) },
+            Background = tint is null ? null : Theme.Brush(tint),
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(9, 2, 9, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+    }
 
     public static ScrollViewer Scroll(UIElement content, double maxHeight = double.PositiveInfinity) => new()
     {

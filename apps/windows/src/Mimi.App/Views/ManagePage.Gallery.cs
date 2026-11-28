@@ -33,6 +33,7 @@ public sealed partial class ManagePage
         var query = "";
         var offset = 0;
         var total = 0;
+        var unlocked = 0;
         string? chosen = null;
         List<JsonElement> items = [];
         var thumbs = new Dictionary<string, BitmapImage?>();
@@ -75,6 +76,7 @@ public sealed partial class ManagePage
                 if (asked != query || from != offset) return;
                 items = reply.A("items").Select(item => item.Clone()).ToList();
                 total = reply.At("total").ValueKind == JsonValueKind.Number ? reply.At("total").GetInt32() : items.Count;
+                unlocked = reply.At("unlocked").ValueKind == JsonValueKind.Number ? reply.At("unlocked").GetInt32() : unlocked;
                 Draw();
             }
             catch (Exception error) when (error is TimeoutException or InvalidOperationException)
@@ -85,18 +87,27 @@ public sealed partial class ManagePage
 
         void Draw()
         {
+            // เกมสะสม: รูปที่ยังไม่เคยแสดงบนแชตคือ CG ที่ยังไม่ปลดล็อก — ครั้งแรกที่โชว์คือการปลดล็อก
             info.Text = $"{total:N0} รูป{(query.Length > 0 ? $" ที่ตรงกับ \"{query}\"" : "")}";
+            if (query.Length == 0 && total > 0) info.Text += $" · ปลดล็อกแล้ว {unlocked}/{total}";
             grid.Items.Clear();
             if (items.Count == 0) info.Text += query.Length > 0 ? " — ไม่พบรูปที่ตรงกัน" : " — ยังไม่มีรูป เพิ่มรูปเพื่อให้ agent เลือกใช้ตามสถานการณ์";
             foreach (var item in items)
             {
                 var id = item.S("id");
+                var locked = item.At("unlockedAt").ValueKind is not JsonValueKind.String;
                 var image = new Image { Width = 112, Height = 84, Stretch = Stretch.UniformToFill };
                 var tile = new StackPanel { Width = 116, Spacing = 2, Tag = id };
                 tile.Children.Add(new Border { Child = image, CornerRadius = new CornerRadius(6), Background = Theme.Brush("Raised") });
-                tile.Children.Add(new TextBlock { Text = item.S("title"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.Brush(id == situation ? "Accent" : "Ink2") });
+                tile.Children.Add(new TextBlock
+                {
+                    Text = $"{(locked ? "🔒 " : "")}{item.S("title")}",
+                    FontSize = 11,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Foreground = Theme.Brush(locked ? "Faint" : id == situation ? "Accent" : "Ink2"),
+                });
                 AutomationProperties.SetName(tile, item.S("title"));
-                ToolTipService.SetToolTip(tile, item.S("title"));
+                ToolTipService.SetToolTip(tile, locked ? $"{item.S("title")} — ยังไม่ปลดล็อก (โชว์ครั้งแรกในแชต = ปลดล็อก)" : item.S("title"));
                 grid.Items.Add(tile);
                 if (id == chosen) grid.SelectedItem = tile;
                 _ = Thumb();
@@ -141,6 +152,7 @@ public sealed partial class ManagePage
                 return;
             }
             var id = item.S("id");
+            var locked = item.At("unlockedAt").ValueKind is not JsonValueKind.String;
             var preview = new Image { MaxHeight = 220, MaxWidth = 300, Stretch = Stretch.Uniform };
             _ = Show();
             async Task Show() => preview.Source = await Picture($"/api/gallery/{e}/{Uri.EscapeDataString(id)}");
@@ -157,6 +169,7 @@ public sealed partial class ManagePage
             var onShow = situation == id;
             var form = new StackPanel { Spacing = 8 };
             form.Children.Add(Ui.Title($"{id} · {(item.S("source") == "agent" ? "agent เพิ่มเอง" : "ผู้ใช้เพิ่ม")}", 13));
+            form.Children.Add(Ui.Pill(locked ? "ยังไม่ปลดล็อก — โชว์ครั้งแรกในแชตคือการปลดล็อก" : "ปลดล็อกแล้ว ✓", locked ? "Todo" : "Ok"));
             form.Children.Add(Ui.Field("ชื่อ", title));
             form.Children.Add(Ui.Field("แท็ก", tags));
             form.Children.Add(Ui.Field("คำอธิบาย", description));

@@ -106,3 +106,22 @@ test('the stdio prompt tells the desktop app to close its dialog on timeout, and
   input.write(`${JSON.stringify({ type: 'consent-response', id: 'new', allow: true })}\n`);
   assert.equal(await pending, true, 'the stale wait was dropped, so this answer reaches the new question');
 });
+
+test('a call the user already allowed in the chat (task / session / always) is not asked again on the PC', async () => {
+  const asked: string[] = [];
+  const consent = new LocalConsent({
+    prompt: {
+      async ask(request) {
+        asked.push(request.tool);
+        return false;
+      },
+    },
+  });
+  const base = { id: 'g', summary: 'do it', traceId: 'trace', tool: 'run_shell', risk: 'shell' as const };
+  for (const granted of ['task', 'session', 'always'] as const) {
+    assert.equal(await consent.allow({ ...base, granted }), true, granted);
+  }
+  assert.deepEqual(asked, []);
+  assert.equal(await consent.allow(base), false, 'without a grant it still asks');
+  assert.deepEqual(asked, ['run_shell']);
+});

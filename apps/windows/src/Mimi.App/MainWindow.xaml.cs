@@ -117,9 +117,24 @@ public sealed partial class MainWindow : Window
     public void ShowAndFocus()
     {
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
+        BringOnScreen();
         AppWindow.Show();
         Activate();
         Native.Win32.SetForegroundWindow(Handle);
+    }
+
+    /// <summary>A monitor that was unplugged or a changed resolution can leave the saved place off every screen: put the window back.</summary>
+    private void BringOnScreen()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored }) return;
+        var rect = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+        var work = DisplayArea.GetFromRect(rect, DisplayAreaFallback.Nearest).WorkArea;
+        var visibleWidth = Math.Min(rect.X + rect.Width, work.X + work.Width) - Math.Max(rect.X, work.X);
+        var visibleHeight = Math.Min(rect.Y + rect.Height, work.Y + work.Height) - Math.Max(rect.Y, work.Y);
+        if (visibleWidth >= 120 && visibleHeight >= 80) return;
+        var width = Math.Min(rect.Width, work.Width - 2 * Margin);
+        var height = Math.Min(rect.Height, work.Height - 2 * Margin);
+        AppWindow.MoveAndResize(new RectInt32(work.X + work.Width - width - Margin, work.Y + work.Height - height - Margin, width, height));
     }
 
     public void Hide() => AppWindow.Hide();
@@ -154,12 +169,12 @@ public sealed partial class MainWindow : Window
             Page.Settings => "ตั้งค่า",
             Page.Search => Loc.T("ค้นหา"),
             Page.Inbox => "การแจ้งเตือน",
-            Page.Agents => "Agent",
-            Page.Hub => "Hub",
-            Page.Workflows => "Workflow",
-            Page.Overseer => "AI Overseer",
+            Page.Agents => "ผู้ช่วย",
+            Page.Hub => "ของกลาง",
+            Page.Workflows => "งานอัตโนมัติ",
+            Page.Overseer => "ผู้ช่วยตั้งค่า",
             Page.MimiSettings => "ตั้งค่า",
-            Page.WorkflowEditor => "Workflow",
+            Page.WorkflowEditor => "งานอัตโนมัติ",
             _ => "Mimi",
         };
         RefreshAttention();

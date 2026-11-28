@@ -45,7 +45,7 @@ const isOn = (value: boolean | 'true' | 'false' | undefined, fallback: boolean):
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /**
- * `skill_create`: any agent that lists it may write a skill file (skills/<name>.md), not only the
+ * `skill_create`: any agent that lists it may write a skill (skills/<name>/SKILL.md), not only the
  * Overseer. A skill is instructions another run will follow as if they were its own, so this is
  * kept narrow on purpose: plain instructions only (no model, no tools of its own: a skill that
  * runs as a separate job with tools is set up in the hub), a built-in or hub-configured skill is
@@ -56,7 +56,7 @@ export function createSkillAuthorTools(deps: SkillAuthorDeps): ToolDefinition<an
   const skillCreate = defineTool({
     name: 'skill_create',
     description:
-      'Save a new skill: a reusable set of instructions for a kind of task, written as skills/<name>.md. Use it when the user asks you to turn a procedure into a skill, or after you worked out a repeatable way to do something and the user agrees. The skill is added to your own skill list (use_skill) from your next message. Plain instructions only. The user is asked to approve every save.',
+      'Save a new skill: a reusable set of instructions for a kind of task, written as skills/<name>/SKILL.md. Use it when the user asks you to turn a procedure into a skill, or after you worked out a repeatable way to do something and the user agrees. The skill is added to your own skill list (use_skill) from your next message. Plain instructions only. The user is asked to approve every save.',
     risk: 'write',
     target: 'core',
     inputSchema: z.object({
@@ -92,7 +92,7 @@ export function createSkillAuthorTools(deps: SkillAuthorDeps): ToolDefinition<an
       const attach = isOn(input.use, true);
       if (attach) deps.attach(context.agent, name);
       deps.changed();
-      return `Saved skill "${name}" (skills/${name}.md)${renamed ? ` — the name was cleaned up from "${input.name.trim()}" because a file name takes only a-z, 0-9 and "-"` : ''}.${attach ? ' It is in your skill list from your next message: call use_skill(name) to follow it.' : ''}`;
+      return `Saved skill "${name}" (skills/${name}/SKILL.md)${renamed ? ` — the name was cleaned up from "${input.name.trim()}" because a skill name takes only a-z, 0-9 and "-"` : ''}.${attach ? ' It is in your skill list from your next message: call use_skill(name) to follow it.' : ''}`;
     },
   });
   return [skillCreate];

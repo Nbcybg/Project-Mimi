@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.Json.Nodes;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.AppLifecycle;
 using Mimi.App.Audio;
 using Mimi.App.Native;
@@ -168,7 +170,7 @@ public sealed partial class App : Application
         {
             // From the agent's reader thread, not the UI thread: the UI thread is the one stuck inside the box.
             lock (cancelledConsents) cancelledConsents.Add(id);
-            Win32.DismissAsk(ConsentTitle);
+            Win32.DismissAsk(Loc.T(ConsentTitle));
         };
 
         window = new MainWindow(this);
@@ -180,6 +182,9 @@ public sealed partial class App : Application
         chatListView = new ChatListView(chatList);
         chatListView.Open += OpenChat;
         chatListView.Navigate += Navigate;
+        // งานแรกของหน้าแชตว่าง (งาน 5): การ์ดงานเปิดแชตพร้อมข้อความ (ไม่ส่งแทน) ปุ่มเล็กพาไปตัวช่วยตั้งค่า
+        chatListView.JobChosen += OpenJobDraft;
+        chatListView.SetupRequested += ShowSetup;
         chatList.OpenRequested += OpenChat;
         chatView = new ChatView(chat, () => window.Handle);
         stageData = new StageData(Session);
@@ -505,6 +510,11 @@ public sealed partial class App : Application
                 // Not for the chat the person is looking at.
                 if (!(windowActive && window.CurrentPage == Page.Chat && chat.ChatId == note.ChatId)) toasts.Show(note.Title, MessageFormat.Preview(note.Body, 300), note.ChatId);
                 break;
+            case ServerFrame.Error error when error.ChatId is { } chatId && !(windowActive && window.CurrentPage == Page.Chat && chat.ChatId == chatId):
+                // A turn that failed in a chat that is not on screen still has to be heard,
+                // with the code that says why (the open chat shows it in the log instead).
+                toasts.Show($"ผิดพลาด [{error.Code ?? "E-INTERNAL"}]", MessageFormat.Preview(error.Message, 300), chatId);
+                break;
             case ServerFrame.SecurityAlert:
                 toasts.Show("Mimi: มีการเข้าสู่ระบบใหม่", "บัญชีนี้เพิ่งเข้าสู่ระบบจากอุปกรณ์อื่น ถ้าไม่ใช่คุณ ให้เปลี่ยนรหัสผ่าน", null);
                 break;
@@ -598,6 +608,12 @@ public sealed partial class App : Application
 
     internal void ShowChats()
     {
+        // Signed out there is no chat list to go back to: the way forward is the sign-in screen.
+        if (current is null)
+        {
+            window.Show(Page.Connect);
+            return;
+        }
         if (window.CurrentPage == Page.Chat) chat.Close();
         chatList.Refresh();
         window.Show(Page.Chats);
@@ -607,7 +623,7 @@ public sealed partial class App : Application
     internal void ShowWorkflowEditor(System.Text.Json.JsonElement? workflow)
     {
         if (current is null) return;
-        window.Show(Page.WorkflowEditor, workflow is { } flow && flow.TryGetProperty("title", out var title) && title.GetString() is { Length: > 0 } shown ? shown : "Workflow");
+        window.Show(Page.WorkflowEditor, workflow is { } flow && flow.TryGetProperty("title", out var title) && title.GetString() is { Length: > 0 } shown ? shown : "งานอัตโนมัติ");
         workflowEditor.Open(workflow);
         ApplyTheme();
     }
@@ -672,8 +688,11 @@ public sealed partial class App : Application
         ApplyTheme();
     }
 
-    /// <summary>The wizard's last step: the direct chat with the agent opens and the test message goes once it is on screen.</summary>
-    internal async void StartTestChat(string agent, string text)
+    /// <summary>
+    /// ปิดท้ายตัวช่วยตั้งค่ากับการ์ดงานของหน้าแชตว่าง (งาน 5): แชตตัวต่อตัวกับผู้ช่วยเปิดขึ้นพร้อมข้อความในช่องพิมพ์
+    /// ตัวช่องเรียงท้ายข้อความ — ผู้ใช้ตรวจแล้วกดส่งเอง ไม่มี chat-send อัตโนมัติจากที่นี่
+    /// </summary>
+    internal async void StartJobChat(string agent, string text)
     {
         chatList.NewChat(agent);
         for (var tries = 0; tries < 60; tries++)
@@ -681,12 +700,87 @@ public sealed partial class App : Application
             await Task.Delay(150);
             if (window.CurrentPage == Page.Chat && chat.ChatId != 0 && chat.Chat?.AgentNames.Contains(agent) == true)
             {
-                chat.Draft = text;
-                chat.Send();
+                chatView.PrefillComposer(text);
                 return;
             }
         }
         ShowChats();
+    }
+
+    /// <summary>
+    /// การ์ดงานถูกเลือก (ChatListView.JobChosen): ถ้าเชื่อมผู้ให้บริการแล้ว หาผู้ช่วยของงานนี้ (มีไม่พอก็สร้างจากแบบตั้งต้น
+    /// ของงาน) แล้วเปิดแชตพร้อมข้อความของงานในช่องพิมพ์ — ยังไม่พร้อมก็บอกทางออกพร้อมปุ่มไปขั้น 0 ของตัวช่วยตั้งค่า ไม่ใช่หน้าเงียบ
+    /// </summary>
+    internal async void OpenJobDraft(string key)
+    {
+        if (current is null || FirstJobs.Of(key) is not { } job) return;
+        try
+        {
+            var settings = await Session.Ask(ClientFrames.Simple("settings-get"), "settings", "settings-get");
+            if (!settings.At("settings").B("ready"))
+            {
+                await JobsNotReady();
+                return;
+            }
+            var agent = await JobAgent(job);
+            if (agent is null)
+            {
+                await JobsNotReady();
+                return;
+            }
+            StartJobChat(agent, job.DraftText);
+        }
+        catch (Exception error) when (error is TimeoutException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            await JobsNotReady();
+        }
+    }
+
+    /// <summary>ใครทำงานนี้: ผู้ช่วยที่มาจากแบบของงาน → ผู้ช่วยหลัก → ตัวแรก — ยังไม่มีเลยก็สร้างจากแบบ (agent-presets + agent-save เดิม)</summary>
+    private async Task<string?> JobAgent(FirstJob job)
+    {
+        var reply = await Session.Ask(ClientFrames.Simple("agent-presets"), "agent-presets", "agent-presets");
+        var preset = reply.A("presets").FirstOrDefault(entry => entry.S("id") == job.PresetId);
+        var known = Session.Agents.Values.Where(agent => agent.Name != "overseer").ToList();
+        var presetName = preset.S("name");
+        if (known.FirstOrDefault(agent => agent.Name == presetName) is { } fromPreset) return fromPreset.Name;
+        if (known.Count > 0) return Session.DefaultAgent is { Length: > 0 } && Session.DefaultAgent != "overseer" ? Session.DefaultAgent : known[0].Name;
+        if (preset.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+        // สร้างเหมือนตัวช่วยตั้งค่า: ชื่อภายในเป็น slug จากชื่อที่แสดง (งาน 4) ซ้ำได้เติม -2, -3
+        var shown = preset.S("displayName");
+        var name = AgentSlug.Unique(AgentSlug.Slug(shown, presetName), Session.Agents.Keys.Append("overseer"));
+        await Session.Ask(ClientFrames.Json("agent-save", new JsonObject
+        {
+            ["agent"] = new JsonObject
+            {
+                ["name"] = name,
+                ["displayName"] = shown,
+                ["description"] = preset.S("description"),
+                ["systemPrompt"] = preset.S("systemPrompt"),
+                ["models"] = new JsonObject(),
+                ["tools"] = new JsonArray(preset.Strings("tools").Select(tool => (JsonNode)tool).ToArray()),
+                ["canMessage"] = new JsonArray(),
+                ["budgets"] = new JsonObject { ["maxRounds"] = 12, ["maxTokens"] = 200000 },
+            },
+        }), "agents", "agent-save");
+        return name;
+    }
+
+    /// <summary>ยังเริ่มงานไม่ได้ (ยังไม่ได้เชื่อมผู้ให้บริการ): บอกเหตุพร้อมปุ่มไปขั้น 0 ของตัวช่วยตั้งค่า — หน้าแชตยังอยู่เบื้องหลัง ไม่ปิด ไม่ throw</summary>
+    private async Task JobsNotReady()
+    {
+        if (DialogRoot is not { } root) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            RequestedTheme = Services.Theme.Element,
+            Title = "ยังเริ่มงานนี้ไม่ได้",
+            Content = new TextBlock { Text = "เชื่อมต่อผู้ให้บริการก่อน แล้วกลับมาเริ่มงานนี้", TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = "ไปตั้งค่า (3 ขั้น)",
+            CloseButtonText = "ปิด",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) ShowSetup();
     }
 
     private Workspace? workspace;
@@ -696,7 +790,9 @@ public sealed partial class App : Application
     {
         if (workspace is null)
         {
-            workspace = new Workspace(Config, () => SaveConfig(later: true), SendToChat);
+            // The real-browser mode of the Workspace pane keeps its own profile per account (SessionVault).
+            workspace = new Workspace(Config, () => SaveConfig(later: true), SendToChat,
+                () => folders.WorkspaceBrowserDir(Config.Server, current?.Username ?? "local"));
             workspace.Closed += (_, _) => workspace = null;
         }
         workspace.Activate();
@@ -760,7 +856,11 @@ public sealed partial class App : Application
 
     internal void ShowSearch()
     {
-        if (current is null) return;
+        if (current is null)
+        {
+            toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงค้นหาได้", null);
+            return;
+        }
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.Search);
         searchView.FocusField();
@@ -769,7 +869,11 @@ public sealed partial class App : Application
     /// <summary>Agent, Hub, Workflow, Overseer or Mimi's settings: the management pages.</summary>
     internal void ShowManage(Page page)
     {
-        if (current is null || !managed.TryGetValue(page, out var view)) return;
+        if (current is null || !managed.TryGetValue(page, out var view))
+        {
+            if (current is null) toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงใช้หน้านี้ได้", null);
+            return;
+        }
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(page);
         view.Showing();
@@ -799,7 +903,11 @@ public sealed partial class App : Application
 
     internal void ShowInbox()
     {
-        if (current is null) return;
+        if (current is null)
+        {
+            toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงดูการแจ้งเตือนได้", null);
+            return;
+        }
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.Inbox);
     }
@@ -817,8 +925,10 @@ public sealed partial class App : Application
     /// <summary>Settings: the menu of cards, or straight to one page (account, profile, prefs, appearance, memory, providers, defaults, system, backup).</summary>
     internal void ShowSettings(string tab = "")
     {
-        if (current is null) return;
-        if (window.CurrentPage == Page.Chat) chat.Close();
+        // Settings open even before signing in: the cards of this machine (appearance, this computer, the account's
+        // sign-out) work without a server, and the rest waits behind the page's offline banner instead of nothing
+        // happening at all — which is what a click on a dead button used to look like.
+        if (current is not null && window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.MimiSettings);
         settingsView.Refresh();
         managed[Page.MimiSettings].SelectKey(tab);
@@ -982,11 +1092,11 @@ public sealed partial class App : Application
         }
         // It timed out while another question was on screen: the agent already counted it as "no".
         if (Cancelled()) return;
-        var who = request.Agent.Length > 0 ? $"\nจาก agent: {request.Agent}" : "";
+        var who = request.Agent.Length > 0 ? $"\n{Loc.T("จาก agent: {agent}", request.Agent)}" : "";
         var allow = Win32.Ask(
-            ConsentTitle,
-            $"{(request.Summary.Length > 0 ? request.Summary : $"Mimi ขอใช้ {request.Tool} บนเครื่องนี้")}\n\nเครื่องมือ: {request.Tool} ({(request.Risk.Length > 0 ? request.Risk : "write")}){who}\n" +
-            "คำขอนี้มาจาก Mimi บนเซิร์ฟเวอร์ และจะทำบนเครื่องนี้เท่านั้น อ่านรายละเอียดก่อนกดอนุญาต (Yes = อนุญาต · ไม่ตอบภายใน 5 นาทีจะถือว่าไม่อนุญาต)",
+            Loc.T(ConsentTitle),
+            $"{(request.Summary.Length > 0 ? request.Summary : Loc.T("Mimi ขอใช้ {tool} บนเครื่องนี้", request.Tool))}\n\n{Loc.T("เครื่องมือ")}: {request.Tool} ({(request.Risk.Length > 0 ? request.Risk : "write")}){who}\n" +
+            Loc.T("คำขอนี้มาจาก Mimi บนเซิร์ฟเวอร์ และจะทำบนเครื่องนี้เท่านั้น อ่านรายละเอียดก่อนกดอนุญาต (Yes = อนุญาต · ไม่ตอบภายใน 5 นาทีจะถือว่าไม่อนุญาต)"),
             defaultNo: false);
         // Taken down because nobody answered: the agent stopped waiting, so there is nothing to answer.
         if (Cancelled()) return;

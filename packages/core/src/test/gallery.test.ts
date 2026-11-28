@@ -53,6 +53,26 @@ test('gallery store: update, previews, bad input', () => {
   assert.equal(store.readImage('mimi', item.id), undefined);
 });
 
+test('gallery store: the first show unlocks a picture and the count follows', () => {
+  const store = new GalleryStore(path.join(tmp, 'c'));
+  const first = add(store, 'First CG');
+  const second = add(store, 'Second CG');
+  assert.equal(store.unlockedCount('mimi'), 0, 'nothing unlocked yet');
+  assert.equal(store.get('mimi', first.id)!.unlockedAt, null, 'a new picture starts locked');
+
+  assert.equal(store.markShown('mimi', first.id), true, 'the first show is the unlock');
+  const at = store.get('mimi', first.id)!.unlockedAt!;
+  assert.ok(Date.parse(at) > 0);
+  assert.equal(store.markShown('mimi', first.id), false, 'showing again is not another unlock');
+  assert.equal(store.get('mimi', first.id)!.unlockedAt, at, 'the original time stays');
+  assert.equal(store.unlockedCount('mimi'), 1);
+  assert.equal(store.markShown('mimi', 'g99'), false, 'an unknown picture unlocks nothing');
+
+  // Still unlocked after a reload of the index from disk.
+  assert.equal(new GalleryStore(path.join(tmp, 'c')).unlockedCount('mimi'), 1);
+  assert.equal(store.get('mimi', second.id)!.unlockedAt, null, 'the other picture is still locked');
+});
+
 test('gallery tools: search, show, hide and add; the picture on show is the agent status', async () => {
   const target = await makeTestCore({});
   const { core } = target;
@@ -62,15 +82,22 @@ test('gallery tools: search, show, hide and add; the picture on show is the agen
 
   assert.match(await tool('gallery_search').execute({}, context), /gallery is empty/);
   const first = core.gallery.add('mimi', { title: 'Rainy cafe', tags: ['rain'], description: 'a quiet moment', mime: 'image/png', data: PNG, source: 'user' });
-  assert.match(await tool('gallery_search').execute({ query: 'rain' }, context), /g1: Rainy cafe \[rain\] - a quiet moment/);
+  assert.match(await tool('gallery_search').execute({ query: 'rain' }, context), /g1: Rainy cafe \[rain\] - a quiet moment \[locked: never shown yet\]/);
+  assert.match(await tool('gallery_search').execute({ query: 'rain' }, context), /\(1 picture in the whole gallery not unlocked yet\)/);
   assert.match(await tool('gallery_search').execute({ query: 'snow' }, context), /Nothing in your gallery matches/);
 
   await assert.rejects(tool('gallery_show').execute({ id: 'g9' }, context), /No picture "g9"/);
-  await tool('gallery_show').execute({ id: first.id }, context);
+  const shown = await tool('gallery_show').execute({ id: first.id }, context);
+  assert.match(shown, /ปลดล็อกแล้ว: นี่เป็นครั้งแรกที่ผู้เล่นเห็นรูปนี้/);
+  assert.equal(core.gallery.unlockedCount('mimi'), 1, 'the show unlocked the picture');
   assert.equal(core.status.get('mimi').situation, 'g1');
   assert.match(core.deps.contextExtras!(core.agents.get('mimi')), /situation: g1 = Rainy cafe \(a quiet moment\)/);
   await tool('gallery_hide').execute({}, context);
   assert.equal(core.status.get('mimi').situation, undefined);
+  assert.equal(core.gallery.unlockedCount('mimi'), 1, 'hiding does not relock');
+  const again = await tool('gallery_show').execute({ id: first.id }, context);
+  assert.doesNotMatch(again, /ปลดล็อก/, 'a later show is not another unlock');
+  assert.match(await tool('gallery_search').execute({ query: 'rain' }, context), /\(all unlocked\)/);
 
   // Adding: from a file in the allowed folder, or from a chat attachment; exactly one source.
   fs.writeFileSync(path.join(target.root, 'made.png'), PNG);

@@ -117,7 +117,11 @@ export function createDriveTools(source: MicrosoftAuthSource): ToolDefinition<an
         headers: { authorization: `Bearer ${await auth.accessToken()}` },
         signal: context.signal,
       });
-      if (!response.ok) throw new Error(`Microsoft Graph error ${response.status}: could not download the file`);
+      if (!response.ok) {
+        const failure = new Error(`Microsoft Graph error ${response.status}: could not download the file`);
+        (failure as Error & { status?: number }).status = response.status;
+        throw failure;
+      }
       const text = await response.text();
       return `${item.name ?? item.id}:\n${text.slice(0, OUTPUT_LIMIT)}${text.length > OUTPUT_LIMIT ? '\n… (truncated)' : ''}`;
     },

@@ -26,8 +26,8 @@ test('skill_create: any agent that lists it can write a plain skill, and gets it
     );
     assert.match(result, /Saved skill "thank-you-note"/);
 
-    // The file is a normal skill: frontmatter + the instructions, no model and no tools.
-    const file = path.join(config.skillsDir, 'thank-you-note.md');
+    // The skill is a normal folder skill: frontmatter + the instructions, no model and no tools.
+    const file = path.join(config.skillsDir, 'thank-you-note', 'SKILL.md');
     const source = fs.readFileSync(file, 'utf8');
     assert.match(source, /^---\nname: thank-you-note\ndescription: /);
     assert.doesNotMatch(source, /\nmodel:|\ntools:/);
@@ -54,10 +54,10 @@ test('skill_create: refuses to overwrite by accident, never touches built-in or 
 
     await run({ name: 'meal-plan', description: 'Plan meals', body: 'FIRST VERSION' });
     await assert.rejects(run({ name: 'meal-plan', description: 'Plan meals', body: 'SECOND' }), /already exists.*replace: true/s);
-    assert.match(fs.readFileSync(path.join(config.skillsDir, 'meal-plan.md'), 'utf8'), /FIRST VERSION/);
+    assert.match(fs.readFileSync(path.join(config.skillsDir, 'meal-plan', 'SKILL.md'), 'utf8'), /FIRST VERSION/);
 
     await run({ name: 'meal-plan', description: 'Plan meals better', body: 'SECOND VERSION', replace: true, use: false });
-    assert.match(fs.readFileSync(path.join(config.skillsDir, 'meal-plan.md'), 'utf8'), /SECOND VERSION/);
+    assert.match(fs.readFileSync(path.join(config.skillsDir, 'meal-plan', 'SKILL.md'), 'utf8'), /SECOND VERSION/);
     assert.equal(core.agents.get('mimi').skills.filter((skill) => skill === 'meal-plan').length, 1, 'attached once, not twice');
 
     // A built-in skill cannot be replaced, with or without the flag.
@@ -66,7 +66,7 @@ test('skill_create: refuses to overwrite by accident, never touches built-in or 
     // A skill the user configured in the hub with its own model or tools is not flattened into plain text.
     saveSkill(config.skillsDir, { name: 'hub-job', description: 'Runs on a model', model: 'nope', tools: ['read_memory'], body: 'HUB' });
     await assert.rejects(run({ name: 'hub-job', description: 'x', body: 'x', replace: true }), /own model or tools/);
-    assert.match(fs.readFileSync(path.join(config.skillsDir, 'hub-job.md'), 'utf8'), /HUB/);
+    assert.match(fs.readFileSync(path.join(config.skillsDir, 'hub-job', 'SKILL.md'), 'utf8'), /HUB/);
 
     // The name is a file name: only lowercase letters, digits and "-" reach the disk, and what a model writes in the
     // user's language is cleaned up instead of refused (a refusal it cannot fix looks like "the tool does not work").
@@ -84,7 +84,7 @@ test('skill_create: refuses to overwrite by accident, never touches built-in or 
     // Booleans sent as text still count.
     assert.ok(tool.inputSchema.parse({ name: 'x', description: 'x', body: 'x', replace: 'true', use: 'false' }));
     await run({ name: 'meal-plan', description: 'Plan meals v3', body: 'THIRD VERSION', replace: 'true', use: 'false' });
-    assert.match(fs.readFileSync(path.join(config.skillsDir, 'meal-plan.md'), 'utf8'), /THIRD VERSION/);
+    assert.match(fs.readFileSync(path.join(config.skillsDir, 'meal-plan', 'SKILL.md'), 'utf8'), /THIRD VERSION/);
   } finally {
     await testCore.cleanup();
   }
@@ -111,7 +111,7 @@ test('skill_create through a real agent turn: offered to an agent that never lis
     const result = eventsOf(events, 'tool-result').find((event) => event.result.name === 'skill_create');
     assert.ok(result, 'the call ended with a result');
     assert.equal(result.result.ok, true, `skill_create failed: ${JSON.stringify(result.result)}`);
-    assert.ok(fs.existsSync(path.join(config.skillsDir, 'packing-list.md')), 'the skill file is on disk');
+    assert.ok(fs.existsSync(path.join(config.skillsDir, 'packing-list', 'SKILL.md')), 'the skill folder is on disk');
   } finally {
     await testCore.cleanup();
   }

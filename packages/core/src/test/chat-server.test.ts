@@ -211,14 +211,17 @@ test('hubs over the socket: model pool, skills, status and agent pictures', asyn
     description: 'Write a report',
     model: 'creative',
     tools: ['read_memory'],
+    files: [],
     body: 'REPORT RULES',
   });
-  assert.match(fs.readFileSync(path.join(app.root, 'user', 'skills', 'report.md'), 'utf8'), /model: creative\ntools:\n  - read_memory/);
+  // Skills are folders now (the Anthropic format): SKILL.md plus whatever files they bundle.
+  assert.match(fs.readFileSync(path.join(app.root, 'user', 'skills', 'report', 'SKILL.md'), 'utf8'), /model: creative\ntools:\n  - read_memory/);
   const builtin = skills.skills.find((skill) => skill.name === 'workflow-builder')!;
   assert.equal(builtin.builtin, true);
   assert.match(builtin.body, /workflow_save/);
   await refuse({ type: 'skill-save', skill: { name: 'x', description: 'x', model: 'nope', tools: [], body: 'x' } }, /Unknown model preset "nope"/);
   await refuse({ type: 'skill-save', skill: { name: 'y', description: 'y', model: '', tools: ['no_tool'], body: 'y' } }, /Unknown tool "no_tool"/);
+  await refuse({ type: 'skill-delete', name: 'workflow-builder' }, /built in/);
 
   const agents = await app.ask({ type: 'agents-list' }, 'agents');
   const mimi = agents.agents.find((agent) => agent.name === 'mimi')!;
@@ -231,9 +234,29 @@ test('hubs over the socket: model pool, skills, status and agent pictures', asyn
   await refuse({ type: 'agent-save', renameFrom: 'mimi', agent: { ...mimi, models: { model: 'creative' }, skills: ['ghost'] } }, /Skill "ghost" does not exist/);
   await refuse({ type: 'preset-delete', name: 'creative' }, /still used by: agent mimi, skill report/);
 
-  // Renaming a skill follows it into the agents; deleting takes it away from them.
+  // Renaming a skill follows it into the agents (with its bundled files); deleting takes it away from them.
   await app.ask({ type: 'skill-save', renameFrom: 'report', skill: { name: 'brief', description: 'Write a brief', model: '', tools: [], body: 'BRIEF' } }, 'skills');
   assert.deepEqual(app.server.core.agents.get('mimi').skills, ['brief']);
+  assert.ok(!fs.existsSync(path.join(app.root, 'user', 'skills', 'report')), 'the old folder moved away');
+  assert.match(fs.readFileSync(path.join(app.root, 'user', 'skills', 'brief', 'SKILL.md'), 'utf8'), /BRIEF/);
+
+  // A skill folder with bundled files: the hub lists them, the .zip carries them, the import brings them back.
+  const skillsDir = path.join(app.root, 'user', 'skills');
+  fs.mkdirSync(path.join(skillsDir, 'pdf', 'references'), { recursive: true });
+  fs.writeFileSync(path.join(skillsDir, 'pdf', 'SKILL.md'), '---\nname: pdf\ndescription: แตกไฟล์ PDF\n---\nExtract with pdfplumber.');
+  fs.writeFileSync(path.join(skillsDir, 'pdf', 'references', 'forms.md'), '# Forms');
+  const withFiles = await app.ask({ type: 'skills-list' }, 'skills');
+  assert.deepEqual(withFiles.skills.find((skill) => skill.name === 'pdf')?.files, ['references/forms.md']);
+  const zip = Buffer.from(await (await app.api('/api/skill-archive/pdf')).arrayBuffer());
+  assert.equal((await app.api('/api/skill-archive/missing')).status, 404);
+  await app.ask({ type: 'skill-delete', name: 'pdf' }, 'skills');
+  assert.ok(!fs.existsSync(path.join(skillsDir, 'pdf')));
+  const imported = (await (await app.api('/api/skill-archive', { method: 'POST', body: zip })).json()) as { name: string; files: string[] };
+  assert.deepEqual([imported.name, imported.files], ['pdf', ['references/forms.md']]);
+  // The broadcast after the import is the one that counts (earlier replies are still in the inbox).
+  const back = await app.ask(null, 'skills', (reply) => reply.skills.some((skill) => skill.name === 'pdf' && (skill.files ?? []).includes('references/forms.md')));
+  assert.deepEqual(back.skills.find((skill) => skill.name === 'pdf')?.files, ['references/forms.md']);
+
   await app.ask({ type: 'skill-delete', name: 'brief' }, 'skills');
   assert.deepEqual(app.server.core.agents.get('mimi').skills, []);
 
@@ -380,6 +403,10 @@ test('situation gallery over HTTP and the socket', async () => {
 
   // Showing is a status; deleting the picture on show clears it; a rename carries the gallery along.
   await app.ask({ type: 'status-set', agent: 'mimi', key: 'situation', value: 'g1' }, 'status');
+  // The gallery game: whatever put the picture over the chat (here the user's status-set),
+  // the first show unlocks it and gallery-list says how many are collected.
+  const collected = await app.ask({ type: 'gallery-list', agent: 'mimi' }, 'gallery');
+  assert.deepEqual([collected.unlocked, collected.items[0]!.unlockedAt != null], [1, true]);
   const agents = await app.ask({ type: 'agents-list' }, 'agents');
   const mimi = agents.agents.find((agent) => agent.name === 'mimi')!;
   await app.ask({ type: 'agent-save', renameFrom: 'mimi', agent: { ...mimi, name: 'mimi2', models: {} } }, 'agents');

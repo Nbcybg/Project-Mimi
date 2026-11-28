@@ -99,6 +99,33 @@ public sealed class ElectronParityTests
     }
 
     [Fact]
+    public void The_workspace_browser_pane_can_open_a_real_firefox_edge_or_chrome_window()
+    {
+        var env = new Dictionary<string, string?> { ["ProgramFiles(x86)"] = @"C:\PF86", ["ProgramFiles"] = @"C:\PF", ["LOCALAPPDATA"] = @"C:\Users\x\AppData\Local" };
+        string? Env(string name) => env.GetValueOrDefault(name);
+        // Firefox is looked for where Mozilla installs it (Program Files, then x86, then per-user).
+        var firefox = Path.Combine(@"C:\PF", "Mozilla Firefox", "firefox.exe");
+        Assert.Equal(firefox, HumanBrowser.Find("firefox", Env, file => file == firefox));
+        Assert.Null(HumanBrowser.Find("firefox", Env, _ => false));
+        Assert.Null(HumanBrowser.Find("webview2", Env, _ => true)); // the embedded pane has no executable
+        env["MIMI_BROWSER_PATH"] = @"D:\custom.exe";
+        Assert.Equal(@"D:\custom.exe", HumanBrowser.Find("edge", Env, _ => true));
+
+        // Firefox runs with its own profile and -no-remote; a Chromium engine with --user-data-dir.
+        var ff = HumanBrowser.Arguments("firefox", @"C:\prof", "https://mimi.app");
+        Assert.Equal(["-profile", @"C:\prof", "-no-remote", "https://mimi.app"], ff);
+        var edge = HumanBrowser.Arguments("edge", @"C:\prof", "about:blank");
+        Assert.Contains(@"--user-data-dir=C:\prof", edge);
+        Assert.Contains("about:blank", edge);
+        // The workspace window is the person's, not the agent's: no driving port.
+        Assert.DoesNotContain(edge, arg => arg.StartsWith("--remote-debugging-port", StringComparison.Ordinal));
+
+        // Only known engines load from config.
+        Assert.True(HumanBrowser.Known("firefox"));
+        Assert.False(HumanBrowser.Known("netscape"));
+    }
+
+    [Fact]
     public async Task Push_info_says_whether_windows_push_works_and_an_old_server_has_none()
     {
         var reply = "";

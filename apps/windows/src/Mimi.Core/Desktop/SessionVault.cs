@@ -93,4 +93,11 @@ public sealed record AppFolders(string Root, string Config, string Session, stri
         var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{server}\n{username}")))[..16];
         return Path.Combine(Cache, "agent-browser", id);
     }
+
+    /// <summary>The Workspace browser's profile of one account — the real browser window a person opens from the Workspace pane.</summary>
+    public string WorkspaceBrowserDir(string server, string username)
+    {
+        var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{server}\n{username}")))[..16];
+        return Path.Combine(Cache, "workspace-browser", id);
+    }
 }

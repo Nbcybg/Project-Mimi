@@ -226,6 +226,11 @@ export interface SkillView {
   model: string;
   /** Tools the skill may use when it runs on its own model. */
   tools: string[];
+  /**
+   * Files bundled with the skill, relative to its folder with `/` separators
+   * (`references/forms.md`). Older servers do not send this.
+   */
+  files?: string[];
   /** The instructions. */
   body: string;
   /** Ships with the app; editing it creates a user copy. */
@@ -467,6 +472,8 @@ export interface AgentView {
   permissions?: Record<string, 'allow' | 'ask' | 'deny'>;
   /** What this agent does with a tool that would need approval: ask (default), allow, deny, or plan (say first, then ask). */
   permissionMode?: AgentPermissionMode;
+  /** The AI Overseer's own powers (authoring + machine tools, any agent's workflows). Off unless chosen. */
+  overseerPowers?: boolean;
   /** Agents this one may message. */
   canMessage: string[];
   budgets: { maxRounds: number; maxTokens: number };
@@ -787,7 +794,7 @@ export type ClientMessage =
   /** The pack catalog and the installed packs; answered with `packs`. */
   | { type: 'packs-list' }
   /** Checks (preview) or installs a catalog pack (`id`) or a pack file (`source`, JSON); answered with `pack-report`. */
-  | { type: 'pack-preview' | 'pack-install'; reqId?: number; id?: string; source?: string }
+  | { type: 'pack-preview' | 'pack-install'; reqId?: number; id?: string; source?: string; url?: string; sha256?: string }
   /** Lists what removing an installed pack would delete, or removes it; answered with `pack-remove-report`. */
   | { type: 'pack-remove-preview' | 'pack-remove'; reqId?: number; id: string }
   /** Starter agents for the first-run wizard; answered with `agent-presets`. */
@@ -1142,7 +1149,7 @@ export type ServerMessage =
   | { type: 'workflow-runs'; workflow: string; runs: WorkflowRunSummary[] }
   | { type: 'knowledge'; collections: KnowledgeCollectionView[]; saved?: string }
   | { type: 'wardrobe'; outfits: WardrobeOutfitView[]; saved?: string }
-  | { type: 'gallery'; agent: string; query: string; offset: number; total: number; items: GalleryItemView[] }
+  | { type: 'gallery'; agent: string; query: string; offset: number; total: number; items: GalleryItemView[]; unlocked?: number }
   /** A picture was added, changed or removed (the manager asks for the list again). */
   | { type: 'gallery-changed'; agent: string }
   | { type: 'backgrounds'; items: BackgroundView[]; settings: BackgroundSettingsView; saved?: string }
@@ -1283,6 +1290,11 @@ export type PcRequest = {
   agent: string;
   /** Set when the call belongs to a task, so local consent can last for that task. */
   taskId?: string;
+  /**
+   * The user already chose "allow for this task / this session / always" for this tool in the
+   * chat. The PC agent then skips its own question. Never set for tools that always ask.
+   */
+  granted?: 'task' | 'session' | 'always';
   /**
    * Project roots the core approved for shell commands. The PC agent intersects them
    * with its own folder allowlist, so a request can narrow but never widen what runs.

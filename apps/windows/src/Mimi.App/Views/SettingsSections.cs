@@ -86,6 +86,9 @@ internal static class SettingsSections
         Paint();
         holder.Loaded += (_, _) => Paint();
         Theme.Changed += Paint;
+        // The server's answer (welcome/ui) can arrive after the panel was painted once at launch: repaint, or the
+        // toggles keep showing their fallbacks and a change looks like it did not stick.
+        app.Session.UiChanged += Paint;
         return holder;
     }
 

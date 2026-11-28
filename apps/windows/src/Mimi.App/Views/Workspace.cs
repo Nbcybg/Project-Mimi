@@ -41,6 +41,12 @@ internal sealed partial class Workspace : Window
     private readonly TextBlock saved = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
     private readonly WebView2 browser = new();
     private readonly TextBox url = new() { PlaceholderText = "พิมพ์ URL หรือคำค้น", IsSpellCheckEnabled = false };
+    /// <summary>The browser pane's two faces: the embedded WebView2, and the placeholder shown when a real browser window (Firefox/Edge/Chrome) is the engine.</summary>
+    private readonly Grid browserView = new();
+    private readonly TextBlock externalStatus = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
+    private System.Diagnostics.Process? externalBrowser;
+    private Control[] navigationButtons = [];
+    private readonly Func<string>? browserProfile;
     private readonly WebView2 terminal = new();
     private readonly TextBlock termStatus = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid annotate = new() { Visibility = Visibility.Collapsed };
@@ -57,11 +63,12 @@ internal sealed partial class Workspace : Window
 
     private readonly Func<byte[], string, Task<bool>>? sendToChat;
 
-    public Workspace(AppConfig config, Action save, Func<byte[], string, Task<bool>>? sendToChat = null)
+    public Workspace(AppConfig config, Action save, Func<byte[], string, Task<bool>>? sendToChat = null, Func<string>? browserProfile = null)
     {
         this.config = config;
         this.save = save;
         this.sendToChat = sendToChat;
+        this.browserProfile = browserProfile;
         Title = "Mimi Workspace";
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Mimi.ico"));
         var area = DisplayArea.Primary.WorkArea;
@@ -117,6 +124,7 @@ internal sealed partial class Workspace : Window
         root = Directory.Exists(config.WorkspaceRoot) ? config.WorkspaceRoot : config.PcAgent.Folders.FirstOrDefault(Directory.Exists) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         ShowRoot();
         _ = StartBrowser();
+        PaintEngine();
         _ = StartTerminal();
     }
 
@@ -339,6 +347,7 @@ internal sealed partial class Workspace : Window
             Grid.SetColumn((FrameworkElement)items[i], i);
             bar.Children.Add(items[i]);
         }
+        navigationButtons = [.. items.Take(4).Cast<Control>()];
         AutomationProperties.SetAutomationId(url, "WorkspaceUrl");
         url.KeyDown += (_, e) =>
         {
@@ -350,13 +359,126 @@ internal sealed partial class Workspace : Window
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var view = new Grid();
-        view.Children.Add(browser);
-        view.Children.Add(AnnotateLayer());
-        Grid.SetRow(view, 1);
+        browserView.Children.Add(browser);
+        browserView.Children.Add(AnnotateLayer());
+        Grid.SetRow(browserView, 1);
         body.Children.Add(bar);
-        body.Children.Add(view);
-        return Pane("BROWSER", null, body, "WorkspaceBrowserPane");
+        body.Children.Add(browserView);
+        // The engine picker of the pane header: the embedded WebView2, or a real window of
+        // Firefox / Edge / Chrome with a profile of its own (Gecko cannot be embedded in WinUI).
+        var engine = Ui.Seg(HumanBrowser.Engines.Select(entry => (entry.Engine, entry.Label)).ToList(), EngineOf(), PickEngine, "WorkspaceEngine");
+        return Pane("BROWSER", engine, body, "WorkspaceBrowserPane");
+    }
+
+    private string EngineOf() => HumanBrowser.Known(config.WorkspaceBrowser) ? config.WorkspaceBrowser : "webview2";
+
+    private void PickEngine(string engine)
+    {
+        if (engine == EngineOf()) return;
+        config.WorkspaceBrowser = engine;
+        save();
+        PaintEngine();
+    }
+
+    /// <summary>Pane header hint of the engine: where the window is, or that it is embedded.</summary>
+    private FrameworkElement EnginePanel()
+    {
+        var engine = EngineOf();
+        var stack = new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center };
+        var label = HumanBrowser.Engines.First(entry => entry.Engine == engine).Label;
+        stack.Children.Add(new TextBlock { Text = $"🪟 {label}", FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
+        stack.Children.Add(Ui.Hint(
+            engine == "webview2"
+                ? "หน้าเว็บแสดงในแผงนี้ — ปุ่ม ✎ วาดทับภาพหน้าเว็บได้ (เปลี่ยน engine ได้ที่ปุ่มมุมขวาบนของแผง)"
+                : "เบราว์เซอร์จริงเปิดเป็นหน้าต่างแยกด้วยโปรไฟล์ของ Mimi (ล็อกอินเว็บเอง cookie อยู่หลังปิด) — แผงนี้ใช้ไม่ได้ขณะเป็นโหมดนี้",
+            "Muted"));
+        if (engine != "webview2") stack.Children.Add(Ui.Button($"เปิดหน้าต่าง {label}", () => _ = OpenExternal(), "pri", "WorkspaceOpenExternal"));
+        stack.Children.Add(externalStatus);
+        var panel = new Grid { Background = Theme.Brush("Bg") };
+        panel.Children.Add(new Border { Child = stack, Padding = new Thickness(24), MaxWidth = 420, CornerRadius = new CornerRadius(12), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1) });
+        panel.SizeChanged += (_, _) => stack.Margin = new Thickness(0, Math.Max(12, panel.ActualHeight / 2 - 110), 0, 0);
+        return panel;
+    }
+
+    private FrameworkElement? externalPanel;
+
+    private async Task OpenExternal()
+    {
+        var engine = EngineOf();
+        var label = HumanBrowser.Engines.First(entry => entry.Engine == engine).Label;
+        if (externalBrowser is { HasExited: false })
+        {
+            externalStatus.Text = $"หน้าต่าง {label} เปิดอยู่แล้ว — ปิดหน้าต่างนั้นก่อนจึงจะเปิดที่อยู่อื่นได้ (โปรไฟล์เดียวเปิดได้หน้าต่างเดียว)";
+            return;
+        }
+        var path = HumanBrowser.Find(engine, Environment.GetEnvironmentVariable, File.Exists);
+        if (path is null)
+        {
+            externalStatus.Text = $"ไม่พบ {label} บนเครื่องนี้ — ติดตั้งก่อน (หรือตั้ง MIMI_BROWSER_PATH ชี้โปรแกรม) หรือใช้โหมด \"ในแผง\"";
+            return;
+        }
+        var profile = browserProfile?.Invoke() ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mimi-workspace-browser");
+        Directory.CreateDirectory(profile);
+        var address = url.Text.Trim().Length > 0 ? Address(url.Text) : "about:blank";
+        var start = new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false };
+        foreach (var argument in HumanBrowser.Arguments(engine, profile, address)) start.ArgumentList.Add(argument);
+        try
+        {
+            externalBrowser = System.Diagnostics.Process.Start(start);
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            externalStatus.Text = $"เปิดไม่ได้: {error.Message}";
+            return;
+        }
+        if (externalBrowser is null) return;
+        externalStatus.Text = $"หน้าต่าง {label} เปิดอยู่ — ใช้งาน/ล็อกอินในหน้าต่างนั้น (โปรไฟล์ของ Mimi เก็บ cookie ไว้)";
+        try
+        {
+            externalBrowser.EnableRaisingEvents = true;
+            externalBrowser.Exited += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                externalStatus.Text = $"หน้าต่าง {label} ปิดแล้ว — พิมพ์ที่อยู่แล้วกด \"เปิดหน้าต่าง {label}\" อีกครั้งได้";
+            });
+        }
+        catch (Exception)
+        {
+            // Some engines hand the window to an already-running process; the status line stays as it is.
+        }
+    }
+
+    /// <summary>Shows the embedded pane or the external-window placeholder of the engine now chosen.</summary>
+    private void PaintEngine()
+    {
+        var embedded = EngineOf() == "webview2";
+        browserView.Visibility = embedded ? Visibility.Visible : Visibility.Collapsed;
+        if (embedded)
+        {
+            if (externalPanel is not null) browserView.Children.Remove(externalPanel);
+            externalPanel = null;
+        }
+        else
+        {
+            externalPanel ??= EnginePanel();
+            if (!browserView.Children.Contains(externalPanel)) browserView.Children.Add(externalPanel);
+        }
+        foreach (var button in navigationButtons) button.IsEnabled = embedded;
+        // The embedded pane that failed to start (no WebView2 runtime) keeps its disabled box; a real window takes addresses.
+        if (!embedded) url.IsEnabled = true;
+    }
+
+    private void Go()
+    {
+        if (url.Text.Trim().Length == 0) return;
+        if (EngineOf() == "webview2")
+        {
+            if (browser.CoreWebView2 is null) return;
+            browser.CoreWebView2.Navigate(Address(url.Text));
+        }
+        else
+        {
+            _ = OpenExternal();
+        }
     }
 
     private async Task StartBrowser()
@@ -391,12 +513,6 @@ internal sealed partial class Workspace : Window
         if (!typed.Contains(' ') && typed.Contains('.') && Uri.TryCreate($"https://{typed}", UriKind.Absolute, out var host)) return host.ToString();
         if (typed.StartsWith("localhost", StringComparison.OrdinalIgnoreCase)) return $"http://{typed}";
         return $"https://www.bing.com/search?q={Uri.EscapeDataString(typed)}";
-    }
-
-    private void Go()
-    {
-        if (url.Text.Trim().Length == 0 || browser.CoreWebView2 is null) return;
-        browser.CoreWebView2.Navigate(Address(url.Text));
     }
 
     // ---------- drawing on a picture of the page (workspace-annotate.js) ----------

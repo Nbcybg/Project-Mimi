@@ -174,7 +174,9 @@ public sealed partial class ChatView : UserControl
         var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (shift) return;
         e.Handled = true;
-        ViewModel.Send();
+        // ระหว่าง AI กำลังตอบ: Enter = แทรก (หยุดคำตอบแล้วถามต่อทันที) · Ctrl+Enter = เข้าคิวรอคำตอบจบ (core ต่อคิวเอง)
+        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        ViewModel.Send(queued: ctrl);
     }
 
     private static T Tagged<T>(object sender) => (T)((FrameworkElement)sender).Tag;

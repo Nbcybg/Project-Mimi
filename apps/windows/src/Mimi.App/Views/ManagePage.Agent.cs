@@ -21,6 +21,50 @@ public sealed partial class ManagePage
 {
     private static readonly string[] QuickEmoji = ["😊", "😄", "😂", "🥰", "😍", "😉", "😳", "😮", "🤔", "😅", "😢", "😭", "😠", "😴", "🥺", "❤️"];
 
+    // ---------- ชื่อของ agent (งาน 4) ----------
+
+    /// <summary>
+    /// ชื่อที่แสดง (พิมพ์ภาษาอะไรก็ได้) กับชื่อภายในที่อ่านอย่างเดียว — สร้างจากชื่อที่แสดงให้เองระหว่างพิมพ์ (agent ใหม่)
+    /// หรือกด "สร้างใหม่จากชื่อ" (agent เดิม) ชื่อภายในเป็น slug ตามรูปแบบไฟล์ของ core จึงแปลงให้ที่นี่ ไม่แก้ regex ฝั่งเซิร์ฟเวอร์
+    /// </summary>
+    private FrameworkElement AgentNames(EntityList list, JsonObject agent, string? self)
+    {
+        HashSet<string> Taken() => list.Rows.Select(row => row.Id).Where(id => id != self).Append("overseer").ToHashSet();
+        // ยังไม่มีชื่อภายใน (agent ใหม่) = ชื่อภายในตามชื่อที่แสดงไปเรื่อย ๆ จนกว่าจะกดสร้างเอง (agent เดิมไม่แตะชื่อภายในจนกว่าจะขอ)
+        var auto = agent.Str("name").Length == 0;
+        var shown = new TextBox { Text = agent.Str("displayName"), PlaceholderText = "เช่น ผู้ช่วยร้านกาแฟ" };
+        AutomationProperties.SetAutomationId(shown, "AgentDisplayName");
+        var slug = new TextBlock { FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        void PaintSlug() => slug.Text = agent.Str("name") is { Length: > 0 } name ? $"ชื่อภายใน: {name}" : "ชื่อภายใน: (จะสร้างให้เองจากชื่อที่แสดงเมื่อบันทึก)";
+        shown.TextChanged += (_, _) =>
+        {
+            agent["displayName"] = shown.Text;
+            if (auto) agent["name"] = AgentSlug.Slug(shown.Text.Trim(), "");
+            PaintSlug();
+        };
+        PaintSlug();
+        var body = new StackPanel { Spacing = 4 };
+        body.Children.Add(new TextBlock { Text = "ชื่อที่แสดง", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInk2Brush") });
+        body.Children.Add(shown);
+        body.Children.Add(slug);
+        body.Children.Add(Ui.Button("สร้างใหม่จากชื่อ", () =>
+        {
+            auto = false;
+            var keep = agent.Str("name");
+            agent["name"] = AgentSlug.Unique(AgentSlug.Slug(shown.Text.Trim(), keep is { Length: > 0 } ? keep : "agent"), Taken());
+            PaintSlug();
+        }, "", "AgentSlugNew"));
+        return new Border
+        {
+            Background = Brush("MimiPanelBrush"),
+            BorderBrush = Brush("MimiLineBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = body,
+        };
+    }
+
     private FrameworkElement AgentExtras(EntityList list, JsonObject agent)
     {
         var stack = new StackPanel { Spacing = 12 };
@@ -67,6 +111,20 @@ public sealed partial class ManagePage
         lazy.Toggled += (_, _) => agent["lazyTools"] = lazy.IsOn;
         body.Children.Add(lazy);
         body.Children.Add(Ui.Hint("เปิด = ส่งเฉพาะ tool_search แล้วโหลดเครื่องมือเมื่อโมเดลขอ (เหมาะกับเครื่องมือเยอะ)"));
+        var powers = new ToggleSwitch
+        {
+            Header = "อำนาจระดับ AI Overseer (overseer_powers)",
+            IsOn = agent["overseerPowers"] is JsonValue powersValue && powersValue.TryGetValue<bool>(out var powersOn) && powersOn,
+            OnContent = "เปิด",
+            OffContent = "ปิด",
+        };
+        powers.Toggled += (_, _) =>
+        {
+            if (powers.IsOn) agent["overseerPowers"] = true;
+            else agent.Remove("overseerPowers");
+        };
+        body.Children.Add(powers);
+        body.Children.Add(Ui.Hint("เปิด = agent นี้ได้เครื่องมือของ Overseer (แก้ agent/เครื่องมือ/skill/workflow ของทุกตัว, อ่านแชต, รันคำสั่งและใช้เบราว์เซอร์บนเครื่อง) — งานที่เขียนหรือรันยังต้องขออนุญาตเหมือนเดิม และห้ามคู่กับเครื่องมืออ่านเว็บภายนอก"));
         var search = new TextBox { PlaceholderText = "กรองชื่อเครื่องมือ", FontSize = 12 };
         body.Children.Add(search);
         var list = new StackPanel { Spacing = 2 };

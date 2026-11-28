@@ -7,6 +7,8 @@ import type { RunInput } from '../loop/agent-loop.ts';
 import { groupInstructions } from '../loop/prompt-builder.ts';
 import { renderPromptVars } from '../loop/prompt-vars.ts';
 import type { ModelService } from '../providers/routing.ts';
+import type { Skill } from '../skills/skills.ts';
+import type { HookEngine } from '../hooks/hooks.ts';
 import type { UsageLogger } from '../usage/logger.ts';
 import {
   type Attachment,
@@ -73,6 +75,10 @@ export interface ChatEngineDeps {
   maxGroupTurns: number;
   /** Runs one agent (and whoever it hands off to); returns the finish of the first run. */
   run(input: RunInput, thread: string): AsyncGenerator<AgentEvent, RunFinish | undefined>;
+  /** The skills of an agent — the chat's slash commands ("/name") run one of the answerer's skills. */
+  skills?: (agent: AgentDefinition) => Skill[];
+  /** Lifecycle hooks: a session that opened itself, and the end of each turn. */
+  hooks?: Pick<HookEngine, 'sessionStart' | 'turnEnd'>;
   /** Called before each agent's run (compaction check) and once after the turn (background jobs). */
   beforeRun(thread: string, agent: AgentDefinition): Promise<void>;
   afterTurn(turn: { thread: string; traceId: string; agent: AgentDefinition; finish: RunFinish | undefined }): void;
@@ -87,6 +93,33 @@ const TITLE_LIMIT = 48;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * A chat message that is a slash command: "/name" or "/name with arguments", naming a
+ * skill of the agent that answers — the same skills `use_skill` knows. Anything else
+ * (an unknown name, a path like "/etc/hosts", a "/" in the middle of a message) is not a
+ * command and reaches the model as plain text.
+ */
+const SLASH_COMMAND = /^\/([a-z][a-z0-9-]*)(?:\s+([\s\S]*))?$/;
+
+export function slashCommand(text: string, skills: Skill[]): { name: string; args: string } | null {
+  const match = SLASH_COMMAND.exec(text.trim());
+  if (!match || !skills.some((skill) => skill.name === match[1])) return null;
+  return { name: match[1]!, args: (match[2] ?? '').trim() };
+}
+
+/**
+ * What the run is told about the command: call `use_skill` right away instead of waiting
+ * for the model to decide. The user's message is stored exactly as typed.
+ */
+function slashInstructions(command: { name: string; args: string }): string {
+  return [
+    '## Slash command',
+    `The user's message is the slash command "/${command.name}" — an explicit request to run the skill "${command.name}" now.`,
+    `Call use_skill as your first action this turn, without asking the user anything first — name "${command.name}"${command.args ? ' and the arguments below as input' : ''} — then follow (or answer with) what it returns.`,
+    ...(command.args ? [`Arguments typed after the command: ${command.args}`] : []),
+  ].join('\n');
 }
 
 /**
@@ -150,7 +183,22 @@ export class ChatEngine {
     const queue = addressed.length > 0 ? addressed : [members[0]!.name];
     const first = members.find((member) => member.name === queue[0])!;
 
+    // The chat's slash command ("/name"), as Claude Code's: only when the answering agent
+    // has a skill of that name; a forward is a quote, not a command.
+    const slash = input.forward ? null : slashCommand(input.text, deps.skills?.(first) ?? []);
+
     const traceId = randomUUID();
+    // A hook may watch a session open itself (SessionStart, fire-and-forget: never delays the reply).
+    if (started) {
+      void deps.hooks?.sessionStart({
+        event: 'SessionStart',
+        agent: first.name,
+        chatId: chat.id,
+        sessionId: session.id,
+        thread,
+        traceId,
+      });
+    }
     const isFirstMessage = deps.messages.page(thread, undefined, 1).length === 0;
     const carried = isFirstMessage ? await this.carryOver(session, first, traceId, input.signal) : '';
     // A reply quotes the message it answers, so the agents read it in context.
@@ -207,7 +255,13 @@ export class ChatEngine {
           budget: deps.budgetFor(traceId),
           signal: input.signal,
           group,
-          instructions: group ? groupInstructions(agent.name, roster) : undefined,
+          instructions: [
+            group ? groupInstructions(agent.name, roster) : undefined,
+            // Only the run that still carries the user's message is told to run the skill.
+            pendingUserText !== undefined && slash ? slashInstructions(slash) : undefined,
+          ]
+            .filter(Boolean)
+            .join('\n\n') || undefined,
           context: pendingUserText !== undefined ? carried : undefined,
         };
         let speaker = agent.name;
@@ -253,6 +307,13 @@ export class ChatEngine {
         }
         const finish = step.value;
         lastFinish = finish ?? lastFinish;
+        if (finish && (finish.reason === 'error' || finish.reason === 'trace_budget')) {
+          // The turn died before anything of the agent's own was stored. Keep the failure —
+          // its stable code with it — as a message of the chat, so what happened is still
+          // there after a reload, not only in the live event's transient note.
+          const text = `ผิดพลาด [${finish.errorCode ?? 'E-INTERNAL'}]: ${finish.error ?? finish.reason}`;
+          deps.messages.append({ thread, traceId, agent: agent.name, role: 'assistant', content: text, text });
+        }
         if (!finish || finish.reason === 'error' || finish.reason === 'aborted' || finish.reason === 'trace_budget') break;
 
         if (group && finish.reason === 'stop') {
@@ -272,6 +333,15 @@ export class ChatEngine {
       }
     }
     deps.afterTurn({ thread, traceId, agent: first, finish: lastFinish });
+    void deps.hooks?.turnEnd({
+      event: 'TurnEnd',
+      agent: first.name,
+      chatId: chat.id,
+      sessionId: session.id,
+      thread,
+      traceId,
+      reason: lastFinish?.reason ?? 'none',
+    });
   }
 
   /**

@@ -329,6 +329,8 @@ export function createChatApi(context: ChatApiContext) {
       description: skill.description,
       model: skill.model ?? '',
       tools: skill.tools,
+      /** Files bundled with the skill (`references/forms.md`), for the hub and exports. */
+      files: skill.files ?? [],
       body: readSkillBody(skill),
       ...(skill.builtin ? { builtin: true } : {}),
     }));
@@ -352,15 +354,22 @@ export function createChatApi(context: ChatApiContext) {
     if (renameFrom !== name && core.skills().some((skill) => skill.name === name)) {
       throw new Error(`A skill named "${name}" already exists.`);
     }
-    saveSkill(config.skillsDir, {
-      name,
-      description: String(view.description ?? ''),
-      model: model || undefined,
-      tools,
-      body: String(view.body ?? ''),
-    });
+    // Keys the hub does not edit (Claude's `metadata`, `license`…) stay on an edit or a rename.
+    const existing = core.skills().find((skill) => skill.name === (renameFrom ?? name));
+    saveSkill(
+      config.skillsDir,
+      {
+        name,
+        description: String(view.description ?? ''),
+        model: model || undefined,
+        tools,
+        body: String(view.body ?? ''),
+        ...(existing?.extra ? { extra: existing.extra } : {}),
+      },
+      // A rename is a move: the skill's bundled files follow the new name.
+      renameFrom,
+    );
     if (renameFrom && renameFrom !== name) {
-      deleteSkill(config.skillsDir, renameFrom);
       updateAgentSkills((skills) => skills.map((skill) => (skill === renameFrom ? name : skill)));
     }
     return name;
@@ -595,7 +604,8 @@ export function createChatApi(context: ChatApiContext) {
       }
       case 'skill-delete': {
         const name = String(message.name);
-        deleteSkill(config.skillsDir, name);
+        const builtin = core.skills().some((skill) => skill.name === name && skill.builtin);
+        if (!deleteSkill(config.skillsDir, name) || builtin) throw new Error(`Skill "${name}" is built in and cannot be deleted.`);
         updateAgentSkills((skills) => skills.filter((skill) => skill !== name));
         broadcast(skillsMessage());
         context.agentsChanged();
@@ -627,5 +637,5 @@ export function createChatApi(context: ChatApiContext) {
     }
   };
 
-  return { handle, chatsMessage, chatView, presetViews };
+  return { handle, chatsMessage, chatView, presetViews, skillsMessage };
 }

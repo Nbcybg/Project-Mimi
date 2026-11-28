@@ -2082,6 +2082,8 @@
     if (rail.hidden) return;
     // A setting changes the panel under the finger; it must not jump back to the top.
     const keepRailScroll = railShownTab === ui.railTab ? rail.scrollTop : 0;
+    const oldSessList = rail.querySelector('.sess-list');
+    const keepSessScroll = oldSessList ? oldSessList.scrollTop : null;
     const chat = state.chat;
     const nodes = [];
 
@@ -2125,14 +2127,17 @@
       const head = el('h3', '', 'Session');
       head.append(button('', '+ ใหม่', () => send({ type: 'session-new', chatId: chat.id })));
       sessions.append(head);
+      // Many sessions must not push the rest of the panel away: the list has a fixed height and scrolls inside.
+      const sessionList = el('div', 'sess-list');
       for (const session of state.sessions) {
         const row = button(`sess${state.session && state.session.id === session.id ? ' on' : ''}`, null, () => openChat(chat.id, session.id));
         const label = el('div', 't');
         if (session.unread && (!state.session || state.session.id !== session.id)) label.append(el('span', 'unread', 'ใหม่ · '));
         label.append(session.title || 'ยังไม่มีชื่อ');
         row.append(label, el('div', 'm', `${fmtDate(session.lastMessageAt)}${session.summary ? ` · ${session.summary}` : ''}`));
-        sessions.append(row);
+        sessionList.append(row);
       }
+      if (state.sessions.length) sessions.append(sessionList);
       if (state.sessions.length === 0) sessions.append(el('div', 'empty', 'ยังไม่มี session — เริ่มเองอัตโนมัติเมื่อส่งข้อความแรก'));
       const idleMinutes = state.settings && state.settings.sessionIdleMinutes;
       if (idleMinutes) {
@@ -2301,6 +2306,11 @@
     rail.replaceChildren(...nodes);
     railShownTab = ui.railTab;
     rail.scrollTop = keepRailScroll;
+    const newSessList = rail.querySelector('.sess-list');
+    if (newSessList) {
+      if (keepSessScroll !== null) newSessList.scrollTop = keepSessScroll;
+      else newSessList.querySelector('.sess.on')?.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   // ---------- group chat panels ----------
@@ -2535,6 +2545,8 @@
       return;
     }
     const parts = ['Enter ส่ง · Shift+Enter ขึ้นบรรทัดใหม่'];
+    const chatSkills = new Set((state.chat?.agents || []).flatMap((name) => (agentOf(name) || {}).skills || []));
+    if (chatSkills.size > 0) parts.push('พิมพ์ "/ชื่อสกิล" เพื่อเรียกใช้สกิลของคนที่ตอบ');
     hints.replaceChildren(...parts.map((part) => el('span', '', part)));
   }
   function renderStaged() {
@@ -3303,14 +3315,45 @@
     if (accepted.length > 0) openPhotoReview(accepted, options);
   }
 
-  /** In a group: offers the members while the user types "@na…". */
+  /** In a group: offers the members while the user types "@na…". Typing "/na…" at the very start offers the chat's skills. */
   function renderMention() {
     const box = $('mention');
-    if (!state.chat || state.chat.kind !== 'group' || !input.value.includes('@')) {
+    if (!state.chat) {
       box.hidden = true;
       return;
     }
     const before = input.value.slice(0, input.selectionStart);
+    // The slash command: "/name…" as the whole message so far, from the very first character.
+    // Skills the chat's agents actually have — the core runs the command only for those.
+    const slash = /^\/([a-z0-9-]*)$/.exec(before);
+    if (slash) {
+      const wanted = slash[1].toLowerCase();
+      const known = new Map();
+      for (const member of state.chat.agents || []) {
+        for (const skill of (agentOf(member) || {}).skills || []) {
+          if (!known.has(skill)) known.set(skill, ((state.skills.find((entry) => entry.name === skill) || {}).description) || '');
+        }
+      }
+      const options = [...known.entries()].filter(([name]) => name.startsWith(wanted));
+      box.hidden = options.length === 0;
+      box.replaceChildren(
+        ...options.map(([name, description], index) => {
+          const row = button(index === 0 ? 'on' : '', null, () => {
+            input.value = `/${name} ${input.value.slice(input.selectionStart)}`;
+            input.focus();
+            input.selectionStart = input.selectionEnd = name.length + 2;
+            box.hidden = true;
+          });
+          row.append(el('span', '', `/${name}`), el('small', 'faint', description));
+          return row;
+        }),
+      );
+      return;
+    }
+    if (state.chat.kind !== 'group' || !input.value.includes('@')) {
+      box.hidden = true;
+      return;
+    }
     const match = /(^|\s)@([\p{L}\p{M}\p{N}_-]*)$/u.exec(before);
     if (!match || !state.chat || state.chat.kind !== 'group') {
       box.hidden = true;

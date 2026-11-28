@@ -36,6 +36,8 @@ export interface CoreConfig {
   nodesDir: string;
   /** Trigger definitions mirrored as `triggers/<id>.json` for syncing. */
   triggersDir: string;
+  /** Lifecycle hooks (`user/hooks.json`): the user's own code at fixed moments of an agent's life. */
+  hooksPath: string;
   /** Always-on persona file, injected into every agent's prompt. */
   personaPath: string;
   /** Refresh token saved by `npm run google-auth`. */
@@ -58,6 +60,11 @@ export interface CoreConfig {
   backupsDir: string;
   /** This server's Web Push (VAPID) key pair; machine-local. */
   pushKeysPath: string;
+  /**
+   * A read-only token that turns the core into an MCP server (`/mcp`) for other MCP clients
+   * (opencode, Claude Code…): they may use Mimi's read-risk tools and nothing else. Empty = off.
+   */
+  mcpToken: string | undefined;
   /** VAPID contact sent to push services (`mailto:` or `https:`). */
   pushContact: string;
   /** Workflows (`workflows/<agent>/<name>.json`) and the state of their mail triggers. */
@@ -175,6 +182,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     toolsDir: path.join(userDir, 'tools'),
     nodesDir: path.join(userDir, 'nodes'),
     triggersDir: path.join(userDir, 'triggers'),
+    hooksPath: path.join(userDir, 'hooks.json'),
     personaPath: path.join(userDir, 'persona.md'),
     googleTokenPath: path.join(dataDir, 'google-token.json'),
     microsoftTokenPath: path.join(dataDir, 'microsoft-token.json'),
@@ -185,6 +193,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     userProfilePath: path.join(userDir, 'profile.json'),
     userProfileLocalPath: path.join(dataDir, 'profile-local.json'),
     pushKeysPath: path.join(dataDir, 'push-vapid.json'),
+    mcpToken: env.MIMI_MCP_TOKEN?.trim() || undefined,
     // Backups sit next to the data they save (the backup itself skips "backups/").
     backupsDir: env.MIMI_BACKUP_DIR
       ? path.resolve(rootDir, env.MIMI_BACKUP_DIR)

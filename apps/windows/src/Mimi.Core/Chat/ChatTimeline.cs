@@ -4,7 +4,9 @@ using Mimi.Core.Protocol;
 
 namespace Mimi.Core.Chat;
 
-public sealed record PendingMessage(string ClientId, string Text, IReadOnlyList<string> AttachmentNames, string? Failed = null, IReadOnlyList<string>? AttachmentKinds = null);
+/// <param name="CreatedAt">เวลาที่พิมพ์ส่ง (ISO) — ใช้เทียบกับข้อความใน log ตอน reload</param>
+/// <param name="Queued">ส่งตอน AI กำลังตอบแบบ "เข้าคิว": รอคำตอบปัจจุบันจบก่อนแล้วค่อยถามต่อ</param>
+public sealed record PendingMessage(string ClientId, string Text, IReadOnlyList<string> AttachmentNames, string? Failed = null, IReadOnlyList<string>? AttachmentKinds = null, string? CreatedAt = null, bool Queued = false);
 
 public sealed record Note(string Text, bool Bad);
 
@@ -135,7 +137,7 @@ public sealed record ChatTimeline(
         },
         ServerFrame.ChatMessage message => message.ChatId != ChatId ? this : OnMessage(message),
         ServerFrame.ChatEvent chatEvent => !Showing(chatEvent.ChatId, chatEvent.SessionId) ? this : Apply(chatEvent.Agent, chatEvent.Event),
-        ServerFrame.ChatTurnMessages turn => turn.ChatId != ChatId ? this : this with { Messages = MergeById(MessageList, turn.Messages), Live = null, Earlier = [] },
+        ServerFrame.ChatTurnMessages turn => turn.ChatId != ChatId ? this : OnTurnMessages(turn),
         ServerFrame.Busy { ChatId: null } => this with { Busy = false, Transcribing = false, Viewing = false, HandoffFrom = null, HandoffTo = null, SubAgent = null },
         ServerFrame.Busy busy when busy.ChatId != ChatId => this,
         ServerFrame.Busy { Done: true } => this with { Busy = false, Transcribing = false, Viewing = false, HandoffFrom = null, HandoffTo = null, SubAgent = null, Live = Live is { Finished: true } ? Live : null },
@@ -165,9 +167,25 @@ public sealed record ChatTimeline(
             Loaded = true,
             Live = frame.Live is not null ? ToBubble(frame.Live) : Busy && Live is { Finished: false } ? Live : null,
             Permissions = frame.Live?.PendingPermissions ?? PermissionList,
-            // What was sent but never echoed is gone once the log says so.
-            Pending = PendingList.Where(sent => !frame.Messages.Any(message => message.Role == "user" && message.Text == sent.Text)).ToList(),
+            // What was sent but never echoed is gone once the log says so: a stored user message is
+            // this pending one when the log still carries its client id, or when the same words were
+            // stored at or after the moment they were typed (the web's pruneConfirmed rule).
+            Pending = PendingList.Where(sent => !ConfirmedBy(frame.Messages, sent)).ToList(),
         };
+    }
+
+    /// <summary>Whether a full-reload page already contains the message a pending bubble stands for.</summary>
+    private static bool ConfirmedBy(IReadOnlyList<ChatMessageView> messages, PendingMessage sent)
+    {
+        foreach (var message in messages)
+        {
+            if (message.Role != "user") continue;
+            if (message.ClientId is { } id && id == sent.ClientId) return true;
+            if (message.Text != sent.Text) continue;
+            if (!DateTimeOffset.TryParse(message.CreatedAt, out var at) || !DateTimeOffset.TryParse(sent.CreatedAt, out var typedAt)) return true;
+            if (at.ToUnixTimeMilliseconds() >= typedAt.ToUnixTimeMilliseconds() - 10_000) return true;
+        }
+        return false;
     }
 
     /// <summary>task-start / -update carry the whole task; the others patch a part of the card.</summary>
@@ -215,17 +233,31 @@ public sealed record ChatTimeline(
 
     private ChatTimeline OnMessage(ServerFrame.ChatMessage frame)
     {
-        var rest = PendingList.Where(sent => !(frame.Message.ClientId is not null && sent.ClientId == frame.Message.ClientId)).ToList();
-        return Showing(frame.ChatId, frame.SessionId)
-            ? this with { Pending = rest, Messages = MergeById(MessageList, [frame.Message]) }
-            : this with { Pending = rest };
+        // The echo belongs to a session that is not on screen (an older one is open): the pending
+        // bubble stays — dropping it here is how a sent message used to vanish for good, because
+        // this frame is the only echo and the turn batch carries just the assistant replies.
+        if (!Showing(frame.ChatId, frame.SessionId)) return this;
+        var rest = frame.Message.ClientId is null
+            ? PendingList
+            : PendingList.Where(sent => sent.ClientId != frame.Message.ClientId).ToList();
+        return this with { Pending = rest, Messages = MergeById(MessageList, [frame.Message]) };
+    }
+
+    private ChatTimeline OnTurnMessages(ServerFrame.ChatTurnMessages turn)
+    {
+        // A turn that failed is stored as a message with its code, so the same text must not
+        // also stay on screen as the live event's transient note.
+        var texts = turn.Messages.Select(message => message.Text).Where(text => text.Length > 0).ToHashSet(StringComparer.Ordinal);
+        var notes = NoteList.Where(note => !note.Bad || !texts.Contains(note.Text)).ToList();
+        return this with { Messages = MergeById(MessageList, turn.Messages), Live = null, Earlier = [], Notes = notes };
     }
 
     private ChatTimeline OnError(ServerFrame.Error frame)
     {
         if (frame.ClientId is not null && PendingList.Any(sent => sent.ClientId == frame.ClientId))
         {
-            return this with { Pending = PendingList.Select(sent => sent.ClientId == frame.ClientId ? sent with { Failed = frame.Message } : sent).ToList() };
+            // The code goes with the message, so a failed send says why (E-TIMEOUT, E-NETWORK…).
+            return this with { Pending = PendingList.Select(sent => sent.ClientId == frame.ClientId ? sent with { Failed = frame.Code is null ? frame.Message : $"[{frame.Code}] {frame.Message}" } : sent).ToList() };
         }
         if (frame.ChatId == ChatId) return this with { Notes = [.. NoteList, new Note($"[{frame.Code ?? "E-INTERNAL"}] {frame.Message}", true)] };
         return this;
@@ -305,10 +337,15 @@ public sealed record ChatTimeline(
                 }
                 Note? note = finish.Reason switch
                 {
-                    "error" => new Note($"ผิดพลาด [{finish.ErrorCode ?? "E-INTERNAL"}]: {finish.Error ?? ""}", true),
-                    "handoff" when finish.HandoffTo is not null => new Note($"↪ ส่งต่อให้ {finish.HandoffTo}", false),
+                    "error" => new Note($"{Loc.T("ผิดพลาด")} [{finish.ErrorCode ?? "E-INTERNAL"}]: {finish.Error ?? ""}", true),
+                    "handoff" when finish.HandoffTo is not null => new Note($"↪ {Loc.T("ส่งต่อให้")} {finish.HandoffTo}", false),
                     "handoff" or "stop" => null,
-                    _ => new Note($"หยุด: {finish.Reason}", true),
+                    // เหตุผลที่ผู้ใช้ตั้งใจให้หยุดหรืองบที่ตั้งไว้ บอกเฉย ๆ เหมือนบรรทัด "ถูกสั่งหยุด" ของเว็บ (app.js REASONS)
+                    "aborted" => new Note(Loc.T("ถูกสั่งหยุด"), false),
+                    "max_rounds" => new Note(Loc.T("ครบจำนวนรอบสูงสุด"), false),
+                    "max_tokens" => new Note(Loc.T("ใช้ token ครบงบ"), false),
+                    "trace_budget" => new Note(Loc.T("ใช้งบของรอบนี้หมด"), false),
+                    _ => new Note($"{Loc.T("หยุด")}: {finish.Reason}", true),
                 };
                 var handingOff = finish.Reason == "handoff" && finish.HandoffTo is not null;
                 return this with

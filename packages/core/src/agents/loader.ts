@@ -47,6 +47,12 @@ const FrontmatterSchema = z.strictObject({
   permissions: z.record(z.string(), z.enum(['allow', 'ask', 'deny'])).default({}),
   /** What the agent does with a tool that needs approval: ask (default), allow, deny, plan. */
   permission_mode: z.enum(['ask', 'allow', 'deny', 'plan']).default('ask'),
+  /**
+   * The AI Overseer's own powers: the authoring tools, the machine tools (run_shell,
+   * browser_*…) and every agent's workflows. Off unless chosen; the reserved name
+   * `overseer` has them by construction.
+   */
+  overseer_powers: z.boolean().default(false),
   /** Skills from the skill hub this agent may use. */
   skills: z.array(z.string()).default([]),
   can_message: z.array(agentName).default([]),
@@ -76,6 +82,12 @@ export interface AgentDefinition {
   permissions?: Record<string, 'allow' | 'ask' | 'deny'>;
   /** ask (default) | allow (never ask) | deny (never do) | plan (say what you will do, then ask). */
   permissionMode?: AgentPermissionMode;
+  /**
+   * The AI Overseer's own powers (authoring tools, machine tools, any agent's workflows).
+   * The reserved agent `overseer` has them by construction; any other agent gets them
+   * only when its file says `overseer_powers: true`.
+   */
+  overseerPowers?: boolean;
   skills: string[];
   /** Agents this one is allowed to message. */
   canMessage: string[];
@@ -110,7 +122,7 @@ export function parseAgentFile(source: string, origin = 'agent file'): AgentDefi
 
   // `effort` stays accepted so old agent files keep loading; it is ignored now that effort
   // belongs to the model preset (one per model choice, independent for each capability).
-  const { name, display_name, description, intro, effort: _legacyEffort, tools, lazy_tools, permissions, permission_mode, skills, can_message, budgets, character, idle_motion, ...models } = parsed.data;
+  const { name, display_name, description, intro, effort: _legacyEffort, tools, lazy_tools, permissions, permission_mode, overseer_powers, skills, can_message, budgets, character, idle_motion, ...models } = parsed.data;
   return {
     name,
     displayName: display_name,
@@ -121,6 +133,7 @@ export function parseAgentFile(source: string, origin = 'agent file'): AgentDefi
     ...(lazy_tools ? { lazyTools: true } : {}),
     ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
     ...(permission_mode !== 'ask' ? { permissionMode: permission_mode } : {}),
+    ...(overseer_powers ? { overseerPowers: true } : {}),
     skills,
     canMessage: can_message,
     ...(character !== 'sprite' ? { character } : {}),
@@ -199,6 +212,7 @@ export function serializeAgent(agent: AgentDefinition): string {
   if (agent.lazyTools) frontmatter.lazy_tools = true;
   if (agent.permissions && Object.keys(agent.permissions).length > 0) frontmatter.permissions = agent.permissions;
   if (agent.permissionMode && agent.permissionMode !== 'ask') frontmatter.permission_mode = agent.permissionMode;
+  if (agent.overseerPowers) frontmatter.overseer_powers = true;
   if (agent.skills.length > 0) frontmatter.skills = agent.skills;
   frontmatter.can_message = agent.canMessage;
   if (agent.character && agent.character !== 'sprite') frontmatter.character = agent.character;

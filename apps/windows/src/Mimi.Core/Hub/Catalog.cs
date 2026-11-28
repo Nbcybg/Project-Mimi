@@ -31,10 +31,10 @@ public static class Catalog
 
     // ---------- Agent ----------
 
+    // "ชื่อที่แสดง" กับ "ชื่อภายใน" (slug) ไม่อยู่ในลิสต์นี้: ManagePage.Agent.AgentNames เป็นผู้วาด (งาน 4) —
+    // ชื่อที่แสดงรับได้ทุกภาษา ส่วนชื่อภายในอ่านอย่างเดียว สร้างให้จากชื่อที่แสดง จะได้ไม่มีสองช่องแก้ค่าเดียวกัน
     public static readonly IReadOnlyList<FieldSpec> AgentFields =
     [
-        new("name", "ชื่อ (id ภาษาอังกฤษตัวเล็ก)", Hint: "ใช้ใน @ชื่อ และชื่อโฟลเดอร์"),
-        new("displayName", "ชื่อที่แสดง"),
         new("description", "คำอธิบายสั้น ๆ"),
         new("intro", "การ์ดแนะนำตัว (agent อื่นเห็น)", FieldKind.Multiline),
         new("systemPrompt", "บุคลิกและคำสั่ง (system prompt)", FieldKind.Multiline,
@@ -121,25 +121,35 @@ public static class Catalog
         [
             new("name", "ชื่อ preset"),
             new("model", "โมเดล", FieldKind.Choice, OptionsFrom: "models-only"),
-            new("maxOutputTokens", "token ตอบสูงสุด", FieldKind.Number),
-            new("minTokens", "token ตอบอย่างน้อย", FieldKind.Number),
-            new("presencePenalty", "presence penalty", FieldKind.Number),
-            new("frequencyPenalty", "frequency penalty", FieldKind.Number),
-            new("repetitionPenalty", "repetition penalty", FieldKind.Number),
-            new("reasoning", "ความคิดก่อนตอบ (reasoning)", FieldKind.Choice, Options: Reasoning),
         ],
         Requests: ["preset-save", "preset-delete"]);
 
+    /// <summary>
+    /// ช่อง preset ที่คนเริ่มต้นไม่ต้องเห็น (งาน 6 ของแอป Windows): จำนวน token ที่ตอบ ค่าลงโทษ และความคิดก่อนตอบ
+    /// วาดเป็นฟอร์มย่อยหลัง "ขั้นสูง" ของ PresetExtras — ค่าที่เก็บเหมือนเดิมทุกช่อง แค่พับไว้
+    /// </summary>
+    public static readonly IReadOnlyList<FieldSpec> PresetAdvancedFields =
+    [
+        new("maxOutputTokens", "token ตอบสูงสุด", FieldKind.Number),
+        new("minTokens", "token ตอบอย่างน้อย", FieldKind.Number),
+        new("presencePenalty", "presence penalty", FieldKind.Number),
+        new("frequencyPenalty", "frequency penalty", FieldKind.Number),
+        new("repetitionPenalty", "repetition penalty", FieldKind.Number),
+        new("reasoning", "ความคิดก่อนตอบ (reasoning)", FieldKind.Choice, Options: Reasoning),
+    ];
+
     public static readonly EntityDef Skills = new(
-        "skills", "Skill", "คู่มือการทำงานเฉพาะเรื่อง (เช่น เขียนเพลง ตรวจสัญญา) ที่ agent หยิบไปใช้เมื่องานตรงเรื่อง · เขียนเองหรือนำเข้าไฟล์ .md",
+        "skills", "Skill", "คู่มือการทำงานเฉพาะเรื่อง (เช่น เขียนเพลง ตรวจสัญญา) ที่ agent หยิบไปใช้เมื่องานตรงเรื่อง · เขียนเอง นำเข้าไฟล์ .md / .zip (รับของ Claude ได้) หรือส่งออกไปแชร์ต่อ",
         F("skills-list"), "skills",
         reply => reply.A("skills"),
         skill => skill.S("name"),
         skill => skill.B("builtin") ? $"{skill.S("name")} (มากับแอป)" : skill.S("name"),
-        skill => J.Join([skill.S("model") is { Length: > 0 } model ? $"โมเดล {model}" : "", skill.S("description"), skill.A("tools").Count() > 0 ? $"{skill.A("tools").Count()} tools" : ""], " · "),
+        skill => J.Join([skill.S("model") is { Length: > 0 } model ? $"โมเดล {model}" : "", skill.A("files").Count() is int files and > 0 ? $"{files} ไฟล์ประกอบ" : "", skill.S("description"), skill.A("tools").Count() > 0 ? $"{skill.A("tools").Count()} tools" : ""], " · "),
         New: () => J.O(("name", N("")), ("description", N("")), ("model", N("")), ("tools", new JsonArray()), ("body", N(""))),
-        Save: (skill, before) => F("skill-save", ("skill", skill.Without("builtin")), ("renameFrom", before is not null ? N(before) : null)),
+        Save: (skill, before) => F("skill-save", ("skill", skill.Without("builtin", "files")), ("renameFrom", before is not null ? N(before) : null)),
         Delete: skill => F("skill-delete", ("name", N(skill.S("name")))),
+        // A built-in skill is removed from agents, not deleted; editing it makes a user copy.
+        CanDelete: skill => !skill.B("builtin"),
         Fields:
         [
             new("name", "ชื่อ skill"),
@@ -147,6 +157,12 @@ public static class Catalog
             new("model", "รันด้วยโมเดลของตัวเอง", FieldKind.Choice, "ว่าง = agent ทำตามคู่มือเอง", OptionsFrom: "models"),
             new("tools", "เครื่องมือที่ skill ใช้ได้", FieldKind.List, "ใช้เฉพาะเมื่อ skill รันแยกด้วยโมเดลของตัวเอง", OptionsFrom: "tools"),
             new("body", "คู่มือ (Markdown)", FieldKind.Multiline),
+        ],
+        Actions:
+        [
+            // A skill that bundles files (the Anthropic folder format) exports as its folder, zip and all.
+            new("ส่งออก .zip", (_, _) => null, DownloadPath: skill => ($"/api/skill-archive/{Uri.EscapeDataString(skill.S("name"))}", $"{skill.S("name")}.zip"),
+                When: skill => skill.A("files").Count() > 0),
         ],
         Requests: ["skill-save", "skill-delete"]);
 

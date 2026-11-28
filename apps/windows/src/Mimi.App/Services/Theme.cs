@@ -36,6 +36,11 @@ internal static class Theme
         ["Warn"] = (0xFFE1B96C, 0xFFA9791F),
         ["Bad"] = (0xFFF08995, 0xFFC64E58),
         ["Info"] = (0xFF8DB8E8, 0xFF3970A5),
+        // The web's .pill backgrounds: the same colours at 14% alpha (rgba(...,.14) over either theme's bg).
+        ["OkTint"] = (0x247FCF9F, 0x243E8D5F),
+        ["WarnTint"] = (0x24E1B96C, 0x24A9791F),
+        ["BadTint"] = (0x24F08995, 0x24C64E58),
+        ["InfoTint"] = (0x248DB8E8, 0x243970A5),
         ["Violet"] = (0xFFC3A6F2, 0xFF8460B8),
         ["User"] = (0xFF3B2733, 0xFFF6DFE8),
         ["UserLine"] = (0xFF563746, 0xFFEBC7D4),

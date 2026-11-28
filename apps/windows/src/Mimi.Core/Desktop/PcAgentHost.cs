@@ -65,9 +65,9 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
 
     /// <summary>What one line of the agent's output means for its status; null = nothing to show.</summary>
     public static string? StatusOf(string line) =>
-        line.Contains("connected to ", StringComparison.Ordinal) && !line.Contains("disconnected", StringComparison.Ordinal) ? "เชื่อมต่อแล้ว"
-        : line.Contains("rejected the token", StringComparison.Ordinal) ? "เซิร์ฟเวอร์ไม่รับ"
-        : line.Contains("disconnected", StringComparison.Ordinal) ? "หลุด กำลังต่อใหม่…"
+        line.Contains("connected to ", StringComparison.Ordinal) && !line.Contains("disconnected", StringComparison.Ordinal) ? Loc.T("เชื่อมต่อแล้ว")
+        : line.Contains("rejected the token", StringComparison.Ordinal) ? Loc.T("เซิร์ฟเวอร์ไม่รับ")
+        : line.Contains("disconnected", StringComparison.Ordinal) ? Loc.T("หลุด กำลังต่อใหม่…")
         : null;
 
     public static ConsentRequest? ParseConsent(string line)
@@ -147,7 +147,7 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
             return;
         }
         lock (gate) process = child;
-        SetStatus("กำลังเชื่อมต่อ…");
+        SetStatus(Loc.T("กำลังเชื่อมต่อ…"));
         child.StandardInput.AutoFlush = true;
         // stdin stays open: closing it stops the agent.
         child.StandardInput.WriteLine(what.Token);

@@ -13,6 +13,7 @@ import { writeFileTool } from './tools/write-file.ts';
 import { backgroundTools } from './tools/background.ts';
 import { applyPatchTool } from './tools/patch.ts';
 import { grepTool } from './tools/search.ts';
+import { findSymbolsTool } from './tools/symbols.ts';
 import { gitTools } from './tools/git.ts';
 import { pdfTools } from './tools/pdf.ts';
 import { installAppTool } from './tools/apps.ts';
@@ -129,6 +130,7 @@ export { clipboardTool, screenshotTool, screenTools } from './tools/screen.ts';
 export { readFileTool, runShellTool, writeFileTool };
 export { applyPatchTool } from './tools/patch.ts';
 export { grepTool } from './tools/search.ts';
+export { findSymbolsTool, outlineSymbols } from './tools/symbols.ts';
 export { gitCommitTool, gitDiffTool, gitLogTool, gitStatusTool, gitTools } from './tools/git.ts';
 export { backgroundTools, shellOutputTool, shellStopTool, startBackground } from './tools/background.ts';
 
@@ -138,6 +140,7 @@ export const pcTools: ToolDefinition<any>[] = [
   writeFileTool,
   applyPatchTool,
   grepTool,
+  findSymbolsTool,
   runShellTool,
   ...backgroundTools,
   ...gitTools,

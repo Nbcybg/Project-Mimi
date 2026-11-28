@@ -80,9 +80,22 @@ public class ChatTimelineTests
     {
         var state = new ChatTimeline(1).AddPending(new PendingMessage("c-9", "x", []));
         state = state.Reduce(FrameParser.Parse("""{"type":"error","message":"Chat #1 does not exist.","code":"E-CONFIG","clientId":"c-9","requestType":"chat-send"}"""));
-        Assert.Equal("Chat #1 does not exist.", Assert.Single(state.PendingList).Failed);
+        Assert.Equal("[E-CONFIG] Chat #1 does not exist.", Assert.Single(state.PendingList).Failed);
         state = state.Reduce(FrameParser.Parse("""{"type":"error","message":"rate","code":"E-RATE-429","chatId":1}"""));
         Assert.Equal("[E-RATE-429] rate", Assert.Single(state.NoteList).Text);
+    }
+
+    [Fact]
+    public void A_stored_failure_message_replaces_its_transient_note()
+    {
+        var frames = new[]
+        {
+            """{"type":"chat-event","chatId":1,"sessionId":1,"agent":"a","event":{"type":"run-finish","reason":"error","error":"the model sent nothing","errorCode":"E-TIMEOUT"}}""",
+            """{"type":"chat-turn-messages","chatId":1,"sessionId":1,"messages":[{"id":9,"role":"assistant","agent":"a","text":"ผิดพลาด [E-TIMEOUT]: the model sent nothing"}]}""",
+        };
+        var state = Fold(new ChatTimeline(1, Session: new SessionView(1, 1)), frames);
+        Assert.Empty(state.NoteList);
+        Assert.Equal("ผิดพลาด [E-TIMEOUT]: the model sent nothing", Assert.Single(state.MessageList).Text);
     }
 
     [Fact]
@@ -131,6 +144,45 @@ public class ChatTimelineTests
         var welcome = Assert.IsType<ServerFrame.Welcome>(FrameParser.Parse("""{"type":"welcome","agents":[{"name":"mimi","displayName":"มิมิ"}],"defaultAgent":"mimi","busyChats":[3],"pendingPermissions":[],"ui":{},"api":1,"minClientApi":1,"version":"0.8.1"}"""));
         Assert.Equal(1, welcome.Api);
         Assert.Equal([3L], welcome.BusyChats);
+    }
+
+    [Fact]
+    public void An_echo_of_a_session_that_is_not_on_screen_keeps_the_pending_bubble()
+    {
+        // กำลังดู session เก่าอยู่ แล้วข้อความที่ส่งไปแล้ว echo กลับมาจาก session ล่าสุด: bubble ที่รออยู่
+        // ต้องไม่หาย — เฟรมนี้เป็น echo เดียวที่มี clientId และชุดจบ turn เอาแต่คำตอบกลับมา
+        var state = new ChatTimeline(1, Session: new SessionView(4, 1), Latest: false).AddPending(new PendingMessage("c-1", "สวัสดี", []));
+        state = state.Reduce(FrameParser.Parse("""{"type":"chat-message","chatId":1,"sessionId":5,"message":{"id":9,"role":"user","text":"สวัสดี","createdAt":"x","clientId":"c-1"}}"""));
+        Assert.Equal("c-1", Assert.Single(state.PendingList).ClientId);
+        Assert.Empty(state.MessageList);
+    }
+
+    [Fact]
+    public void A_full_reload_drops_a_pending_only_when_its_message_is_really_there()
+    {
+        var typedAt = DateTimeOffset.UtcNow.AddSeconds(-5).ToString("o");
+        // คำเดิมที่มีใน log ตั้งแต่เมื่อวานไม่ใช่ข้อความที่พึ่งพิมพ์: bubble อยู่ต่อ
+        var sameOldWords = new ChatTimeline(1).AddPending(new PendingMessage("c-1", "ok", [], CreatedAt: typedAt)).Reduce(FrameParser.Parse(
+            $$"""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[{"id":1,"role":"user","text":"ok","createdAt":"{{DateTimeOffset.UtcNow.AddDays(-1).ToString("o")}}"}],"hasMore":false,"live":null}"""));
+        Assert.Single(sameOldWords.PendingList);
+        // เก็บไว้ตอนที่พิมพ์เอง: มาถึงแล้ว — bubble แทนที่ด้วยข้อความจริง
+        var arrived = new ChatTimeline(1).AddPending(new PendingMessage("c-1", "ok", [], CreatedAt: typedAt)).Reduce(FrameParser.Parse(
+            $$"""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[{"id":1,"role":"user","text":"ok","createdAt":"{{DateTimeOffset.UtcNow.ToString("o")}}"}],"hasMore":false,"live":null}"""));
+        Assert.Empty(arrived.PendingList);
+        Assert.Equal([1L], arrived.MessageList.Select(message => message.Id));
+    }
+
+    [Fact]
+    public void An_aborted_answer_ends_in_a_quiet_note_like_the_web()
+    {
+        var state = Fold(new ChatTimeline(1, Session: new SessionView(1, 1)),
+        [
+            Ev("mimi", "'type':'run-start','agent':'mimi','model':'m'"),
+            Ev("mimi", "'type':'run-finish','reason':'aborted','text':'ครึ่ง ๆ'"),
+        ]);
+        var note = Assert.Single(state.NoteList);
+        Assert.Equal("ถูกสั่งหยุด", note.Text);
+        Assert.False(note.Bad);
     }
 
     [Fact]

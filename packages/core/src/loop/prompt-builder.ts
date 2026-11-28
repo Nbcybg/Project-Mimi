@@ -81,6 +81,7 @@ export function buildInstructions(agent: AgentDefinition, workingDir: string | u
       '',
       '## Situation gallery',
       '- You have a gallery of pictures that can be laid over the chat like the event pictures of a visual novel. Find one with gallery_search, show it with gallery_show, take it away with gallery_hide. Use it for a moment that deserves a picture; the picture on show is your `situation` status.',
+      '- The gallery is a collection game: a picture the player has never seen is locked, and the first time you show it is the unlock. Do not burn through locked pictures on small talk — tease the ones still locked when the moment is right, and make each unlock feel earned.',
     );
   }
   return `${agent.systemPrompt}\n\n${rules.join('\n')}`;

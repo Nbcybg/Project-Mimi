@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { safeFetch } from '../workflows/net-guard.ts';
 import { defineTool, type ToolDefinition } from './registry.ts';
 
 export interface WebToolOptions {
@@ -7,6 +8,8 @@ export interface WebToolOptions {
   /** Country and language sent to the search provider. */
   region?: { country: string; language: string };
   fetchFn?: typeof fetch;
+  /** Address resolution for the net guard (tests give their own; production uses DNS). */
+  lookup?: (hostname: string) => Promise<string[]>;
 }
 
 interface SerperSearch {
@@ -104,6 +107,26 @@ function weatherLine(point: WeatherPoint): string {
     point.pop !== undefined ? `rain chance ${Math.round(point.pop * 100)}%` : '',
   ];
   return parts.filter(Boolean).join(', ');
+}
+
+/** Text of a whole HTML page: scripts, styles and comments dropped, block ends become new lines. */
+export function pageText(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|section|article|header|footer|nav|aside|li|tr|h[1-6]|blockquote|pre)\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
 }
 
 /**
@@ -282,5 +305,43 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
     },
   });
 
-  return [webSearch, mapSearch, youtubeSearch, weather];
+  const webFetch = defineTool({
+    name: 'web_fetch',
+    description:
+      'Read one web page or API document as text: the page with tags stripped, or the raw JSON. Give it a specific URL; for finding pages use web_search. Only the public internet, never the local network. A page that needs a login or runs everything in JavaScript may come back empty — use the browser tools for those.',
+    risk: 'read',
+    target: 'core',
+    untrustedInput: true,
+    inputSchema: z.object({
+      url: z.string().min(1).describe('The exact http(s) address to read'),
+      max_chars: z.number().int().positive().max(100_000).optional().describe('Default 20000'),
+    }),
+    summarize: (input) => `Read ${input.url}`,
+    async execute(input) {
+      // fetchFn rides along only when one was injected: safeFetch keeps its net guard on
+      // when no test fetch (and no lookup) is in play — a public-internet-only tool stays one.
+      const response = await safeFetch(
+        input.url,
+        { headers: { 'user-agent': KEYLESS_AGENT, accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.1' } },
+        {
+          ...(options.fetchFn ? { fetchFn } : {}),
+          ...(options.lookup ? { lookup: options.lookup } : {}),
+        },
+      );
+      const type = response.headers.get('content-type') ?? '';
+      if (!response.ok) throw new Error(`The page answered HTTP ${response.status}.`);
+      const text = await response.text();
+      if (/\bhtml\b/i.test(type)) {
+        const flat = pageText(text);
+        if (!flat) throw new Error('The page has no readable text (it may run in JavaScript); use the browser tools to see it rendered.');
+        return flat.slice(0, input.max_chars ?? 20_000);
+      }
+      if (/^(text\/|application\/(json|xml|\+json))/i.test(type) || type === '') {
+        return text.trim().slice(0, input.max_chars ?? 20_000);
+      }
+      throw new Error(`"${type}" is not text a tool can read; use the browser tools for pages and read_document for files.`);
+    },
+  });
+
+  return [webSearch, webFetch, mapSearch, youtubeSearch, weather];
 }

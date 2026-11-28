@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Mimi.Core.Chat;
+using Mimi.Core.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
@@ -37,7 +38,26 @@ public sealed partial class ChatView
         };
         AutomationProperties.SetAutomationId(mentionBox, "MentionList");
         if (ComposerBox.Parent is Panel composer) composer.Children.Insert(0, mentionBox);
-        Composer.TextChanged += (_, _) => RenderMention();
+        // The draft is synced by hand, both ways, and never written back with the value the box
+        // already holds: a programmatic .Text assignment during Thai composition (ำ of จำ คำ นำ)
+        // cancels it and the box stops taking input — the x:Bind TwoWay echo used to do exactly that.
+        Composer.TextChanged += (_, _) =>
+        {
+            if (!string.Equals(Composer.Text, ViewModel.Draft, StringComparison.Ordinal)) ViewModel.Draft = Composer.Text;
+            RenderMention();
+        };
+        ViewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(ChatViewModel.Draft)) return;
+            if (string.Equals(Composer.Text, ViewModel.Draft, StringComparison.Ordinal)) return;
+            Composer.Text = ViewModel.Draft;
+            Composer.Select(ViewModel.Draft.Length, 0);
+        };
+        if (ViewModel.Draft.Length > 0)
+        {
+            Composer.Text = ViewModel.Draft;
+            Composer.Select(ViewModel.Draft.Length, 0);
+        }
         Composer.SelectionChanged += (_, _) => RenderMention();
         Composer.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -45,6 +65,17 @@ public sealed partial class ChatView
             if (FocusManager.GetFocusedElement(XamlRoot) is not Button { Tag: "mention" }) HideMention();
         });
         Composer.Paste += OnComposerPaste;
+    }
+
+    /// <summary>
+    /// ข้อความของงานแรก (ตัวช่วยตั้งค่าขั้น "ลองเลย" กับการ์ดงานของหน้าแชตว่าง — งาน 5): อยู่ในช่องพิมพ์แล้ว
+    /// ตัวช่องเรียงท้ายข้อความและได้โฟกัส — ไม่เรียก Send ผู้ใช้อ่านตรวจก่อนแล้วกดส่งเอง
+    /// </summary>
+    public void PrefillComposer(string text)
+    {
+        Composer.Text = text;
+        Composer.Select(text.Length, 0);
+        FocusComposer();
     }
 
     private bool MentionShown => mentionBox?.Visibility == Visibility.Visible;

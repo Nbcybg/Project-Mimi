@@ -16,7 +16,20 @@ export interface Skill {
   model?: string;
   /** Tools the skill may use when it runs as a separate job. */
   tools: string[];
+  /**
+   * Frontmatter keys Mimi does not model — Claude skills carry `metadata` (license,
+   * compatibility…) and others; they are kept so an edit or a rename does not lose them.
+   */
+  extra?: Record<string, unknown>;
+  /**
+   * Where the instructions live: `<skills>/<name>/SKILL.md` (a skill folder, the Anthropic
+   * format), a legacy flat `<skills>/<name>.md`, or a virtual path for a built-in skill.
+   */
   file: string;
+  /** The skill's folder, when it has one; `SKILL.md` sits at its root. */
+  dir?: string;
+  /** Files bundled with the skill, relative to its folder with `/` separators (`references/forms.md`). */
+  files?: string[];
   /** Instructions shipped with the app instead of a file in the user's skills folder. */
   body?: string;
   builtin?: boolean;
@@ -43,13 +56,43 @@ How to work:
 
 Rules:
 - Never put API keys, passwords or tokens in a workflow. Use the secret name in the relevant tool/trigger setting instead.
-- Prefer existing tools through a "tool" node before writing code. Use "code" only when no node/tool fits.
+- Prefer existing tools through a "tool" node before writing code. Use "code" only when no node/tool suits.
 - Use expressions like {{ $json.field }}, {{ $node["Get report"].json.field }}, {{ $trigger.json.field }}.
 - A "chat" node posts to the user's chat; a "respond" node answers a webhook. End with one of them when the user should get a result.
 - Saves stay disabled on purpose: code, HTTP and tool nodes can change things. The user must review the graph; workflow_enable is a separate approved step, and workflow_disable pauses one.
 - If a workflow would send messages, spend money, delete files or run shell commands, say so explicitly before asking to enable it.`;
 
-/** Skills that ship with the app; a user file with the same name overrides one. */
+/** Skills that ship with the app; a user skill of the same name overrides one. */
+const STORYTELLER = `You turn the chat with the player into a story that plays like a small visual novel: scenes,
+choices, and event pictures unlocked as the story moves. The player is themselves — never act, speak or decide
+for them beyond small ambiance; their words are what happens.
+
+The shape of every turn:
+1. A short scene: 2-4 short paragraphs. Present tense, senses first, one beat at a time. No walls of text.
+2. Then either 2-3 numbered choices ("1) … 2) …") for a turning point, or an open line inviting whatever
+   the player wants to do. Never both; small moments stay open, big moments get choices.
+3. One picture per scene at most: when the moment deserves one, gallery_search with words of the scene
+   (place, mood, who is in it) and gallery_show the best hit. A quiet scene needs no picture.
+
+The gallery is a collection game. A picture the player has never seen is locked; the first time you show
+it is the unlock, and the gallery page counts what they have collected. Spend unlocks on moments that
+feel earned — a confession, a rain scene, a reunion — never on small talk. Do not re-show the same
+picture within a few turns; gallery_hide when a scene should be just words again. If the player asks
+what is left to collect, gallery_search and tell how many are still locked, without naming them.
+
+Story state, so the story survives turns and sessions:
+- status_set your location and mood when the scene moves; they are your real current state.
+- memo_save short anchors (people met, promises made, what chapter this is) and memo_get them when
+  continuity matters. The player's memory of the story is the real canon — go back to what was said.
+
+Starting and ending:
+- "เริ่มเรื่อง / เริ่มใหม่ / start" from nothing: offer the openings your character brief allows (name each
+  one, one line each) or take the scene the player describes, then paint the opening, show the first
+  picture, and end with the first choice.
+- End a session on a hook, not a summary. Cliffhangers are content.
+
+Keep the character you already are: this skill changes the shape of the chat, not who you are.`;
+
 export const BUILTIN_SKILLS: Skill[] = [
   {
     name: 'workflow-builder',
@@ -69,40 +112,109 @@ export const BUILTIN_SKILLS: Skill[] = [
     body: WORKFLOW_BUILDER,
     builtin: true,
   },
+  {
+    name: 'storyteller',
+    description:
+      'Play the chat like a small visual novel: short scenes, choices, event pictures from the situation gallery unlocked at earned moments, and story state that survives turns.',
+    tools: ['gallery_search', 'gallery_show', 'gallery_hide', 'gallery_add', 'status_set', 'memo_save', 'memo_get'],
+    file: '(builtin:storyteller)',
+    body: STORYTELLER,
+    builtin: true,
+  },
 ];
 
-const SKILL_NAME = /^[a-z][a-z0-9-]*$/;
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
-const SkillFrontmatter = z.object({
-  name: z.string().regex(SKILL_NAME, 'lowercase letters, digits and "-"'),
-  description: z.string().min(1),
-  model: modelRefString.optional(),
-  tools: z.array(z.string()).default([]),
-});
+export const SKILL_NAME = /^[a-z][a-z0-9-]*$/;
+// A UTF-8 BOM is tolerated: editors on Windows write one, and the import parsers already accept it.
+const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const SkillFrontmatter = z
+  .object({
+    name: z.string().regex(SKILL_NAME, 'lowercase letters, digits and "-"').max(64, 'at most 64 characters'),
+    description: z.string().min(1).max(1024, 'at most 1024 characters'),
+    model: modelRefString.optional(),
+    tools: z.array(z.string()).default([]),
+  })
+  // Claude skills carry keys of their own (`metadata`, `license`…): they ride along so a
+  // save does not lose them, instead of being stripped.
+  .passthrough();
 
-function parseSkill(source: string, file: string): Skill {
+/**
+ * A skill folder is the Anthropic format: `SKILL.md` at the root plus whatever files it
+ * bundles (`scripts/`, `references/`, `assets/`…). Dot entries stay out of the list: a
+ * skill copied around collects `.DS_Store` and `__MACOSX`, never anything it uses.
+ */
+function skillFiles(dir: string): string[] {
+  const files: string[] = [];
+  const walk = (folder: string, prefix: string) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || entry.name === '__MACOSX') continue;
+      if (entry.isDirectory()) walk(path.join(folder, entry.name), `${prefix}${entry.name}/`);
+      else if (entry.name !== 'SKILL.md' || prefix.length > 0) files.push(`${prefix}${entry.name}`);
+    }
+  };
+  walk(dir, '');
+  return files.sort();
+}
+
+/** Parses a `SKILL.md` (or a legacy flat skill file) into its frontmatter and file list. */
+export function parseSkill(source: string, file: string, dir?: string): Skill {
   const match = FRONTMATTER.exec(source);
-  const parsed = SkillFrontmatter.safeParse(match ? parseYaml(match[1]!) : undefined);
+  let meta: unknown = match ? parseYaml(match[1]!) : undefined;
+  // Claude's skills call the tool list `allowed-tools`; Mimi calls it `tools`. A skill
+  // written for Claude works here as is.
+  if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+    const raw = meta as Record<string, unknown>;
+    if (raw['allowed-tools'] !== undefined && raw.tools === undefined) raw.tools = raw['allowed-tools'];
+    // Normalized into `tools`; writing both back would be the same list twice.
+    delete raw['allowed-tools'];
+  }
+  const parsed = SkillFrontmatter.safeParse(meta);
   if (!parsed.success) {
     throw new Error(`${file}: invalid skill frontmatter:\n${z.prettifyError(parsed.error)}`);
   }
-  return { ...parsed.data, file };
+  const { name, description, model, tools, ...extra } = parsed.data;
+  // The folder may not exist yet (a save creates it); its file list is read after any move.
+  // A skill without a folder still lists files, so one shape of Skill reaches every reader.
+  return {
+    name,
+    description,
+    ...(model !== undefined ? { model } : {}),
+    tools,
+    ...(Object.keys(extra).length > 0 ? { extra } : {}),
+    file,
+    ...(dir !== undefined ? { dir, files: fs.existsSync(dir) ? skillFiles(dir) : [] } : { files: [] }),
+  };
 }
 
-/** Reads `skills/<name>.md` files. Only the frontmatter is kept in memory. */
+/**
+ * Reads the skills folder: `<name>/SKILL.md` (a skill folder, which may bundle files) and
+ * the legacy flat `<name>.md`, which still loads so nothing breaks on upgrade — saving a
+ * skill moves it into the folder format. A folder wins over a flat file of the same name.
+ */
 export function loadSkills(skillsDir: string): Skill[] {
   const skills: Skill[] = [];
   if (fs.existsSync(skillsDir)) {
     for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-      const name = entry.name.slice(0, -3);
-      if (!SKILL_NAME.test(name)) continue;
-      const file = path.join(skillsDir, entry.name);
-      const skill = parseSkill(fs.readFileSync(file, 'utf8'), file);
-      if (skill.name !== name) {
-        throw new Error(`${file}: frontmatter name "${skill.name}" must match the file name`);
+      if (entry.isFile() && entry.name.endsWith('.md')) {
+        const name = entry.name.slice(0, -3);
+        if (!SKILL_NAME.test(name)) continue;
+        // The folder format of the same name is the skill; the flat file beside it is retired on its next save.
+        if (fs.existsSync(path.join(skillsDir, name, 'SKILL.md'))) continue;
+        const file = path.join(skillsDir, entry.name);
+        const skill = parseSkill(fs.readFileSync(file, 'utf8'), file);
+        if (skill.name !== name) {
+          throw new Error(`${file}: frontmatter name "${skill.name}" must match the file name`);
+        }
+        skills.push(skill);
+      } else if (entry.isDirectory()) {
+        const dir = path.join(skillsDir, entry.name);
+        const file = path.join(dir, 'SKILL.md');
+        if (!fs.existsSync(file)) continue;
+        const skill = parseSkill(fs.readFileSync(file, 'utf8'), file, dir);
+        if (skill.name !== entry.name) {
+          throw new Error(`${file}: frontmatter name "${skill.name}" must match the folder name`);
+        }
+        skills.push(skill);
       }
-      skills.push(skill);
     }
   }
   const taken = new Set(skills.map((skill) => skill.name));
@@ -116,27 +228,95 @@ export function readSkillBody(skill: Skill): string {
   return fs.readFileSync(skill.file, 'utf8').replace(FRONTMATTER, '').trim();
 }
 
-/** Creates or replaces one skill file. It is re-parsed first, so an invalid one never reaches disk. */
-export function saveSkill(
-  skillsDir: string,
-  skill: { name: string; description: string; model?: string; tools?: string[]; body: string },
-): Skill {
+/** A bundled file is read as text, capped the way a reference file should be. */
+const MAX_SKILL_FILE_BYTES = 256 * 1024;
+
+/**
+ * One file bundled with a skill (`references/forms.md`), as text. Only files the skill
+ * bundles are reachable: no `..`, no absolute path, nothing outside the skill's folder.
+ */
+export function readSkillFile(skill: Skill, relative: string): string {
+  const clean = relative.trim().replace(/\\/g, '/');
+  if (!skill.dir || !clean || clean.startsWith('/') || clean.split('/').includes('..')) {
+    throw new Error(`"${relative}" is not a file of skill "${skill.name}".`);
+  }
+  if (!(skill.files ?? []).includes(clean)) {
+    throw new Error(`No file "${clean}" in skill "${skill.name}". Files: ${(skill.files ?? []).join(', ') || 'none'}.`);
+  }
+  const file = path.join(skill.dir, ...clean.split('/'));
+  const data = fs.readFileSync(file);
+  if (data.length > MAX_SKILL_FILE_BYTES) {
+    throw new Error(`"${clean}" is ${Math.round(data.length / 1024)} KB; bundled files are read up to ${MAX_SKILL_FILE_BYTES / 1024} KB.`);
+  }
+  return data.toString('utf8');
+}
+
+/** The `SKILL.md` source of a skill: YAML frontmatter, then the instructions. */
+export function skillSource(skill: {
+  name: string;
+  description: string;
+  model?: string;
+  tools?: string[];
+  body?: string;
+  extra?: Record<string, unknown>;
+}): string {
   const frontmatter: Record<string, unknown> = { name: skill.name, description: skill.description.trim() };
   if (skill.model) frontmatter.model = skill.model;
   if (skill.tools && skill.tools.length > 0) frontmatter.tools = skill.tools;
-  const body = skill.body.trim();
+  // Keys the file had that Mimi does not model (Claude's `metadata`, `license`…) come back,
+  // so saving an edited Claude skill does not strip them.
+  for (const [key, value] of Object.entries(skill.extra ?? {})) frontmatter[key] = value;
+  const body = (skill.body ?? '').trim();
   if (!body) throw new Error(`Skill "${skill.name}": the instructions are empty`);
-  const source = `---\n${stringifyYaml(frontmatter).trimEnd()}\n---\n${body}\n`;
-  const file = path.join(skillsDir, `${skill.name}.md`);
+  return `---\n${stringifyYaml(frontmatter).trimEnd()}\n---\n${body}\n`;
+}
+
+/**
+ * Creates or replaces one skill, as `<name>/SKILL.md` — the folder format, so the skill can
+ * bundle files and travel as a folder. Re-parsed first, so an invalid one never reaches disk.
+ * A flat `<name>.md` of the same name is retired: it is the same skill, now in a folder.
+ * `renameFrom` moves the skill instead of rewriting it, so its bundled files follow the new name.
+ */
+export function saveSkill(
+  skillsDir: string,
+  skill: { name: string; description: string; model?: string; tools?: string[]; body: string; extra?: Record<string, unknown> },
+  renameFrom?: string,
+): Skill {
+  const source = skillSource(skill);
+  const dir = path.join(skillsDir, skill.name);
+  const file = path.join(dir, 'SKILL.md');
+  // Validates first, so an invalid one never touches the disk.
   const parsed = parseSkill(source, file);
-  fs.mkdirSync(skillsDir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true });
+  if (renameFrom && renameFrom !== skill.name && SKILL_NAME.test(renameFrom)) {
+    const oldDir = path.join(skillsDir, renameFrom);
+    if (fs.existsSync(oldDir)) {
+      for (const relative of skillFiles(oldDir)) {
+        if (relative === 'SKILL.md') continue;
+        const target = path.join(dir, ...relative.split('/'));
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.renameSync(path.join(oldDir, ...relative.split('/')), target);
+      }
+      fs.rmSync(oldDir, { recursive: true });
+    }
+  }
   fs.writeFileSync(file, source, 'utf8');
-  return parsed;
+  const flat = path.join(skillsDir, `${skill.name}.md`);
+  if (fs.existsSync(flat)) fs.rmSync(flat);
+  // The list is read after any move, so the answer carries the files the skill kept.
+  return { ...parsed, dir, files: skillFiles(dir) };
 }
 
 export function deleteSkill(skillsDir: string, name: string): boolean {
-  const file = path.join(skillsDir, `${name}.md`);
-  if (!SKILL_NAME.test(name) || !fs.existsSync(file)) return false;
+  if (!SKILL_NAME.test(name)) return false;
+  const dir = path.join(skillsDir, name);
+  // A skill folder takes its bundled files with it; a flat file is the legacy format.
+  if (fs.existsSync(dir)) {
+    fs.rmSync(dir, { recursive: true });
+    return true;
+  }
+  const file = `${dir}.md`;
+  if (!fs.existsSync(file)) return false;
   fs.rmSync(file);
   return true;
 }
@@ -152,6 +332,22 @@ export function renderSkillIndex(skills: Skill[], toolName = 'load_skill'): stri
     '## Skills',
     `Each skill is a set of instructions for one kind of task. ${how}`,
     ...skills.map((skill) => `- ${skill.name}: ${skill.description}`),
+  ].join('\n');
+}
+
+/**
+ * The files a skill bundles, listed under its instructions (progressive disclosure): the
+ * agent reads one with `read_skill_file` only when the instructions point to it.
+ */
+export function renderSkillFiles(skill: Skill): string {
+  const files = skill.files ?? [];
+  if (files.length === 0) return '';
+  return [
+    '',
+    '',
+    '## Files bundled with this skill',
+    `The skill folder carries these files. Read one with read_skill_file("${skill.name}", "<path>") when its instructions refer to it; do not read them otherwise.`,
+    ...files.map((file) => `- ${file}`),
   ].join('\n');
 }
 
@@ -183,7 +379,31 @@ export function createSkillTool(skills: Skill[] | (() => Skill[])): ToolDefiniti
     inputSchema: z.object({ name: z.string().min(1) }),
     summarize: (input) => `Load skill ${input.name}`,
     async execute(input) {
-      return readSkillBody(findSkill(current(), input.name));
+      const skill = findSkill(current(), input.name);
+      return `${readSkillBody(skill)}${renderSkillFiles(skill)}`;
+    },
+  });
+}
+
+/**
+ * `read_skill_file`: one file bundled with a skill — a reference the skill's instructions
+ * point to, a script to read, a template to copy. The list of files came with the skill.
+ */
+export function createSkillFileTool(skills: Skill[] | (() => Skill[])): ToolDefinition<{ name: string; path: string }> {
+  const current = typeof skills === 'function' ? skills : () => skills;
+  return defineTool({
+    name: 'read_skill_file',
+    description:
+      'Read a file bundled with one of your skills (a reference, a script, a template): the file list came with the skill\'s instructions. Text only.',
+    risk: 'read',
+    target: 'core',
+    inputSchema: z.object({
+      name: z.string().min(1).describe('The skill that bundles the file'),
+      path: z.string().min(1).describe('A path from the skill\'s file list, e.g. "references/forms.md"'),
+    }),
+    summarize: (input) => `Read ${input.path} of skill ${input.name}`,
+    async execute(input) {
+      return readSkillFile(findSkill(current(), input.name), input.path);
     },
   });
 }
@@ -212,7 +432,7 @@ export function createUseSkillTool(
     async execute(input, context) {
       const skill = findSkill(skills, input.name);
       if (!skill.model) {
-        return `Instructions of skill "${skill.name}" (follow them now):\n\n${readSkillBody(skill)}`;
+        return `Instructions of skill "${skill.name}" (follow them now):\n\n${readSkillBody(skill)}${renderSkillFiles(skill)}`;
       }
       return runner(skill, input.input?.trim() || '(no input given)', context);
     },

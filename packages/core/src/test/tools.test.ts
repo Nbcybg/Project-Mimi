@@ -266,7 +266,12 @@ test('outlook calendar: list, create, update and delete in the user\'s time zone
     '2026-10-13T14:00 -> 2026-10-13T15:00 | ประชุมทีม @ ห้อง 3 [id E1]',
   );
   assert.equal(microsoft.graph()[0]!.headers.get('prefer'), 'outlook.timezone="Asia/Bangkok"');
-  assert.match(decodeURIComponent(microsoft.graph()[0]!.url), /calendarView\?startDateTime=2026-10-13T00:00:00&endDateTime=2026-10-14T00:00:00&\$orderby=start\/dateTime&\$top=20/);
+  // calendarView reads a time without an offset as UTC, whatever Prefer says, so the window
+  // is sent as the instant (Bangkok midnight = the 17:00 Z of the day before).
+  assert.match(
+    decodeURIComponent(microsoft.graph()[0]!.url),
+    /calendarView\?startDateTime=2026-10-12T17:00:00\.000Z&endDateTime=2026-10-13T17:00:00\.000Z&\$orderby=start\/dateTime&\$top=20/,
+  );
 
   await tools.outlook_calendar_create!.execute(
     { title: 'ประชุมทีม', start: '2026-10-13T14:00:00+07:00', end: '2026-10-13T15:00:00', location: 'ห้อง 3', attendees: 'a@example.com' },
@@ -289,6 +294,44 @@ test('outlook calendar: list, create, update and delete in the user\'s time zone
   assert.deepEqual(
     [tools.outlook_calendar_create!.risk, tools.outlook_calendar_update!.risk, tools.outlook_calendar_delete!.risk],
     ['write', 'write', 'delete'],
+  );
+});
+
+test('outlook calendar: a UTC time the model writes is read as that instant, not relabelled', async () => {
+  // Models like to emit the trained-default UTC form; stripping the Z (what the old code
+  // did) stored 7 hours early, which for a midnight event is a whole wrong day.
+  const microsoft = fakeMicrosoft({ '/me/events': { id: 'E1', subject: 's' } });
+  await microsoft.tools.outlook_calendar_create!.execute(
+    { title: 'รีวิว', start: '2026-10-13T07:00:00Z', end: '2026-10-13T08:00:00Z' },
+    context,
+  );
+  assert.deepEqual(JSON.parse(microsoft.graph()[0]!.body!), {
+    subject: 'รีวิว',
+    start: { dateTime: '2026-10-13T14:00:00', timeZone: 'Asia/Bangkok' },
+    end: { dateTime: '2026-10-13T15:00:00', timeZone: 'Asia/Bangkok' },
+  });
+});
+
+test('outlook calendar: all_day runs midnight to midnight of the zone, and unparseable or inverted times are refused here, not as a Graph 400', async () => {
+  const microsoft = fakeMicrosoft({ '/me/events': { id: 'E1', subject: 'วันหยุด' } });
+  await microsoft.tools.outlook_calendar_create!.execute(
+    { title: 'วันหยุด', all_day: true, start: '2026-10-20', end: '2026-10-20' },
+    context,
+  );
+  assert.deepEqual(JSON.parse(microsoft.graph()[0]!.body!), {
+    subject: 'วันหยุด',
+    isAllDay: true,
+    start: { dateTime: '2026-10-20T00:00:00', timeZone: 'Asia/Bangkok' },
+    end: { dateTime: '2026-10-21T00:00:00', timeZone: 'Asia/Bangkok' },
+  });
+  await assert.rejects(microsoft.tools.outlook_calendar_create!.execute({ title: 'x', start: '20 ตุลาคม', end: '2026-10-21' }, context), /Cannot read the time "20 ตุลาคม"/);
+  await assert.rejects(
+    microsoft.tools.outlook_calendar_create!.execute({ title: 'x', start: '2026-10-13T15:00:00', end: '2026-10-13T14:00:00' }, context),
+    /The end .* must be after the start/,
+  );
+  await assert.rejects(
+    microsoft.tools.outlook_calendar_list!.execute({ from: '2026-10-14T00:00:00', to: '2026-10-13T00:00:00' }, context),
+    /"to" must be after "from"/,
   );
 });
 

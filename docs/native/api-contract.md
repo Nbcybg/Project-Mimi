@@ -172,6 +172,8 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 | GET | `/api/backups/<mimi-backup-….tar.gz>` | `application/gzip` (ชื่อได้จาก frame `backups`) · ชื่อผิดรูปแบบ = `404` | `http-api.ts:387-399` |
 | GET | `/api/export/chats.csv` | CSV ทุกแชต (UTF-8 + BOM) | `http-api.ts:345-360` |
 | GET | `/api/export/chat/<chatId>.csv` | CSV แชตเดียว | `http-api.ts:345-360` |
+| GET | `/api/skill-archive/<name>` | skill หนึ่งเป็นโฟลเดอร์ .zip (`<name>/SKILL.md` + ไฟล์ประกอบทุกไฟล์) — ส่งออกไปแชร์ต่อหรือให้ Claude ใช้ · ไม่มี skill นั้น = `404` | `http-api.ts` (`skillArchive.build`) |
+| POST | `/api/skill-archive` | เนื้อหาคือ .zip ของโฟลเดอร์ skill (ของแอปนี้หรือของ Claude ก็ได้ — โฟลเดอร์ครอบนอกถูกถอดออก) → เก็บเป็น `skills/<name>/` แล้วตอบ `{ok, name, files}` + B `skills` · ไม่มี `SKILL.md` = `400` | `http-api.ts` (`skillArchive.import`) |
 | POST | `/app/<action>` | ของแอป Electron (ให้ launcher เปิดหน้าต่าง) **แอป native ไม่ใช้**; ผ่าน gateway = 404 | `server.ts:2279-2286` |
 
 ### A.9 Webhook (เรียกจากบริการภายนอก ไม่ใช่แอป)
@@ -256,7 +258,7 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 | `agent-presets` | R `agent-presets {presets: AgentPresetView[]}` |
 | `overseer-get` / `overseer-save {model}` | R/B `overseer {overseer: OverseerView}` |
 | `memory-list` / `memory-save {path, description?, content}` / `memory-delete {path}` | R `memory {entries: MemoryView[]}` |
-| `skills-list` / `skill-save {skill, renameFrom?}` / `skill-delete {name}` | R/B `skills` (`chat-api.ts:552-565`) |
+| `skills-list` / `skill-save {skill, renameFrom?}` / `skill-delete {name}` | R/B `skills` (`chat-api.ts:552-565`) — `SkillView.files` คือไฟล์ประกอบในโฟลเดอร์ของ skill (รูปแบบ Anthropic `skills/<name>/SKILL.md`; ไฟล์เดี่ยว `skills/<name>.md` แบบเดิมยังอ่านได้) · `skill-delete` ตัวติดตัวแอปปฏิเสธทันที |
 | `preset-save {preset: PresetView, renameFrom?}` / `preset-delete {name}` | B `settings` (`chat-api.ts:569-576`) |
 
 ### B.4 ตั้งค่า, ผู้ให้บริการโมเดล, บัญชี

@@ -39,9 +39,11 @@ PC agent ───────────────────────�
 - **ใช้แผนรายเดือนแทน API key** — Claude Pro/Max ผ่าน Claude Code หรือ ChatGPT Plus/Pro ผ่าน "Sign in with ChatGPT" (ข้อจำกัดและเงื่อนไขเป็นไปตามผู้ให้บริการ)
 - **Workflow engine** — trigger ตามเวลา/webhook, expression, code node ที่แยก process, run history, approval, retry และ idempotency
 - **Connectors** — 50 บริการ native / 218 operations + นำเข้า API อื่นจาก OpenAPI 3.x (JSON) เป็น connector ได้เอง, Google (Gmail, Calendar, Drive, Sheets, Docs, YouTube), Microsoft (Outlook, Calendar, To Do, OneDrive), MCP, custom HTTP/code/shell tools
-- **แพ็ก** — ชุด agent + connector + workflow สำเร็จรูป ติดตั้งและถอนได้ทีละแพ็ก โดยลบเฉพาะของที่แพ็กสร้างและเก็บของที่ยังถูกใช้อยู่; เพิ่ม remote catalog ผ่าน `MIMI_PACK_CATALOG_URL` ได้ (Hub → แพ็ก, [`docs/packs.md`](docs/packs.md))
+- **แพ็ก** — ชุด agent + connector + workflow สำเร็จรูป ติดตั้งและถอนได้ทีละแพ็ก โดยลบเฉพาะของที่แพ็กสร้างและเก็บของที่ยังถูกใช้อยู่; **ติดตั้งจาก URL ได้** (เช็ค sha256 กันได้) และเพิ่ม remote catalog ผ่าน `MIMI_PACK_CATALOG_URL` (Hub → แพ็ก, [`docs/packs.md`](docs/packs.md))
+- **เทียบเครื่องมือเขียนโค้ดได้ครบ** — คำสั่งลัด `/ชื่อสกิล` ในช่องแชต (autocomplete บนเว็บ), lifecycle hooks (`user/hooks.json` — PreToolUse กั้นคำสั่งก่อนประตูสิทธิ์, PostToolUse, SessionStart, TurnEnd; shell/http/mcp), อ่าน `AGENTS.md`/`CLAUDE.md`/`.mimi/rules.md` ของโปรเจกต์ใส่ prompt อัตโนมัติ และเครื่องมือโค้ด `grep`/`find_symbols` — ตารางเทียบ opencode/Claude Code/Cursor อยู่ที่ [`docs/parity-checklist.md`](docs/parity-checklist.md)
+- **Mimi เป็น MCP server** — ตั้ง `MIMI_MCP_TOKEN` แล้ว opencode/Claude Code ใช้เครื่องมือของ Mimi (อีเมล ปฏิทิน memory ค้นหาแชต `find_symbols`…) ผ่าน `POST /mcp` ได้ — โทเค็นนี้เป็น read-only โดยชนิด (เครื่องมือ write/shell/delete ไม่ถูก list เลย)
 - **นำเข้า** — workflow จาก n8n, Make, Zapier (เป็น draft พร้อม report) และ connector จาก OpenAPI (Hub → Node & Tools → นำเข้า OpenAPI)
-- **PC agent** — ให้ agent ใช้เครื่องของคุณผ่านโฟลเดอร์ที่อนุญาต, เบราว์เซอร์ของ agent และ shell (ปิดเป็นค่าเริ่มต้น)
+- **PC agent** — ให้ agent ใช้เครื่องของคุณผ่านโฟลเดอร์ที่อนุญาต, เบราว์เซอร์ของ agent และ shell (ปิดเป็นค่าเริ่มต้น) พร้อมเครื่องมืออ่านเว็บ/โค้ดของตัวเอง (`web_search`, `web_fetch`, `find_symbols`)
 - **Task ที่ตรวจสอบได้** — recipe แบบ deterministic, แผนก่อนลงมือ, อนุมัติครั้งเดียวทั้งงาน, ใบเสร็จ และ undo (เริ่มด้วย `file-organizer` ที่ย้ายไฟล์ตามชนิดโดยไม่ลบไฟล์)
 - **Workspace / Developer task** — ตรวจ repo, รันเทสต์ที่ fail, checkpoint, ให้ agent แก้โค้ด, รันเทสต์ซ้ำ, แสดง diff และ undo โดยไม่ commit/push/merge
 - **คัดรูป (Photo cull)** — หารูปซ้ำ/เบลอ, contact sheet, คัดลอก keep/reject ไปโฟลเดอร์ใหม่, vision แบบสุ่มตามงบ และ undo โดยต้นฉบับไม่ถูกแก้
@@ -184,6 +186,8 @@ node --test --test-timeout=60000 packages/core/src/test/<file>.test.ts
 | `MIMI_TIMEZONE` | `Asia/Bangkok` | timezone ของ scheduler และ trigger |
 | `ALLOWED_DIRS` | `<user>/workspace` | โฟลเดอร์ที่ file/shell tools เข้าถึงได้ คั่นด้วย `;` |
 | `MIMI_LOCAL_PC_TOOLS` | `1` | `0` = ให้ file/shell tools ทำงานผ่าน PC agent เท่านั้น (เหมาะกับ cloud) |
+| `MIMI_PROJECT_ROOTS` | — | โฟลเดอร์โปรเจกต์ (คั่น `;`) — `AGENTS.md`/`CLAUDE.md`/`.mimi/rules.md` ที่นั่นเข้า prompt ทุก agent อัตโนมัติ และ shell ถือเป็นขอบเขต cwd |
+| `MIMI_MCP_TOKEN` | — | โทเค็น read-only ที่เปิด `POST /mcp` ให้ MCP client อื่น (opencode/Claude Code) ใช้เครื่องมือ read ของ Mimi — ไม่ตั้ง = ปิด |
 | `MIMI_CORE_URL` | `ws://127.0.0.1:8787/ws` | ที่อยู่ core สำหรับ PC agent |
 | `MIMI_PUBLIC_URL` | — | URL สาธารณะของ core ใช้สร้าง OAuth redirect (`/oauth/callback`) |
 | `MIMI_CLOUDFLARED` | — | path ของ cloudflared เมื่อไม่ได้อยู่ใน PATH |
@@ -233,6 +237,8 @@ test ทั้งหมดใช้ `node:test`, รันแบบ offline แ�
 | เอกสาร | เนื้อหา |
 | --- | --- |
 | [`docs/user-guide.md`](docs/user-guide.md) | คู่มือผู้ใช้ |
+| [`docs/plugins.md`](docs/plugins.md) | ทางต่อขยายทั้งหมด: custom tool, MCP, pack, skill, hooks, custom node |
+| [`docs/parity-checklist.md`](docs/parity-checklist.md) | เทียบ Mimi กับ opencode/Claude Code/Cursor + ผลตรวจ tools |
 | [`docs/admin.md`](docs/admin.md) | ผู้ดูแลระบบ, บัญชี, backup, ค่าใช้จ่าย |
 | [`docs/hosting.md`](docs/hosting.md) | ย้าย Mimi ไปรันที่อื่น / Docker / Railway / หลายผู้ใช้ |
 | [`docs/security-review.md`](docs/security-review.md) | ผลทบทวนความปลอดภัยและสิ่งที่ยังเปิดอยู่ |
@@ -250,10 +256,10 @@ Mimi ให้ agent ใช้เครื่องและบัญชีข�
 - ผู้ที่เข้าถึงเซิร์ฟเวอร์/volume ได้สามารถอ่านข้อมูลของผู้ใช้ได้
 - เปิด 2FA ใน Settings (โหมด gateway) และปรับ `MIMI_SESSION_MAX_DAYS` ตามนโยบาย; เก็บ recovery codes ไว้ให้ดี ถ้าหมดให้ผู้ดูแลรัน `accounts 2fa-reset`
 - quick tunnel เปิดหน้าเข้าสู่ระบบให้ใครก็ตามที่รู้ URL — ใช้ชั่วคราวและปิดเมื่อเสร็จ; อย่าใช้แทน HTTPS/โดเมนถาวร
-- workflow, tool, connector, pack และ MCP ที่ได้จากคนอื่นมีสิทธิ์กระทำการแทนคุณได้ — อ่านก่อนเปิดใช้
+- workflow, tool, connector, pack, hook และ MCP ที่ได้จากคนอื่นมีสิทธิ์กระทำการแทนคุณได้ — อ่านก่อนเปิดใช้
 - รายละเอียดและสิ่งที่ยังไม่ปิดดูที่ [`docs/security-review.md`](docs/security-review.md)
 
 ## สถานะ
 
-เวอร์ชันปัจจุบัน **0.8.0-prototype** — โปรเจกต์ยังอยู่ในช่วงพัฒนา API และรูปแบบข้อมูลอาจเปลี่ยนได้
+เวอร์ชันปัจจุบัน **0.9.0** — โปรเจกต์ยังอยู่ในช่วงพัฒนา API และรูปแบบข้อมูลอาจเปลี่ยนได้
 ดูสิ่งที่เปลี่ยนล่าสุดที่ [`CHANGELOG.md`](CHANGELOG.md)

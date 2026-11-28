@@ -11,6 +11,8 @@ export interface ConsentRequest {
   /** The agent that asked and the session it works in, so the dialog can say who is asking. */
   agent?: string;
   thread?: string;
+  /** The user already chose "allow for this task / session / always" in the chat; no second question. */
+  granted?: 'task' | 'session' | 'always';
 }
 
 /**
@@ -126,6 +128,7 @@ export class LocalConsent {
 
   async allow(request: ConsentRequest): Promise<boolean> {
     if (request.risk === 'read') return true;
+    if (request.granted) return true;
     if (this.granted(request)) return true;
 
     let resolveAnswer: (outcome: PcConsentOutcome) => void = () => {};

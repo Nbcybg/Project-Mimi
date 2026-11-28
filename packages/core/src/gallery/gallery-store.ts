@@ -141,6 +141,7 @@ export class GalleryStore {
       createdAt: new Date().toISOString(),
       source: input.source,
       thumb: false,
+      unlockedAt: null,
     };
     fs.mkdirSync(this.folder(agent), { recursive: true });
     fs.writeFileSync(this.fileOf(agent, item), input.data);
@@ -192,5 +193,26 @@ export class GalleryStore {
     if (data.length === 0 || data.length > MAX_THUMB_BYTES) throw new Error('A preview must be smaller than 512 KB.');
     fs.writeFileSync(this.fileOf(agent, item, true), data);
     this.write(agent, { ...index, items: index.items.map((entry) => (entry.id === id ? { ...entry, thumb: true } : entry)) });
+  }
+
+  /** How many pictures the player has unlocked (been shown) so far — the collection game's progress. */
+  unlockedCount(agent: string): number {
+    return this.index(agent).items.filter((item) => item.unlockedAt).length;
+  }
+
+  /**
+   * The gallery game: the first time a picture is laid over the chat it is unlocked, whoever
+   * asked for it (the agent's gallery_show, or the user's "แสดงในแชต"). Later shows keep the
+   * original time. Returns true when this call was the unlock, so a client refresh is due.
+   */
+  markShown(agent: string, id: string): boolean {
+    const index = this.index(agent);
+    const item = index.items.find((entry) => entry.id === id);
+    if (!item || item.unlockedAt) return false;
+    this.write(agent, {
+      ...index,
+      items: index.items.map((entry) => (entry.id === id ? { ...entry, unlockedAt: new Date().toISOString() } : entry)),
+    });
+    return true;
   }
 }

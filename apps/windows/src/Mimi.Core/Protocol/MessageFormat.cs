@@ -100,6 +100,24 @@ public static partial class MessageFormat
         return parts;
     }
 
+    /// <summary>
+    /// The letter on an avatar without a picture: the first whole character of the name (an emoji is two chars),
+    /// past a Thai vowel written before its consonant ("เลขา" is "ล").
+    /// </summary>
+    public static string Initial(string? name)
+    {
+        var characters = System.Globalization.StringInfo.GetTextElementEnumerator((name ?? "").Trim());
+        while (characters.MoveNext())
+        {
+            var character = characters.GetTextElement();
+            if (character.Length == 1 && "เแโใไ".Contains(character[0])) continue;
+            // A Thai consonant without the vowel or tone mark that sits on it.
+            if (character[0] is >= 'ก' and <= 'ฮ') return character[..1];
+            return character.ToUpperInvariant();
+        }
+        return "?";
+    }
+
     /// <summary>One line for a list or a notification: no code fences, no markup characters.</summary>
     public static string Preview(string text, int max = 160)
     {

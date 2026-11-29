@@ -3,7 +3,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Mimi">
-        <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*" Background="{StaticResource MimiBgBrush}">
+        <!-- Hidden: WinUI otherwise floats a "Ctrl+K" tooltip wherever the pointer rests in the window, as the whole
+             page is what owns the shortcut. The search button's own tooltip names it. -->
+        <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*" Background="{StaticResource MimiBgBrush}" KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="K" Invoked="OnSearchKey" />
         </Grid.KeyboardAccelerators>
@@ -56,7 +58,6 @@
                             <MenuFlyoutItem Text="ตัวช่วยตั้งค่า" Click="OnSetup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE82F;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="ตั้งค่า Mimi" Click="OnMimiSettings"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="ตั้งค่าแอปบนเครื่องนี้" Click="OnAppSettings"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>

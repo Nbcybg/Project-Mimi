@@ -57,7 +57,7 @@ public static class Catalog
     private static readonly string[] AgentReadOnly = ["status", "avatar", "portrait", "sprites", "model", "motions"];
 
     public static readonly EntityDef Agents = new(
-        "agents", "Agent", "แต่ละตัวมีบุคลิก โมเดล skill และเครื่องมือของตัวเอง คุยตัวต่อตัวหรือจับเข้ากลุ่มก็ได้",
+        "agents", "ผู้ช่วย", "แต่ละตัวมีบุคลิก โมเดล skill และเครื่องมือของตัวเอง คุยตัวต่อตัวหรือจับเข้ากลุ่มก็ได้",
         F("agents-list"), "agents",
         reply => reply.A("agents"),
         agent => agent.S("name"),
@@ -83,7 +83,7 @@ public static class Catalog
 
     /// <summary>The setup wizard's starter agents (feature-setup.js): pick one and it becomes an ordinary agent.</summary>
     public static readonly EntityDef AgentPresets = new(
-        "agent-presets", "แบบ agent สำเร็จรูป", "เลขาส่วนตัว / นักค้นคว้า / ผู้ช่วยจัดการเครื่อง / ผู้ช่วยเขียนโค้ด — สร้างแล้วแก้ต่อได้ที่รายการ Agent",
+        "agent-presets", "แบบผู้ช่วยสำเร็จรูป", "เลขาส่วนตัว / นักค้นคว้า / ผู้ช่วยจัดการเครื่อง / ผู้ช่วยเขียนโค้ด — สร้างแล้วแก้ต่อได้ที่รายการผู้ช่วย",
         F("agent-presets"), "agent-presets",
         reply => reply.A("presets"),
         preset => preset.S("id"),
@@ -927,7 +927,7 @@ public static class Catalog
         new("backup", "สำรอง / กู้คืนข้อมูล", "สำเนาข้อมูลของ Mimi ไว้กู้คืนภายหลัง", [Backups]),
     ];
 
-    public static readonly PageTab AgentPage = new("agents", "Agent", Agents.Lead, [Agents, AgentPresets]);
+    public static readonly PageTab AgentPage = new("agents", "ผู้ช่วย", Agents.Lead, [Agents, AgentPresets]);
     public static readonly PageTab WorkflowPage = new("workflows", "Workflow", Workflows.Lead, [Workflows]);
     public static readonly PageTab OverseerPage = new("overseer", "AI Overseer", Overseer.Lead, [Overseer]);
 }

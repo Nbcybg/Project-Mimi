@@ -81,7 +81,9 @@
         </ListView>
 
         <!-- แชตว่าง: งานแรกสี่การ์ด (FirstJobs) กับทางไปตัวช่วยตั้งค่า — ไม่ใช่ทางตัน (งาน 5) การ์ดวาดในโค้ด -->
-        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Visibility="{x:Bind ViewModel.Empty, Mode=OneWay}">
+        <TextBlock Grid.Row="3" AutomationProperties.AutomationId="EmptyNote" Text="{x:Bind ViewModel.EmptyNote, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasEmptyNote, Mode=OneWay}"
+                   Style="{StaticResource MimiCaption}" TextWrapping="Wrap" TextAlignment="Center" Margin="24,20" VerticalAlignment="Top" />
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Visibility="{x:Bind ViewModel.ShowJobs, Mode=OneWay}">
             <StackPanel Spacing="8" Padding="12,12" MaxWidth="430">
                 <TextBlock x:Name="EmptyTitle" Text="เริ่มจากงานที่อยากให้ช่วย" Style="{StaticResource MimiSectionTitle}" HorizontalAlignment="Center" Margin="0" />
                 <StackPanel x:Name="JobCards" Spacing="6" />

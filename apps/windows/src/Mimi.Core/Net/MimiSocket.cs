@@ -99,6 +99,9 @@ public sealed class MimiSocket : IDisposable
     private readonly object gate = new();
     private readonly Queue<string> waiting = new();
     private readonly TimeSpan ping;
+    private readonly TimeSpan quiet;
+    private readonly TimeSpan probeWait;
+    private IWebSocketConnection? probed;
     private IWebSocketConnection? socket;
     private CancellationTokenSource? run;
     private int generation;
@@ -107,12 +110,15 @@ public sealed class MimiSocket : IDisposable
     private bool wanted;
     private SocketState state = new SocketState.Idle();
 
-    public MimiSocket(Func<IWebSocketConnection> connect, Func<(string? Server, string? Token)> session, string appVersion, TimeSpan? pingEvery = null)
+    public MimiSocket(Func<IWebSocketConnection> connect, Func<(string? Server, string? Token)> session, string appVersion, TimeSpan? pingEvery = null,
+        TimeSpan? quietAfter = null, TimeSpan? probeFor = null)
     {
         this.connect = connect;
         this.session = session;
         this.appVersion = appVersion;
         ping = pingEvery ?? TimeSpan.FromSeconds(25);
+        quiet = quietAfter ?? TimeSpan.FromSeconds(12);
+        probeWait = probeFor ?? TimeSpan.FromSeconds(5);
     }
 
     public event Action<ServerFrame>? Frame;
@@ -181,21 +187,52 @@ public sealed class MimiSocket : IDisposable
         SetState(new SocketState.Idle());
     }
 
-    /// <summary>Back on screen / network back: a socket that heard nothing for 12 s is presumed dead and replaced.</summary>
+    /// <summary>
+    /// Back on screen / network back. A socket that heard nothing for a while may be dead (the computer slept) —
+    /// or only idle, as the next ping is up to 25 s away and a desktop window gets the focus all the time. So an
+    /// online one is asked first (a ping) and replaced only when nothing comes back; one still connecting that
+    /// long is replaced at once.
+    /// </summary>
     public void Wake()
     {
         IWebSocketConnection? current;
+        bool online;
         lock (gate)
         {
             wanted = true;
             current = socket;
+            online = state is SocketState.Online;
         }
-        if (current is not null && DateTime.UtcNow - lastTraffic > TimeSpan.FromSeconds(12)) DropAndRetry(current, TimeSpan.Zero);
-        else if (current is null && State is not (SocketState.SignedOut or SocketState.AppTooOld))
+        if (current is not null)
+        {
+            if (DateTime.UtcNow - lastTraffic <= quiet) return;
+            if (online) _ = Probe(current);
+            else DropAndRetry(current, TimeSpan.Zero);
+        }
+        else if (State is not (SocketState.SignedOut or SocketState.AppTooOld))
         {
             lock (gate) retry = TimeSpan.FromSeconds(1);
             Start();
         }
+    }
+
+    private async Task Probe(IWebSocketConnection current)
+    {
+        // The focus can come back several times while one answer is awaited: one question at a time.
+        lock (gate)
+        {
+            if (ReferenceEquals(probed, current)) return;
+            probed = current;
+        }
+        var asked = DateTime.UtcNow;
+        // Not awaited: a send into a dead connection may not return, and the wait below must still end.
+        _ = SendQuietly(current, ClientFrames.Simple("ping"));
+        await Task.Delay(probeWait).ConfigureAwait(false);
+        lock (gate)
+        {
+            if (ReferenceEquals(probed, current)) probed = null;
+        }
+        if (lastTraffic < asked) DropAndRetry(current, TimeSpan.Zero); // does nothing for a socket already replaced
     }
 
     /// <summary>Sends now, or once the next <c>welcome</c> arrives (at most 100 waiting frames).</summary>

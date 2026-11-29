@@ -17,23 +17,23 @@ internal sealed class WrapPanel : Panel
         var lineHeight = 0.0;
         var height = 0.0;
         var widest = 0.0;
+        // The same walk as ArrangeOverride (x holds the space after each child there too): a line broken only when
+        // placing, but not when measuring, draws over what is below. Each child is measured at the full width —
+        // measured at what is left of a line, it shrinks to fit and never asks for a new one.
         foreach (var child in Children)
         {
-            child.Measure(new Size(Math.Max(0, width - x), double.PositiveInfinity));
+            child.Measure(new Size(width, double.PositiveInfinity));
             var desired = child.DesiredSize;
             if (x > 0 && x + desired.Width > width)
             {
-                widest = Math.Max(widest, x);
                 height += lineHeight + VerticalSpacing;
                 x = 0;
                 lineHeight = 0;
-                child.Measure(new Size(width, double.PositiveInfinity));
-                desired = child.DesiredSize;
             }
-            x += desired.Width + (x > 0 ? HorizontalSpacing : 0);
+            widest = Math.Max(widest, x + desired.Width);
+            x += desired.Width + HorizontalSpacing;
             lineHeight = Math.Max(lineHeight, desired.Height);
         }
-        widest = Math.Max(widest, x);
         height += lineHeight;
         return new Size(double.IsInfinity(width) ? widest : width, height);
     }

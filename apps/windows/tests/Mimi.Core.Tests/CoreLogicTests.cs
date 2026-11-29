@@ -229,10 +229,57 @@ public class UpdaterTests
     [Fact]
     public void The_swap_script_waits_mirrors_and_restarts()
     {
-        var script = Updater.SwapScript(42, @"C:\stage\new\Mimi", @"C:\Apps\Mimi", @"C:\stage");
+        var script = Updater.SwapScript(42, mirror: true);
         Assert.Contains("PID eq 42", script);
-        Assert.Contains("robocopy \"C:\\stage\\new\\Mimi\" \"C:\\Apps\\Mimi\" /MIR /XF \"Uninstall Mimi.exe\"", script);
-        Assert.Contains("start \"\" \"C:\\Apps\\Mimi\\Mimi.exe\"", script);
+        Assert.Contains("robocopy \"%MIMI_UPDATE_SOURCE%\" \"%MIMI_UPDATE_TARGET%\" /MIR /XF \"Uninstall Mimi.exe\"", script);
+        Assert.Contains("start \"\" \"%MIMI_UPDATE_TARGET%\\Mimi.exe\"", script);
+        Assert.DoesNotContain("/MIR", Updater.SwapScript(42, mirror: false));
+        Assert.True(script.All(char.IsAscii)); // nothing in the file depends on the console's code page
+    }
+
+    [Fact]
+    public void Only_the_installers_own_folder_is_mirrored()
+    {
+        const string local = @"C:\Users\x\AppData\Local";
+        Assert.True(Updater.OwnsFolder(@"C:\Users\x\AppData\Local\Programs\Mimi\", local));
+        Assert.True(Updater.OwnsFolder(@"c:\users\x\appdata\local\programs\mimi", local));
+        Assert.False(Updater.OwnsFolder(@"D:\Tools", local));
+        Assert.False(Updater.OwnsFolder(@"C:\Users\x\Downloads\Mimi", local));
+        Assert.False(Updater.OwnsFolder(@"C:\Users\x\AppData\Local\Programs", local));
+    }
+
+    /// <summary>The script itself, run by cmd, in folders named as a Thai account's would be (and with %, &amp;, spaces).</summary>
+    [Theory]
+    [InlineData("somchai", true)]
+    [InlineData("สมชาย ใจดี", true)]
+    [InlineData("100% a&b ^ (x)", false)]
+    public void The_swap_script_copies_in_folders_with_any_name(string user, bool mirror)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mimi-swap-" + Guid.NewGuid().ToString("n"));
+        try
+        {
+            var stage = Path.Combine(root, user, "stage");
+            var source = Path.Combine(stage, "new", "Mimi");
+            var target = Path.Combine(root, user, "Programs", "Mimi");
+            Directory.CreateDirectory(source);
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(source, "version.txt"), "new");
+            File.WriteAllText(Path.Combine(target, "version.txt"), "old-version");
+            File.WriteAllText(Path.Combine(target, "the persons own file.txt"), "mine");
+            // Without the line that would start the app; a process id that is not running.
+            var script = string.Join("\r\n", Updater.SwapScript(999999, mirror).Split("\r\n").Where(line => !line.StartsWith("start ", StringComparison.Ordinal)));
+            var file = Path.Combine(stage, "update.cmd");
+            File.WriteAllText(file, script);
+            using var process = System.Diagnostics.Process.Start(Updater.SwapProcess(file, source, target, stage))!;
+            Assert.True(process.WaitForExit(60_000));
+            Assert.Equal("new", File.ReadAllText(Path.Combine(target, "version.txt")));
+            Assert.Equal(!mirror, File.Exists(Path.Combine(target, "the persons own file.txt")));
+            Assert.False(Directory.Exists(stage));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
     }
 }
 

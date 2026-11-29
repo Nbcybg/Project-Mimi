@@ -204,7 +204,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
             DialogButton(window, "บันทึก");
             Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Any(text => text.Properties.Name.ValueOrDefault == "แก้แล้ว") ? window : null, "the edited description", 30);
             window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.Button)))!.AsButton().Invoke();
-            DialogButton(window, "ลบ");
+            DialogButton(window, "ลบรายการนี้…");
             DialogButton(window, "ตกลง");
             Retry(() => window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.Button))) is null ? window : null, "the skill gone", 30);
 

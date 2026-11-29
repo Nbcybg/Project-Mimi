@@ -58,6 +58,7 @@ public sealed partial class ChatView : UserControl
 {
     private readonly VoiceRecorder recorder = new();
     private Microsoft.UI.Xaml.DispatcherTimer? recordingClock;
+    private AttachTarget recordingFor;
     private readonly Func<nint> window;
 
     public ChatView(ChatViewModel viewModel, Func<nint> window)
@@ -72,10 +73,18 @@ public sealed partial class ChatView : UserControl
             CharacterButton.Content = Loc.T("ตัวละคร");
             RailButton.Content = Loc.T("ข้อมูล");
             Composer.PlaceholderText = Loc.T("พิมพ์ข้อความ…");
+            OlderNote.Text = Loc.T("กำลังดู session เก่า");
+            BackToLatestLink.Content = Loc.T("กลับไป session ล่าสุด");
+            LoadOlderLink.Content = Loc.T("โหลดข้อความก่อนหน้า");
         }
         Words();
         Loc.Changed += () => DispatcherQueue.TryEnqueue(Words);
         viewModel.Grew += () => DispatcherQueue.TryEnqueue(ScrollDown);
+        // Leaving the chat the recording belongs to (back, another chat, signing out) stops the microphone.
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChatViewModel.ChatId) && recorder.Recording && ViewModel.ChatId != recordingFor.ChatId) StopRecordingAndKeep();
+        };
         // The web's emoji panel (feature-chat.js EMOJIS).
         EmojiGrid.ItemsSource = new[]
         {
@@ -150,6 +159,21 @@ public sealed partial class ChatView : UserControl
     /// <summary>Several pins: the list; one pin: unpin it.</summary>
     public static string PinsGlyph(bool many) => many ? "" : "";
 
+    // The words of the rows' buttons (x:Bind in a template takes no literal argument, so one function each).
+    public static string WordApprove() => Loc.T("อนุมัติ");
+    public static string WordReject() => Loc.T("ปฏิเสธ");
+    public static string WordAllowOnce() => Loc.T("อนุญาตครั้งนี้");
+    public static string WordAllowMore() => Loc.T("อนุญาต…");
+    public static string WordForTask() => Loc.T("ตลอดงานนี้");
+    public static string WordForSession() => Loc.T("ตลอด session นี้");
+    public static string WordAlways() => Loc.T("อนุญาตเสมอ");
+    public static string WordDeny() => Loc.T("ไม่อนุญาต");
+    // "หยุดชั่วคราว" is also a task's state ("paused"); the button is a verb, so it has its own English.
+    public static string WordPause() => Loc.Language == "en" ? "Pause" : "หยุดชั่วคราว";
+    public static string WordResume() => Loc.T("ทำต่อ");
+    public static string WordCancel() => Loc.T("ยกเลิก");
+    public static string WordPutBack() => Loc.T("ย้อนไฟล์กลับ");
+
     public void FocusComposer() => Composer.Focus(FocusState.Programmatic);
 
     private void ScrollDown()
@@ -218,7 +242,7 @@ public sealed partial class ChatView : UserControl
     private void OnSessionsOpening(object sender, object e)
     {
         SessionsMenu.Items.Clear();
-        SessionsMenu.Items.Add(Item("+ เริ่ม session ใหม่", ViewModel.NewSession));
+        SessionsMenu.Items.Add(Item(Loc.T("+ เริ่ม session ใหม่"), ViewModel.NewSession));
         if (ViewModel.SessionChoices.Count > 0) SessionsMenu.Items.Add(new MenuFlyoutSeparator());
         foreach (var (id, label, current) in ViewModel.SessionChoices.Take(40))
         {
@@ -232,13 +256,13 @@ public sealed partial class ChatView : UserControl
     private void OnChatMenuOpening(object sender, object e)
     {
         ChatMenu.Items.Clear();
-        var speak = new ToggleMenuFlyoutItem { Text = "อ่านออกเสียงคำตอบอัตโนมัติ", IsChecked = ViewModel.AutoSpeak };
+        var speak = new ToggleMenuFlyoutItem { Text = Loc.T("อ่านออกเสียงคำตอบอัตโนมัติ"), IsChecked = ViewModel.AutoSpeak };
         speak.Click += (_, _) => ViewModel.AutoSpeak = speak.IsChecked;
         ChatMenu.Items.Add(speak);
-        ChatMenu.Items.Add(Item(ViewModel.Chat?.Kind == "group" ? "แก้ชื่อและสมาชิกกลุ่ม…" : "แก้ชื่อแชต…", () => _ = EditChat()));
-        ChatMenu.Items.Add(Item("ดาวน์โหลดแชตนี้ (CSV)", () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv")));
+        ChatMenu.Items.Add(Item(Loc.T(ViewModel.Chat?.Kind == "group" ? "แก้ชื่อและสมาชิกกลุ่ม…" : "แก้ชื่อแชต…"), () => _ = EditChat()));
+        ChatMenu.Items.Add(Item(Loc.T("ดาวน์โหลดแชตนี้ (CSV)"), () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv")));
         ChatMenu.Items.Add(new MenuFlyoutSeparator());
-        ChatMenu.Items.Add(Item("ลบแชตนี้…", () => _ = DeleteChat()));
+        ChatMenu.Items.Add(Item(Loc.T("ลบแชตนี้…"), () => _ = DeleteChat()));
     }
 
     private async Task EditChat()
@@ -268,6 +292,17 @@ public sealed partial class ChatView : UserControl
             CloseButtonText = "ยกเลิก",
             DefaultButton = ContentDialogButton.Primary,
         };
+        if (chat.Kind == "group")
+        {
+            // Fewer than two members cannot be saved: the button waits, so nothing typed is thrown away.
+            void Check() => dialog.IsPrimaryButtonEnabled = boxes.Count(entry => entry.Box.IsChecked == true) >= 2;
+            foreach (var (box, _) in boxes)
+            {
+                box.Checked += (_, _) => Check();
+                box.Unchecked += (_, _) => Check();
+            }
+            Check();
+        }
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         var chosen = boxes.Where(entry => entry.Box.IsChecked == true).Select(entry => entry.Name).ToList();
         if (chat.Kind == "group" && chosen.Count < 2)
@@ -283,10 +318,10 @@ public sealed partial class ChatView : UserControl
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "ลบแชตนี้?",
-            Content = new TextBlock { Text = "ข้อความและ session ทั้งหมดของแชตนี้จะหายไป (agent ยังอยู่)", TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = "ลบ",
-            CloseButtonText = "ยกเลิก",
+            Title = Loc.T("ลบแชตนี้?"),
+            Content = new TextBlock { Text = Loc.T("ข้อความและ session ทั้งหมดของแชตนี้จะหายไป (agent ยังอยู่)"), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = Loc.T("ลบ"),
+            CloseButtonText = Loc.T("ยกเลิก"),
             DefaultButton = ContentDialogButton.Close,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -324,29 +359,29 @@ public sealed partial class ChatView : UserControl
             item.Click += (_, _) => act();
             return item;
         }
-        menu.Items.Add(Item(message.Loved ? "❤️ เลิกถูกใจ" : "🤍 ถูกใจ", () => ViewModel.React(message.Id, ChatViewModel.Love)));
-        var react = new MenuFlyoutSubItem { Text = "😊 รีแอ็กชัน" };
+        menu.Items.Add(Item(message.Loved ? $"❤️ {Loc.T("เลิกถูกใจ")}" : $"🤍 {Loc.T("ถูกใจ")}", () => ViewModel.React(message.Id, ChatViewModel.Love)));
+        var react = new MenuFlyoutSubItem { Text = $"😊 {Loc.T("รีแอ็กชัน")}" };
         foreach (var emoji in ChatViewModel.QuickReactions)
         {
-            react.Items.Add(Item(message.ReactionList.Contains(emoji) ? $"{emoji}  (เอาออก)" : emoji, () => ViewModel.React(message.Id, emoji)));
+            react.Items.Add(Item(message.ReactionList.Contains(emoji) ? $"{emoji}  ({Loc.T("เอาออก")})" : emoji, () => ViewModel.React(message.Id, emoji)));
         }
         menu.Items.Add(react);
-        menu.Items.Add(Item("↩ ตอบกลับ", () =>
+        menu.Items.Add(Item($"↩ {Loc.T("ตอบกลับ")}", () =>
         {
             ViewModel.ReplyTo(message.Id);
             FocusComposer();
         }));
-        var forward = new MenuFlyoutSubItem { Text = "↪ ส่งต่อ" };
+        var forward = new MenuFlyoutSubItem { Text = $"↪ {Loc.T("ส่งต่อ")}" };
         foreach (var (id, title) in ViewModel.ForwardTargets) forward.Items.Add(Item(title, () => ViewModel.Forward(message.Id, id)));
         if (forward.Items.Count == 0) forward.Items.Add(new MenuFlyoutItem { Text = Loc.T("ไม่มีแชตอื่นให้ส่งต่อ"), IsEnabled = false });
         menu.Items.Add(forward);
-        if (message.HasText) menu.Items.Add(Item("⧉ คัดลอกข้อความ", () => Copy(ViewModel.TextOf(message.Id))));
-        if (!message.IsUser && message.HasText) menu.Items.Add(Item("🔊 อ่านออกเสียง", () => ViewModel.Speak(message.Id)));
-        menu.Items.Add(Item(message.Pinned ? "📌 เลิกปักหมุด" : "📌 ปักหมุด", () => ViewModel.TogglePin(message.Id)));
+        if (message.HasText) menu.Items.Add(Item($"⧉ {Loc.T("คัดลอกข้อความ")}", () => Copy(ViewModel.TextOf(message.Id))));
+        if (!message.IsUser && message.HasText) menu.Items.Add(Item($"🔊 {Loc.T("อ่านออกเสียง")}", () => ViewModel.Speak(message.Id)));
+        menu.Items.Add(Item($"📌 {Loc.T(message.Pinned ? "เลิกปักหมุด" : "ปักหมุด")}", () => ViewModel.TogglePin(message.Id)));
         if (message.IsUser)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(Item("⟲ ย้อนกลับมาแก้ไข", () => _ = AskRewind(message.Id)));
+            menu.Items.Add(Item($"⟲ {Loc.T("ย้อนกลับมาแก้ไข")}", () => _ = AskRewind(message.Id)));
         }
         return menu;
     }
@@ -369,14 +404,14 @@ public sealed partial class ChatView : UserControl
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "ย้อนบทสนทนากลับไปก่อนข้อความนี้?",
+            Title = Loc.T("ย้อนบทสนทนากลับไปก่อนข้อความนี้?"),
             Content = new TextBlock
             {
-                Text = "ข้อความนี้และทุกอย่างหลังจากนี้จะถูกซ่อน แล้วข้อความจะกลับมาอยู่ในช่องพิมพ์ให้แก้ไขส่งใหม่\n(ไฟล์ที่ agent แก้ไปจะถูกย้อนกลับเท่าที่ทำได้ ส่วนสิ่งที่จำไว้แล้วจะไม่ถูกย้อน)",
+                Text = Loc.T("ข้อความนี้และทุกอย่างหลังจากนี้จะถูกซ่อน แล้วข้อความจะกลับมาอยู่ในช่องพิมพ์ให้แก้ไขส่งใหม่ (ไฟล์ที่ agent แก้ไปจะถูกย้อนกลับเท่าที่ทำได้ ส่วนสิ่งที่จำไว้แล้วจะไม่ถูกย้อน)"),
                 TextWrapping = TextWrapping.Wrap,
             },
-            PrimaryButtonText = "ย้อนกลับ",
-            CloseButtonText = "ยกเลิก",
+            PrimaryButtonText = Loc.T("ย้อนกลับ"),
+            CloseButtonText = Loc.T("ยกเลิก"),
             DefaultButton = ContentDialogButton.Close,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -407,7 +442,7 @@ public sealed partial class ChatView : UserControl
         }
         var list = new StackPanel { Spacing = 2, MinWidth = 260, MaxWidth = 380 };
         var flyout = new Flyout { Content = new ScrollViewer { Content = list, MaxHeight = 420 } };
-        list.Children.Add(new TextBlock { Text = "📌 ข้อความที่ปักหมุด", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+        list.Children.Add(new TextBlock { Text = $"📌 {Loc.T("ข้อความที่ปักหมุด")}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
         foreach (var pin in ViewModel.Pins)
         {
             var row = new Grid { ColumnSpacing = 6 };
@@ -442,11 +477,12 @@ public sealed partial class ChatView : UserControl
 
     private async void OnAttach(object sender, RoutedEventArgs e)
     {
+        var to = ViewModel.Target;
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, window());
         picker.FileTypeFilter.Add("*");
         var files = await picker.PickMultipleFilesAsync();
-        await UploadAll(files);
+        await UploadAll(files, to);
     }
 
     private void OnDragOver(object sender, DragEventArgs e)
@@ -457,16 +493,25 @@ public sealed partial class ChatView : UserControl
     private async void OnDrop(object sender, DragEventArgs e)
     {
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
-        await UploadAll((await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().ToList());
+        var to = ViewModel.Target;
+        await UploadAll((await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().ToList(), to);
     }
+
+    private bool finishingRecording;
 
     private async void OnMic(object sender, RoutedEventArgs e)
     {
+        if (finishingRecording)
+        {
+            MicButton.IsChecked = false;
+            return;
+        }
         if (!recorder.Recording)
         {
             try
             {
                 recorder.Start();
+                recordingFor = ViewModel.Target;
                 MicButton.IsChecked = true;
                 ShowRecording();
                 recordingClock ??= new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -482,15 +527,44 @@ public sealed partial class ChatView : UserControl
             }
             return;
         }
+        await FinishRecording(send: true);
+    }
+
+    /// <summary>The person went away while recording: the microphone stops, and what was said waits unsent.</summary>
+    internal void StopRecordingAndKeep()
+    {
+        if (recorder.Recording && !finishingRecording) _ = FinishRecording(send: false);
+    }
+
+    private async Task FinishRecording(bool send)
+    {
+        finishingRecording = true;
         MicButton.IsChecked = false;
         EndRecordingUi();
         ToolTipService.SetToolTip(MicButton, "อัดข้อความเสียง (กดอีกครั้งเพื่อส่ง)");
-        var wav = await recorder.Stop();
+        var to = recordingFor; // the chat the recording was started in, whatever is open now
+        byte[] wav;
+        try
+        {
+            wav = await recorder.Stop();
+        }
+        catch (Exception problem)
+        {
+            ViewModel.Error = $"อัดเสียงไม่ได้: {problem.Message}";
+            return;
+        }
+        finally
+        {
+            finishingRecording = false;
+        }
         if (wav.Length <= 44) return;
         using var stream = new MemoryStream(wav);
-        await ViewModel.Attach(stream, $"voice-{DateTime.Now:yyyyMMdd-HHmmss}.wav", "audio/wav");
-        // A voice message alone goes out at once, like the web's mic button.
-        if (ViewModel.Draft.Trim().Length == 0) ViewModel.Send();
+        var here = await ViewModel.Attach(stream, $"voice-{DateTime.Now:yyyyMMdd-HHmmss}.wav", "audio/wav", to: to);
+        // A voice message alone goes out at once, like the web's mic button — only from its own chat; one that
+        // ended up elsewhere (or did not upload) waits, and nothing else is sent in its place.
+        if (!here) return;
+        if (!send) ViewModel.Info = Loc.T("หยุดอัดเสียงแล้ว — ไฟล์รออยู่ ยังไม่ได้ส่ง");
+        else if (ViewModel.Draft.Trim().Length == 0) ViewModel.Send();
     }
 
     /// <summary>The web's recording bar (#rec-bar): that it is recording, for how long, and how to send or drop it.</summary>

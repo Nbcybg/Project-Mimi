@@ -40,6 +40,9 @@ public sealed record MessageItem(
     public IReadOnlyList<string> ReactionList => Reactions ?? [];
     public bool HasMarks => ReactionList.Count > 0 || Pinned;
     public bool Loved => ReactionList.Contains(ChatViewModel.Love);
+    /// <summary>What a screen reader says for the row (a list item's name is its ToString).</summary>
+    public override string ToString() =>
+        $"{Who}: {(HasText ? Text : string.Join(", ", Files.Select(file => file.Name)))}{(WaitsForApproval ? $" — {Loc.T("รอให้ยืนยัน")}" : "")} {Time}".Trim();
     public bool Equals(MessageItem? other) =>
         other is not null && Key == other.Key && Text == other.Text && Who == other.Who && Mood == other.Mood && Tools == other.Tools && Time == other.Time
         && Approval == other.Approval && Files.SequenceEqual(other.Files) && Quote == other.Quote && Forwarded == other.Forwarded
@@ -52,14 +55,22 @@ public sealed record TaskItem(string Key, string Id, string Goal, string StatusL
 {
     public bool HasSteps => Steps.Length > 0;
     public bool HasSummary => Summary.Length > 0;
+    public override string ToString() => $"{Goal} — {StatusLabel}";
 }
 
 /// <summary>The message the next one answers, shown above the composer.</summary>
 public sealed record ReplyTarget(long Id, string Who, string Text);
 
+/// <summary>
+/// Where a file being attached belongs: the chat that was open when the person chose it, and which sign-in that
+/// was (<see cref="ChatViewModel.Target"/>). Taken before any wait — the person may be elsewhere afterwards.
+/// </summary>
+public readonly record struct AttachTarget(long ChatId, int SignIn);
+
 public sealed record PendingItem(string Key, string Text, string Files, string Status, bool Failed) : ChatItem(Key)
 {
     public bool HasFailed => Failed;
+    public override string ToString() => $"{Loc.T("คุณ")}: {(Text.Length > 0 ? Text : Files)} — {Status}";
 }
 
 /// <summary>A tool row in a streaming answer: name, what it was given, and ✓ / ✗ when done.</summary>
@@ -71,14 +82,19 @@ public sealed record ToolRow(string Name, string Arg, string? Risk, bool? Ok, st
 public sealed record LiveItem(string Key, string Who, IReadOnlyList<object> Parts, string? Helper, bool Finished, int Version) : ChatItem(Key)
 {
     public bool Thinking => Parts.Count == 0 && !Finished;
+    public override string ToString() => $"{Who}: {(Thinking ? Loc.T("กำลังตอบ…") : string.Join(" ", Parts.OfType<string>()))}";
 }
 
-public sealed record NoteItem(string Key, string Text, bool Bad) : ChatItem(Key);
+public sealed record NoteItem(string Key, string Text, bool Bad) : ChatItem(Key)
+{
+    public override string ToString() => Text;
+}
 
 public sealed record PermissionItem(string Key, PermissionRequest Request, string Who, string Detail) : ChatItem(Key)
 {
     public bool CanGrant => !Request.NoGrant;
-    public string Title => Request.Summary.Length > 0 ? Request.Summary : $"ขอใช้ {Request.Tool}";
+    public string Title => Request.Summary.Length > 0 ? Request.Summary : Loc.T("ขอใช้ {tool}", Request.Tool);
+    public override string ToString() => $"{Who}: {Title}";
 }
 
 /// <summary>
@@ -101,6 +117,15 @@ public sealed partial class ChatViewModel : ObservableObject
     private int jumpPages;
     private bool jumpWaiting;
     private int pinIndex;
+    /// <summary>What <see cref="Visible"/> was last told.</summary>
+    private bool onScreen;
+    /// <summary>What was being written in the chats that are not open, by chat id. Kept in memory only.</summary>
+    private readonly Dictionary<long, Unsent> unsent = [];
+    /// <summary>Goes up with every sign-out: chat ids of two accounts are the same numbers.</summary>
+    private int signIn;
+    private int uploads;
+
+    private sealed record Unsent(string Draft, IReadOnlyList<AttachmentView> Staged, ReplyTarget? Replying, IReadOnlyList<PendingMessage> Pending);
 
     public ChatViewModel(MimiSession session)
     {
@@ -170,7 +195,7 @@ public sealed partial class ChatViewModel : ObservableObject
     public string ReplyLabel => Replying is { } reply ? $"{Loc.T("ตอบกลับ")} {reply.Who}: {(reply.Text.Length > 0 ? MessageFormat.Preview(reply.Text, 120) : Loc.T("(ไฟล์)"))}" : "";
     public bool HasPins => Pins.Count > 0;
     public bool ManyPins => Pins.Count > 1;
-    public string PinLabel => Pins.Count > 1 ? $"📌 ปักหมุด {Math.Min(pinIndex, Pins.Count - 1) + 1}/{Pins.Count}" : "📌 ปักหมุด";
+    public string PinLabel => Pins.Count > 1 ? $"📌 {Loc.T("ปักหมุด")} {Math.Min(pinIndex, Pins.Count - 1) + 1}/{Pins.Count}" : $"📌 {Loc.T("ปักหมุด")}";
     public string PinText => Pins.Count == 0 ? "" : PinPreview(Pins[Math.Min(pinIndex, Pins.Count - 1)]);
 
     public string PinPreview(PinView pin) =>
@@ -226,17 +251,17 @@ public sealed partial class ChatViewModel : ObservableObject
     private void Load(long id, long? sessionId, long? messageId)
     {
         var same = ChatId == id;
+        if (!same) Park();
+        var waiting = same ? timeline.PendingList : unsent.GetValueOrDefault(id)?.Pending;
         ChatId = id;
         // A send that is still in flight survives navigating around the same chat (the web keeps
         // its pending echoes the same way: they belong to the chat, not to the screen).
-        timeline = new ChatTimeline(id, Busy: session.BusyChats.Contains(id), Pins: same ? timeline.PinList : null, Pending: same ? timeline.PendingList : null);
+        timeline = new ChatTimeline(id, Busy: session.BusyChats.Contains(id), Pins: same ? timeline.PinList : null, Pending: waiting);
         jumpTo = messageId;
         jumpPages = 0;
         if (!same)
         {
-            Staged.Clear();
-            Draft = "";
-            Replying = null;
+            Unpark(id);
             pinIndex = 0;
         }
         Error = "";
@@ -258,28 +283,93 @@ public sealed partial class ChatViewModel : ObservableObject
     public void Close()
     {
         Visible(false);
+        Park();
         ChatId = 0;
         timeline = new ChatTimeline(0);
         Items.Clear();
-        Replying = null;
         Pins = [];
         OlderSession = false;
     }
+
+    /// <summary>Puts what is being written aside under the open chat and empties the composer.</summary>
+    private void Park()
+    {
+        if (ChatId != 0)
+        {
+            // A message still on its way (or refused: its bubble is the only copy of the words) stays with its chat.
+            var pending = timeline.PendingList;
+            if (Draft.Length > 0 || Staged.Count > 0 || Replying is not null || pending.Count > 0) unsent[ChatId] = new Unsent(Draft, Staged.ToList(), Replying, pending);
+            else unsent.Remove(ChatId);
+        }
+        ClearComposer();
+    }
+
+    private void Unpark(long id)
+    {
+        if (!unsent.Remove(id, out var left)) return;
+        Draft = left.Draft;
+        Replying = left.Replying;
+        foreach (var file in left.Staged) Staged.Add(file);
+        OnPropertyChanged(nameof(CanSend));
+    }
+
+    private void ClearComposer()
+    {
+        Staged.Clear();
+        Draft = "";
+        Replying = null;
+        OnPropertyChanged(nameof(CanSend));
+    }
+
+    /// <summary>Signed out: nothing written in that account stays, and an upload still on its way is dropped.</summary>
+    public void ForgetUnsent()
+    {
+        signIn++;
+        unsent.Clear();
+        ClearComposer();
+    }
+
+    /// <summary>Where a file chosen right now belongs.</summary>
+    public AttachTarget Target => new(ChatId, signIn);
 
     /// <summary>
     /// Whether the person looks at this chat: the core sends no notification for a chat someone is
     /// looking at, so a hidden window must say so (realtime.md 7.2).
     /// </summary>
-    public void Visible(bool visible) => session.Send(ClientFrames.Presence(visible && ChatId != 0 ? ChatId : null, visible && ChatId != 0));
+    public void Visible(bool visible)
+    {
+        onScreen = visible;
+        session.Send(ClientFrames.Presence(visible && ChatId != 0 ? ChatId : null, visible && ChatId != 0));
+    }
 
     private void Reopen()
     {
         var sessionId = timeline.Session?.Id;
         var last = timeline.LastMessageId;
+        // A card still waiting may have been decided meanwhile, which changes that older message: ask from just before it.
+        if (timeline.MessageList.FirstOrDefault(message => message.Approval is { Status: "pending" }) is { } waiting) last = waiting.Id - 1;
         session.Send(session.CoreApi >= 1 && sessionId is not null && last is not null
             ? ClientFrames.ChatOpen(ChatId, sessionId, afterId: last)
             : ClientFrames.ChatOpen(ChatId));
-        Visible(true);
+        // Reloading is not looking: a window hidden in the tray stays "not looking" (or notifications stop).
+        Visible(onScreen);
+    }
+
+    /// <summary>What follows the answer to a catch-up (<c>chat-open {afterId}</c>), realtime.md 7.3.</summary>
+    private void CatchUp(ServerFrame.ChatHistory history, ChatTimeline before)
+    {
+        if (history.AfterId is null) return;
+        // A new session began while away: show it, as opening the chat would.
+        if (before.Latest && !timeline.Latest)
+        {
+            session.Send(ClientFrames.ChatOpen(ChatId));
+            return;
+        }
+        // One page is not all of it: ask on from the newest message of this one.
+        if (history.HasMore && history.Messages.Count > 0 && timeline.Session?.Id is { } shown)
+        {
+            session.Send(ClientFrames.ChatOpen(ChatId, shown, afterId: history.Messages.Max(message => message.Id)));
+        }
     }
 
     private void UpdateTitle()
@@ -288,8 +378,31 @@ public sealed partial class ChatViewModel : ObservableObject
         Title = chat is null ? "" : session.ChatTitle(chat);
     }
 
+    /// <summary>What the core says about a message sent from a chat that is not open now.</summary>
+    private void SettleParked(ServerFrame frame)
+    {
+        var (clientId, failure) = frame switch
+        {
+            ServerFrame.ChatMessage echo => (echo.Message.ClientId, null),
+            ServerFrame.Error error => (error.ClientId, error.Code is null ? error.Message : $"[{error.Code}] {error.Message}"),
+            _ => ((string?)null, (string?)null),
+        };
+        if (clientId is null) return;
+        foreach (var (id, left) in unsent.ToList())
+        {
+            if (!left.Pending.Any(sent => sent.ClientId == clientId)) continue;
+            unsent[id] = left with
+            {
+                Pending = failure is null
+                    ? left.Pending.Where(sent => sent.ClientId != clientId).ToList()
+                    : left.Pending.Select(sent => sent.ClientId == clientId ? sent with { Failed = failure } : sent).ToList(),
+            };
+        }
+    }
+
     private void OnFrame(ServerFrame frame)
     {
+        SettleParked(frame);
         if (ChatId == 0) return;
         var before = timeline;
         timeline = timeline.Reduce(frame);
@@ -297,6 +410,7 @@ public sealed partial class ChatViewModel : ObservableObject
         {
             jumpWaiting = false;
             if (history.BeforeId is null) AskContext();
+            CatchUp(history, before);
         }
         // The finished answer is read aloud when the person chose so.
         if (frame is ServerFrame.ChatEvent { Event: AgentEvent.RunFinish { Reason: "stop" } finish } finished && finished.ChatId == ChatId && AutoSpeak && finish.Text.Length > 0)
@@ -328,8 +442,8 @@ public sealed partial class ChatViewModel : ObservableObject
                 // The message comes back into the composer to edit and send again (app.js 'rewound').
                 Draft = rewound.Text;
                 Replying = null;
-                Info = rewound.Restored.Count > 0 ? $"ย้อนไฟล์กลับ {rewound.Restored.Count} ไฟล์: {string.Join(", ", rewound.Restored)}" : "";
-                Error = rewound.Skipped.Count > 0 ? $"บางไฟล์ย้อนไม่ได้: {string.Join(", ", rewound.Skipped)}" : "";
+                Info = rewound.Restored.Count > 0 ? Loc.T("ย้อนไฟล์กลับ {n} ไฟล์: {files}", rewound.Restored.Count, string.Join(", ", rewound.Restored)) : "";
+                Error = rewound.Skipped.Count > 0 ? Loc.T("บางไฟล์ย้อนไม่ได้: {files}", string.Join(", ", rewound.Skipped)) : "";
                 break;
         }
         if (!ReferenceEquals(before, timeline)) Render(before);
@@ -357,9 +471,18 @@ public sealed partial class ChatViewModel : ObservableObject
         if (timeline.Chat is not null && !ReferenceEquals(timeline.Chat, before.Chat)) UpdateTitle();
         if (!ReferenceEquals(timeline.Live, before.Live) || !ReferenceEquals(timeline.EarlierList, before.EarlierList)) liveVersion++;
         var rows = new List<ChatItem>();
+        // A note ("stopped", an error) goes above the first thing the person said after it; the rest sit at the end.
+        var placed = new bool[timeline.NoteList.Count];
+        NoteItem NoteRow(int i) => new($"n:{i}", timeline.NoteList[i].Text, timeline.NoteList[i].Bad);
         foreach (var message in timeline.MessageList)
         {
             var user = message.Role == "user";
+            for (var i = 0; user && i < placed.Length; i++)
+            {
+                if (placed[i] || timeline.NoteList[i].After >= message.Id) continue;
+                placed[i] = true;
+                rows.Add(NoteRow(i));
+            }
             var parsed = user ? new ParsedSpeech(message.Text, null) : Speech.Parse(message.Text);
             rows.Add(new MessageItem(
                 $"m:{message.Id}",
@@ -375,7 +498,7 @@ public sealed partial class ChatViewModel : ObservableObject
                 message.ReplyTo is { } quote
                     ? $"{(quote.Role == "user" ? Loc.T("คุณ") : session.AgentName(quote.Agent))}: {(quote.Text.Length > 0 ? MessageFormat.Preview(Speech.Parse(quote.Text).Text, 140) : Loc.T("(ไฟล์)"))}"
                     : null,
-                message.ForwardedFrom is { } from ? $"↪ ส่งต่อจาก {from.From}{(from.Chat.Length > 0 ? $" · {from.Chat}" : "")}" : null,
+                message.ForwardedFrom is { } from ? $"↪ {Loc.T("ส่งต่อจาก {who}", from.From)}{(from.Chat.Length > 0 ? $" · {from.Chat}" : "")}" : null,
                 message.ReactionList,
                 message.Pinned));
         }
@@ -396,7 +519,10 @@ public sealed partial class ChatViewModel : ObservableObject
             }).Where(part => part is not string text || text.Length > 0).ToList();
             rows.Add(new LiveItem($"live:{i}", session.AgentName(bubble.Agent), parts, bubble.Helper, bubble.Finished, liveVersion));
         }
-        for (var i = 0; i < timeline.NoteList.Count; i++) rows.Add(new NoteItem($"n:{i}", timeline.NoteList[i].Text, timeline.NoteList[i].Bad));
+        for (var i = 0; i < placed.Length; i++)
+        {
+            if (!placed[i]) rows.Add(NoteRow(i));
+        }
         foreach (var request in timeline.PermissionList)
         {
             rows.Add(new PermissionItem($"perm:{request.Id}", request, session.AgentName(request.Agent), $"{request.Tool} ({request.Risk}) {ChatTimeline.PreviewOf(request.Input)}"));
@@ -492,14 +618,14 @@ public sealed partial class ChatViewModel : ObservableObject
         var summary = new List<string>();
         if (task.TryGetProperty("plan", out var plan) && plan.ValueKind == System.Text.Json.JsonValueKind.Object)
         {
-            summary.Add($"แผน: {Num(plan, "total")} ไฟล์ใน {Str(plan, "folder")} ({Str(plan, "policy")})");
+            summary.Add(Loc.T("แผน: {n} ไฟล์ใน {folder} ({policy})", Num(plan, "total"), Str(plan, "folder"), Str(plan, "policy")));
         }
         if (task.TryGetProperty("receipt", out var receipt) && receipt.ValueKind == System.Text.Json.JsonValueKind.Object)
         {
-            summary.Add($"ผล: {Str(receipt, "summary")} · ย้าย {Num(receipt, "moved")} · ข้าม {Num(receipt, "skipped")} · ล้มเหลว {Num(receipt, "failed")}");
+            summary.Add(Loc.T("ผล: {summary} · ย้าย {moved} · ข้าม {skipped} · ล้มเหลว {failed}", Str(receipt, "summary"), Num(receipt, "moved"), Num(receipt, "skipped"), Num(receipt, "failed")));
         }
-        if (task.TryGetProperty("undoReceipt", out var undone) && undone.ValueKind == System.Text.Json.JsonValueKind.Object) summary.Add($"ย้อน: {Str(undone, "summary")}");
-        if (task.TryGetProperty("verification", out var check) && check.ValueKind == System.Text.Json.JsonValueKind.Object) summary.Add($"ตรวจผล: {Str(check, "summary")}");
+        if (task.TryGetProperty("undoReceipt", out var undone) && undone.ValueKind == System.Text.Json.JsonValueKind.Object) summary.Add($"{Loc.T("ย้อน")}: {Str(undone, "summary")}");
+        if (task.TryGetProperty("verification", out var check) && check.ValueKind == System.Text.Json.JsonValueKind.Object) summary.Add($"{Loc.T("ตรวจผล")}: {Str(check, "summary")}");
         if (Str(task, "error") is { Length: > 0 } error) summary.Add($"{Loc.T("ผิดพลาด")}: {error}");
         var undoable = status == "completed" && receipt.ValueKind == System.Text.Json.JsonValueKind.Object && receipt.TryGetProperty("undoable", out var can) && can.ValueKind == System.Text.Json.JsonValueKind.True;
         return new TaskItem($"task:{card.Id}", card.Id, Str(task, "goal"), TaskStatusOf(status), steps, string.Join("\n", summary),
@@ -516,7 +642,7 @@ public sealed partial class ChatViewModel : ObservableObject
     // ---------- sessions (feature-inventory #14) ----------
 
     public string SessionLabel => timeline.Session is { } shown
-        ? $"{(shown.Title.Length > 0 ? shown.Title : timeline.SessionList.FirstOrDefault(entry => entry.Id == shown.Id)?.Title is { Length: > 0 } listed ? listed : $"Session #{shown.Id}")}{(timeline.Latest ? "" : " (เก่า)")}"
+        ? $"{(shown.Title.Length > 0 ? shown.Title : timeline.SessionList.FirstOrDefault(entry => entry.Id == shown.Id)?.Title is { Length: > 0 } listed ? listed : $"Session #{shown.Id}")}{(timeline.Latest ? "" : $" ({Loc.T("เก่า")})")}"
         : "";
 
     /// <summary>"Context 23% · cache 80% · $0.012" for the header meter.</summary>
@@ -526,7 +652,7 @@ public sealed partial class ChatViewModel : ObservableObject
 
     /// <summary>The chat's sessions for the session menu: (id, "title · date").</summary>
     public IReadOnlyList<(long Id, string Label, bool Current)> SessionChoices => timeline.SessionList
-        .Select(entry => (entry.Id, $"{(entry.Title.Length > 0 ? entry.Title : $"Session #{entry.Id}")} · {ChatListViewModel.When(entry.LastMessageAt.Length > 0 ? entry.LastMessageAt : entry.CreatedAt, DateTimeOffset.Now)}{(entry.Unread ? " · ใหม่" : "")}",
+        .Select(entry => (entry.Id, $"{(entry.Title.Length > 0 ? entry.Title : $"Session #{entry.Id}")} · {ChatListViewModel.When(entry.LastMessageAt.Length > 0 ? entry.LastMessageAt : entry.CreatedAt, DateTimeOffset.Now)}{(entry.Unread ? $" · {Loc.T("ใหม่")}" : "")}",
             entry.Id == timeline.Session?.Id))
         .ToList();
 
@@ -580,6 +706,8 @@ public sealed partial class ChatViewModel : ObservableObject
     public void DeleteChat()
     {
         if (ChatId == 0) return;
+        ClearComposer(); // nothing to keep for a chat that goes
+        unsent.Remove(ChatId);
         session.Send(ClientFrames.Json("chat-delete", new System.Text.Json.Nodes.JsonObject { ["chatId"] = ChatId }));
     }
 
@@ -756,16 +884,16 @@ public sealed partial class ChatViewModel : ObservableObject
         var target = session.Chats.FirstOrDefault(chat => chat.Id == toChat);
         session.Send(ClientFrames.ChatSend(toChat, TextOf(id), message.Files.Select(file => file.Id).ToList(), null,
             forward: new ForwardedFrom(Who(message), Title)));
-        Info = $"ส่งต่อไปที่ {(target is null ? "แชตนั้น" : session.ChatTitle(target))} แล้ว";
+        Info = Loc.T("ส่งต่อไปที่ {chat} แล้ว", target is null ? Loc.T("แชตนั้น") : session.ChatTitle(target));
     }
 
     /// <summary>Why a message cannot be taken back now, or null when it can (the caller confirms first).</summary>
     public string? RewindProblem(long id)
     {
-        if (Message(id) is not { Role: "user" }) return "ย้อนกลับได้เฉพาะข้อความของคุณ";
-        if (!timeline.Latest) return "ย้อนกลับได้เฉพาะใน session ล่าสุด";
-        if (Busy) return "รอให้ตอบเสร็จก่อน หรือกดหยุด แล้วค่อยย้อนกลับ";
-        if (timeline.Session is null) return "ยังโหลดแชตไม่เสร็จ";
+        if (Message(id) is not { Role: "user" }) return Loc.T("ย้อนกลับได้เฉพาะข้อความของคุณ");
+        if (!timeline.Latest) return Loc.T("ย้อนกลับได้เฉพาะใน session ล่าสุด");
+        if (Busy) return Loc.T("รอให้ตอบเสร็จก่อน หรือกดหยุด แล้วค่อยย้อนกลับ");
+        if (timeline.Session is null) return Loc.T("ยังโหลดแชตไม่เสร็จ");
         return null;
     }
 
@@ -803,25 +931,42 @@ public sealed partial class ChatViewModel : ObservableObject
         else Open(ChatId, pin.SessionId, pin.Id);
     }
 
-    /// <summary>Uploads a file to send with the next message (api-contract.md A.3, ≤ 25 MB), a picture with its caption.</summary>
-    public async Task Attach(Stream content, string name, string mime, string? caption = null)
+    /// <summary>
+    /// Uploads a file to send with the next message (api-contract.md A.3, ≤ 25 MB), a picture with its caption.
+    /// It waits in the chat it was chosen in (<paramref name="to"/>, taken before any wait; default: the open one),
+    /// also when another chat is open by the time it is up. True when it is waiting in the chat on screen.
+    /// </summary>
+    public async Task<bool> Attach(Stream content, string name, string mime, string? caption = null, AttachTarget? to = null)
     {
+        var target = to ?? Target;
+        if (target.SignIn != signIn) return false;
         Error = "";
+        uploads++;
         Uploading = true;
         try
         {
             var file = await session.Api.Upload(content, name, mime, string.IsNullOrWhiteSpace(caption) ? null : caption.Trim());
-            Staged.Add(file);
+            if (target.SignIn != signIn) return false; // signed out while it went up
+            if (target.ChatId == ChatId)
+            {
+                Staged.Add(file);
+                return true;
+            }
+            var left = unsent.GetValueOrDefault(target.ChatId) ?? new Unsent("", [], null, []);
+            unsent[target.ChatId] = left with { Staged = [.. left.Staged, file] };
+            if (ChatId != 0) Info = Loc.T("อัปโหลด {name} แล้ว — รออยู่ในแชตที่แนบไว้", name);
         }
         catch (Exception problem) when (problem is MimiHttpException or HttpRequestException or TaskCanceledException)
         {
-            Error = $"ส่งไฟล์ {name} ไม่ได้: {problem.Message}";
+            Error = Loc.T("ส่งไฟล์ {name} ไม่ได้: {why}", name, problem.Message);
         }
         finally
         {
-            Uploading = false;
+            // One of several uploads ending must not let a message go while the others are still on their way.
+            Uploading = --uploads > 0;
             OnPropertyChanged(nameof(CanSend));
         }
+        return false;
     }
 
     [RelayCommand]

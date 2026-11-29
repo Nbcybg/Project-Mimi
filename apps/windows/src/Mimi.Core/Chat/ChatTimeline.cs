@@ -8,7 +8,8 @@ namespace Mimi.Core.Chat;
 /// <param name="Queued">ส่งตอน AI กำลังตอบแบบ "เข้าคิว": รอคำตอบปัจจุบันจบก่อนแล้วค่อยถามต่อ</param>
 public sealed record PendingMessage(string ClientId, string Text, IReadOnlyList<string> AttachmentNames, string? Failed = null, IReadOnlyList<string>? AttachmentKinds = null, string? CreatedAt = null, bool Queued = false);
 
-public sealed record Note(string Text, bool Bad);
+/// <param name="After">The newest message when it happened: the note stays above anything the person says later.</param>
+public sealed record Note(string Text, bool Bad, long After = 0);
 
 /// <summary>A task of this chat as its card shows it (the TaskView JSON, updated by the task events).</summary>
 public sealed record TaskCard(string Id, JsonElement Task)
@@ -146,14 +147,44 @@ public sealed record ChatTimeline(
         ServerFrame.Viewing viewing => viewing.ChatId == ChatId ? this with { Viewing = viewing.On } : this,
         ServerFrame.PermissionResolved resolved => this with { Permissions = PermissionList.Where(request => request.Id != resolved.RequestId).ToList() },
         ServerFrame.Error error => OnError(error),
-        ServerFrame.Welcome welcome => this with { Permissions = AddPermission(PermissionList, welcome.PendingPermissions), Busy = welcome.BusyChats.Contains(ChatId) },
+        ServerFrame.Welcome welcome => OnWelcome(welcome),
         _ => this,
+    };
+
+    /// <summary>
+    /// A new connection starts from what the core says is still open: a question answered while this app was away
+    /// goes, and what was "going on" (transcribing, a handoff) is forgotten — the frame that ended it may be lost.
+    /// Another chat's question is not drawn here; one that belongs to no chat (background work) is, as on the web.
+    /// </summary>
+    private ChatTimeline OnWelcome(ServerFrame.Welcome welcome) => this with
+    {
+        Permissions = AddPermission([], welcome.PendingPermissions.Where(request => request.ChatId is null || request.ChatId == ChatId)),
+        Busy = welcome.BusyChats.Contains(ChatId),
+        Transcribing = false,
+        Viewing = false,
+        HandoffFrom = null,
+        HandoffTo = null,
+        SubAgent = null,
     };
 
     private ChatTimeline OnHistory(ServerFrame.ChatHistory frame)
     {
         if (frame.BeforeId is not null) return this with { Messages = MergeById(frame.Messages, MessageList), HasMore = frame.HasMore };
-        if (frame.AfterId is not null && frame.Session?.Id == Session?.Id) return this with { Chat = frame.Chat, Messages = MergeById(MessageList, frame.Messages), Loaded = true, Pins = frame.Pins ?? PinList };
+        // Catching up after a gap (realtime.md 7.3): the messages join the ones on screen, but the streaming
+        // answer is the core's snapshot — the bubble here missed whatever came in between, or the turn ended.
+        if (frame.AfterId is not null && frame.Session?.Id == Session?.Id) return this with
+        {
+            Chat = frame.Chat,
+            Messages = MergeById(MessageList, frame.Messages),
+            Loaded = true,
+            Pins = frame.Pins ?? PinList,
+            Sessions = frame.Sessions.Count > 0 ? frame.Sessions : SessionList,
+            Latest = frame.Session is null || frame.Sessions.Count == 0 || frame.Sessions[0].Id == frame.Session.Id,
+            Live = frame.Live is not null ? ToBubble(frame.Live) : null,
+            Earlier = [],
+            Permissions = AddPermission(PermissionList, frame.Live?.PendingPermissions ?? []),
+            Pending = PendingList.Where(sent => !ConfirmedBy(frame.Messages, sent)).ToList(),
+        };
         return this with
         {
             Chat = frame.Chat,
@@ -259,7 +290,7 @@ public sealed record ChatTimeline(
             // The code goes with the message, so a failed send says why (E-TIMEOUT, E-NETWORK…).
             return this with { Pending = PendingList.Select(sent => sent.ClientId == frame.ClientId ? sent with { Failed = frame.Code is null ? frame.Message : $"[{frame.Code}] {frame.Message}" } : sent).ToList() };
         }
-        if (frame.ChatId == ChatId) return this with { Notes = [.. NoteList, new Note($"[{frame.Code ?? "E-INTERNAL"}] {frame.Message}", true)] };
+        if (frame.ChatId == ChatId) return this with { Notes = [.. NoteList, new Note($"[{frame.Code ?? "E-INTERNAL"}] {frame.Message}", true, LastMessageId ?? 0)] };
         return this;
     }
 
@@ -351,7 +382,7 @@ public sealed record ChatTimeline(
                 return this with
                 {
                     Live = bubble with { Segments = segments, Speech = finish.Speech ?? bubble.Speech, Finished = true },
-                    Notes = note is null ? NoteList : [.. NoteList, note],
+                    Notes = note is null ? NoteList : [.. NoteList, note with { After = LastMessageId ?? 0 }],
                     HandoffFrom = handingOff ? bubble.Agent : null,
                     HandoffTo = handingOff ? finish.HandoffTo : null,
                     SubAgent = null,

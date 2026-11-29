@@ -14,7 +14,7 @@ public sealed record UpdateInfo(string Version, string Url, string Name, long Si
 /// Electron app (packages/desktop/updater.cjs): <c>Mimi-&lt;version&gt;-win-&lt;arch&gt;.zip</c> with the app in
 /// <c>Mimi/Mimi.exe</c>, checked against the release's <c>SHA256SUMS.txt</c> and, when this app is signed,
 /// against the same Authenticode publisher. It asks first; nothing installs on its own. A small script
-/// waits for the app to quit, mirrors the new files over the install folder and starts it again.
+/// waits for the app to quit, copies the new files over the install folder and starts it again.
 /// </summary>
 public static partial class Updater
 {
@@ -161,27 +161,61 @@ public static partial class Updater
         if (!theirs.Valid || theirs.Signer != mine.Signer) throw new InvalidDataException($"the update is not signed by the same publisher as this app ({mine.Signer})");
     }
 
-    /// <summary>The script that swaps the app once process <paramref name="pid"/> has quit, then starts it again.</summary>
-    public static string SwapScript(int pid, string source, string target, string stageDir) => string.Join("\r\n",
+    private const string SourceVariable = "MIMI_UPDATE_SOURCE";
+    private const string TargetVariable = "MIMI_UPDATE_TARGET";
+    private const string StageVariable = "MIMI_UPDATE_STAGE";
+
+    /// <summary>
+    /// The script that swaps the app once process <paramref name="pid"/> has quit, then starts it again. The three
+    /// folders reach it as environment variables (<see cref="SwapProcess"/>), never as text in the file: cmd reads a
+    /// script in the console's code page, so a Thai account name written into it came out as another path.
+    /// <paramref name="mirror"/> also deletes what the new version no longer has (<see cref="OwnsFolder"/>).
+    /// </summary>
+    public static string SwapScript(int pid, bool mirror) => string.Join("\r\n",
         "@echo off",
+        // Without them the lines below would name other places (or none): do nothing at all.
+        $"if not defined {SourceVariable} exit /b 1",
+        $"if not defined {TargetVariable} exit /b 1",
+        $"if not defined {StageVariable} exit /b 1",
         ":wait",
         $"tasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)",
         // /XF: the installer's uninstaller is not in the zip and stays.
-        $"robocopy \"{source}\" \"{target}\" /MIR /XF \"Uninstall Mimi.exe\" /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul",
-        $"start \"\" \"{Path.Combine(target, "Mimi.exe")}\"",
-        $"rmdir /s /q \"{stageDir}\"",
+        $"robocopy \"%{SourceVariable}%\" \"%{TargetVariable}%\" {(mirror ? "/MIR" : "/E")} /XF \"Uninstall Mimi.exe\" /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul",
+        $"start \"\" \"%{TargetVariable}%\\Mimi.exe\"",
+        $"rmdir /s /q \"%{StageVariable}%\"",
         "");
+
+    /// <summary>
+    /// Whether the app's folder is the installer's own (<c>%LOCALAPPDATA%\Programs\Mimi</c>). Only that one is
+    /// mirrored: a zip unpacked by hand may share its folder with the person's other files, which a mirror deletes.
+    /// </summary>
+    public static bool OwnsFolder(string target, string localAppData) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(target)),
+            Path.GetFullPath(Path.Combine(localAppData, "Programs", "Mimi")), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>How the swap script is run: hidden, with the folders in its environment.</summary>
+    public static ProcessStartInfo SwapProcess(string script, string source, string target, string stageDir)
+    {
+        // /s with the path in a second pair of quotes: without it cmd drops the quotes around a path that holds
+        // & ( ) or ^ — characters a Windows account name may have — and runs something else.
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", $"/d /s /c \"\"{script}\"\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        start.Environment[SourceVariable] = source;
+        start.Environment[TargetVariable] = target;
+        start.Environment[StageVariable] = stageDir;
+        return start;
+    }
 
     /// <summary>Writes and starts the swap script, detached so it outlives the app; the caller then quits.</summary>
     public static void StartSwap(string source, string target, string stageDir)
     {
         var script = Path.Combine(stageDir, "update.cmd");
-        File.WriteAllText(script, SwapScript(Environment.ProcessId, source, target, stageDir));
-        Process.Start(new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", ["/d", "/c", script])
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-        });
+        var mirror = OwnsFolder(target, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        File.WriteAllText(script, SwapScript(Environment.ProcessId, mirror));
+        Process.Start(SwapProcess(script, source, target, stageDir));
     }
 }

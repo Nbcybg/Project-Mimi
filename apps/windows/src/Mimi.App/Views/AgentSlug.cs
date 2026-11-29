@@ -13,7 +13,8 @@ internal static class AgentSlug
     public static string Slug(string shown, string fallback)
     {
         var builder = new StringBuilder();
-        foreach (var part in shown.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        // Lower case first: only a-z is kept below, so "John Cafe" used to come out as "ohn-afe".
+        foreach (var part in shown.Trim().ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
             var kept = new string(part.Where(ch => ch is >= 'a' and <= 'z' or >= '0' and <= '9').ToArray());
             if (kept.Length == 0) continue;

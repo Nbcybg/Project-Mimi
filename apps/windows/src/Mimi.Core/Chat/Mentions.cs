@@ -9,7 +9,8 @@ namespace Mimi.Core.Chat;
 /// </summary>
 public static partial class Mentions
 {
-    [GeneratedRegex(@"(^|\s)@([\p{L}\p{M}\p{N}_-]*)$")]
+    // Thai is written without spaces, so an @ may follow a Thai word directly; after a Latin letter it is an address.
+    [GeneratedRegex(@"(^|\s|\p{IsThai})@([\p{L}\p{M}\p{N}_-]*)$")]
     private static partial Regex Typing();
 
     /// <summary>The word being typed at the caret: where the name after @ starts and what is there so far; null when the caret is not in one.</summary>

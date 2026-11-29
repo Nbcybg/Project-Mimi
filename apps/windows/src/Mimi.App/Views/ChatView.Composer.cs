@@ -70,9 +70,12 @@ public sealed partial class ChatView
     /// <summary>
     /// ข้อความของงานแรก (ตัวช่วยตั้งค่าขั้น "ลองเลย" กับการ์ดงานของหน้าแชตว่าง — งาน 5): อยู่ในช่องพิมพ์แล้ว
     /// ตัวช่องเรียงท้ายข้อความและได้โฟกัส — ไม่เรียก Send ผู้ใช้อ่านตรวจก่อนแล้วกดส่งเอง
+    /// ข้อความที่พิมพ์ค้างไว้ในแชตนี้ไม่ถูกเขียนทับ: ข้อความของงานต่อท้ายให้
     /// </summary>
     public void PrefillComposer(string text)
     {
+        var kept = ViewModel.Draft;
+        if (kept.Trim().Length > 0 && !kept.EndsWith(text, StringComparison.Ordinal)) text = $"{kept.TrimEnd()}\r\r{text}";
         Composer.Text = text;
         Composer.Select(text.Length, 0);
         FocusComposer();
@@ -153,11 +156,12 @@ public sealed partial class ChatView
     /// <summary>Ctrl+V of files or a picture (a screenshot, a copied image) attaches them instead of pasting text.</summary>
     private async void OnComposerPaste(object sender, TextControlPasteEventArgs e)
     {
+        var to = ViewModel.Target;
         var content = Clipboard.GetContent();
         if (content.Contains(StandardDataFormats.StorageItems))
         {
             e.Handled = true;
-            await UploadAll((await content.GetStorageItemsAsync()).OfType<StorageFile>().ToList());
+            await UploadAll((await content.GetStorageItemsAsync()).OfType<StorageFile>().ToList(), to);
             return;
         }
         if (!content.Contains(StandardDataFormats.Bitmap) || content.Contains(StandardDataFormats.Text)) return;
@@ -175,7 +179,7 @@ public sealed partial class ChatView
             var bytes = new byte[png.Size];
             png.Seek(0);
             await png.ReadAsync(bytes.AsBuffer(), (uint)bytes.Length, InputStreamOptions.None);
-            await SendPictures([new Picture($"pasted-{DateTime.Now:yyyyMMdd-HHmmss}.png", "image/png", bytes)]);
+            await SendPictures([new Picture($"pasted-{DateTime.Now:yyyyMMdd-HHmmss}.png", "image/png", bytes)], to);
         }
         catch (Exception error)
         {

@@ -258,6 +258,7 @@ public sealed partial class ManagePage : UserControl
             stack.Children.Add(title);
         }
         else if (tabs.Count > 1 || tab.Lists.Count > 1) stack.Children.Add(new TextBlock { Text = tab.Lead, FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
+        var saidAlready = menu || tabs.Count > 1 || tab.Lists.Count > 1 ? tab.Lead : null;
         if (extras.TryGetValue(tab.Key, out var sections))
         {
             foreach (var section in sections) stack.Children.Add(section);
@@ -269,7 +270,7 @@ public sealed partial class ManagePage : UserControl
             if (def.Key == "account" && session.Username.Length == 0) continue;
             var list = new EntityList(session, def);
             lists.Add(list);
-            stack.Children.Add(ListView(list, showLead: menu ? tab.Lists.Count > 1 : tab.Lists.Count > 1 || tabs.Count == 1));
+            stack.Children.Add(ListView(list, showLead: def.Lead != saidAlready && (menu ? tab.Lists.Count > 1 : tab.Lists.Count > 1 || tabs.Count == 1)));
         }
         if (extrasBelow.TryGetValue(tab.Key, out var below))
         {
@@ -450,7 +451,7 @@ public sealed partial class ManagePage : UserControl
             rowContent.Children.Add(new Avatar
             {
                 Path = Mimi.Core.Net.MimiApi.AgentImagePath(row.Item.S("name"), "avatar", stamp),
-                Initial = row.Title is { Length: > 0 } title ? title[..1].ToUpperInvariant() : "?",
+                Initial = Mimi.Core.Protocol.MessageFormat.Initial(row.Title),
                 Size = 34,
             });
             Grid.SetColumn(text, 1);
@@ -571,7 +572,12 @@ public sealed partial class ManagePage : UserControl
         if (def.Key == "agents") content.Children.Add(AgentNames(list, item, row?.Id));
         content.Children.Add(form);
         // The web's agent page keeps its pictures, emoji sprites and per-tool policy in the form itself.
-        if (def.Key == "agents" && row is not null) content.Children.Add(AgentExtras(list, item));
+        StackPanel? extraParts = null;
+        if (def.Key == "agents" && row is not null)
+        {
+            extraParts = (StackPanel)AgentExtras(list, item);
+            content.Children.Add(extraParts);
+        }
         if (def.Key == "presets") content.Children.Add(PresetExtras(item));
         // The files bundled with a skill (the Anthropic folder format) are the skill's own; the form only reads them.
         if (def.Key == "skills" && row is not null && row.Item.A("files").Any())
@@ -590,7 +596,19 @@ public sealed partial class ManagePage : UserControl
             DefaultButton = ContentDialogButton.Primary,
         };
         if (def.Save is not null) dialog.PrimaryButtonText = "บันทึก";
-        if (def.Delete is not null && row is not null && !def.Single && (def.CanDelete?.Invoke(row.Item) ?? true)) dialog.SecondaryButtonText = "ลบ";
+        // Delete sits at the end of the form, away from the buttons at its foot where it was next to "save".
+        var deleting = false;
+        Button? delete = null;
+        if (def.Delete is not null && row is not null && !def.Single && (def.CanDelete?.Invoke(row.Item) ?? true))
+        {
+            delete = new Button { Content = "ลบรายการนี้…", Foreground = Brush("MimiBadBrush"), Margin = new Thickness(0, 12, 0, 0) };
+            AutomationProperties.SetAutomationId(delete, "dialog-delete");
+            delete.Click += (_, _) =>
+            {
+                deleting = true;
+                dialog.Hide();
+            };
+        }
         var actions = row is null ? [] : def.Actions?.Where(action => action.ForItem && (action.When?.Invoke(row.Item) ?? true)).ToList() ?? [];
         EntityAction? markdownAction = null;
         if (def.Key == "skills" && row is not null)
@@ -616,15 +634,52 @@ public sealed partial class ManagePage : UserControl
             }
             content.Children.Add(bar);
         }
-        dialog.Content = Scroll(content);
-        dialog.PrimaryButtonClick += (_, args) =>
+        if (delete is not null) content.Children.Add(delete);
+        // What stops a save is said inside the dialog: the list's own error line is behind it.
+        var problemLine = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 4, Foreground = Brush("MimiBadBrush"), Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(problemLine, "dialog-problem");
+        var framed = new Grid();
+        framed.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        framed.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        framed.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        framed.Children.Add(problemLine);
+        var scrolled = Scroll(content);
+        Grid.SetRow(scrolled, 2);
+        framed.Children.Add(scrolled);
+        if (extraParts is not null && delete is not null)
+        {
+            var jumps = new WrapPanel { HorizontalSpacing = 4, VerticalSpacing = 4, Margin = new Thickness(0, 0, 0, 8) };
+            var top = (FrameworkElement)content.Children[0];
+            (string Label, FrameworkElement Part)[] places =
+            [
+                ("ข้อมูลหลัก", top), ("รูป", (FrameworkElement)extraParts.Children[0]), ("อีโมจิ", (FrameworkElement)extraParts.Children[1]),
+                ("เครื่องมือ", (FrameworkElement)extraParts.Children[2]), ("Workflow", (FrameworkElement)extraParts.Children[3]), ("ลบ", delete),
+            ];
+            foreach (var (label, part) in places)
+            {
+                var jump = new Button { Content = label == "ลบ" ? "ท้ายฟอร์ม" : label, FontSize = 12, Style = (Style)Application.Current.Resources["MimiGhostButton"], Padding = new Thickness(8, 3, 8, 3) };
+                AutomationProperties.SetAutomationId(jump, $"jump-{places.ToList().FindIndex(place => place.Label == label)}");
+                jump.Click += (_, _) => part.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
+                jumps.Children.Add(jump);
+            }
+            Grid.SetRow(jumps, 1);
+            framed.Children.Add(jumps);
+        }
+        dialog.Content = framed;
+        void Complain(string text)
+        {
+            problemLine.Text = text;
+            problemLine.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        // False = it cannot be saved as it is; true also fills in what saving needs.
+        bool Prepare()
         {
             if (form.Problems.Count > 0)
             {
-                args.Cancel = true;
-                list.Error = $"แก้ JSON ก่อน: {string.Join(", ", form.Problems)}";
-                return;
+                Complain($"แก้ JSON ก่อน: {string.Join(", ", form.Problems)}");
+                return false;
             }
+            Complain("");
             // ชื่อที่แสดงเป็นภาษาไทยล้วนไม่เหลือ a-z เลย: สร้างชื่อภายในให้ตอนบันทึก (งาน 4)
             if (def.Key == "agents" && item.Str("name").Length == 0)
             {
@@ -632,17 +687,90 @@ public sealed partial class ManagePage : UserControl
                 var taken = list.Rows.Select(entry => entry.Id).Where(id => id != self).Append("overseer").ToHashSet();
                 item["name"] = AgentSlug.Unique(AgentSlug.Slug(item.Str("displayName"), "agent"), taken);
             }
-        };
-        var result = await ShowDialog(dialog);
-        if (result == ContentDialogResult.Primary && def.Save is not null)
-        {
-            list.Save(item, row?.Id);
-            list.Note = "กำลังบันทึก…";
-            return;
+            return true;
         }
-        if (result == ContentDialogResult.Secondary && row is not null)
+        dialog.PrimaryButtonClick += (_, args) => args.Cancel = !Prepare();
+        // An agent's pictures are stored the moment they are chosen: they are never "unsaved".
+        string[] storedAtOnce = def.Key == "agents" ? ["avatar", "portrait", "sprites"] : [];
+        // What the form started from, taken once it has drawn itself (a box writes its first value back after that).
+        var opened = FormChanges.Snapshot(item, storedAtOnce);
+        var drawn = false;
+        dialog.Opened += (_, _) =>
         {
-            if (await Confirm($"ลบ \"{row.Title}\"?")) list.Delete(row);
+            if (drawn) return; // shown again: the edits made so far stay edits
+            drawn = true;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => opened = FormChanges.Snapshot(item, storedAtOnce));
+        };
+        bool Unsaved() => def.Save is not null && (form.Problems.Count > 0 || FormChanges.Changed(opened, item, storedAtOnce));
+        // Sends the save and waits to hear: null = taken (or no answer yet), else why it was refused.
+        async Task<string?> Store()
+        {
+            var heard = new TaskCompletionSource<string?>();
+            void Listen(string type, JsonElement json)
+            {
+                if (type == def.Reply) heard.TrySetResult(null);
+                else if (type == "error" && def.Requests?.Contains(json.S("requestType")) == true) heard.TrySetResult(json.S("message", "ผิดพลาด"));
+            }
+            session.Raw += Listen;
+            try
+            {
+                list.Save(item, row?.Id);
+                list.Note = "กำลังบันทึก…";
+                if (!session.Socket.IsOnline) return null; // it goes once the connection is back
+                return await Task.WhenAny(heard.Task, Task.Delay(TimeSpan.FromSeconds(15))) == heard.Task ? await heard.Task : null;
+            }
+            finally
+            {
+                session.Raw -= Listen;
+            }
+        }
+        // True = the form is done with. A refused save comes back with everything typed still in it.
+        async Task<bool> Saved()
+        {
+            if (await Store() is not { } refused) return true;
+            list.Note = "";
+            if (Visibility != Visibility.Visible) return true; // gone to another page: the list says why
+            Complain($"บันทึกไม่ได้: {refused}");
+            return false;
+        }
+        // Until something ends the form for good: saved, deleted, or left with nothing to lose (or the person's say-so).
+        while (true)
+        {
+            chosen = null;
+            exportMarkdown = false;
+            deleting = false;
+            var result = await ShowDialog(dialog);
+            if (result == ContentDialogResult.Primary && def.Save is not null)
+            {
+                if (await Saved()) return;
+                continue;
+            }
+            if (deleting && row is not null)
+            {
+                if (await Confirm($"ลบ \"{row.Title}\"?"))
+                {
+                    list.Delete(row);
+                    return;
+                }
+                if (Unsaved()) continue; // not deleting after all: back to the edits
+                return;
+            }
+            if (!Unsaved()) break;
+            // Closing, Esc, or one of the item's actions — which closes the form and works on what is stored.
+            var acting = chosen is not null || exportMarkdown;
+            var answer = await ShowDialog(new ContentDialog
+            {
+                Title = "ยังไม่ได้บันทึก",
+                Content = new TextBlock { Text = acting ? "มีการแก้ที่ยังไม่บันทึก — คำสั่งนี้ใช้ข้อมูลที่บันทึกไว้ เลือก \"ทิ้งการแก้\" เพื่อทำคำสั่งต่อ" : "มีการแก้ที่ยังไม่บันทึก", TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = "บันทึก",
+                SecondaryButtonText = "ทิ้งการแก้",
+                CloseButtonText = "กลับไปแก้",
+                DefaultButton = ContentDialogButton.Close,
+            });
+            if (answer == ContentDialogResult.Secondary) break;
+            if (answer != ContentDialogResult.Primary || !Prepare() || !await Saved()) continue;
+            // The action is not run behind a save still on its way (a rename changes what it would be run on).
+            if (acting) list.Note = "กำลังบันทึก… บันทึกเสร็จแล้วสั่งอีกครั้ง";
             return;
         }
         if (exportMarkdown && row is not null)

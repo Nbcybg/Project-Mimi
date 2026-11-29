@@ -62,8 +62,7 @@ public sealed partial class App : Application
     private string? pushChannel;
     private PcAgentHost pc = null!;
     private const string ConsentTitle = "Mimi ขออนุญาตบนเครื่องนี้";
-    /// <summary>Questions the agent took back (nobody answered in time): no dialog for them, no answer to send.</summary>
-    private readonly HashSet<string> cancelledConsents = [];
+    private ConsentQueue consents = null!;
     private ConnectViewModel connect = null!;
     private ChatListViewModel chatList = null!;
     private ChatViewModel chat = null!;
@@ -165,13 +164,10 @@ public sealed partial class App : Application
         push.Start();
         pc = new PcAgentHost(PcLaunch);
         pc.StatusChanged += _ => ui.Post(RefreshTray);
-        pc.Consent += request => ui.Post(() => AskConsent(request));
-        pc.ConsentCancelled += id =>
-        {
-            // From the agent's reader thread, not the UI thread: the UI thread is the one stuck inside the box.
-            lock (cancelledConsents) cancelledConsents.Add(id);
-            Win32.DismissAsk(Loc.T(ConsentTitle));
-        };
+        consents = new ConsentQueue(AskConsent, () => Win32.DismissAsk(Loc.T(ConsentTitle)), (id, allow) => pc.Answer(id, allow));
+        pc.Consent += request => ui.Post(() => consents.Add(request));
+        // From the agent's reader thread, not the UI thread: the UI thread is the one stuck inside the box.
+        pc.ConsentCancelled += id => consents.Cancel(id);
 
         window = new MainWindow(this);
         Session.AttentionChanged += () => ui.Post(window.RefreshAttention);
@@ -408,6 +404,9 @@ public sealed partial class App : Application
     internal async Task SignOut(string reason, string then = "signin")
     {
         if (signingOut) return;
+        // A lock or an ended session does not wait for an answer: what is on screen goes with the account.
+        if (reason is "locked" or "expired") workflowEditor.Discard();
+        else if (HoldForUnsaved(() => _ = SignOut(reason, then))) return;
         signingOut = true;
         try
         {
@@ -418,6 +417,7 @@ public sealed partial class App : Application
             if (Config.LocalServer)
             {
                 Config.LocalServer = false;
+                SaveConfig(); // at once: otherwise the next start could sign in to it again
                 await localCore.Stop();
             }
             if (pushChannel is { } channel)
@@ -436,6 +436,7 @@ public sealed partial class App : Application
             if (was is not null && Session.Gateway) await Session.Api.Logout(was.Token);
             Session.End();
             chat.Close();
+            chat.ForgetUnsent();
             inbox.Clear();
             searchView.ViewModel.Clear();
             vault.Clear();
@@ -587,6 +588,44 @@ public sealed partial class App : Application
         }
     }
 
+    // ---------- unsaved work ----------
+
+    private bool askingToLeave;
+
+    /// <summary>
+    /// Every way off the workflow editor goes through here (the header, the menu, Ctrl+K, a notification, the tray,
+    /// signing out, quitting). True = stay: the editor holds unsaved changes, the person is asked, and
+    /// <paramref name="then"/> runs again after "leave without saving".
+    /// </summary>
+    private bool HoldForUnsaved(Action then)
+    {
+        if (window.CurrentPage != Page.WorkflowEditor || !workflowEditor.Unsaved) return false;
+        if (!askingToLeave) _ = AskToLeave(then);
+        return true;
+    }
+
+    private async Task AskToLeave(Action then)
+    {
+        askingToLeave = true;
+        try
+        {
+            window.ShowAndFocus(); // asked from the tray or a notification, the window may be hidden
+            if (!await workflowEditor.CanLeave()) return;
+        }
+        catch (Exception error)
+        {
+            // Another dialog of the editor is open: only one can be, so stay where the work is.
+            Trace.WriteLine($"leave: {error.Message}");
+            return;
+        }
+        finally
+        {
+            askingToLeave = false;
+        }
+        workflowEditor.Discard();
+        then();
+    }
+
     // ---------- pages ----------
 
     internal void ShowWindow()
@@ -598,6 +637,7 @@ public sealed partial class App : Application
     internal void WindowVisibilityChanged(bool visible)
     {
         chat.Visible(visible && window.CurrentPage == Page.Chat);
+        if (!visible) chatView.StopRecordingAndKeep(); // a hidden window must not keep the microphone on
     }
 
     internal void WindowActiveChanged(bool active)
@@ -608,6 +648,7 @@ public sealed partial class App : Application
 
     internal void ShowChats()
     {
+        if (HoldForUnsaved(ShowChats)) return;
         // Signed out there is no chat list to go back to: the way forward is the sign-in screen.
         if (current is null)
         {
@@ -622,19 +663,19 @@ public sealed partial class App : Application
 
     internal void ShowWorkflowEditor(System.Text.Json.JsonElement? workflow)
     {
-        if (current is null) return;
+        if (current is null || HoldForUnsaved(() => ShowWorkflowEditor(workflow))) return;
         window.Show(Page.WorkflowEditor, workflow is { } flow && flow.TryGetProperty("title", out var title) && title.GetString() is { Length: > 0 } shown ? shown : "งานอัตโนมัติ");
         workflowEditor.Open(workflow);
         ApplyTheme();
     }
 
     /// <summary>The header's back button: from a page to where it was opened from (the chat list, the workflow list).</summary>
-    internal async void Back()
+    internal void Back()
     {
         switch (window.CurrentPage)
         {
             case Page.WorkflowEditor:
-                if (!await workflowEditor.CanLeave()) return;
+                if (HoldForUnsaved(Back)) return;
                 ShowManage(Page.Workflows);
                 managed[Page.Workflows].Refresh();
                 break;
@@ -681,7 +722,7 @@ public sealed partial class App : Application
 
     internal void ShowSetup()
     {
-        if (current is null) return;
+        if (current is null || HoldForUnsaved(ShowSetup)) return;
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.Setup);
         setup.Open();
@@ -846,7 +887,7 @@ public sealed partial class App : Application
     /// <summary>Opens a chat; with a session and message (a search hit) it shows that session scrolled to the message.</summary>
     internal void OpenChat(long chatId, long? sessionId, long? messageId)
     {
-        if (current is null) return;
+        if (current is null || HoldForUnsaved(() => OpenChat(chatId, sessionId, messageId))) return;
         window.Show(Page.Chat, Session.Chats.FirstOrDefault(item => item.Id == chatId) is { } found ? Session.ChatTitle(found) : "แชต");
         chat.Open(chatId, sessionId, messageId);
         ApplyTheme();
@@ -861,6 +902,7 @@ public sealed partial class App : Application
             toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงค้นหาได้", null);
             return;
         }
+        if (HoldForUnsaved(ShowSearch)) return;
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.Search);
         searchView.FocusField();
@@ -874,6 +916,7 @@ public sealed partial class App : Application
             if (current is null) toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงใช้หน้านี้ได้", null);
             return;
         }
+        if (HoldForUnsaved(() => ShowManage(page))) return;
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(page);
         view.Showing();
@@ -908,6 +951,7 @@ public sealed partial class App : Application
             toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงดูการแจ้งเตือนได้", null);
             return;
         }
+        if (HoldForUnsaved(ShowInbox)) return;
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.Inbox);
     }
@@ -918,6 +962,7 @@ public sealed partial class App : Application
     /// <summary>The Hub at one of its tabs (models, skills, nodes, triggers, accounts…).</summary>
     internal void ShowHub(string tab)
     {
+        if (HoldForUnsaved(() => ShowHub(tab))) return;
         ShowManage(Page.Hub);
         managed[Page.Hub].SelectKey(tab);
     }
@@ -928,6 +973,7 @@ public sealed partial class App : Application
         // Settings open even before signing in: the cards of this machine (appearance, this computer, the account's
         // sign-out) work without a server, and the rest waits behind the page's offline banner instead of nothing
         // happening at all — which is what a click on a dead button used to look like.
+        if (HoldForUnsaved(() => ShowSettings(tab))) return;
         if (current is not null && window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.MimiSettings);
         settingsView.Refresh();
@@ -1000,23 +1046,46 @@ public sealed partial class App : Application
         }
     }
 
-    /// <summary>Downloads a chat file into the cache and opens it with its Windows app.</summary>
+    /// <summary>
+    /// A chat file that is read or played is downloaded into the cache and opened with its Windows app; any other
+    /// type is only saved where the person chooses (<see cref="DownloadedFiles"/>: one click never runs a file).
+    /// </summary>
     internal async Task OpenFile(FileItem file)
     {
         try
         {
+            var name = DownloadedFiles.SafeName(file.Name);
+            if (!DownloadedFiles.CanOpen(name))
+            {
+                await SaveChatFile(file, name);
+                return;
+            }
             var bytes = await Session.Api.Bytes(file.Path);
             var dir = Path.Combine(folders.Cache, "files");
             Directory.CreateDirectory(dir);
-            var safe = string.Concat(file.Name.Split(Path.GetInvalidFileNameChars()));
-            var target = Path.Combine(dir, safe.Length > 0 ? safe : "file");
+            var target = Path.Combine(dir, name);
             await File.WriteAllBytesAsync(target, bytes);
+            DownloadedFiles.MarkFromInternet(target);
             Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
         }
         catch (Exception error)
         {
             chat.Error = $"เปิด {file.Name} ไม่ได้: {error.Message}";
         }
+    }
+
+    private async Task SaveChatFile(FileItem file, string name)
+    {
+        var picker = new FileSavePicker { SuggestedFileName = name };
+        var extension = Path.GetExtension(name);
+        if (extension.Length == 0) extension = ".bin";
+        picker.FileTypeChoices.Add(extension, [extension]);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, window.Handle);
+        var target = await picker.PickSaveFileAsync();
+        if (target is null) return;
+        await File.WriteAllBytesAsync(target.Path, await Session.Api.Bytes(file.Path));
+        DownloadedFiles.MarkFromInternet(target.Path);
+        chat.Info = $"บันทึกที่ {target.Path} แล้ว — Mimi ไม่เปิดไฟล์ชนิดนี้ให้เอง เปิดเองเมื่อไว้ใจที่มาของไฟล์";
     }
 
     /// <summary>Downloads a server file (a CSV export, a backup) to where the person chooses.</summary>
@@ -1034,7 +1103,10 @@ public sealed partial class App : Application
         }
         catch (Exception error)
         {
-            chat.Error = $"ดาวน์โหลด {name} ไม่ได้: {error.Message}";
+            // Also used by pages that have no line for it (settings, backups): there it is said in a box.
+            var problem = $"ดาวน์โหลด {name} ไม่ได้: {error.Message}";
+            if (window.CurrentPage == Page.Chat) chat.Error = problem;
+            else Win32.Tell("Mimi", problem, error: true);
         }
     }
 
@@ -1083,24 +1155,16 @@ public sealed partial class App : Application
         RefreshTray();
     }
 
-    /// <summary>The PC agent asks before it changes something on this computer.</summary>
-    private void AskConsent(ConsentRequest request)
+    /// <summary>The PC agent asks before it changes something on this computer (one box at a time: ConsentQueue).</summary>
+    private bool AskConsent(ConsentRequest request)
     {
-        bool Cancelled()
-        {
-            lock (cancelledConsents) return cancelledConsents.Remove(request.Id);
-        }
-        // It timed out while another question was on screen: the agent already counted it as "no".
-        if (Cancelled()) return;
         var who = request.Agent.Length > 0 ? $"\n{Loc.T("จาก agent: {agent}", request.Agent)}" : "";
-        var allow = Win32.Ask(
+        // "No" is the default button (Win32.Ask): this box takes the focus while the person may be typing
+        // somewhere else, and a stray Enter must not let anything happen on this computer.
+        return Win32.Ask(
             Loc.T(ConsentTitle),
             $"{(request.Summary.Length > 0 ? request.Summary : Loc.T("Mimi ขอใช้ {tool} บนเครื่องนี้", request.Tool))}\n\n{Loc.T("เครื่องมือ")}: {request.Tool} ({(request.Risk.Length > 0 ? request.Risk : "write")}){who}\n" +
-            Loc.T("คำขอนี้มาจาก Mimi บนเซิร์ฟเวอร์ และจะทำบนเครื่องนี้เท่านั้น อ่านรายละเอียดก่อนกดอนุญาต (Yes = อนุญาต · ไม่ตอบภายใน 5 นาทีจะถือว่าไม่อนุญาต)"),
-            defaultNo: false);
-        // Taken down because nobody answered: the agent stopped waiting, so there is nothing to answer.
-        if (Cancelled()) return;
-        pc.Answer(request.Id, allow);
+            Loc.T("คำขอนี้มาจาก Mimi บนเซิร์ฟเวอร์ และจะทำบนเครื่องนี้เท่านั้น อ่านรายละเอียดก่อนกดอนุญาต (Yes = อนุญาต · ไม่ตอบภายใน 5 นาทีจะถือว่าไม่อนุญาต)"));
     }
 
     internal async Task SetPcAgent(bool enabled)
@@ -1193,6 +1257,13 @@ public sealed partial class App : Application
     internal async Task InstallUpdate()
     {
         if (PendingUpdate is not { } update || updating) return;
+        if (window.CurrentPage == Page.WorkflowEditor && workflowEditor.Unsaved)
+        {
+            // The update closes the app, and its own question can still be answered "no": nothing is discarded here.
+            ShowWindow();
+            Win32.Tell("อัปเดต Mimi", "workflow ที่เปิดอยู่ยังไม่ได้บันทึก — บันทึกหรือออกจากหน้านั้นก่อน แล้วกดอัปเดตอีกครั้ง");
+            return;
+        }
         if (!Win32.Ask("อัปเดต Mimi", $"อัปเดต Mimi เป็นเวอร์ชัน {update.Version}?\n\nตอนนี้ {Version} · ดาวน์โหลด ~{Math.Round(update.Size / 1048576.0)} MB แล้ว Mimi จะปิดและเปิดใหม่เอง (ยังเข้าสู่ระบบอยู่เหมือนเดิม)", defaultNo: false)) return;
         updating = true;
         RefreshTray();
@@ -1274,6 +1345,7 @@ public sealed partial class App : Application
     /// <summary>"Not my device": nothing of the session outlives the app.</summary>
     private async Task QuitAsked()
     {
+        if (HoldForUnsaved(() => _ = QuitAsked())) return;
         if (current is not null && !current.Remember)
         {
             await SignOut("quit", then: "quit");

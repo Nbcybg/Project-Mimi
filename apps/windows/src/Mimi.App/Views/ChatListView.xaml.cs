@@ -45,6 +45,8 @@ public sealed partial class ChatListView : UserControl
             Grid.SetRow(button, i / 4);
             Nav.Children.Add(button);
         }
+        // จอแคบ: สามคอลัมน์ — สี่คอลัมน์ทำให้ "ไฟล์และเบราว์เซอร์" ถูกตัดกลางคำ
+        Nav.SizeChanged += (_, args) => LayOutNav(args.NewSize.Width < 360 ? 3 : 4);
         // งานแรกสี่การ์ด (FirstJobs): หน้าแชตว่างเป็นทางเริ่มงาน ไม่ใช่หน้าจอที่บอกแค่ว่า "ยังไม่มีแชต" (งาน 5)
         foreach (var job in FirstJobs.All)
         {
@@ -82,6 +84,22 @@ public sealed partial class ChatListView : UserControl
     }
 
     public ChatListViewModel ViewModel { get; }
+
+    private void LayOutNav(int columns)
+    {
+        if (Nav.ColumnDefinitions.Count == columns) return;
+        Nav.ColumnDefinitions.Clear();
+        for (var i = 0; i < columns; i++) Nav.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Nav.RowDefinitions.Clear();
+        for (var i = 0; i < (Pages.Length + columns - 1) / columns; i++) Nav.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var index = 0;
+        foreach (var button in Nav.Children.OfType<Button>())
+        {
+            Grid.SetColumn(button, index % columns);
+            Grid.SetRow(button, index / columns);
+            index++;
+        }
+    }
 
     public static Visibility Not(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
 
@@ -128,6 +146,7 @@ public sealed partial class ChatListView : UserControl
             box.Checked += (_, _) => order.Add(name);
             box.Unchecked += (_, _) => order.Remove(name);
         }
+        content.Children.Add(new TextBlock { Text = "เลือกอย่างน้อย 2 ตัว", FontSize = 12, Foreground = Theme.Brush("Muted") });
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -137,7 +156,13 @@ public sealed partial class ChatListView : UserControl
             PrimaryButtonText = "สร้าง",
             CloseButtonText = "ยกเลิก",
             DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
         };
+        foreach (var (box, _) in boxes)
+        {
+            box.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = order.Count >= 2;
+            box.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = order.Count >= 2;
+        }
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         if (ViewModel.NewGroup(title.Text, order) is { } problem)
         {

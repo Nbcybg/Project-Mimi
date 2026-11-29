@@ -68,7 +68,7 @@ public sealed partial class ManagePage
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(new TextBlock { Text = label, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Brush("MimiInk2"), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new TextBlock { Text = label, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Brush("MimiInk2Brush"), VerticalAlignment = VerticalAlignment.Center });
         Grid.SetColumn(shown, 1);
         head.Children.Add(shown);
         Grid.SetColumn(clear, 2);

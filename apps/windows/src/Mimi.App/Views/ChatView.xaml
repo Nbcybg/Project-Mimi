@@ -51,8 +51,8 @@
                             <ItemsControl ItemsSource="{x:Bind Files}" ItemTemplate="{StaticResource FileTemplate}" />
                             <TextBlock Text="{x:Bind Tools}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind local:ChatView.ToolsVisibility(HasTools)}" />
                             <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind WaitsForApproval}">
-                                <Button Content="อนุมัติ" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnApprove" />
-                                <Button Content="ปฏิเสธ" Tag="{x:Bind}" Click="OnReject" />
+                                <Button Content="{x:Bind local:ChatView.WordApprove()}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnApprove" />
+                                <Button Content="{x:Bind local:ChatView.WordReject()}" Tag="{x:Bind}" Click="OnReject" />
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -127,17 +127,17 @@
                     <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
                     <TextBlock Text="{x:Bind Detail}" Style="{StaticResource MimiCaption}" MaxLines="4" IsTextSelectionEnabled="True" />
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Button Content="อนุญาตครั้งนี้" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnAllowOnce" AutomationProperties.AutomationId="AllowOnce" />
-                        <DropDownButton Content="อนุญาต…" Visibility="{x:Bind CanGrant}">
+                        <Button Content="{x:Bind local:ChatView.WordAllowOnce()}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnAllowOnce" AutomationProperties.AutomationId="AllowOnce" />
+                        <DropDownButton Content="{x:Bind local:ChatView.WordAllowMore()}" Visibility="{x:Bind CanGrant}">
                             <DropDownButton.Flyout>
                                 <MenuFlyout>
-                                    <MenuFlyoutItem Text="ตลอดงานนี้" Tag="{x:Bind}" Click="OnAllowTask" />
-                                    <MenuFlyoutItem Text="ตลอด session นี้" Tag="{x:Bind}" Click="OnAllowSession" />
-                                    <MenuFlyoutItem Text="อนุญาตเสมอ" Tag="{x:Bind}" Click="OnAllowAlways" />
+                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordForTask()}" Tag="{x:Bind}" Click="OnAllowTask" />
+                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordForSession()}" Tag="{x:Bind}" Click="OnAllowSession" />
+                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordAlways()}" Tag="{x:Bind}" Click="OnAllowAlways" />
                                 </MenuFlyout>
                             </DropDownButton.Flyout>
                         </DropDownButton>
-                        <Button Content="ไม่อนุญาต" Tag="{x:Bind}" Click="OnDeny" />
+                        <Button Content="{x:Bind local:ChatView.WordDeny()}" Tag="{x:Bind}" Click="OnDeny" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -154,10 +154,10 @@
                     <TextBlock Text="{x:Bind Steps}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextWrapping="Wrap" Visibility="{x:Bind HasSteps}" />
                     <TextBlock Text="{x:Bind Summary}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind HasSummary}" IsTextSelectionEnabled="True" />
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Button Content="หยุดชั่วคราว" Tag="{x:Bind}" Click="OnTaskPause" Visibility="{x:Bind CanPause}" />
-                        <Button Content="ทำต่อ" Tag="{x:Bind}" Click="OnTaskResume" Visibility="{x:Bind CanResume}" Style="{StaticResource AccentButtonStyle}" />
-                        <Button Content="ยกเลิก" Tag="{x:Bind}" Click="OnTaskCancel" Visibility="{x:Bind CanCancel}" />
-                        <Button Content="ย้อนไฟล์กลับ" Tag="{x:Bind}" Click="OnTaskUndo" Visibility="{x:Bind CanUndo}" />
+                        <Button Content="{x:Bind local:ChatView.WordPause()}" Tag="{x:Bind}" Click="OnTaskPause" Visibility="{x:Bind CanPause}" />
+                        <Button Content="{x:Bind local:ChatView.WordResume()}" Tag="{x:Bind}" Click="OnTaskResume" Visibility="{x:Bind CanResume}" Style="{StaticResource AccentButtonStyle}" />
+                        <Button Content="{x:Bind local:ChatView.WordCancel()}" Tag="{x:Bind}" Click="OnTaskCancel" Visibility="{x:Bind CanCancel}" />
+                        <Button Content="{x:Bind local:ChatView.WordPutBack()}" Tag="{x:Bind}" Click="OnTaskUndo" Visibility="{x:Bind CanUndo}" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -212,8 +212,8 @@
             </Grid>
             <!-- An older session (a search hit, a pin): new messages go to the newest one. -->
             <Grid ColumnDefinitions="*,Auto" Padding="12,2" Background="{StaticResource MimiPanelBrush}" Visibility="{x:Bind ViewModel.OlderSession, Mode=OneWay}">
-                <TextBlock Text="กำลังดู session เก่า" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
-                <HyperlinkButton Grid.Column="1" Content="กลับไป session ล่าสุด" FontSize="12" Command="{x:Bind ViewModel.BackToLatestCommand}" />
+                <TextBlock x:Name="OlderNote" Text="กำลังดู session เก่า" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
+                <HyperlinkButton x:Name="BackToLatestLink" Grid.Column="1" Content="กลับไป session ล่าสุด" FontSize="12" Command="{x:Bind ViewModel.BackToLatestCommand}" />
             </Grid>
         </StackPanel>
 
@@ -221,7 +221,7 @@
         <ListView x:Name="Messages" Grid.Row="1" AutomationProperties.AutomationId="Messages" ItemsSource="{x:Bind ViewModel.Items}" ItemTemplateSelector="{StaticResource RowSelector}"
                   SelectionMode="None" IsItemClickEnabled="False" Padding="10,6,10,6" Background="Transparent">
             <ListView.Header>
-                <HyperlinkButton Content="โหลดข้อความก่อนหน้า" HorizontalAlignment="Center" Command="{x:Bind ViewModel.LoadOlderCommand}" Visibility="{x:Bind ViewModel.HasMore, Mode=OneWay}" />
+                <HyperlinkButton x:Name="LoadOlderLink" Content="โหลดข้อความก่อนหน้า" HorizontalAlignment="Center" Command="{x:Bind ViewModel.LoadOlderCommand}" Visibility="{x:Bind ViewModel.HasMore, Mode=OneWay}" />
             </ListView.Header>
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
@@ -319,8 +319,14 @@
         <!-- Character chat (web .solo): the stage runs behind everything; glass buttons and pins float on top. -->
         <StackPanel x:Name="SoloBar" Grid.Row="1" Grid.RowSpan="3" Padding="12,10,12,0" VerticalAlignment="Top" Spacing="8" Visibility="Collapsed">
             <Grid ColumnDefinitions="Auto,*,Auto">
-                <Button x:Name="SoloBack" Style="{StaticResource MimiGlassCircleButton}" Content="≡" FontFamily="Segoe UI" FontSize="24"
+                <Button x:Name="SoloBack" Style="{StaticResource MimiGlassCircleButton}" Content="&#x2039;" FontFamily="Segoe UI" FontSize="26"
                         AutomationProperties.AutomationId="BackButton" AutomationProperties.Name="กลับ" ToolTipService.ToolTip="กลับไปรายการแชต" Click="OnSoloBack" />
+                <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0" Padding="14,6" CornerRadius="16"
+                        Background="{StaticResource MimiRaisedBrush}" BorderBrush="{StaticResource MimiLineBrush}" BorderThickness="1">
+                    <!-- Solid, not glass: messages scroll behind it. -->
+                    <TextBlock AutomationProperties.AutomationId="SoloTitle" Text="{x:Bind ViewModel.Title, Mode=OneWay}" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{StaticResource MimiInkBrush}" TextTrimming="CharacterEllipsis" />
+                </Border>
                 <Button x:Name="SoloSettings" Grid.Column="2" Style="{StaticResource MimiGlassCircleButton}" Content="&#xE713;"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" AutomationProperties.AutomationId="RailButton"
                         AutomationProperties.Name="ข้อมูล" ToolTipService.ToolTip="ข้อมูลและหน้าตาของแชตนี้" Click="OnRail" />

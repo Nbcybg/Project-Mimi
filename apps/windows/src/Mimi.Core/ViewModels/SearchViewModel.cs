@@ -8,6 +8,7 @@ namespace Mimi.Core.ViewModels;
 public sealed record SearchRow(long ChatId, long SessionId, long MessageId, string Where, IReadOnlyList<(string Text, bool Match)> Parts, string When)
 {
     public string Snippet => string.Concat(Parts.Select(part => part.Text));
+    public override string ToString() => $"{Where}: {Snippet} {When}";
 }
 
 /// <summary>
@@ -18,6 +19,7 @@ public sealed partial class SearchViewModel : ObservableObject
 {
     private readonly MimiSession session;
     private string asked = "";
+    private bool answered;
 
     public SearchViewModel(MimiSession session)
     {
@@ -49,8 +51,9 @@ public sealed partial class SearchViewModel : ObservableObject
             Status = "พิมพ์คำที่ต้องการหา (คำไทยไม่ต้องเว้นวรรค)";
             return;
         }
-        if (text == asked) return;
+        if (text == asked && answered) return; // asked again while no answer came: it may have been lost
         asked = text;
+        answered = false;
         Status = "กำลังค้นหา…";
         session.Send(ClientFrames.Search(text));
     }
@@ -58,6 +61,7 @@ public sealed partial class SearchViewModel : ObservableObject
     private void Show(ServerFrame.SearchResults results)
     {
         if (results.Query != asked) return; // an older query answered late
+        answered = true;
         var now = DateTimeOffset.Now;
         Results.Clear();
         foreach (var hit in results.Hits)

@@ -547,7 +547,7 @@ public sealed partial class ChatView
         {
             // The web's who-card: the face, the name and the description centred, the edit button under them.
             var card = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
-            var avatar = new Avatar { Path = AvatarPath(name, agent), Initial = app.Session.AgentName(name) is { Length: > 0 } shown ? shown[..1].ToUpperInvariant() : "?", Size = 56, HorizontalAlignment = HorizontalAlignment.Center };
+            var avatar = new Avatar { Path = AvatarPath(name, agent), Initial = MessageFormat.Initial(app.Session.AgentName(name)), Size = 56, HorizontalAlignment = HorizontalAlignment.Center };
             var shownName = new TextBlock { Text = app.Session.AgentName(name), FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
             card.Children.Add(avatar);
             card.Children.Add(shownName);
@@ -570,7 +570,7 @@ public sealed partial class ChatView
             {
                 var info = stage?.Agent(member) is { } entry ? entry : default;
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-                row.Children.Add(new Avatar { Path = info.ValueKind == JsonValueKind.Object ? AvatarPath(member, info) : null, Initial = app.Session.AgentName(member) is { Length: > 0 } shown ? shown[..1].ToUpperInvariant() : "?", Size = 28 });
+                row.Children.Add(new Avatar { Path = info.ValueKind == JsonValueKind.Object ? AvatarPath(member, info) : null, Initial = MessageFormat.Initial(app.Session.AgentName(member)), Size = 28 });
                 row.Children.Add(new TextBlock { Text = app.Session.AgentName(member), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.Brush("Ink2") });
                 panel.Children.Add(row);
             }

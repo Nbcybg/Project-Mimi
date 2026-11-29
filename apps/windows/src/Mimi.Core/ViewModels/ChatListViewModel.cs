@@ -5,9 +5,15 @@ using Mimi.Core.Protocol;
 
 namespace Mimi.Core.ViewModels;
 
-public sealed record ChatRow(long Id, string Title, string Preview, string When, bool Unread, bool Busy, bool Group, string? Avatar, string Initial);
+public sealed record ChatRow(long Id, string Title, string Preview, string When, bool Unread, bool Busy, bool Group, string? Avatar, string Initial)
+{
+    public override string ToString() => $"{Title}{(Unread ? $" — {Loc.T("ยังไม่อ่าน")}" : "")}{(Busy ? $" — {Loc.T("กำลังตอบ…")}" : "")}";
+}
 
-public sealed record AgentChoice(string Name, string Shown, string Description);
+public sealed record AgentChoice(string Name, string Shown, string Description)
+{
+    public override string ToString() => Description.Length > 0 ? $"{Shown} — {Description}" : Shown;
+}
 
 /// <summary>The list of chats (realtime.md 4): direct and group tabs, unread, typing, and a new chat with an agent.</summary>
 public sealed partial class ChatListViewModel : ObservableObject
@@ -18,6 +24,7 @@ public sealed partial class ChatListViewModel : ObservableObject
     {
         this.session = session;
         session.ChatsChanged += Refresh;
+        session.StateChanged += _ => Refresh();
         session.AgentsChanged += () =>
         {
             Refresh();
@@ -59,6 +66,17 @@ public sealed partial class ChatListViewModel : ObservableObject
     [ObservableProperty]
     private bool empty;
 
+    /// <summary>The first-job cards: only once the core has said there is no one-to-one chat.</summary>
+    [ObservableProperty]
+    private bool showJobs;
+
+    /// <summary>Why the list is empty when it is not the time for the cards ("" = nothing to say).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasEmptyNote))]
+    private string emptyNote = "";
+
+    public bool HasEmptyNote => EmptyNote.Length > 0;
+
     private string? waitingFor;
 
     /// <summary>The screen opens this chat.</summary>
@@ -94,7 +112,7 @@ public sealed partial class ChatListViewModel : ObservableObject
                     session.BusyChats.Contains(chat.Id),
                     chat.Kind == "group",
                     agent?.Avatar is { } stamp ? Net.MimiApi.AgentImagePath(agent.Name, "avatar", stamp) : null,
-                    title.Length > 0 ? title[..1].ToUpperInvariant() : "?");
+                    MessageFormat.Initial(title));
             })
             .ToList();
         // Replace in place so the list keeps its scroll and selection.
@@ -111,6 +129,11 @@ public sealed partial class ChatListViewModel : ObservableObject
         }
         while (Rows.Count > rows.Count) Rows.RemoveAt(Rows.Count - 1);
         Empty = Rows.Count == 0;
+        var known = session.ChatsLoaded && session.State is Net.SocketState.Online;
+        ShowJobs = Empty && known && ShowingDirect;
+        EmptyNote = !Empty || ShowJobs ? ""
+            : !known ? Loc.T("กำลังเชื่อมต่อ — รายการแชตจะแสดงเมื่อต่อได้")
+            : Loc.T("ยังไม่มีแชตกลุ่ม — กด \"+ ใหม่\" แล้วเลือก \"สร้างแชตกลุ่ม\"");
     }
 
     [RelayCommand]

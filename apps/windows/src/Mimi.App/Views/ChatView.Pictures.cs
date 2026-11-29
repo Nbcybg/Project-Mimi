@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Mimi.Core.ViewModels;
 using Windows.Storage;
 using Windows.Storage.Streams;
 
@@ -21,7 +22,8 @@ public sealed partial class ChatView
 
     private static bool IsPicture(string mime) => mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
 
-    private async Task UploadAll(IReadOnlyList<StorageFile> files)
+    /// <summary><paramref name="to"/> is the chat open when the person chose the files, taken before any wait.</summary>
+    private async Task UploadAll(IReadOnlyList<StorageFile> files, AttachTarget to)
     {
         var pictures = new List<Picture>();
         foreach (var file in files)
@@ -40,16 +42,16 @@ public sealed partial class ChatView
                 continue;
             }
             await using var stream = await file.OpenStreamForReadAsync();
-            await ViewModel.Attach(stream, file.Name, mime);
+            await ViewModel.Attach(stream, file.Name, mime, to: to);
         }
-        if (pictures.Count > 0) await SendPictures(pictures);
+        if (pictures.Count > 0) await SendPictures(pictures, to);
     }
 
     /// <summary>A picture made in this app (the Workspace's drawing): the same review, the caption box focused.</summary>
-    internal Task SendPicture(byte[] png, string name) => SendPictures([new Picture(name, "image/png", png)]);
+    internal Task SendPicture(byte[] png, string name) => SendPictures([new Picture(name, "image/png", png)], ViewModel.Target);
 
     /// <summary>The review: a preview, a tick and a caption per picture; "แนบ" uploads the ticked ones.</summary>
-    private async Task SendPictures(IReadOnlyList<Picture> pictures)
+    private async Task SendPictures(IReadOnlyList<Picture> pictures, AttachTarget to)
     {
         var list = new StackPanel { Spacing = 10 };
         var rows = new List<(Picture Picture, CheckBox Keep, TextBox Caption)>();
@@ -90,7 +92,7 @@ public sealed partial class ChatView
         {
             if (keep.IsChecked != true) continue;
             using var stream = new MemoryStream(picture.Bytes, writable: false);
-            await ViewModel.Attach(stream, picture.Name, picture.Mime, caption.Text);
+            await ViewModel.Attach(stream, picture.Name, picture.Mime, caption.Text, to);
         }
     }
 }

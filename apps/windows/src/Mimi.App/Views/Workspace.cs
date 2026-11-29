@@ -114,6 +114,7 @@ internal sealed partial class Workspace : Window
         Grid.SetRow(layout, 1);
         page.Children.Add(top);
         page.Children.Add(layout);
+        page.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden; // or "Ctrl+S" floats over the whole window
         page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.S, () => _ = SaveFile()));
         Content = page;
         Closed += (_, _) =>

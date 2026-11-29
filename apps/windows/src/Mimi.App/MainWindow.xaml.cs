@@ -228,7 +228,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     public void RefreshAttention()
     {
-        var items = app.Session.Attention.Items;
+        var items = app.Session.Attention.BarItems;
         Attention.Children.Clear();
         if (items.Count == 0 || CurrentPage == Page.Connect)
         {
@@ -237,7 +237,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var clocks = new List<(TextBlock Text, DateTimeOffset Until)>();
-        foreach (var item in items.Take(3)) Attention.Children.Add(AttentionRow(item, clocks));
+        foreach (var item in items.Take(3)) Attention.Children.Add(item.AnsweredHere ? BackgroundQuestion(item) : AttentionRow(item, clocks));
         if (items.Count > 3)
         {
             Attention.Children.Add(new TextBlock
@@ -278,6 +278,44 @@ public sealed partial class MainWindow : Window
     {
         var left = until - DateTimeOffset.Now;
         return left <= TimeSpan.Zero ? "หมดเวลา" : $"เหลือ {(int)left.TotalMinutes}:{left.Seconds:00}";
+    }
+
+    /// <summary>
+    /// A question of background work (a schedule, a workflow, the Overseer): no chat shows a card for it, so the bar
+    /// says what is asked and takes the answer. Only "this once" — wider grants are given from a card in a chat.
+    /// </summary>
+    private FrameworkElement BackgroundQuestion(Mimi.Core.Chat.AttentionItem item)
+    {
+        var who = item.Agent.Length > 0 ? app.Session.AgentName(item.Agent) : "Mimi";
+        var body = new StackPanel { Spacing = 6 };
+        body.Children.Add(new TextBlock { Text = $"{who} (งานเบื้องหลัง) ขออนุญาต — {item.Summary}", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Services.Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis });
+        body.Children.Add(new TextBlock { Text = $"{item.Tool}{(item.Risk.Length > 0 ? $" ({item.Risk})" : "")} {item.Detail}", FontSize = 11.5, Foreground = Services.Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true });
+        var allow = new Button { Content = "อนุญาตครั้งนี้", FontSize = 12, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var deny = new Button { Content = "ไม่อนุญาต", FontSize = 12 };
+        AutomationProperties.SetAutomationId(allow, $"attention-allow-{item.Id}");
+        AutomationProperties.SetAutomationId(deny, $"attention-deny-{item.Id}");
+        void Answer(bool yes)
+        {
+            allow.IsEnabled = deny.IsEnabled = false; // the row goes when the core says the question is settled
+            app.Session.Send(Mimi.Core.Protocol.ClientFrames.PermissionResponse(item.Id, yes));
+        }
+        allow.Click += (_, _) => Answer(true);
+        deny.Click += (_, _) => Answer(false);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        buttons.Children.Add(allow);
+        buttons.Children.Add(deny);
+        body.Children.Add(buttons);
+        var card = new Border
+        {
+            Child = body,
+            Padding = new Thickness(10, 8, 10, 8),
+            CornerRadius = new CornerRadius(12),
+            Background = Services.Theme.Brush("Raised"),
+            BorderBrush = Services.Theme.Brush("Warn"),
+            BorderThickness = new Thickness(1),
+        };
+        AutomationProperties.SetAutomationId(card, $"attention-{item.Id}");
+        return card;
     }
 
     private FrameworkElement AttentionRow(Mimi.Core.Chat.AttentionItem item, List<(TextBlock Text, DateTimeOffset Until)> clocks)
@@ -341,7 +379,6 @@ public sealed partial class MainWindow : Window
     private void OnWorkflows(object sender, RoutedEventArgs e) => app.ShowManage(Page.Workflows);
     private void OnOverseer(object sender, RoutedEventArgs e) => app.ShowManage(Page.Overseer);
     private void OnMimiSettings(object sender, RoutedEventArgs e) => app.ShowManage(Page.MimiSettings);
-    private void OnAppSettings(object sender, RoutedEventArgs e) => app.ShowSettings("system");
     private void OnOverseerChat(object sender, RoutedEventArgs e) => _ = app.ChatWithOverseer();
     private void OnSearch(object sender, RoutedEventArgs e) => app.ShowSearch();
     private void OnInbox(object sender, RoutedEventArgs e) => app.ShowInbox();

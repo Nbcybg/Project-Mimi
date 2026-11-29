@@ -5,7 +5,10 @@ using Mimi.Core.Protocol;
 
 namespace Mimi.Core.ViewModels;
 
-public sealed record InboxRow(long Id, string Icon, string Title, string Body, string When, bool Unread, long? ChatId);
+public sealed record InboxRow(long Id, string Icon, string Title, string Body, string When, bool Unread, long? ChatId)
+{
+    public override string ToString() => $"{(Unread ? $"{Loc.T("ยังไม่อ่าน")}: " : "")}{Title} — {Body} {When}";
+}
 
 /// <summary>
 /// The notification inbox behind the bell (feature-inventory #17, feature-notify.js): the core's list on every

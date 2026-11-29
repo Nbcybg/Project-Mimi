@@ -121,6 +121,8 @@ public sealed class MimiSession : IDisposable
     public IReadOnlyDictionary<string, AgentView> Agents => agents;
     public string DefaultAgent { get; private set; } = "";
     public IReadOnlyList<ChatView> Chats { get; private set; } = [];
+    /// <summary>The core has sent the list in this sign-in: an empty one then means there are no chats.</summary>
+    public bool ChatsLoaded { get; private set; }
     public IReadOnlySet<long> BusyChats => busy;
     public bool PcOnline { get; private set; }
 
@@ -157,6 +159,7 @@ public sealed class MimiSession : IDisposable
         agents.Clear();
         busy.Clear();
         Chats = [];
+        ChatsLoaded = false;
     }
 
     public string? Token => token;
@@ -206,6 +209,7 @@ public sealed class MimiSession : IDisposable
                 break;
             case ServerFrame.Chats chats:
                 Chats = chats.List;
+                ChatsLoaded = true;
                 ChatsChanged?.Invoke();
                 break;
             case ServerFrame.Busy { ChatId: null }:

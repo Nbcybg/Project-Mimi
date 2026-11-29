@@ -63,9 +63,13 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         return env;
     }
 
+    /// <summary>The line the agent writes once it reached the core.</summary>
+    public static bool IsConnected(string line) =>
+        line.Contains("connected to ", StringComparison.Ordinal) && !line.Contains("disconnected", StringComparison.Ordinal);
+
     /// <summary>What one line of the agent's output means for its status; null = nothing to show.</summary>
     public static string? StatusOf(string line) =>
-        line.Contains("connected to ", StringComparison.Ordinal) && !line.Contains("disconnected", StringComparison.Ordinal) ? Loc.T("เชื่อมต่อแล้ว")
+        IsConnected(line) ? Loc.T("เชื่อมต่อแล้ว")
         : line.Contains("rejected the token", StringComparison.Ordinal) ? Loc.T("เซิร์ฟเวอร์ไม่รับ")
         : line.Contains("disconnected", StringComparison.Ordinal) ? Loc.T("หลุด กำลังต่อใหม่…")
         : null;
@@ -159,7 +163,8 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
             else if (ParseCancel(line.Data) is { } cancelled) ConsentCancelled?.Invoke(cancelled);
             else if (StatusOf(line.Data) is { } status)
             {
-                if (status == "เชื่อมต่อแล้ว") retry = TimeSpan.FromSeconds(2);
+                // From the line itself: the status is words in the app's language.
+                if (IsConnected(line.Data)) retry = TimeSpan.FromSeconds(2);
                 SetStatus(status);
             }
         };

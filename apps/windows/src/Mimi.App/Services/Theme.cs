@@ -7,7 +7,8 @@ using Windows.UI;
 namespace Mimi.App.Services;
 
 /// <summary>
-/// Dark and light, as the web app's two palettes (app.css <c>:root</c> and <c>[data-theme="light"]</c>).
+/// Dark and light, as the web app's two palettes (app.css <c>:root</c> and <c>[data-theme="light"]</c>), with the
+/// quiet text colours (and the light accent under white words) darkened or lightened until they reach 4.5:1.
 /// Every Mimi brush is one shared <see cref="SolidColorBrush"/> (App.xaml), so a switch recolours them in
 /// place: everything on screen, in XAML or built in code, follows at once. Fluent's own controls follow
 /// the root element's <see cref="FrameworkElement.RequestedTheme"/>.
@@ -26,16 +27,16 @@ internal static class Theme
         ["LineStrong"] = (0xFF4B3844, 0xFFDDB9C8),
         ["Ink"] = (0xFFF2E7EC, 0xFF3D2533),
         ["Ink2"] = (0xFFD2BEC8, 0xFF654655),
-        ["Muted"] = (0xFFA48B97, 0xFF967281),
-        ["Faint"] = (0xFF7A6470, 0xFFB598A4),
-        ["Accent"] = (0xFFE08AA7, 0xFFCB6B8A),
+        ["Muted"] = (0xFFAC95A0, 0xFF735662),
+        ["Faint"] = (0xFF9A8390, 0xFF886171),
+        ["Accent"] = (0xFFE08AA7, 0xFFC04D72),
         ["AccentInk"] = (0xFF2A121B, 0xFFFFFFFF),
         ["AccentText"] = (0xFFF2AEC3, 0xFFA94C6D),
         ["AccentSoft"] = (0x24E08AA7, 0x21CB6B8A),
-        ["Ok"] = (0xFF7FCF9F, 0xFF3E8D5F),
-        ["Warn"] = (0xFFE1B96C, 0xFFA9791F),
-        ["Bad"] = (0xFFF08995, 0xFFC64E58),
-        ["Info"] = (0xFF8DB8E8, 0xFF3970A5),
+        ["Ok"] = (0xFF7FCF9F, 0xFF357952),
+        ["Warn"] = (0xFFE1B96C, 0xFF8D651A),
+        ["Bad"] = (0xFFF08995, 0xFFC03E49),
+        ["Info"] = (0xFF8DB8E8, 0xFF386FA3),
         // The web's .pill backgrounds: the same colours at 14% alpha (rgba(...,.14) over either theme's bg).
         ["OkTint"] = (0x247FCF9F, 0x243E8D5F),
         ["WarnTint"] = (0x24E1B96C, 0x24A9791F),
@@ -57,7 +58,7 @@ internal static class Theme
         ["SoloInput"] = (0x9E1C141A, 0xC7FFFAFC),
         ["SoloTx"] = (0xB314161C, 0xE6FFFAFC),
         ["SoloTxLine"] = (0x1AFFFFFF, 0x3DCB6B8A),
-        ["SoloUser"] = (0xFFECE8E1, 0xFFCB6B8A),
+        ["SoloUser"] = (0xFFECE8E1, 0xFFC04D72),
         ["SoloUserInk"] = (0xFF1F1C18, 0xFFFFFFFF),
         ["SoloTime"] = (0x94FFFFFF, 0x8C3D2533),
         ["SoloUserTime"] = (0x8C1F1C18, 0x8CFFFFFF),

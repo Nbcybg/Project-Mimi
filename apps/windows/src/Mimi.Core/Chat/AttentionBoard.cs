@@ -11,7 +11,14 @@ public sealed record AttentionItem(
     string Summary,
     string Tool,
     DateTimeOffset? ExpiresAt = null,
-    string? PcName = null);
+    string? PcName = null,
+    string Risk = "",
+    /// <summary>What the tool was given, shortened: what a person reads before saying yes.</summary>
+    string Detail = "")
+{
+    /// <summary>Background work: no chat has a card for it, so it is answered where it is shown.</summary>
+    public bool AnsweredHere => !AtPc && ChatId is null;
+}
 
 /// <summary>
 /// Everything still waiting for the user, from every chat (the web's bar above the message box): a card is only drawn in its own
@@ -25,6 +32,12 @@ public sealed class AttentionBoard
 
     /// <summary>The PC's questions first (nothing else can answer them), then the permissions, each oldest first.</summary>
     public IReadOnlyList<AttentionItem> Items => [.. consents.Values, .. permissions.Values];
+
+    /// <summary>
+    /// The order the bar shows them in, as it only has room for a few: the PC's questions, then those that can be
+    /// answered nowhere but on the bar (background work), then the chats'.
+    /// </summary>
+    public IReadOnlyList<AttentionItem> BarItems => Items.OrderBy(item => item.AtPc ? 0 : item.AnsweredHere ? 1 : 2).ToList();
 
     public bool Any => consents.Count > 0 || permissions.Count > 0;
 
@@ -80,7 +93,8 @@ public sealed class AttentionBoard
     }
 
     private void AddPermission(PermissionRequest request, long? chatId) =>
-        permissions[request.Id] = new AttentionItem(request.Id, false, request.Agent, chatId, request.Summary.Length > 0 ? request.Summary : request.Tool, request.Tool);
+        permissions[request.Id] = new AttentionItem(request.Id, false, request.Agent, chatId, request.Summary.Length > 0 ? request.Summary : request.Tool, request.Tool,
+            Risk: request.Risk, Detail: ChatTimeline.PreviewOf(request.Input));
 
     private void AddConsent(PcConsentView view) =>
         consents[view.Id] = new AttentionItem(

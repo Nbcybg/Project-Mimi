@@ -156,6 +156,12 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
             Error = "ใส่รหัสผ่านของ Mimi (MIMI_TOKEN ของเครื่องที่รัน core)";
             return;
         }
+        // A header cannot carry it, and the likely cause is a keyboard still set to Thai: say that, not "no server".
+        if (value.Any(character => character > 127))
+        {
+            Error = "รหัสผ่านมีตัวอักษรที่ไม่ใช่ภาษาอังกฤษ — ตรวจแป้นพิมพ์ (อาจยังเป็นภาษาไทยอยู่) แล้วใส่ใหม่";
+            return;
+        }
         // A core has no login endpoint: a call that needs the token tells right from wrong (auth 2).
         var check = new MimiApi(api.Http, () => Server, () => value);
         try

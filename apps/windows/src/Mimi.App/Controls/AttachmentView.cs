@@ -7,8 +7,9 @@ namespace Mimi.App.Controls;
 
 /// <summary>
 /// A file in the chat (media.md 2.2): a picture shows inline (loaded with the token, click = full size in
-/// the default viewer), anything else is a button that downloads it to the cache and opens it with its app.
-/// A file removed after the retention period shows its name and caption only.
+/// the default viewer), anything else is a button: a type that is read or played is downloaded to the cache and
+/// opened with its app, any other is only saved (Desktop/DownloadedFiles.cs). A file removed after the
+/// retention period shows its name and caption only.
 /// </summary>
 public sealed class AttachmentView : ContentControl
 {
@@ -38,6 +39,8 @@ public sealed class AttachmentView : ContentControl
         }
         var open = new Button { Padding = new Thickness(8, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Left };
         open.Click += async (_, _) => await (App.Instance?.OpenFile(file) ?? Task.CompletedTask);
+        // What one click does: open it, or only save it (a type that could run something).
+        ToolTipService.SetToolTip(open, Mimi.Core.Desktop.DownloadedFiles.CanOpen(Mimi.Core.Desktop.DownloadedFiles.SafeName(file.Name)) ? "เปิดไฟล์" : "บันทึกเป็น…");
         var isImage = file.Kind == "image" && file.Mime is "image/png" or "image/jpeg" or "image/webp" or "image/gif";
         if (isImage && App.Instance?.Images is { } images)
         {

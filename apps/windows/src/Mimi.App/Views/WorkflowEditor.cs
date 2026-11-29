@@ -56,6 +56,8 @@ internal sealed partial class WorkflowEditor : UserControl
     private string? selected;
     private (string From, string Output, string To)? selectedLink;
     private bool dirty;
+    /// <summary>The workflow as opened or last saved (<see cref="FormChanges"/>).</summary>
+    private string kept = "{}";
     // dragging a card
     private string? dragging;
     private Point dragStart;
@@ -101,10 +103,17 @@ internal sealed partial class WorkflowEditor : UserControl
         var addMenu = new MenuFlyout();
         addMenu.Opening += (_, _) => FillAddMenu(addMenu);
         add.Flyout = addMenu;
+        // A glyph is what the eye reads; a screen reader needs the words.
+        Button Glyph(string glyph, Action act, string id, string name, string tip)
+        {
+            var button = Ui.Button(glyph, act, "ghost", id, tip);
+            AutomationProperties.SetName(button, name);
+            return button;
+        }
         var tools = Ui.Row(4,
-            Ui.Button("↶", Undo, "ghost", "UndoWorkflow", "ย้อน (Ctrl+Z)"),
-            Ui.Button("↷", Redo, "ghost", "RedoWorkflow", "ทำซ้ำ (Ctrl+Y)"),
-            Ui.Button("📝", AddNote, "ghost", "AddNote", "เพิ่มโน้ต"),
+            Glyph("↶", Undo, "UndoWorkflow", "ย้อน", "ย้อน (Ctrl+Z)"),
+            Glyph("↷", Redo, "RedoWorkflow", "ทำซ้ำ", "ทำซ้ำ (Ctrl+Y)"),
+            Glyph("📝", AddNote, "AddNote", "เพิ่มโน้ต", "เพิ่มโน้ต"),
             add,
             Ui.Button("บันทึก", () => _ = Save(), "pri", "SaveWorkflow"),
             Ui.Button("รัน", () => _ = Run(), id: "RunWorkflow", tip: "บันทึกแล้วรันด้วยข้อมูลเข้าที่พิมพ์"),
@@ -175,12 +184,13 @@ internal sealed partial class WorkflowEditor : UserControl
             ? new WorkflowDraft(existing.Obj(), isNew: false, originalName: existing.S("name"))
             : new WorkflowDraft(WorkflowDraft.New(session.DefaultAgent.Length > 0 ? session.DefaultAgent : firstAgent ?? "", firstAgent ?? ""), isNew: true, originalName: null);
         dirty = false;
+        kept = FormChanges.Snapshot(draft.Workflow, "webhook");
         selected = null;
         selectedLink = null;
         lastRun = default;
         optionCache.Clear();
         history.Reset(draft.Workflow);
-        Status(draft.IsNew ? "workflow ใหม่ — ตั้งชื่อในแผงด้านล่างแล้วกดบันทึก" : "", "Muted");
+        Status(draft.IsNew ? "workflow ใหม่ — ตั้งชื่อที่แสดงในแผงด้านล่างแล้วกดบันทึก (ชื่อไฟล์เว้นว่างได้)" : "", "Muted");
         Redraw();
         ShowPanel();
         scroller.ChangeView(0, 0, 1f, disableAnimation: true);
@@ -234,6 +244,9 @@ internal sealed partial class WorkflowEditor : UserControl
     /// <summary>Ctrl+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+D / Delete on the canvas; a text field keeps its own.</summary>
     private void Shortcuts()
     {
+        // The whole editor owns them: shown, a tooltip with a shortcut would float anywhere over it (the toolbar's
+        // own tooltips name them).
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         void Add(VirtualKey key, VirtualKeyModifiers modifiers, Action act)
         {
             var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
@@ -1093,20 +1106,38 @@ internal sealed partial class WorkflowEditor : UserControl
         if (draft is null) return false;
         var name = draft.Workflow.Str("name");
         var agent = draft.Workflow.Str("agent");
-        if (name.Length == 0 || agent.Length == 0)
+        if (agent.Length == 0)
         {
-            Status("ใส่ชื่อไฟล์และเลือก agent ก่อนบันทึก (แผงด้านล่าง)", "Bad");
+            Status("เลือก agent ก่อนบันทึก (แผงด้านล่าง)", "Bad");
             Select(null);
             return false;
+        }
+        if (name.Length == 0)
+        {
+            if (!draft.IsNew || await FreeName(draft, agent) is not { } made)
+            {
+                Status("ใส่ชื่อไฟล์ก่อนบันทึก (แผงด้านล่าง)", "Bad");
+                Select(null);
+                return false;
+            }
+            name = made;
+            draft.Workflow["name"] = name;
+            ShowPanel();
         }
         // The server wants a title; the file name stands in until one is typed.
         if (draft.Workflow.Str("title").Trim().Length == 0) draft.Workflow["title"] = name;
         Status("กำลังบันทึก…", "Muted");
         try
         {
-            var reply = await session.Ask(draft.SaveFrame(), "workflows", "workflow-save", json => json.S("saved") == $"{agent}/{name}", TimeSpan.FromSeconds(30));
+            var saving = draft;
+            var frame = saving.SaveFrame(); // also fills in the trigger: the snapshot is taken after it
+            // What goes to the server: an edit made while waiting for its answer is still unsaved.
+            var sending = FormChanges.Snapshot(saving.Workflow, "webhook");
+            var reply = await session.Ask(frame, "workflows", "workflow-save", json => json.S("saved") == $"{agent}/{name}", TimeSpan.FromSeconds(30));
+            if (!ReferenceEquals(draft, saving)) return false; // the editor moved on while the answer was coming
             draft.Saved();
-            dirty = false;
+            kept = sending;
+            dirty = FormChanges.Changed(kept, draft.Workflow, "webhook");
             Heading();
             Status("บันทึกแล้ว", "Ok");
             if (reply.A("workflows").FirstOrDefault(flow => flow.S("agent") == agent && flow.S("name") == name) is { ValueKind: JsonValueKind.Object } saved)
@@ -1119,6 +1150,25 @@ internal sealed partial class WorkflowEditor : UserControl
         {
             Status($"บันทึกไม่ได้: {error.Message}", "Bad");
             return false;
+        }
+    }
+
+    /// <summary>
+    /// A file name for a new workflow left without one, from its shown name. The list is asked for first: the core
+    /// saves over a file of the same name without a word. Null when the list cannot be had.
+    /// </summary>
+    private async Task<string?> FreeName(WorkflowDraft asking, string agent)
+    {
+        try
+        {
+            var reply = await session.Ask(ClientFrames.Simple("workflows-list"), "workflows", "workflows-list", timeout: TimeSpan.FromSeconds(15));
+            if (!ReferenceEquals(draft, asking)) return null;
+            var taken = reply.A("workflows").Where(flow => flow.S("agent") == agent).Select(flow => flow.S("name")).ToHashSet();
+            return AgentSlug.Unique(AgentSlug.Slug(asking.Workflow.Str("title").Trim(), "workflow"), taken);
+        }
+        catch (Exception error) when (error is TimeoutException or InvalidOperationException)
+        {
+            return null;
         }
     }
 
@@ -1295,10 +1345,23 @@ internal sealed partial class WorkflowEditor : UserControl
         scroller.ChangeView(0, 0, zoom);
     }
 
+    /// <summary>
+    /// There is work that leaving would lose: the workflow differs from how it was opened or last saved. Asked by
+    /// every way off this page (App.HoldForUnsaved).
+    /// </summary>
+    public bool Unsaved => dirty && draft is not null && FormChanges.Changed(kept, draft.Workflow, "webhook");
+
     /// <summary>Leaving with unsaved changes asks first; true = go.</summary>
     public async Task<bool> CanLeave()
     {
-        if (!dirty) return true;
+        if (!Unsaved) return true;
         return await Dialog("ยังไม่ได้บันทึก", Ui.Hint("ออกจาก workflow นี้โดยไม่บันทึก? การแก้ไขจะหาย"), "ออกโดยไม่บันทึก") == ContentDialogResult.Primary;
+    }
+
+    /// <summary>The person chose to lose the changes (or the account is signing out).</summary>
+    public void Discard()
+    {
+        // The draft stays (a run or a test still waiting reads it); opening a workflow replaces it.
+        dirty = false;
     }
 }

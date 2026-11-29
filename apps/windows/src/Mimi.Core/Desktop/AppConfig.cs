@@ -171,11 +171,11 @@ public sealed class AppConfig
         if (saved["windows"] is JsonObject mine)
         {
             config.LastNotificationId = Math.Max(0, Long(mine["lastNotificationId"]));
-            config.Theme = mine["theme"]?.GetValue<string>() == "light" ? "light" : "dark";
+            config.Theme = Text(mine["theme"]) == "light" ? "light" : "dark";
             config.TextSize = mine["textSize"] is null ? 1 : Math.Clamp(Int(mine["textSize"]), 0, 2);
             config.Character = mine["character"] is null || Bool(mine["character"]);
-            config.WorkspaceRoot = mine["workspaceRoot"]?.GetValue<string>() ?? "";
-            config.WorkspaceBrowser = HumanBrowser.Known(mine["workspaceBrowser"]?.GetValue<string>()) ? mine["workspaceBrowser"]!.GetValue<string>()! : "webview2";
+            config.WorkspaceRoot = Text(mine["workspaceRoot"]);
+            config.WorkspaceBrowser = HumanBrowser.Known(Text(mine["workspaceBrowser"])) ? Text(mine["workspaceBrowser"]) : "webview2";
             if (mine["looks"] is JsonObject looks)
             {
                 foreach (var (id, look) in looks)
@@ -236,6 +236,8 @@ public sealed class AppConfig
     private static int Int(JsonNode? node) => node is JsonValue value && value.TryGetValue<double>(out var number) ? (int)number : 0;
     private static long Long(JsonNode? node) => node is JsonValue value && value.TryGetValue<double>(out var number) ? (long)number : 0;
     private static bool Bool(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+    /// <summary>"" for anything that is not text: a damaged file must not stop the app from starting.</summary>
+    private static string Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
 
     private static IEnumerable<string> Strings(JsonNode? node) =>
         node is JsonArray array ? array.OfType<JsonValue>().Select(value => value.TryGetValue<string>(out var text) ? text : null).OfType<string>() : [];

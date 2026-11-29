@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.1 - 2026-11-29
+
+A bug-fix release for the native Windows app (`apps/windows`). The core and the web UI behave as in 0.9.0.
+
+- **Safer files and prompts.** A file attached to a chat is opened directly only when its type is on an
+  allow list (pictures, sound, video, PDF, text, Office documents); anything else goes to Save As.
+  Files from a chat are marked as downloaded from the internet. The PC agent's question box now
+  defaults to No and shows one question at a time.
+- **Connection and chat.** Focusing the window no longer drops a healthy connection. Catching up after
+  a reconnect applies the server's running turn, clears messages already stored, reads further pages,
+  follows a new session and refreshes approval cards. Cards of other chats are no longer drawn in the
+  open one, and a hidden window keeps notifying.
+- **What was typed stays where it was typed.** The draft, attachments and failed messages are kept per
+  chat, and an upload that finishes after a chat switch stays with its own chat. Leaving the workflow
+  editor or a settings form with unsaved changes asks first, and a form the server refuses to save
+  opens again with its contents.
+- **Updating.** The updater works from folders with Thai or special characters in their path, and
+  mirrors files only inside the app's own install folder.
+- **Ease of use.** Background permission questions can be answered from the app, a recording is no
+  longer lost on a chat switch, errors are shown where the action was taken, colors have more contrast,
+  more of the chat screen is available in English, screen readers get proper names, and several layout
+  problems are fixed (overlapping rows, a "Ctrl+K" tooltip following the pointer, the model preset
+  form not opening, uppercase letters dropped from assistant ids).
+
 ## 0.9.0 - 2026-11-29
 
 The "platform parity" release: everything the coding-agent comparison (`docs/parity-checklist.md`)

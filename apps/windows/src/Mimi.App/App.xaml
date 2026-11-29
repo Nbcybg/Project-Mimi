@@ -16,8 +16,8 @@
             <Color x:Key="MimiLine">#FF40303A</Color>
             <Color x:Key="MimiInk">#FFF2E7EC</Color>
             <Color x:Key="MimiInk2">#FFD2BEC8</Color>
-            <Color x:Key="MimiMuted">#FFA48B97</Color>
-            <Color x:Key="MimiFaint">#FF7A6470</Color>
+            <Color x:Key="MimiMuted">#FFAC95A0</Color>
+            <Color x:Key="MimiFaint">#FF9A8390</Color>
             <Color x:Key="MimiAccent">#FFE08AA7</Color>
             <Color x:Key="MimiAccentInk">#FF2A121B</Color>
             <Color x:Key="MimiAccentText">#FFF2AEC3</Color>

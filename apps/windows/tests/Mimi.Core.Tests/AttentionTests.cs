@@ -72,6 +72,22 @@ public sealed class AttentionTests
     }
 
     [Fact]
+    public void Background_work_is_answered_on_the_bar_with_what_it_asks_and_comes_before_the_chats()
+    {
+        var board = new AttentionBoard();
+        board.Apply(Welcome("""[{"id":"chat1","tool":"x","chatId":1},{"id":"chat2","tool":"x","chatId":2}]"""));
+        Assert.True(board.Apply(Frame("""{"type":"event","event":{"type":"permission-request","request":{"id":"bg","tool":"send_mail","risk":"network","agent":"mimi","summary":"ส่งอีเมล","input":{"to":"a@b.c"}}}}""")));
+        var asked = board.BarItems[0];
+        Assert.True(asked.AnsweredHere);
+        Assert.Equal(("bg", "network"), (asked.Id, asked.Risk));
+        Assert.Contains("a@b.c", asked.Detail);
+        Assert.Equal(["bg", "chat1", "chat2"], board.BarItems.Select(item => item.Id));
+        Assert.All(board.BarItems.Skip(1), item => Assert.False(item.AnsweredHere));
+        Assert.True(board.Apply(Frame("""{"type":"permission-resolved","requestId":"bg"}""")));
+        Assert.DoesNotContain(board.Items, item => item.Id == "bg");
+    }
+
+    [Fact]
     public void The_agents_consent_lines_carry_who_asked_and_a_cancel_line_names_the_question()
     {
         var request = PcAgentHost.ParseConsent("""@@mimi-consent@@{"id":"c1","tool":"write_file","risk":"write","summary":"เขียนไฟล์ a.txt","agent":"mimi","thread":"s-1"}""");

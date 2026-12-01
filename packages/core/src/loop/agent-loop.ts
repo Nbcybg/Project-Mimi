@@ -10,7 +10,7 @@ import type {
   ToolResult,
   UsageSnapshot,
 } from '@mimi/shared';
-import { parseSpeech, stripSpeechFromContent } from '@mimi/shared';
+import { isAlwaysAskTool, parseSpeech, stripSpeechFromContent } from '@mimi/shared';
 import {
   type LanguageModelUsage,
   type ModelMessage,
@@ -19,7 +19,7 @@ import {
   type ToolSet,
 } from 'ai';
 import { z } from 'zod';
-import type { AgentDefinition } from '../agents/loader.ts';
+import { type AgentDefinition, type ShellPolicy, shellPolicyOf } from '../agents/loader.ts';
 import type { MessagesRepo } from '../db/messages-repo.ts';
 import { classifyError, formatError } from '../errors.ts';
 import type { HookEngine } from '../hooks/hooks.ts';
@@ -34,7 +34,11 @@ import {
   isClaudeSubscription,
   withSideEvents,
 } from '../providers/claude-subscription.ts';
+import { claudeSignInError, loadClaudeModule } from '../providers/claude-component.ts';
 import { formatModelRef, providerOptionsFor } from '../providers/registry.ts';
+import type { AcpToolCall } from '../providers/runtimes/acp-client.ts';
+import { adapterByProvider, isAcpRuntime } from '../providers/runtimes/adapters.ts';
+import type { RuntimeService } from '../providers/runtimes/service.ts';
 import type { ModelService } from '../providers/routing.ts';
 import { createToolSearchTool, TOOL_ACTIVATE_MARK, type SearchableTool } from '../tools/tool-search.ts';
 import type { ToolExecutor } from '../tools/executor.ts';
@@ -42,6 +46,8 @@ import type { ToolContext, ToolDefinition, ToolSource } from '../tools/registry.
 import type { UsageLogger } from '../usage/logger.ts';
 import { timeZoneName, type TimeZoneSource } from '../timezone.ts';
 import type { PromptVars } from './prompt-vars.ts';
+import { runtimeToolRisk } from './runtime-permissions.ts';
+import { type AgentWorkspaces, asksForCommand, missingFolder, settingsRefusal, type WorkspaceSettings } from '../workspaces/agent-workspaces.ts';
 import {
   buildHistory,
   buildSystem,
@@ -82,6 +88,12 @@ export interface AgentLoopDeps {
   memory: MemoryStore;
   usage: UsageLogger;
   models: ModelService;
+  /** Per-agent folders: required to run an agent with `workspace: private`. */
+  workspaces?: Pick<AgentWorkspaces, 'settings' | 'folders'>;
+  /** A private agent's folders as the machine that runs its file tools names them. */
+  workspacePaths?: (agent: string) => { own: string; shared: string };
+  /** Agent CLIs (ACP); absent in setups that only call model APIs. */
+  runtimes?: Pick<RuntimeService, 'model' | 'claudeProvider' | 'claudeComponent'>;
   tools: ToolSource;
   executor: ToolExecutor;
   gate: PermissionGate;
@@ -174,6 +186,41 @@ function toSdkTools(tools: ToolDefinition[]): ToolSet | undefined {
   );
 }
 
+/** Tools in the agent's list that its settings turn off. */
+const offToolsNote = (off: string[]) =>
+  off.length > 0 ? `## Tools turned off for you\n${off.join(', ')} are in your list but off because of your folder or shell settings. When a task needs one, say so; do not pretend it was done.` : '';
+
+/** What a private agent is told, so it does not try what is off for it, or take an empty folder for "no such file". */
+const ownFolderNote = (settings: WorkspaceSettings, places: { own: string; shared: string }, off: string[], problems: string[]) =>
+  [
+    `## Your folders\n${
+      settings.workingFolder
+        ? `Your working folder is "${settings.workingFolder}" (read and write): relative paths start there. You also have a folder of your own, "${places.own}".`
+        : 'Your files live in your working folder (read and write).'
+    } Your file tools reach nothing else except what is listed here:\n${
+      [
+        settings.sharedRead ? `- the shared folder "${places.shared}" (read only)` : '',
+        ...(settings.folders ?? []).map((grant) => `- "${grant.path}" (${grant.access === 'write' ? 'read and write' : 'read only'})`),
+      ]
+        .filter(Boolean)
+        .join('\n') || '- nothing else'
+    }`,
+    problems.length > 0 ? `Granted but not usable now: ${problems.join('; ')}.` : '',
+    'If a file or folder you were asked about is not there, do not conclude it does not exist: say which folders you can reach, and that the user can add a folder on your agent page.',
+    `Git, the browser, computer control and MCP tools are off for you. ${
+      settings.shell === 'off'
+        ? 'Shell commands are off too.'
+        : `Shell commands start in your working folder${settings.shell === 'ask' ? ' and the user is asked before every one' : ''}. They are not limited to your folders; keep to them unless the user asks for more.`
+    }`,
+    'To hand a file to another agent use share_file; take one with receive_file.',
+    offToolsNote(off),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+const SHELL_ORDER: Record<ShellPolicy, number> = { off: 0, ask: 1, normal: 2 };
+const stricterShell = (a: ShellPolicy, b: ShellPolicy): ShellPolicy => (SHELL_ORDER[a] <= SHELL_ORDER[b] ? a : b);
+
 /** A response message without tool parts; null when nothing is left of it. */
 function textOnly(message: ModelMessage): ModelMessage | null {
   if (message.role !== 'assistant') return message.role === 'tool' ? null : message;
@@ -228,6 +275,7 @@ async function* runToolCall(
   tools: ToolDefinition[],
   call: ToolCall,
   context: ToolContext,
+  everyTime: (definition: ToolDefinition) => boolean,
 ): AsyncGenerator<AgentEvent, ToolResult> {
   const definition = tools.find((candidate) => candidate.name === call.name);
   yield { type: 'tool-call', call: redactedCall(call, tools), risk: definition?.risk ?? null };
@@ -252,6 +300,7 @@ async function* runToolCall(
       agent: context.agent,
       overrides: deps.agentPermissions?.(context.agent) ?? {},
       mode: deps.agentPermissionMode?.(context.agent),
+      ...(everyTime(definition) ? { everyTime: true } : {}),
     };
     // The hook policy runs before the permission gate: a PreToolUse hook can stop a call
     // outright (deterministic, no model, no question asked) — the parity checklist's hooks.
@@ -282,7 +331,7 @@ async function* runToolCall(
           risk: definition.risk,
           input: definition.redactInput ? definition.redactInput(parsed.data) : parsed.data,
           summary: definition.summarize(parsed.data),
-          ...(definition.alwaysAsk ? { noGrant: true } : {}),
+          ...(definition.alwaysAsk || everyTime(definition) ? { noGrant: true } : {}),
         });
         yield { type: 'permission-request', request };
         const decision = await deps.gate.decide(request, context.signal, modeOptions);
@@ -340,9 +389,37 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   const modelInfo = deps.models.info(modelRef);
   const declaredNames = [...new Set(agent.tools.flatMap((name) => deps.tools.expand?.(name) ?? [name]))];
   const declaredTools = (names: string[]): ToolDefinition[] =>
-    names.map((name) => deps.tools.get(name)).filter((tool): tool is ToolDefinition => tool !== undefined);
-  // Claude through the user's plan: the CLI runs the tool loop, calling Mimi's tools over MCP.
-  const bridged = isClaudeSubscription(modelInfo.npm);
+    names.map((name) => deps.tools.get(name)).filter((tool): tool is ToolDefinition => tool !== undefined && usable(tool));
+  // Claude through the user's plan, and ACP agent CLIs: the CLI runs the tool loop, calling
+  // Mimi's tools over MCP.
+  const acp = isAcpRuntime(modelInfo.npm) && deps.runtimes !== undefined;
+  const bridged = isClaudeSubscription(modelInfo.npm) || isAcpRuntime(modelInfo.npm);
+  // The stricter of the definition being run and the one on disk. A private folder is enforced
+  // or the run does not happen.
+  const onDisk = deps.workspaces?.settings(agent.name);
+  const confined = agent.workspace === 'private' || onDisk?.private === true;
+  const shell = stricterShell(shellPolicyOf(agent), onDisk?.shell ?? 'normal');
+  const settings: WorkspaceSettings = {
+    private: confined,
+    shell,
+    sharedRead: agent.sharedFolder === 'read',
+    folders: agent.folders ?? [],
+    ...(agent.workingFolder ? { workingFolder: agent.workingFolder } : {}),
+  };
+  if (agent.requiresFolder && !agent.workingFolder) throw new Error(missingFolder(agent.name, agent.requiresFolder));
+  if (confined && !deps.workspaces) throw new Error(`E-CONFIG: "${agent.name}" has a folder of its own, which this setup cannot enforce.`);
+  if (confined && isAcpRuntime(modelInfo.npm)) {
+    throw new Error(`E-CONFIG: "${agent.name}" has its own folder, and a command-line agent cannot be kept inside it (it reads files by its own rules). Pick an API model for this agent, or turn its own folder off.`);
+  }
+  const folders = confined ? deps.workspaces!.folders(agent.name, settings) : undefined;
+  const usable = (definition: ToolDefinition) => settingsRefusal(settings, definition) === null;
+  // Listed and off: named to the agent, so it can say so instead of working around the gap.
+  const turnedOff = declaredNames.filter((name) => {
+    const definition = deps.tools.get(name);
+    return definition !== undefined && !usable(definition);
+  });
+  /** `shell_policy: ask`: every command is put to the user, whatever was allowed before. */
+  const everyTime = (definition: ToolDefinition) => shell === 'ask' && asksForCommand(definition);
   // The CLI sees a fixed tool list, so tools cannot be loaded on demand there.
   const lazy = agent.lazyTools === true && !bridged;
   const toolSearch = lazy
@@ -361,7 +438,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
     ...(lazy ? (toolSearch ? [toolSearch] : []) : deps.tools.select(agent.tools)),
     ...(input.noMeshTools ? [] : (deps.mesh?.toolsFor(agent, input.mesh) ?? [])),
     ...(input.noExtraTools ? [] : (deps.extraTools?.(agent, input) ?? [])),
-  ];
+  ].filter(usable);
   const loadSearchedTools = (output: string): void => {
     if (!lazy || !output.includes(TOOL_ACTIVATE_MARK)) return;
     const raw = output.slice(output.lastIndexOf(TOOL_ACTIVATE_MARK) + TOOL_ACTIVATE_MARK.length).trim();
@@ -376,7 +453,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
     for (const name of names) {
       if (typeof name !== 'string' || !allowed.has(name) || tools.some((tool) => tool.name === name)) continue;
       const tool = deps.tools.get(name);
-      if (tool) tools.push(tool);
+      if (tool && usable(tool)) tools.push(tool);
     }
   };
 
@@ -385,8 +462,14 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
     traceId,
     thread,
     agent: agent.name,
-    allowedDirs: deps.allowedDirs,
-    ...(deps.projectRoots?.length ? { projectRoots: deps.projectRoots } : {}),
+    ...(folders
+      ? { allowedDirs: folders.allowedDirs, readOnlyDirs: folders.readOnlyDirs, sharedDir: folders.sharedDir, workspace: agent.name, ...(shell === 'off' ? {} : { workspaceShell: true }) }
+      : {
+          // With a working folder, relative paths start there; every allowed folder stays reachable.
+          allowedDirs: agent.workingFolder ? [agent.workingFolder, ...deps.allowedDirs] : deps.allowedDirs,
+          ...(agent.workingFolder ? { workingFolder: agent.workingFolder } : {}),
+          ...(deps.projectRoots?.length ? { projectRoots: deps.projectRoots } : {}),
+        }),
     signal,
     mesh: input.mesh,
     requestHandoff: (request) => {
@@ -404,7 +487,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
     run: async (rawInput) => {
       const call: ToolCall = { id: randomUUID(), name: definition.name, input: rawInput };
       const toolStartedAt = Date.now();
-      const steps = runToolCall(deps, tools, call, toolContext);
+      const steps = runToolCall(deps, tools, call, toolContext, everyTime);
       let step = await steps.next();
       while (!step.done) {
         sideEvents.push(step.value);
@@ -423,9 +506,67 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       return result.output;
     },
   });
-  const model = bridged
-    ? await claudeModelWithTools(modelRef.model, tools.map(bridgeTool), agent.budgets.maxRounds)
-    : await deps.models.languageModel(modelRef);
+  /**
+   * A CLI asking about one of its own tools: the same hooks, policy, grants and questions as a
+   * tool of Mimi's. An agent that reads third-party content gets no shell, here either.
+   */
+  const askForRuntime = async (call: AcpToolCall): Promise<boolean> => {
+    const { name, risk } = runtimeToolRisk(call, deps.allowedDirs);
+    // `tools` too: a skill of an MCP server makes `use_skill` a reader of third-party text.
+    if (risk === 'shell' && (shell === 'off' || [...declaredTools(declaredNames), ...tools].some((tool) => tool.untrustedInput && !tool.allowWithShell))) return false;
+    const label = adapterByProvider(modelRef.provider)?.name ?? modelRef.provider;
+    const summary = `${label}: ${call.title ?? name}`.slice(0, 500);
+    const asked = { title: call.title, locations: call.locations, input: call.rawInput };
+    const hooked = await deps.hooks?.preToolUse({ event: 'PreToolUse', tool: name, risk, summary, input: asked, agent: agent.name, thread, traceId });
+    if (hooked?.blocked) return false;
+    const modeOptions = {
+      thread,
+      agent: agent.name,
+      overrides: deps.agentPermissions?.(agent.name) ?? {},
+      mode: deps.agentPermissionMode?.(agent.name),
+      ...(shell === 'ask' && risk === 'shell' ? { everyTime: true } : {}),
+    };
+    const mode = deps.gate.modeFor(name, risk, traceId, modeOptions);
+    if (mode !== 'ask') return mode === 'auto';
+    const request = deps.gate.createRequest({ traceId, thread, agent: agent.name, tool: name, risk, input: asked, summary, ...(isAlwaysAskTool(name) || modeOptions.everyTime ? { noGrant: true } : {}) });
+    sideEvents.push({ type: 'permission-request', request });
+    const decision = await deps.gate.decide(request, signal, modeOptions);
+    sideEvents.push({ type: 'permission-decision', requestId: request.id, decision });
+    return decision.allow;
+  };
+  const model = !bridged
+    ? await deps.models.languageModel(modelRef)
+    : acp
+      ? deps.runtimes!.model(
+          modelRef.provider,
+          modelRef.model,
+          {
+            tools: tools.map(bridgeTool),
+            permission: askForRuntime,
+            activity: (activity) => {
+              const name = `cli_${activity.kind}`;
+              if (activity.type === 'start') {
+                const risk = runtimeToolRisk({ toolCallId: activity.id, kind: activity.kind }, deps.allowedDirs).risk;
+                sideEvents.push({ type: 'tool-call', call: { id: activity.id, name, input: activity.input }, risk });
+                return;
+              }
+              sideEvents.push({ type: 'tool-result', result: { callId: activity.id, name, ok: activity.ok, output: activity.output } });
+              deps.usage.logToolCall({
+                traceId,
+                agent: agent.name,
+                tool: name,
+                risk: 'unknown',
+                ok: activity.ok,
+                durationMs: activity.durationMs,
+                ...(activity.ok ? {} : { error: activity.output }),
+              });
+            },
+          },
+          deps.allowedDirs[0],
+        )
+      : isAcpRuntime(modelInfo.npm)
+        ? await deps.models.languageModel(modelRef)
+        : await claudeModelWithTools(modelRef.model, tools.map(bridgeTool), agent.budgets.maxRounds, await (deps.runtimes ? deps.runtimes.claudeProvider() : loadClaudeModule(null)));
 
   const persist = (role: MessageRole, content: unknown, context?: string, speech?: SpeechStyle) => {
     const clean = role === 'assistant' && speech === undefined ? stripSpeechFromContent(content) : { content };
@@ -444,10 +585,11 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   // Prompt = stable prefix (persona, memory snapshot, summaries) -> raw messages since the
   // last compaction -> the new user message with the volatile block. Only the tail is new.
   const state = deps.threads.ensureState(thread, () => deps.memory.renderSnapshot());
+  const places = folders ? (deps.workspacePaths?.(agent.name) ?? { own: folders.allowedDirs[0]!, shared: folders.sharedDir }) : undefined;
   const system = buildSystem({
     agent,
-    workingDir: deps.workingDir ? deps.workingDir() : deps.allowedDirs[0],
-    extras: [deps.promptExtras?.(agent), input.instructions].filter(Boolean).join('\n\n'),
+    workingDir: agent.workingFolder ?? (places ? places.own : deps.workingDir ? deps.workingDir() : deps.allowedDirs[0]),
+    extras: [places ? ownFolderNote(settings, places, turnedOff, folders!.problems) : offToolsNote(turnedOff), deps.promptExtras?.(agent), input.instructions].filter(Boolean).join('\n\n'),
     memorySnapshot: state.memorySnapshot,
     summaries: deps.threads.activeSummaries(thread),
     vars: deps.promptVars?.(agent),
@@ -518,9 +660,13 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       const STALL_MS = stallMs();
       let stalled = false;
       let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      // A CLI that runs the tools itself is silent while one runs, and while the user is being
+      // asked (minutes): that is not a model gone quiet, so the clock stops until it is over.
+      const waitingOn = new Set<string>();
       const watchStall = () => {
         if (STALL_MS <= 0) return;
         clearTimeout(stallTimer);
+        if (waitingOn.size > 0) return;
         stallTimer = setTimeout(() => {
           stalled = true;
           roundAbort.abort();
@@ -577,6 +723,13 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       };
       try {
         for await (const item of withSideEvents(result.stream, sideEvents)) {
+          if ('event' in item) {
+            const event = item.event;
+            if (event.type === 'tool-call') waitingOn.add(`tool:${event.call.id}`);
+            if (event.type === 'tool-result') waitingOn.delete(`tool:${event.result.callId}`);
+            if (event.type === 'permission-request') waitingOn.add(`ask:${event.request.id}`);
+            if (event.type === 'permission-decision') waitingOn.delete(`ask:${event.requestId}`);
+          }
           watchStall();
           if ('event' in item) {
             yield item.event;
@@ -600,7 +753,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         }
       } catch (caught) {
         if (stalled) throw new Error(`E-TIMEOUT: the model sent nothing for ${Math.round(STALL_MS / 1000)} s, so the call was cut`);
-        throw caught;
+        throw isClaudeSubscription(modelInfo.npm) ? claudeSignInError(caught, deps.runtimes?.claudeComponent()?.program) : caught;
       } finally {
         stopWatching();
       }
@@ -676,7 +829,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         if (rejection === undefined) {
           const definition = tools.find((candidate) => candidate.name === call.name);
           const toolStartedAt = Date.now();
-          const result = yield* runToolCall(deps, tools, call, toolContext);
+          const result = yield* runToolCall(deps, tools, call, toolContext, everyTime);
           results.push(result);
           deps.usage.logToolCall({
             traceId,

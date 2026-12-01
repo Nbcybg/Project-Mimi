@@ -14,17 +14,21 @@ import type {
   StoredMessage,
 } from '@mimi/shared';
 import { REASONING_EFFORTS, type ReasoningEffort } from '@mimi/shared';
+import fs from 'node:fs';
+import path from 'node:path';
 import { saveAgent } from '../agents/loader.ts';
 import type { AppSettings } from '../app/app-settings.ts';
 import type { AgentImages } from '../chat/agent-images.ts';
 import { stripAttachments } from '../chat/attachments.ts';
+import type { QueuedTurn, TurnPayload } from '../chat/turn-queue.ts';
 import type { Chat, Session } from '../chat/chat-store.ts';
 import { STATUS_KEYS } from '../chat/state-store.ts';
 import type { CoreConfig } from '../config.ts';
 import type { Core } from '../core.ts';
 import { classifyError } from '../errors.ts';
 import { type ModelRef, parseModelRef } from '../providers/registry.ts';
-import { deleteSkill, readSkillBody, saveSkill } from '../skills/skills.ts';
+import { latestRevision, recordRevision, restoreRevision, revisionFiles, setBuiltinBase, skillRevisions } from '../skills/skill-history.ts';
+import { BUILTIN_SKILLS, builtinDigest, builtinHasUpdate, deleteSkill, readSkillBody, saveSkill, skillExamples, skillVersion, SKILL_NAME, type Skill } from '../skills/skills.ts';
 import { toTriggerInfo } from '../scheduler/triggers.ts';
 import { toAttachmentView } from './http-api.ts';
 
@@ -39,7 +43,16 @@ export interface ChatApiContext {
   /** Resolves a model string (preset name or `provider/model`); throws when it is unknown. */
   modelRef(name: string): ModelRef;
   /** Queues a turn; turns of the same chat run one after another, turns of different chats in parallel. The job is given the signal that `abort` fires. */
-  enqueue(chatId: number, job: (signal: AbortSignal) => Promise<void>): void;
+  /** Stores a message in the chat's queue; its turn starts when those before it are done. */
+  submitTurn(chatId: number, turn: TurnPayload): void;
+  /** True while a queued message with this client id has not finished. */
+  isQueued(clientId: string): boolean;
+  /** Drops a deleted chat's queue and stops its running turn. */
+  dropQueue(chatId: number): void;
+  /** A turn of a chat channel stopped at a permission question. */
+  channelWaiting?(link: number, tool: string): void;
+  /** A turn of a chat channel is over: what the agents said, and what went wrong. */
+  channelFinished?(link: number, replies: Array<{ agent: string; text: string }>, error?: string): void;
   /** True while any turn runs. */
   busy(): boolean;
   /** Follows the stream of one turn, so `liveView` can rebuild it for a client. */
@@ -221,14 +234,17 @@ export function createChatApi(context: ChatApiContext) {
 
   const runTurn = async (
     chatId: number,
-    turn: { text: string; attachments: string[]; replyTo?: number; clientId?: string; forward?: { from: string; chat: string } },
+    turn: TurnPayload,
     signal: AbortSignal,
     /** Runs once the user's message is stored (or the turn ends without storing it). */
     afterStored?: () => void,
+    /** Told the id the user's message was stored under. */
+    storedAs?: (messageId: number) => void,
   ) => {
     let sessionId = 0;
     let userMessageId = 0;
     let stored = false;
+    let failure: string | undefined;
     const markStored = () => {
       if (stored) return;
       stored = true;
@@ -261,6 +277,7 @@ export function createChatApi(context: ChatApiContext) {
             },
           });
           userMessageId = item.id;
+          storedAs?.(item.id);
           markStored();
         } else if (item.type === 'transcribing') {
           broadcast({ type: 'chat-transcribing', chatId, on: item.on });
@@ -270,6 +287,12 @@ export function createChatApi(context: ChatApiContext) {
           broadcast({ type: 'chat-event', chatId, sessionId, agent: item.agent, event: item.event });
           context.liveEvent?.(chatId, sessionId, item.agent, item.event);
           context.resolved(item.event);
+          if (turn.channel !== undefined) {
+            const asked = permissionIn(item.event);
+            if (asked) context.channelWaiting?.(turn.channel, asked);
+            if (item.event.type === 'run-finish' && item.event.reason === 'error') failure = item.event.error ?? 'error';
+            if (item.event.type === 'run-finish' && item.event.reason === 'aborted') failure = 'ถูกหยุดในแอป Mimi';
+          }
           if (item.event.type === 'run-finish' && item.event.reason !== 'aborted' && item.event.text) {
             context.agentSpoke?.(chatId, item.agent, item.event.text);
           }
@@ -277,6 +300,7 @@ export function createChatApi(context: ChatApiContext) {
       }
     } catch (error) {
       const classified = classifyError(error);
+      failure = classified.message;
       broadcast({ type: 'error', message: classified.message, code: classified.code, chatId, ...(turn.clientId ? { clientId: turn.clientId } : {}) });
     }
     broadcast({ type: 'chat-transcribing', chatId, on: false });
@@ -288,9 +312,18 @@ export function createChatApi(context: ChatApiContext) {
       const replies = messages.timelineAfter(session.thread, userMessageId, NEWER_PAGE).filter((row) => row.role === 'assistant');
       broadcast({ type: 'chat-turn-messages', chatId, sessionId, afterId: userMessageId, messages: messageViews(replies) });
     }
+    if (turn.channel !== undefined) {
+      const said = session && userMessageId > 0 ? messageViews(messages.timelineAfter(session.thread, userMessageId, NEWER_PAGE).filter((row) => row.role === 'assistant')) : [];
+      const names = (agent: string) => (core.agents.names().includes(agent) ? core.agents.get(agent).displayName || agent : agent);
+      context.channelFinished?.(turn.channel, said.map((message) => ({ agent: names(message.agent), text: message.text })), failure);
+    }
     if (session) broadcast({ type: 'chat-session', chatId, session: sessionView(session), started: false });
     broadcast(chatsMessage());
   };
+
+  /** The tool a permission question is about, also from inside a sub-agent's activity. */
+  const permissionIn = (event: AgentEvent): string | undefined =>
+    event.type === 'permission-request' ? event.request.tool : event.type === 'agent-activity' ? permissionIn(event.event) : undefined;
 
   const search = (query: string): SearchHit[] => {
     const text = query.trim();
@@ -333,7 +366,76 @@ export function createChatApi(context: ChatApiContext) {
       files: skill.files ?? [],
       body: readSkillBody(skill),
       ...(skill.builtin ? { builtin: true } : {}),
+      ...skillDetails(skill),
     }));
+  const skillDetails = (skill: Skill): Partial<SkillView> => {
+    const version = skillVersion(skill);
+    const revision = skill.remote ? undefined : latestRevision(config.skillsDir, skill.name);
+    return {
+      ...(skillExamples(skill).length > 0 ? { examples: skillExamples(skill) } : {}),
+      ...(version ? { version } : {}),
+      ...(revision ? { revision } : {}),
+      ...(skill.remote ? { mcpServer: skill.remote.server } : {}),
+      ...(builtinHasUpdate(config.skillsDir, skill) ? { builtinUpdate: true } : {}),
+    };
+  };
+  const mcpSkillViews = () => core.mcpSkills.views(new Set(core.localSkills().map((skill) => skill.name)));
+  const mcpSkillsMessage = (): ServerMessage => ({ type: 'mcp-skills', skills: mcpSkillViews() });
+
+  /** The kept revisions of a skill with the instructions each one had, newest first. */
+  const historyMessageOfSkill = (name: string): ServerMessage => ({
+    type: 'skill-history',
+    name,
+    revisions: skillRevisions(config.skillsDir, name).map((revision) => {
+      const source = revisionFiles(config.skillsDir, name, revision.number).find(([file]) => file === 'SKILL.md')?.[1].toString('utf8') ?? '';
+      return {
+        number: revision.number,
+        at: revision.at,
+        files: revision.files,
+        current: revision.current,
+        body: source.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '').trim(),
+      };
+    }),
+  });
+
+  const skillName = (value: unknown): string => {
+    const name = String(value ?? '');
+    if (!SKILL_NAME.test(name)) throw new Error(`"${name}" is not a skill name.`);
+    return name;
+  };
+
+  /** Takes an MCP skill away: from the approvals, and from the agents unless a skill of the user's own has the name. */
+  const revokeMcpSkill = (server: string, uri: string) => {
+    const approval = core.mcpSkills.views(new Set()).find((view) => view.server === server && view.uri === uri);
+    if (!core.mcpSkills.revoke(server, uri)) throw new Error('That skill was not approved.');
+    const name = approval?.name;
+    if (name && !core.localSkills().some((skill) => skill.name === name)) updateAgentSkills((skills) => skills.filter((skill) => skill !== name));
+  };
+
+  /** "Try this skill": gives it to the agent when needed and says what to put in the message box. */
+  const trySkill = (rawName: string, rawAgent: string, rawExample: unknown, reply: Reply) => {
+    const skill = core.skills().find((entry) => entry.name === String(rawName));
+    if (!skill) throw new Error(`Unknown skill "${String(rawName)}".`);
+    const agentName = String(rawAgent);
+    if (!core.agents.names().includes(agentName)) throw new Error(`Unknown agent "${agentName}".`);
+    const agent = core.agents.get(agentName);
+    if (skill.remote?.untrusted) {
+      const shell = agent.tools.flatMap((name) => core.tools.mcp?.expand(name) ?? [name]).find((name) => core.tools.get(name)?.risk === 'shell');
+      if (shell || agent.overseerPowers === true || agent.name === 'overseer') {
+        throw new Error(`"${skill.name}" comes from an MCP server (third-party content), and "${agentName}" has a shell. Try it with an agent that has no shell.`);
+      }
+    }
+    const added = !agent.skills.includes(skill.name);
+    if (added) {
+      if (agent.name === 'overseer') throw new Error('Give the skill to the Overseer on its own page first, or try it with another agent.');
+      saveAgent(config.agentsDir, { ...agent, skills: [...agent.skills, skill.name] });
+    }
+    const chat = chats.directChat(agentName);
+    const example = (typeof rawExample === 'string' ? rawExample : (skillExamples(skill)[0] ?? '')).trim().slice(0, 2000);
+    if (added) context.agentsChanged();
+    broadcast(chatsMessage());
+    reply({ type: 'skill-try', name: skill.name, agent: agentName, chatId: chat.id, text: example ? `/${skill.name} ${example}` : `/${skill.name} `, added });
+  };
   const skillsMessage = (saved?: string): ServerMessage => ({ type: 'skills', skills: skillViews(), saved });
 
   /** Rewrites every agent file whose skill list changes under `change`. */
@@ -343,6 +445,21 @@ export function createChatApi(context: ChatApiContext) {
       const next = change(agent.skills);
       if (next.join('\n') !== agent.skills.join('\n')) saveAgent(config.agentsDir, { ...agent, skills: next });
     }
+  };
+
+  /** The header with the hub's examples in it; left as written when they did not change. */
+  const withExamples = (extra: Record<string, unknown> | undefined, examples: unknown): Record<string, unknown> | undefined => {
+    if (!Array.isArray(examples)) return extra;
+    const next = skillExamples({ extra: { examples } });
+    if (JSON.stringify(next) === JSON.stringify(skillExamples({ extra }))) return extra;
+    const { examples: _old, ...rest } = extra ?? {};
+    const metadata = rest.metadata as Record<string, unknown> | undefined;
+    if (metadata && typeof metadata === 'object' && 'examples' in metadata) {
+      const { examples: _nested, ...kept } = metadata;
+      rest.metadata = kept;
+    }
+    const out = { ...rest, ...(next.length > 0 ? { examples: next } : {}) };
+    return Object.keys(out).length > 0 ? out : undefined;
   };
 
   const saveSkillView = (view: SkillView, renameFrom?: string): string => {
@@ -356,6 +473,8 @@ export function createChatApi(context: ChatApiContext) {
     }
     // Keys the hub does not edit (Claude's `metadata`, `license`…) stay on an edit or a rename.
     const existing = core.skills().find((skill) => skill.name === (renameFrom ?? name));
+    if (existing?.remote) throw new Error(`"${existing.name}" comes from MCP server "${existing.remote.server}" and cannot be edited here.`);
+    const extra = withExamples(existing?.extra, view.examples);
     saveSkill(
       config.skillsDir,
       {
@@ -364,7 +483,7 @@ export function createChatApi(context: ChatApiContext) {
         model: model || undefined,
         tools,
         body: String(view.body ?? ''),
-        ...(existing?.extra ? { extra: existing.extra } : {}),
+        ...(extra ? { extra } : {}),
       },
       // A rename is a move: the skill's bundled files follow the new name.
       renameFrom,
@@ -459,6 +578,7 @@ export function createChatApi(context: ChatApiContext) {
         return true;
       }
       case 'chat-delete':
+        context.dropQueue(Number(message.chatId));
         chats.deleteChat(Number(message.chatId));
         broadcast(chatsMessage());
         return true;
@@ -482,7 +602,7 @@ export function createChatApi(context: ChatApiContext) {
           // clientId is the same message: say it arrived and show the stored chat instead of storing it twice.
           const now = Date.now();
           for (const [known, until] of seenSends) if (until < now) seenSends.delete(known);
-          if (seenSends.has(clientId)) {
+          if (seenSends.has(clientId) || context.isQueued(clientId)) {
             reply({ type: 'chat-ack', chatId, clientId, duplicate: true });
             reply(historyMessage(chatId));
             return true;
@@ -511,7 +631,7 @@ export function createChatApi(context: ChatApiContext) {
           return true;
         }
         // Workflows that let the agent answer too start after the message is stored, so their replies come after it.
-        context.enqueue(chatId, (signal) => runTurn(chatId, { text, attachments, replyTo, clientId, forward }, signal, triggered?.run));
+        context.submitTurn(chatId, { text, attachments, ...(replyTo === undefined ? {} : { replyTo }), ...(clientId ? { clientId } : {}), ...(forward ? { forward } : {}) });
         return true;
       }
       case 'session-new': {
@@ -602,8 +722,66 @@ export function createChatApi(context: ChatApiContext) {
         context.agentsChanged();
         return true;
       }
+      case 'skill-history':
+        reply(historyMessageOfSkill(skillName(message.name)));
+        return true;
+      case 'skill-restore': {
+        const name = skillName(message.name);
+        if (core.skills().some((skill) => skill.name === name && skill.remote)) throw new Error(`"${name}" comes from an MCP server and has no revisions here.`);
+        restoreRevision(config.skillsDir, name, Number(message.revision));
+        broadcast(skillsMessage(name));
+        reply(historyMessageOfSkill(name));
+        context.agentsChanged();
+        return true;
+      }
+      case 'skill-builtin-update': {
+        const name = skillName(message.name);
+        const builtin = BUILTIN_SKILLS.find((skill) => skill.name === name);
+        const mine = core.localSkills().find((skill) => skill.name === name && !skill.builtin);
+        if (!builtin || !mine) throw new Error(`"${name}" is not your copy of a built-in skill.`);
+        if (message.keep) setBuiltinBase(config.skillsDir, name, builtinDigest(builtin));
+        else {
+          // The copy stays as a revision, then the folder goes and the shipped one shows again.
+          recordRevision(config.skillsDir, name);
+          setBuiltinBase(config.skillsDir, name, undefined);
+          fs.rmSync(path.join(config.skillsDir, name), { recursive: true, force: true });
+          fs.rmSync(path.join(config.skillsDir, `${name}.md`), { force: true });
+        }
+        broadcast(skillsMessage(name));
+        context.agentsChanged();
+        return true;
+      }
+      case 'skill-try':
+        trySkill(message.name, message.agent, message.example, reply);
+        return true;
+      case 'mcp-skills-list':
+        reply(mcpSkillsMessage());
+        return true;
+      case 'mcp-skill-approve': {
+        const approval = core.mcpSkills.approve(String(message.server), String(message.uri), String(message.manifest), new Set(core.localSkills().map((skill) => skill.name)));
+        broadcast(mcpSkillsMessage());
+        broadcast(skillsMessage(approval.name));
+        context.agentsChanged();
+        return true;
+      }
+      case 'mcp-skill-revoke':
+        revokeMcpSkill(String(message.server), String(message.uri));
+        broadcast(mcpSkillsMessage());
+        broadcast(skillsMessage());
+        context.agentsChanged();
+        return true;
       case 'skill-delete': {
         const name = String(message.name);
+        const remote = core.skills().find((skill) => skill.name === name && skill.remote);
+        if (remote) {
+          const view = mcpSkillViews().find((entry) => entry.name === name && entry.state === 'approved');
+          if (!view) throw new Error(`Skill "${name}" could not be found on its MCP server.`);
+          revokeMcpSkill(view.server, view.uri);
+          broadcast(mcpSkillsMessage());
+          broadcast(skillsMessage());
+          context.agentsChanged();
+          return true;
+        }
         const builtin = core.skills().some((skill) => skill.name === name && skill.builtin);
         if (!deleteSkill(config.skillsDir, name) || builtin) throw new Error(`Skill "${name}" is built in and cannot be deleted.`);
         updateAgentSkills((skills) => skills.filter((skill) => skill !== name));
@@ -637,5 +815,12 @@ export function createChatApi(context: ChatApiContext) {
     }
   };
 
-  return { handle, chatsMessage, chatView, presetViews, skillsMessage };
+  /** Runs a row of the queue. Chat-trigger workflows are matched now, so this works after a restart too. */
+  const runQueued = (item: QueuedTurn, signal: AbortSignal, storedAs: (messageId: number) => void) => {
+    const { text, attachments, forward } = item.payload;
+    const triggered = !forward ? core.chatTriggers(item.chatId, text, attachments) : null;
+    return runTurn(item.chatId, item.payload, signal, triggered && !triggered.consumed ? triggered.run : undefined, storedAs);
+  };
+
+  return { handle, chatsMessage, chatView, presetViews, skillsMessage, mcpSkillsMessage, runQueued };
 }

@@ -11,9 +11,10 @@ import { LocalExecutor } from '../tools/executor.ts';
 import { magicPacket } from '../tools/wake-tools.ts';
 import { makeTestCore } from './core-helpers.ts';
 
-// realpath: on macOS os.tmpdir() is /var/..., a symlink to /private/var/..., and the
-// path guard and snapshots work with the canonical path.
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-machine-')));
+// realpath: on macOS os.tmpdir() is /var/..., a symlink to /private/var/..., and on Windows it
+// can be a short name (C:UsersRUNNER~1). The path guard and snapshots work with the canonical
+// path; only the native realpath expands short names.
+const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-machine-')));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const folder = path.join(tmp, 'work');
@@ -58,6 +59,20 @@ test('folders: list, info, find, make, copy, move, with the allowed-folder guard
   await assert.rejects(run('move_path', { from: '.', to: 'x' }), /allowed folder itself/);
   await assert.rejects(run('list_dir', { path: '..' }), /outside the allowed folders/);
   await assert.rejects(run('move_path', { from: 'docs', to: '../escape' }), /outside the allowed folders/);
+});
+
+test('an allowed folder reached through a link cannot be moved or deleted', async () => {
+  const real = path.join(tmp, 'linked-real');
+  const alias = path.join(tmp, 'linked-alias');
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, 'keep.txt'), 'important');
+  fs.symlinkSync(real, alias, 'junction'); // a junction needs no special rights on Windows; elsewhere a symlink
+  const linked = { ...context, allowedDirs: [alias] };
+  const runLinked = (name: string, input: unknown) => tool(name).execute(tool(name).inputSchema.parse(input), linked);
+  await assert.rejects(runLinked('delete_path', { path: '.', permanent: true }), /allowed folder itself/);
+  await assert.rejects(runLinked('delete_path', { path: real, permanent: true }), /allowed folder itself/);
+  await assert.rejects(runLinked('move_path', { from: '.', to: 'x' }), /allowed folder itself/);
+  assert.equal(fs.readFileSync(path.join(real, 'keep.txt'), 'utf8'), 'important');
 });
 
 test('edit_file replaces one unique occurrence; the rewind puts the file back', async () => {

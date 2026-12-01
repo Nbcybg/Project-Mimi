@@ -2,38 +2,36 @@
     x:Class="Mimi.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tr="using:Mimi.App.Controls"
     Title="Mimi">
+    <!-- Only for the font: plain text inherits it from here. -->
+    <ContentControl FontFamily="{StaticResource MimiFont}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False">
         <!-- Hidden: WinUI otherwise floats a "Ctrl+K" tooltip wherever the pointer rests in the window, as the whole
              page is what owns the shortcut. The search button's own tooltip names it. -->
-        <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*" Background="{StaticResource MimiBgBrush}" KeyboardAcceleratorPlacementMode="Hidden">
+        <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,Auto,*" Background="{StaticResource MimiBgBrush}" KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="K" Invoked="OnSearchKey" />
         </Grid.KeyboardAccelerators>
-        <!-- Header like the web app in a narrow window: back, title (the logo on the chat list), connection, pages. -->
-        <Grid x:Name="Header" ColumnDefinitions="Auto,*,Auto" Padding="6,6,6,6" Background="{StaticResource MimiPanelBrush}" BorderBrush="{StaticResource MimiLineBrush}"
-              BorderThickness="0,0,0,1" Visibility="Collapsed">
-            <Button x:Name="BackButton" Style="{StaticResource MimiHeaderButton}" FontFamily="Segoe UI" FontSize="22" Padding="8,0,8,4" Content="&#x2039;"
-                    AutomationProperties.AutomationId="BackButton" AutomationProperties.Name="กลับ" Click="OnBack" Visibility="Collapsed" />
+        <controls:OrnamentView xmlns:controls="using:Mimi.App.Controls" Kind="Aurora" Grid.RowSpan="5" />
+
+        <!-- Windows' caption, clear: the glow runs up under it. It is what the window is dragged by. -->
+        <Grid x:Name="Caption" Height="32" Background="Transparent" />
+
+        <!-- Header like the web app in a narrow window: back, title, connection, pages. -->
+        <Grid x:Name="Header" Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Padding="12,2,10,6" Visibility="Collapsed">
+            <Button x:Name="BackButton" Style="{StaticResource MimiHeaderButton}" Background="{StaticResource MimiPanelBrush}" FontFamily="Segoe UI" FontSize="22" Padding="0,0,2,4" Content="&#x2039;"
+                    AutomationProperties.AutomationId="BackButton" tr:Tr.Name="common.back_2" Click="OnBack" Visibility="Collapsed" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center" Margin="6,0">
-                <Border x:Name="Logo" Width="26" Height="26" CornerRadius="8" Visibility="Collapsed">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0.2,0" EndPoint="0.8,1">
-                            <GradientStop Color="#FFE585A3" Offset="0" />
-                            <GradientStop Color="#FFA63A5C" Offset="1" />
-                        </LinearGradientBrush>
-                    </Border.Background>
-                    <TextBlock Text="M" FontWeight="Bold" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
                 <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{StaticResource MimiFaintBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="TitleText" AutomationProperties.AutomationId="TitleText" Text="Mimi" FontWeight="SemiBold" FontSize="16"
+                <TextBlock x:Name="TitleText" AutomationProperties.AutomationId="TitleText" Text="Mimi" FontWeight="Bold" FontSize="19"
                            TextTrimming="CharacterEllipsis" Foreground="{StaticResource MimiInkBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="ConnText" FontFamily="Cascadia Mono, Consolas" FontSize="11" Foreground="{StaticResource MimiOkBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                <TextBlock x:Name="ConnText" FontSize="11" Foreground="{StaticResource MimiOkBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal">
                 <Button x:Name="SearchButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE721;" AutomationProperties.AutomationId="SearchButton"
-                        AutomationProperties.Name="ค้นหา" ToolTipService.ToolTip="ค้นหาทุกแชต (Ctrl+K)" Click="OnSearch" />
+                        tr:Tr.Name="common.search" tr:Tr.Tip="main.search_every_chat_ctrl_k" Click="OnSearch" />
                 <Button x:Name="InboxButton" Style="{StaticResource MimiHeaderButton}" AutomationProperties.AutomationId="InboxButton"
-                        AutomationProperties.Name="การแจ้งเตือน" ToolTipService.ToolTip="การแจ้งเตือน" Click="OnInbox">
+                        tr:Tr.Name="common.notifications" tr:Tr.Tip="common.notifications" Click="OnInbox">
                     <Grid>
                         <FontIcon Glyph="&#xEA8F;" FontSize="15" />
                         <Border x:Name="InboxBadge" Background="{StaticResource MimiAccentBrush}" CornerRadius="7" MinWidth="14" Height="14" Padding="3,0"
@@ -44,36 +42,37 @@
                     </Grid>
                 </Button>
                 <Button x:Name="ChatsButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE8BD;" AutomationProperties.AutomationId="ChatsButton"
-                        AutomationProperties.Name="แชต" ToolTipService.ToolTip="แชต" Click="OnChats" />
+                        tr:Tr.Name="common.chat" tr:Tr.Tip="common.chat" Click="OnChats" />
                 <Button x:Name="MoreButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE700;" AutomationProperties.AutomationId="MoreButton"
-                        AutomationProperties.Name="เมนู" ToolTipService.ToolTip="ผู้ช่วย · ของกลาง · งานอัตโนมัติ · ผู้ช่วยตั้งค่า · ไฟล์และเบราว์เซอร์ · ตั้งค่า">
+                        tr:Tr.Name="main.menu" tr:Tr.Tip="main.assistants_shared_hub_automations_setup">
                     <Button.Flyout>
-                        <MenuFlyout Placement="BottomEdgeAlignedRight">
-                            <MenuFlyoutItem Text="ผู้ช่วย" Click="OnAgents"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77B;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="ของกลาง" Click="OnHub"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="งานอัตโนมัติ" Click="OnWorkflows"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="ผู้ช่วยตั้งค่า" Click="OnOverseer"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE99A;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="คุยกับผู้ช่วยตั้งค่า" Click="OnOverseerChat"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BD;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="ไฟล์และเบราว์เซอร์" Click="OnWorkspace"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem Text="ตัวช่วยตั้งค่า" Click="OnSetup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE82F;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                        <MenuFlyout x:Name="MoreMenu">
+                            <MenuFlyoutItem tr:Tr.Text="common.assistants" Click="OnAgents"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77B;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="common.shared_hub" Click="OnHub"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="main.automations" Click="OnWorkflows"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="common.setup_assistant" Click="OnOverseer"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE99A;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="main.chat_with_the_setup_assistant" Click="OnOverseerChat"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BD;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="common.files_and_browser" Click="OnWorkspace"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="main.setup_wizard" Click="OnSetup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE82F;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="ตั้งค่า Mimi" Click="OnMimiSettings"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="main.mimi_settings" Click="OnMimiSettings"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
                 <Button x:Name="SettingsButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE713;" AutomationProperties.AutomationId="SettingsButton"
-                        AutomationProperties.Name="ตั้งค่า" ToolTipService.ToolTip="ตั้งค่า" Click="OnSettings" />
+                        tr:Tr.Name="common.settings" tr:Tr.Tip="common.settings" Click="OnSettings" />
             </StackPanel>
         </Grid>
 
         <!-- Not connected right now -->
-        <Border x:Name="Offline" Grid.Row="1" Background="{StaticResource MimiRaisedBrush}" Padding="12,4" Visibility="Collapsed">
+        <Border x:Name="Offline" Grid.Row="2" Background="{StaticResource MimiRaisedBrush}" Padding="12,4" Visibility="Collapsed">
             <TextBlock x:Name="OfflineText" AutomationProperties.AutomationId="OfflineText" FontSize="12" Foreground="{StaticResource MimiWarnBrush}" TextWrapping="Wrap" />
         </Border>
 
         <!-- Everything still waiting for the user, from every chat: permission questions and the PC agent's questions at its own screen. -->
-        <StackPanel x:Name="Attention" Grid.Row="2" Spacing="4" Margin="8,6,8,2" Visibility="Collapsed" AutomationProperties.AutomationId="AttentionBar" />
+        <StackPanel x:Name="Attention" Grid.Row="3" Spacing="4" Margin="8,6,8,2" Visibility="Collapsed" AutomationProperties.AutomationId="AttentionBar" />
 
-        <Grid x:Name="Pages" Grid.Row="3" />
+        <Grid x:Name="Pages" Grid.Row="4" />
     </Grid>
+    </ContentControl>
 </Window>

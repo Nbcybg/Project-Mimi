@@ -13,6 +13,7 @@ using Mimi.Core.Protocol;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
+using Mimi.Core;
 
 namespace Mimi.App.Views;
 
@@ -38,9 +39,9 @@ public sealed partial class ManagePage
         List<JsonElement> items = [];
         var thumbs = new Dictionary<string, BitmapImage?>();
 
-        var search = new TextBox { PlaceholderText = "ค้นหาจากชื่อ แท็ก คำอธิบาย", IsSpellCheckEnabled = false };
-        AutomationProperties.SetName(search, "ค้นหารูป");
-        var info = Ui.Hint("กำลังโหลด…");
+        var search = new TextBox { PlaceholderText = Loc.T("page.search_by_name_tag_or_description"), IsSpellCheckEnabled = false };
+        AutomationProperties.SetName(search, Loc.T("page.search_pictures"));
+        var info = Ui.Hint(Loc.T("page.loading"));
         AutomationProperties.SetAutomationId(info, "GalleryInfo");
         var grid = new GridView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 330, IsItemClickEnabled = false };
         AutomationProperties.SetAutomationId(grid, "GalleryGrid");
@@ -67,7 +68,7 @@ public sealed partial class ManagePage
 
         async Task Load()
         {
-            info.Text = "กำลังโหลด…";
+            info.Text = Loc.T("page.loading");
             try
             {
                 var (asked, from) = (query, offset);
@@ -81,17 +82,17 @@ public sealed partial class ManagePage
             }
             catch (Exception error) when (error is TimeoutException or InvalidOperationException)
             {
-                info.Text = $"โหลดแกลเลอรีไม่ได้: {error.Message}";
+                info.Text = Loc.T("page.could_not_load_the_gallery", ("message", error.Message));
             }
         }
 
         void Draw()
         {
             // เกมสะสม: รูปที่ยังไม่เคยแสดงบนแชตคือ CG ที่ยังไม่ปลดล็อก — ครั้งแรกที่โชว์คือการปลดล็อก
-            info.Text = $"{total:N0} รูป{(query.Length > 0 ? $" ที่ตรงกับ \"{query}\"" : "")}";
-            if (query.Length == 0 && total > 0) info.Text += $" · ปลดล็อกแล้ว {unlocked}/{total}";
+            info.Text = Loc.T("page.picture_s", ("total", $"{total:N0}"), ("matching", (query.Length > 0 ? Loc.T("page.matching", ("query", query)) : "")));
+            if (query.Length == 0 && total > 0) info.Text += Loc.T("page.unlocked", ("unlocked", unlocked), ("total", total));
             grid.Items.Clear();
-            if (items.Count == 0) info.Text += query.Length > 0 ? " — ไม่พบรูปที่ตรงกัน" : " — ยังไม่มีรูป เพิ่มรูปเพื่อให้ agent เลือกใช้ตามสถานการณ์";
+            if (items.Count == 0) info.Text += query.Length > 0 ? Loc.T("page.no_matching_picture") : Loc.T("page.no_pictures_yet_add_some_for");
             foreach (var item in items)
             {
                 var id = item.S("id");
@@ -107,7 +108,7 @@ public sealed partial class ManagePage
                     Foreground = Theme.Brush(locked ? "Faint" : id == situation ? "Accent" : "Ink2"),
                 });
                 AutomationProperties.SetName(tile, item.S("title"));
-                ToolTipService.SetToolTip(tile, locked ? $"{item.S("title")} — ยังไม่ปลดล็อก (โชว์ครั้งแรกในแชต = ปลดล็อก)" : item.S("title"));
+                ToolTipService.SetToolTip(tile, locked ? Loc.T("page.still_locked_showing_it_in_chat", ("title", item.S("title"))) : item.S("title"));
                 grid.Items.Add(tile);
                 if (id == chosen) grid.SelectedItem = tile;
                 _ = Thumb();
@@ -126,14 +127,14 @@ public sealed partial class ManagePage
             pages.Children.Clear();
             if (total > GalleryPage)
             {
-                pages.Children.Add(Ui.Button("‹ ก่อนหน้า", () =>
+                pages.Children.Add(Ui.Button(Loc.T("page.previous"), () =>
                 {
                     if (offset == 0) return;
                     offset = Math.Max(0, offset - GalleryPage);
                     _ = Load();
                 }, "ghost"));
-                pages.Children.Add(Ui.Hint($"{(total == 0 ? 0 : offset + 1)}–{Math.Min(total, offset + GalleryPage)} จาก {total}"));
-                pages.Children.Add(Ui.Button("ถัดไป ›", () =>
+                pages.Children.Add(Ui.Hint(Loc.T("page.of", ("first", (total == 0 ? 0 : offset + 1)), ("last", Math.Min(total, offset + GalleryPage)), ("total", total))));
+                pages.Children.Add(Ui.Button(Loc.T("page.next"), () =>
                 {
                     if (offset + GalleryPage >= total) return;
                     offset += GalleryPage;
@@ -156,11 +157,11 @@ public sealed partial class ManagePage
             var preview = new Image { MaxHeight = 220, MaxWidth = 300, Stretch = Stretch.Uniform };
             _ = Show();
             async Task Show() => preview.Source = await Picture($"/api/gallery/{e}/{Uri.EscapeDataString(id)}");
-            var title = new TextBox { Text = item.S("title"), PlaceholderText = "ชื่อภาพ" };
-            var tags = new TextBox { Text = string.Join(", ", item.Strings("tags")), PlaceholderText = "แท็ก คั่นด้วย , เช่น ฝน, คาเฟ่" };
+            var title = new TextBox { Text = item.S("title"), PlaceholderText = Loc.T("page.picture_name") };
+            var tags = new TextBox { Text = string.Join(", ", item.Strings("tags")), PlaceholderText = Loc.T("page.tags_separated_by_e_g_rain") };
             var description = new TextBox
             {
-                PlaceholderText = "คำอธิบาย (ไม่ใส่ก็ได้ — ใช้ค้นหา/แสดงในแกลเลอรี และ agent เห็นในภาพสถานการณ์)",
+                PlaceholderText = Loc.T("page.description_optional_used_for_search_and"),
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
                 MinHeight = 70,
@@ -168,13 +169,13 @@ public sealed partial class ManagePage
             description.Text = item.S("description");
             var onShow = situation == id;
             var form = new StackPanel { Spacing = 8 };
-            form.Children.Add(Ui.Title($"{id} · {(item.S("source") == "agent" ? "agent เพิ่มเอง" : "ผู้ใช้เพิ่ม")}", 13));
-            form.Children.Add(Ui.Pill(locked ? "ยังไม่ปลดล็อก — โชว์ครั้งแรกในแชตคือการปลดล็อก" : "ปลดล็อกแล้ว ✓", locked ? "Todo" : "Ok"));
-            form.Children.Add(Ui.Field("ชื่อ", title));
-            form.Children.Add(Ui.Field("แท็ก", tags));
-            form.Children.Add(Ui.Field("คำอธิบาย", description));
+            form.Children.Add(Ui.Title($"{id} · {(item.S("source") == "agent" ? Loc.T("page.added_by_the_agent") : Loc.T("page.added_by_the_user"))}", 13));
+            form.Children.Add(Ui.Pill(locked ? Loc.T("page.locked_showing_it_in_chat_once") : Loc.T("page.unlocked_2"), locked ? "Todo" : "Ok"));
+            form.Children.Add(Ui.Field(Loc.T("common.name"), title));
+            form.Children.Add(Ui.Field(Loc.T("page.tags"), tags));
+            form.Children.Add(Ui.Field(Loc.T("common.description"), description));
             form.Children.Add(Ui.Row(6,
-                Ui.Button("บันทึก", () =>
+                Ui.Button(Loc.T("common.save"), () =>
                 {
                     session.Send(ClientFrames.Json("gallery-update", new JsonObject
                     {
@@ -184,15 +185,15 @@ public sealed partial class ManagePage
                         ["tags"] = new JsonArray(tags.Text.Split([',', '،', '、'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(tag => (JsonNode)JsonValue.Create(tag)!).ToArray()),
                         ["description"] = description.Text,
                     }));
-                    info.Text = "บันทึกแล้ว";
+                    info.Text = Loc.T("common.saved");
                 }, "pri", "SaveGalleryItem"),
-                Ui.Button(onShow ? "เอาออกจากแชต" : "แสดงในแชต", () =>
+                Ui.Button(onShow ? Loc.T("page.remove_from_chat") : Loc.T("page.show_in_chat"), () =>
                 {
                     situation = onShow ? "" : id;
                     session.Send(ClientFrames.Json("status-set", new JsonObject { ["agent"] = name, ["key"] = "situation", ["value"] = situation }));
                     Draw();
                 }),
-                Ui.Button("ลบภาพ", () =>
+                Ui.Button(Loc.T("page.delete_picture"), () =>
                 {
                     chosen = null;
                     session.Send(ClientFrames.Json("gallery-delete", new JsonObject { ["agent"] = name, ["id"] = id }));
@@ -217,7 +218,7 @@ public sealed partial class ManagePage
             for (var i = 0; i < files.Count; i++)
             {
                 var file = files[i];
-                info.Text = $"กำลังอัปโหลด {i + 1}/{files.Count}";
+                info.Text = Loc.T("page.uploading_2", ("number", i + 1), ("total", files.Count));
                 try
                 {
                     var bytes = await File.ReadAllBytesAsync(file.Path);
@@ -237,7 +238,7 @@ public sealed partial class ManagePage
             }
             offset = 0;
             await Load();
-            info.Text = $"เพิ่มรูปแล้ว {files.Count - failed} รูป{(failed > 0 ? $" · ไม่สำเร็จ {failed}" : "")}";
+            info.Text = Loc.T("page.added_picture_s", ("count", files.Count - failed), ("failures", (failed > 0 ? Loc.T("page.failed", ("failed", failed)) : "")));
         }
 
         void OnRaw(string type, JsonElement json)
@@ -269,7 +270,7 @@ public sealed partial class ManagePage
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(search);
-        var add = Ui.Button("เพิ่มรูป (เลือกได้หลายไฟล์)", () => _ = Upload(), id: "GalleryUpload");
+        var add = Ui.Button(Loc.T("page.add_pictures_you_can_pick_several"), () => _ = Upload(), id: "GalleryUpload");
         Grid.SetColumn(add, 1);
         head.Children.Add(add);
         var body = new StackPanel { Spacing = 8, Width = 640 };
@@ -285,9 +286,10 @@ public sealed partial class ManagePage
         {
             await ShowDialog(new ContentDialog
             {
-                Title = $"แกลเลอรีของ {(agent.S("displayName") is { Length: > 0 } shown ? shown : name)}",
+                FlowDirection = LayoutDirection.Flow,
+                Title = Loc.T("page.s_gallery", ("agent", (agent.S("displayName") is { Length: > 0 } shown ? shown : name))),
                 Content = new ScrollViewer { Content = body, MaxHeight = 640, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-                CloseButtonText = "ปิด",
+                CloseButtonText = Loc.T("common.close"),
             });
         }
         finally

@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
+import '@mimi/shared'; // turns off the lookup of programs in the current folder (Windows)
 import type { LanguageModel, Tool } from 'ai';
 import type { AgentEvent } from '@mimi/shared';
+import { claudeLoginCommand, type ClaudeModule } from './claude-component.ts';
 import type { ModelDef } from './settings.ts';
 
 /** The provider that runs Claude through the user's own Claude Code login (Pro/Max plan). */
@@ -24,12 +26,13 @@ export function isClaudeSubscription(npm: string): boolean {
 /**
  * Throws a plain message when Claude cannot be used on this machine: the CLI is not
  * installed, or nobody is logged in. A token in the environment (`claude setup-token`,
- * for a server) counts as logged in.
+ * for a server) counts as logged in. `program` is the `claude` that came with Mimi's install of
+ * the component; without it the one on PATH is asked.
  */
-export function checkClaudeLogin(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+export function checkClaudeLogin(env: NodeJS.ProcessEnv = process.env, program?: string): Promise<void> {
   if (env.CLAUDE_CODE_OAUTH_TOKEN) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    execFile('claude', ['auth', 'status'], { env, timeout: 20_000, windowsHide: true }, (error, stdout) => {
+    const answered = (error: Error | null, stdout: string) => {
       if (error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
         reject(new Error('Claude Code is not installed. Install it, then run: claude auth login'));
         return;
@@ -42,8 +45,18 @@ export function checkClaudeLogin(env: NodeJS.ProcessEnv = process.env): Promise<
       } catch {
         // not JSON: fall through to the message below
       }
-      reject(new Error('Claude Code is not logged in. Run: claude auth login (on a server: claude setup-token, then set CLAUDE_CODE_OAUTH_TOKEN)'));
-    });
+      reject(
+        new Error(
+          `Claude Code is not logged in. Run this on the machine that runs Mimi, then connect again: ${claudeLoginCommand(program)}\n` +
+            '(on a server without a browser: the same program with "setup-token", then set CLAUDE_CODE_OAUTH_TOKEN)',
+        ),
+      );
+    };
+    try {
+      execFile(program ?? 'claude', ['auth', 'status'], { env, timeout: 20_000, windowsHide: true }, answered);
+    } catch (error) {
+      reject(new Error(`Could not start ${program ?? 'claude'}: ${(error as Error).message}. Remove the Claude component and install it again.`));
+    }
   });
 }
 
@@ -60,9 +73,8 @@ export interface BridgedTool {
  * off and so are the account's claude.ai connectors and settings files, so the prompt is
  * Mimi's alone (about 3k tokens instead of 75k) and nothing runs outside the permission gate.
  */
-export async function claudeModelWithTools(modelId: string, tools: BridgedTool[], maxTurns: number): Promise<LanguageModel> {
-  // Loaded on demand: the Claude Code SDK is heavy and only this provider needs it.
-  const { createAiSdkMcpServer, createClaudeCode } = await import('ai-sdk-provider-claude-code');
+export async function claudeModelWithTools(modelId: string, tools: BridgedTool[], maxTurns: number, sdk: ClaudeModule): Promise<LanguageModel> {
+  const { createAiSdkMcpServer, createClaudeCode } = sdk;
   const bridged = Object.fromEntries(
     tools.map((definition) => [
       definition.name,

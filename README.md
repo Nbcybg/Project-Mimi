@@ -261,5 +261,18 @@ Mimi ให้ agent ใช้เครื่องและบัญชีข�
 
 ## สถานะ
 
-เวอร์ชันปัจจุบัน **0.9.1** — โปรเจกต์ยังอยู่ในช่วงพัฒนา API และรูปแบบข้อมูลอาจเปลี่ยนได้
+เวอร์ชันปัจจุบัน **0.10.0** — โปรเจกต์ยังอยู่ในช่วงพัฒนา API และรูปแบบข้อมูลอาจเปลี่ยนได้
 ดูสิ่งที่เปลี่ยนล่าสุดที่ [`CHANGELOG.md`](CHANGELOG.md)
+
+## Security & privacy
+
+[`SECURITY.md`](SECURITY.md) (report a vulnerability privately) · [`PRIVACY.md`](PRIVACY.md) (draft: where data lives and when it leaves)
+
+## License
+
+Copyright (C) 2026 Noobcyborg Studio
+
+Mimi ใช้ [GNU AGPL เวอร์ชัน 3 เท่านั้น](LICENSE) (`AGPL-3.0-only`) หรือสัญญาเชิงพาณิชย์จาก Noobcyborg Studio
+(ติดต่อ **sale@noobcyborg.com**) · ส่วนประกอบของบุคคลอื่นและไฟล์สื่อบางไฟล์ไม่อยู่ภายใต้สัญญาเหล่านี้
+ดู [`LICENSING.md`](LICENSING.md) และ [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)
+ต้องการร่วมพัฒนา ดู [`CONTRIBUTING.md`](CONTRIBUTING.md)

@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Mimi.App.Services;
 using Mimi.Core.Desktop;
+using Mimi.Core;
 
 namespace Mimi.App.Controls;
 
@@ -31,7 +32,7 @@ internal sealed partial class SceneOverlay : Grid
         this.config = config;
         this.save = save;
         AutomationProperties.SetAutomationId(this, "SceneOverlay");
-        AutomationProperties.SetName(picture, "ภาพสถานการณ์");
+        AutomationProperties.SetName(picture, Loc.T("chat.scene_picture"));
         picture.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(600) };
         frame = new Border
         {
@@ -114,15 +115,15 @@ internal sealed partial class SceneOverlay : Grid
         switch (mode)
         {
             case "open":
-                controls.Children.Add(Control("–", "ย่อภาพ", () => SetMode("min")));
-                controls.Children.Add(Control("×", "ปิดภาพ", () => SetMode("closed")));
+                controls.Children.Add(Control("–", Loc.T("chat.minimize_the_picture"), () => SetMode("min")));
+                controls.Children.Add(Control("×", Loc.T("chat.close_the_picture"), () => SetMode("closed")));
                 break;
             case "min":
-                controls.Children.Add(Control("▢", "ขยายภาพ", () => SetMode("open")));
-                controls.Children.Add(Control("×", "ปิดภาพ", () => SetMode("closed")));
+                controls.Children.Add(Control("▢", Loc.T("chat.expand_the_picture"), () => SetMode("open")));
+                controls.Children.Add(Control("×", Loc.T("chat.close_the_picture"), () => SetMode("closed")));
                 break;
             default:
-                var reopen = Control("🖼", "แสดงภาพสถานการณ์อีกครั้ง", () => SetMode("open"));
+                var reopen = Control("🖼", Loc.T("chat.show_the_scene_picture_again"), () => SetMode("open"));
                 reopen.Opacity = 0.6;
                 controls.Children.Add(reopen);
                 break;

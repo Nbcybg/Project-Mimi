@@ -50,6 +50,8 @@ export interface CoreConfig {
   appSettingsPath: string;
   /** Provider definitions as syncable files: `providers/<id>.json` (no secrets). */
   providersDir: string;
+  /** Agent CLIs Mimi installed (`<dir>/<adapter>/<version>`). */
+  runtimesDir: string;
   /** API keys entered in the app; machine-local, never synced. */
   secretsPath: string;
   /** The user's own profile fields (`user/profile.json`). */
@@ -189,6 +191,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     oauthDir: path.join(dataDir, 'oauth'),
     appSettingsPath: path.join(dataDir, 'app-settings.json'),
     providersDir: path.join(userDir, 'providers'),
+    runtimesDir: path.join(dataDir, 'runtimes'),
     secretsPath: path.join(dataDir, 'secrets.json'),
     userProfilePath: path.join(userDir, 'profile.json'),
     userProfileLocalPath: path.join(dataDir, 'profile-local.json'),

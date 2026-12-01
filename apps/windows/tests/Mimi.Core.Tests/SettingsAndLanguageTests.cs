@@ -6,21 +6,21 @@ namespace Mimi.Core.Tests;
 public sealed class SettingsAndLanguageTests
 {
     [Fact]
-    public void Thai_is_the_default_and_english_covers_what_the_web_translated()
+    public void Thai_is_the_default_and_english_keeps_the_webs_words()
     {
         Loc.Set("th");
         Assert.Equal("th", Loc.Language);
-        Assert.Equal("แชต", Loc.T("แชต"));
+        Assert.Equal("แชต", Loc.T("common.chat"));
         try
         {
             Loc.Set("en");
             Assert.Equal("en", Loc.Language);
             // The web's table (packages/ui/i18n.js): 'you', 'chat.default', 'copy.done', 'top.info'.
-            Assert.Equal("You", Loc.T("คุณ"));
-            Assert.Equal("Chat", Loc.T("แชต"));
-            Assert.Equal("Info", Loc.T("ข้อมูล"));
-            // A text the web has not translated stays Thai, as on the web ("a half-translated screen still works").
-            Assert.Equal("ข้อความที่ไม่มีใครแปล", Loc.T("ข้อความที่ไม่มีใครแปล"));
+            Assert.Equal("You", Loc.T("common.you"));
+            Assert.Equal("Chat", Loc.T("common.chat"));
+            Assert.Equal("Info", Loc.T("chat.info"));
+            // A key nobody wrote shows as itself rather than as nothing.
+            Assert.Equal("nowhere.no_such_text", Loc.T("nowhere.no_such_text"));
         }
         finally
         {

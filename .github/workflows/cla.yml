@@ -1,0 +1,36 @@
+# Checks that the authors of a pull request accepted CLA.md (.github/scripts/cla.mjs). It sets the
+# commit status "CLA"; make that status required in the branch protection of main, or it blocks nothing.
+#
+# pull_request_target and issue_comment run with write access, so this job checks out the base
+# branch only. Never add a step that checks out or runs the pull request's code.
+name: CLA
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write # the signatures branch
+  pull-requests: write # the comment that says what is missing
+  statuses: write
+
+jobs:
+  cla:
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+      (startsWith(github.event.comment.body, 'recheck') || startsWith(github.event.comment.body, 'I have read the Mimi CLA')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node .github/scripts/cla.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

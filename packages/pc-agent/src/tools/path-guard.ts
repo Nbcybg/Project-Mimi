@@ -20,6 +20,14 @@ export class ProjectNotAllowedError extends Error {
   }
 }
 
+function isLink(file: string): boolean {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resolves symlinks for the part of the path that exists, so a link inside an
  * allowed folder cannot be used to reach outside of it.
@@ -28,6 +36,8 @@ function realpathDeep(target: string): string {
   let existing = target;
   const rest: string[] = [];
   while (!fs.existsSync(existing)) {
+    // A link whose target is not there yet "does not exist", but writing to it would follow it.
+    if (isLink(existing)) throw new PathNotAllowedError(target, []);
     const parent = path.dirname(existing);
     if (parent === existing) return target;
     rest.unshift(path.basename(existing));
@@ -40,6 +50,15 @@ function isInside(target: string, dir: string): boolean {
   const fold = (value: string) => (process.platform === 'win32' ? value.toLowerCase() : value);
   const relative = path.relative(fold(dir), fold(target));
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/**
+ * True when `target` (a path from resolveAllowedPath) is one of the allowed folders itself.
+ * Both sides are resolved the same way, so a folder configured through a link, a junction
+ * or a Windows short name (RUNNER~1) is still recognised.
+ */
+export function isAllowedRoot(target: string, allowedDirs: string[]): boolean {
+  return allowedDirs.some((dir) => realpathDeep(path.resolve(dir)).toLowerCase() === target.toLowerCase());
 }
 
 /**

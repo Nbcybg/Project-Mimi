@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Mimi.Core.ViewModels;
+using Mimi.Core;
 
 namespace Mimi.App.Controls;
 
@@ -34,13 +35,13 @@ public sealed class AttachmentView : ContentControl
         }
         if (file.Gone)
         {
-            Content = new TextBlock { Text = $"🗑 {file.Name} (ไฟล์ถูกลบตามระยะเก็บแล้ว) {file.Caption}", Foreground = Brush("MimiMutedBrush"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            Content = new TextBlock { Text = Loc.T("chat.deleted_after_the_retention_period", ("name", file.Name), ("caption", file.Caption)), Foreground = Brush("MimiMutedBrush"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
             return;
         }
         var open = new Button { Padding = new Thickness(8, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Left };
         open.Click += async (_, _) => await (App.Instance?.OpenFile(file) ?? Task.CompletedTask);
         // What one click does: open it, or only save it (a type that could run something).
-        ToolTipService.SetToolTip(open, Mimi.Core.Desktop.DownloadedFiles.CanOpen(Mimi.Core.Desktop.DownloadedFiles.SafeName(file.Name)) ? "เปิดไฟล์" : "บันทึกเป็น…");
+        ToolTipService.SetToolTip(open, Mimi.Core.Desktop.DownloadedFiles.CanOpen(Mimi.Core.Desktop.DownloadedFiles.SafeName(file.Name)) ? Loc.T("chat.open_file") : Loc.T("chat.save_as"));
         var isImage = file.Kind == "image" && file.Mime is "image/png" or "image/jpeg" or "image/webp" or "image/gif";
         if (isImage && App.Instance?.Images is { } images)
         {

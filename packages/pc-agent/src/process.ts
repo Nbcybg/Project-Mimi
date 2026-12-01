@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { userCommandEnv } from '@mimi/shared';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_OUTPUT = 20_000;
@@ -130,7 +131,7 @@ export function runProcess(file: string, args: string[], options: CommandOptions
 /** Runs a command line in the platform's shell. */
 export function runCommand(command: string, options: CommandOptions): Promise<CommandResult> {
   const { file, args } = shellInvocation(command);
-  return runProcess(file, args, options);
+  return runProcess(file, args, { ...options, env: userCommandEnv(options.env) });
 }
 
 const WINDOWS_ENV = [

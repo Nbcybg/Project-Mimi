@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import '@mimi/shared'; // turns off the lookup of programs in the current folder (Windows)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +40,20 @@ export function findBrowserExecutable(
 /** The browser's own data (logins, cookies) stays outside the user folder, so backups never carry it. */
 export function browserProfileDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.MIMI_BROWSER_PROFILE ? path.resolve(env.MIMI_BROWSER_PROFILE) : path.join(os.homedir(), '.mimi', 'browser-profile');
+}
+
+/** A profile of one agent's own: a random id, never a name, so a new agent cannot inherit another's logins. */
+export const BROWSER_PROFILE_ID = /^p-[0-9a-f]{16}$/;
+
+/**
+ * Where the browser of `profile` keeps its data: the shared one, or a folder of its own
+ * beside it. Anything that is not a profile id is refused, never read as a path.
+ */
+export function profileDirOf(profile: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
+  const shared = browserProfileDir(env);
+  if (profile === undefined) return shared;
+  if (!BROWSER_PROFILE_ID.test(profile)) throw new Error('E-CONFIG: that is not a browser profile id.');
+  return path.join(`${shared}-agents`, profile);
 }
 
 export function browserArguments(profileDir: string, headless: boolean, env: NodeJS.ProcessEnv = process.env): string[] {

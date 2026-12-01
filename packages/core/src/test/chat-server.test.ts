@@ -213,6 +213,7 @@ test('hubs over the socket: model pool, skills, status and agent pictures', asyn
     tools: ['read_memory'],
     files: [],
     body: 'REPORT RULES',
+    revision: 1,
   });
   // Skills are folders now (the Anthropic format): SKILL.md plus whatever files they bundle.
   assert.match(fs.readFileSync(path.join(app.root, 'user', 'skills', 'report', 'SKILL.md'), 'utf8'), /model: creative\ntools:\n  - read_memory/);

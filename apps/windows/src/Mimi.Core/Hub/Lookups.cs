@@ -43,8 +43,8 @@ public sealed class Lookups
         if (name.StartsWith("connections:", StringComparison.Ordinal))
         {
             var connector = name[12..];
-            return [("", "— connection เริ่มต้น —"), .. Items("connections").Where(entry => connector.Length == 0 || entry.S("connector") == connector)
-                .Select(entry => (entry.S("id"), $"{entry.S("name")}{(entry.B("default") ? " ★" : "")}{(entry.B("connected") ? "" : " (ยังไม่เชื่อมต่อ)")}"))];
+            return [("", Loc.T("common.default_connection")), .. Items("connections").Where(entry => connector.Length == 0 || entry.S("connector") == connector)
+                .Select(entry => (entry.S("id"), $"{entry.S("name")}{(entry.B("default") ? " ★" : "")}{(entry.B("connected") ? "" : Loc.T("common.not_connected_yet"))}"))];
         }
         return lists.TryGetValue(name, out var list) ? list : [];
     }
@@ -68,7 +68,7 @@ public sealed class Lookups
         return Settings.A("accounts").Select(account => (Account: account, Service: account.S("service")))
             .Concat(mail)
             .Where(entry => service is null || entry.Service == service)
-            .Select(entry => (entry.Account.S("id"), $"{(entry.Account.S("name") is { Length: > 0 } name ? name : entry.Account.S("id"))}{(entry.Account.B("default") ? " ★" : "")}{(entry.Account.At("connected").ValueKind == JsonValueKind.False ? " (ยังไม่เชื่อมต่อ)" : "")}"))
+            .Select(entry => (entry.Account.S("id"), $"{(entry.Account.S("name") is { Length: > 0 } name ? name : entry.Account.S("id"))}{(entry.Account.B("default") ? " ★" : "")}{(entry.Account.At("connected").ValueKind == JsonValueKind.False ? Loc.T("common.not_connected_yet") : "")}"))
             .ToList();
     }
 

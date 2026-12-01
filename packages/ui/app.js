@@ -4124,6 +4124,27 @@
     lazyTools.checked = Boolean(agent && agent.lazyTools);
     lazyLabel.append(lazyTools, el('span', '', 'Lazy tools: send only tool_search and load a tool when the model asks for it (for large tool lists)'));
     form.append(lazyLabel);
+    // A new agent only: an existing one keeps its folder (it moves through the preview in the Windows app).
+    let folderChoice = null;
+    if (!agent) {
+      folderChoice = el('select');
+      for (const [value, text] of [['own', 'โฟลเดอร์ของตัวเอง (ค่าเริ่มต้น)'], ['shared', 'ใช้โฟลเดอร์ที่อนุญาตทั้งหมด']]) {
+        const option = el('option', '', text);
+        option.value = value;
+        folderChoice.append(option);
+      }
+      form.append(labelled('โฟลเดอร์ของ agent ใหม่', folderChoice));
+      form.append(el('p', 'hint', 'โฟลเดอร์ของตัวเอง = เครื่องมือไฟล์เห็นเฉพาะโฟลเดอร์นั้น (ไม่ใช่ sandbox) และปิด shell, เบราว์เซอร์, คุมคอมพิวเตอร์, MCP (git เหลือแค่ status / diff / log ในโฟลเดอร์ทำงาน) · เพิ่มโฟลเดอร์อื่นได้ในแอป Windows'));
+    }
+    const workingFolder = textInput(agent?.workingFolder || '', 'path เต็ม เว้นว่าง = ไม่มี');
+    form.append(
+      labelled(
+        agent?.requiresFolder
+          ? `โฟลเดอร์ทำงาน (ต้องมี — ${agent.requiresFolder === 'repo' ? 'git repo' : 'โฟลเดอร์ที่ให้จัดการ'})`
+          : 'โฟลเดอร์ทำงาน (ไม่บังคับ · อ่านและเขียน · path แบบสัมพัทธ์เริ่มที่นี่)',
+        workingFolder,
+      ),
+    );
     form.append(el('h4', '', 'ส่งงานต่อให้ agent ไหนได้บ้าง (นอกแชตกลุ่ม)'));
     const peers = checkList(state.agents.filter((entry) => entry.name !== ui.agent), agent ? agent.canMessage : [], (entry) => entry.description);
     form.append(peers);
@@ -4167,6 +4188,10 @@
             models: chosen,
             tools: toolGrid ? toolGrid.names() : picked(tools),
             lazyTools: lazyTools.checked,
+            // Sent only when chosen: the server never picks all folders by itself.
+            ...(folderChoice && folderChoice.value === 'shared' ? { privateWorkspace: false } : {}),
+            // Sent only when changed: left out, the server keeps what the agent has.
+            ...(workingFolder.value.trim() !== (agent?.workingFolder || '') ? { workingFolder: workingFolder.value.trim() } : {}),
             permissions: permissionPolicy,
             permissionMode: (modeBox.querySelector('input:checked') || {}).value || 'ask',
             skills: picked(skills),
@@ -5008,8 +5033,16 @@
     const links = el('div', 'credit-group');
     links.append(el('b', '', 'Project'), el('span', '', 'Mimi · github.com/Nbcybg/Project-Mimi'));
     dialog.append(links);
+    // AGPL section 13: the source of the server in use, as that server names it.
+    if (/^https?:\/\//.test(state.source || '')) {
+      const license = el('div', 'credit-group');
+      const link = el('a', '', 'source ของเซิร์ฟเวอร์ที่ใช้อยู่');
+      Object.assign(link, { href: state.source, target: '_blank', rel: 'noopener noreferrer' });
+      license.append(el('b', '', state.license || 'License'), link);
+      dialog.append(license);
+    }
     const foot = el('div', 'credit-foot');
-    foot.append(el('span', '', `© ${new Date().getFullYear()} Noobcyborg Studio`), button('btn pri', 'ปิด', () => closeOverlay()));
+    foot.append(el('span', '', '© 2026 Noobcyborg Studio'), button('btn pri', 'ปิด', () => closeOverlay()));
     dialog.append(foot);
     overlay(dialog);
   }
@@ -6591,6 +6624,8 @@
     .then((response) => response.json())
     .then((health) => {
       state.version = health.version;
+      state.source = health.source;
+      state.license = health.license;
       if (linkToken && !health.accounts) {
         localStorage.setItem(TOKEN_KEY, linkToken);
         connect();

@@ -155,7 +155,7 @@ test('http: serves no page, only a health check; other origins cannot open the s
   assert.doesNotMatch(page.headers.get('content-type') ?? '', /text\/html/);
   assert.equal((await fetch(`${booted.http}/app.js`)).status, 404);
   // Public: says it is up and nothing about who uses it or whether the PC is online.
-  assert.deepEqual(await (await fetch(`${booted.http}/health`)).json(), { ok: true, version: APP_VERSION, api: API_VERSION, minClientApi: MIN_CLIENT_API });
+  assert.deepEqual(await (await fetch(`${booted.http}/health`)).json(), { ok: true, version: APP_VERSION, api: API_VERSION, minClientApi: MIN_CLIENT_API, license: 'AGPL-3.0-only', source: 'https://github.com/Nbcybg/Project-Mimi' });
   assert.equal((await fetch(`${booted.http}/etc/passwd`)).status, 404);
 
   // A page on another site trying to drive the agent through the user's browser.

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using Mimi.Core;
 
 namespace Mimi.App.Native;
 
@@ -101,7 +102,7 @@ internal sealed partial class ConPty : IDisposable
     {
         if (!CreatePipe(out var inRead, out var inWrite, 0, 0) || !CreatePipe(out var outRead, out var outWrite, 0, 0)) throw new Win32Exception();
         var result = CreatePseudoConsole(new Coord { X = (short)columns, Y = (short)rows }, inRead, outWrite, 0, out console);
-        if (result != 0) throw new Win32Exception(result, "ConPTY ใช้ไม่ได้บน Windows รุ่นนี้");
+        if (result != 0) throw new Win32Exception(result, Loc.T("workspace.conpty_does_not_work_on_this"));
         // The console holds its own copies now.
         inRead.Dispose();
         outWrite.Dispose();

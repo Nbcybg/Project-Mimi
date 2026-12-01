@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import '@mimi/shared'; // turns off the lookup of programs in the current folder (Windows)
 import type { JsonValue } from '@mimi/shared';
 
 /**

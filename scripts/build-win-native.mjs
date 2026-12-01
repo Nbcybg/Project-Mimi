@@ -4,6 +4,7 @@ import path from 'node:path';
 import { packCore } from './pack-core.mjs';
 import { packPcAgent, copyPcAgentPackages } from './pack-pc-agent.mjs';
 import { signWindows } from './signing.mjs';
+import { copyLicenseFiles, copyNodeLicense } from './license-files.mjs';
 
 // Builds the native Windows app (apps/windows, WinUI 3 — no Electron, no WebView) into the same
 // shapes the Electron build hands out, so its updater and installer work the same way:
@@ -71,6 +72,12 @@ copyPcAgentPackages(ROOT, STAGE);
 if (ARCH === (process.arch === 'arm64' ? 'arm64' : 'x64')) {
   fs.mkdirSync(path.join(STAGE, 'node'), { recursive: true });
   fs.copyFileSync(process.execPath, path.join(STAGE, 'node', 'node.exe'));
+  copyNodeLicense(ROOT, process.version, path.join(STAGE, 'node'));
+  // npm beside node.exe (its own license is inside): the app installs runtimes and the Claude
+  // component with it on a computer that has no Node.js of its own.
+  const npm = path.join(path.dirname(process.execPath), 'node_modules', 'npm');
+  if (!fs.existsSync(path.join(npm, 'bin', 'npm-cli.js'))) throw new Error(`npm was not found beside ${process.execPath}; build with a Node.js installation that includes it`);
+  fs.cpSync(npm, path.join(STAGE, 'node', 'node_modules', 'npm'), { recursive: true });
   log(`PC agent + node ${process.version} copied`);
 } else {
   console.warn(`[build] node.exe of this computer is ${process.arch}: the ${ARCH} build runs the PC agent with the node on PATH`);
@@ -79,6 +86,7 @@ if (ARCH === (process.arch === 'arm64' ? 'arm64' : 'x64')) {
 // 2b. The core for "เซิร์ฟเวอร์ในเครื่องนี้" (Desktop/LocalCore.cs starts core/packages/core/src/app/native-host.ts
 // with the same node.exe); better-sqlite3 keeps only the binary of this build's arch.
 packCore(ROOT, STAGE, { platform: `win32-${ARCH}`, log });
+copyLicenseFiles(ROOT, STAGE);
 
 // 3. Authenticode (when a certificate is set), before packing, so the zip the app updates from carries it.
 const signed = signWindows([path.join(STAGE, 'Mimi.exe')]);

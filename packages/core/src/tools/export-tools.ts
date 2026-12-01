@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { z } from 'zod';
 import { toolFileOutput } from '@mimi/shared';
+import { resolveAllowedPath } from '@mimi/pc-agent';
 import { buildZip } from '../zip.ts';
 import { defineTool, type ToolDefinition } from './registry.ts';
 
@@ -135,12 +136,14 @@ export function createExportTools(deps: ExportToolDeps): ToolDefinition<any>[] {
       content: z.string().min(1).describe('The full document text (markdown)'),
     }),
     summarize: (input) => `Export ${input.filename}`,
-    async execute(input) {
+    async execute(input, context) {
       const name = path.basename(input.filename.trim());
       if (!/\.(docx|pdf)$/i.test(name)) throw new Error('The file name must end in .docx or .pdf.');
       const kind = name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'docx';
       const bytes = kind === 'pdf' ? await buildPdf(input.content) : buildDocx(input.content);
-      const target = path.join(deps.workDir, name);
+      // The caller's working folder (a private agent's own), checked like any other write.
+      const folders = context.allowedDirs.length > 0 ? context.allowedDirs : [deps.workDir];
+      const target = resolveAllowedPath(name, folders);
       fs.writeFileSync(target, bytes);
       const mime = kind === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
       return toolFileOutput({ name, mime, data: bytes.toString('base64') });

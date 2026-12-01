@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Mimi.Core.Desktop;
 using Mimi.Core.ViewModels;
 using Windows.System;
+using Mimi.Core;
 
 namespace Mimi.App.Views;
 
@@ -28,14 +29,14 @@ public sealed partial class ConnectView : UserControl, INotifyPropertyChanged
     {
         if (startLocal is null || ServerBox.Parent is not StackPanel step) return null;
         var box = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
-        box.Children.Add(new TextBlock { Text = "หรือ", HorizontalAlignment = HorizontalAlignment.Center, Style = (Style)Application.Current.Resources["MimiCaption"] });
-        var button = new Button { Content = "ใช้เซิร์ฟเวอร์ในเครื่องนี้", HorizontalAlignment = HorizontalAlignment.Stretch };
+        box.Children.Add(new TextBlock { Text = Loc.T("connect.or"), HorizontalAlignment = HorizontalAlignment.Center, Style = (Style)Application.Current.Resources["MimiCaption"] });
+        var button = new Button { Content = Loc.T("connect.use_the_server_on_this_computer"), HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(button, "LocalServerButton");
         button.Click += (_, _) => _ = ViewModel.UseLocal(startLocal);
         box.Children.Add(button);
         box.Children.Add(new TextBlock
         {
-            Text = "แอปเปิด Mimi core บนคอมพิวเตอร์นี้ให้เอง (ข้อมูลอยู่ที่ เอกสาร\\Mimi) และเปิดทุกครั้งที่เปิดแอป — ใช้ได้คนเดียวบนเครื่องนี้",
+            Text = Loc.T("connect.the_app_starts_the_mimi_core"),
             TextWrapping = TextWrapping.Wrap,
             Style = (Style)Application.Current.Resources["MimiCaption"],
         });

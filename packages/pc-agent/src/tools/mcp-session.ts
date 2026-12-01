@@ -17,6 +17,9 @@ const specSchema = z.object({
 });
 export type McpRunSpec = z.infer<typeof specSchema>;
 
+/** The only requests the core may pass through besides listing and calling tools: reading skills. */
+const SKILL_METHODS = ['skills/list', 'skills/get', 'resources/read'] as const;
+
 const sessions = new Map<string, Promise<McpClient>>();
 
 function makeLink(spec: McpRunSpec, allowedDirs: string[]): McpLink {
@@ -74,7 +77,9 @@ export const mcpSessionTool = defineTool({
   risk: 'shell',
   target: 'pc',
   inputSchema: z.object({
-    action: z.enum(['list', 'call', 'close']),
+    action: z.enum(['list', 'call', 'close', 'capabilities', 'request']),
+    method: z.enum(SKILL_METHODS).optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
     spec: specSchema,
     tool: z.string().optional(),
     arguments: z.record(z.string(), z.unknown()).optional(),
@@ -90,6 +95,11 @@ export const mcpSessionTool = defineTool({
     }
     const client = await connection(input.spec, context.allowedDirs);
     if (input.action === 'list') return JSON.stringify(await client.listTools());
+    if (input.action === 'capabilities') return JSON.stringify(client.capabilities);
+    if (input.action === 'request') {
+      if (!input.method) throw new Error('Give the method to request.');
+      return JSON.stringify(await client.request(input.method, input.params ?? {}, { signal: context.signal, timeoutMs: 60_000 }));
+    }
     if (!input.tool) throw new Error('Give the tool to call.');
     return JSON.stringify(await client.callTool(input.tool, input.arguments ?? {}, context.signal));
   },

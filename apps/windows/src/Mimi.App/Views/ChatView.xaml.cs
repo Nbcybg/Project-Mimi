@@ -70,12 +70,14 @@ public sealed partial class ChatView : UserControl
         // The words of the chat screen follow the app's language, also when it changes while the chat is open.
         void Words()
         {
-            CharacterButton.Content = Loc.T("ตัวละคร");
-            RailButton.Content = Loc.T("ข้อมูล");
-            Composer.PlaceholderText = Loc.T("พิมพ์ข้อความ…");
-            OlderNote.Text = Loc.T("กำลังดู session เก่า");
-            BackToLatestLink.Content = Loc.T("กลับไป session ล่าสุด");
-            LoadOlderLink.Content = Loc.T("โหลดข้อความก่อนหน้า");
+            CharacterButton.Content = Loc.T("chat.character");
+            RailButton.Content = Loc.T("chat.info");
+            Composer.PlaceholderText = Loc.T("chat.type_a_message");
+            OlderNote.Text = Loc.T("chat.viewing_an_older_session");
+            BackToLatestLink.Content = Loc.T("chat.back_to_the_latest_session");
+            LoadOlderLink.Content = Loc.T("chat.load_earlier_messages");
+            SessionsMenu.Placement = Controls.LayoutDirection.TrailingEdge;
+            ChatMenu.Placement = Controls.LayoutDirection.TrailingEdge;
         }
         Words();
         Loc.Changed += () => DispatcherQueue.TryEnqueue(Words);
@@ -111,8 +113,8 @@ public sealed partial class ChatView : UserControl
 
     // app.css .user / .tx: 14px corners with a 4px tail on the speaker's side; padding 8px 13px / 8px 12px.
     // The character screen (.solo .tx / .user): round bubbles, 16px / 18px, padding 10px 14px / 9px 15px.
-    public static CornerRadius BubbleRadius(bool user) => solo ? new CornerRadius(user ? 18 : 16) : user ? new CornerRadius(14, 14, 4, 14) : new CornerRadius(4, 14, 14, 14);
-    public static Thickness BubblePadding(bool user) => solo ? (user ? new Thickness(15, 9, 15, 9) : new Thickness(14, 10, 14, 10)) : user ? new Thickness(13, 8, 13, 8) : new Thickness(12, 8, 12, 8);
+    public static CornerRadius BubbleRadius(bool user) => user ? new CornerRadius(22, 22, 6, 22) : new CornerRadius(6, 22, 22, 22);
+    public static Thickness BubblePadding(bool user) => user ? new Thickness(16, 10, 16, 10) : new Thickness(16, 12, 16, 12);
     public static CornerRadius UserRadius() => BubbleRadius(true);
     public static CornerRadius AgentRadius() => BubbleRadius(false);
     public static Thickness UserPadding() => BubblePadding(true);
@@ -160,19 +162,19 @@ public sealed partial class ChatView : UserControl
     public static string PinsGlyph(bool many) => many ? "" : "";
 
     // The words of the rows' buttons (x:Bind in a template takes no literal argument, so one function each).
-    public static string WordApprove() => Loc.T("อนุมัติ");
-    public static string WordReject() => Loc.T("ปฏิเสธ");
-    public static string WordAllowOnce() => Loc.T("อนุญาตครั้งนี้");
-    public static string WordAllowMore() => Loc.T("อนุญาต…");
-    public static string WordForTask() => Loc.T("ตลอดงานนี้");
-    public static string WordForSession() => Loc.T("ตลอด session นี้");
-    public static string WordAlways() => Loc.T("อนุญาตเสมอ");
-    public static string WordDeny() => Loc.T("ไม่อนุญาต");
+    public static string WordApprove() => Loc.T("chat.approve");
+    public static string WordReject() => Loc.T("chat.reject");
+    public static string WordAllowOnce() => Loc.T("common.allow_once");
+    public static string WordAllowMore() => Loc.T("chat.allow");
+    public static string WordForTask() => Loc.T("chat.for_this_task");
+    public static string WordForSession() => Loc.T("chat.for_this_session");
+    public static string WordAlways() => Loc.T("chat.always_allow");
+    public static string WordDeny() => Loc.T("common.deny");
     // "หยุดชั่วคราว" is also a task's state ("paused"); the button is a verb, so it has its own English.
-    public static string WordPause() => Loc.Language == "en" ? "Pause" : "หยุดชั่วคราว";
-    public static string WordResume() => Loc.T("ทำต่อ");
-    public static string WordCancel() => Loc.T("ยกเลิก");
-    public static string WordPutBack() => Loc.T("ย้อนไฟล์กลับ");
+    public static string WordPause() => Loc.T("chat.pause");
+    public static string WordResume() => Loc.T("chat.resume");
+    public static string WordCancel() => Loc.T("common.cancel");
+    public static string WordPutBack() => Loc.T("chat.put_files_back");
 
     public void FocusComposer() => Composer.Focus(FocusState.Programmatic);
 
@@ -227,6 +229,55 @@ public sealed partial class ChatView : UserControl
         FocusComposer();
     }
 
+    // ---------- the server's turn queue ----------
+
+    public static string WordQueueList() => Loc.T("chat.queue");
+    public static string WordQueuePause() => Loc.T("chat.hold_queue");
+
+    private void OnQueuePause(object sender, RoutedEventArgs e) => ViewModel.PauseQueue();
+
+    private void OnQueueResume(object sender, RoutedEventArgs e) => _ = ResumeQueued(null, ViewModel.QueueResendsShown);
+
+    private async Task ResumeQueued(long? id, bool resendsShown)
+    {
+        var chat = ViewModel.ChatId;
+        if (resendsShown)
+        {
+            var ask = new ContentDialog
+            {
+                FlowDirection = Controls.LayoutDirection.Flow,
+                XamlRoot = XamlRoot,
+                Content = new TextBlock { Text = Loc.T("chat.some_of_these_already_show_in"), TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = Loc.T("chat.resume"),
+                CloseButtonText = Loc.T("common.cancel"),
+                DefaultButton = ContentDialogButton.Close,
+            };
+            try
+            {
+                if (await ask.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                return; // another dialog is open: nothing is resumed
+            }
+        }
+        // The answer is for the chat that was asked about.
+        if (ViewModel.ChatId == chat) ViewModel.ResumeQueue(id);
+    }
+
+    private void OnQueueList(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout();
+        foreach (var item in ViewModel.QueuedMessages)
+        {
+            var entry = new MenuFlyoutSubItem { Text = $"{item.StatusLabel}: {item.Preview}" };
+            if (item.Stopped) entry.Items.Add(Item(Loc.T("chat.resume"), () => _ = ResumeQueued(item.Id, item.Sent)));
+            entry.Items.Add(Item(Loc.T(item.Status == "running" ? "chat.stop_and_drop" : "chat.drop"), () => ViewModel.CancelQueued(item.Id)));
+            menu.Items.Add(entry);
+        }
+        if (menu.Items.Count > 0) menu.ShowAt((FrameworkElement)sender);
+    }
+
     private void OnTaskPause(object sender, RoutedEventArgs e) => ViewModel.TaskControl(Tagged<TaskItem>(sender).Id, "pause");
     private void OnTaskResume(object sender, RoutedEventArgs e) => ViewModel.TaskControl(Tagged<TaskItem>(sender).Id, "resume");
     private void OnTaskCancel(object sender, RoutedEventArgs e) => ViewModel.TaskControl(Tagged<TaskItem>(sender).Id, "cancel");
@@ -242,7 +293,7 @@ public sealed partial class ChatView : UserControl
     private void OnSessionsOpening(object sender, object e)
     {
         SessionsMenu.Items.Clear();
-        SessionsMenu.Items.Add(Item(Loc.T("+ เริ่ม session ใหม่"), ViewModel.NewSession));
+        SessionsMenu.Items.Add(Item(Loc.T("chat.new_session_2"), ViewModel.NewSession));
         if (ViewModel.SessionChoices.Count > 0) SessionsMenu.Items.Add(new MenuFlyoutSeparator());
         foreach (var (id, label, current) in ViewModel.SessionChoices.Take(40))
         {
@@ -256,25 +307,25 @@ public sealed partial class ChatView : UserControl
     private void OnChatMenuOpening(object sender, object e)
     {
         ChatMenu.Items.Clear();
-        var speak = new ToggleMenuFlyoutItem { Text = Loc.T("อ่านออกเสียงคำตอบอัตโนมัติ"), IsChecked = ViewModel.AutoSpeak };
+        var speak = new ToggleMenuFlyoutItem { Text = Loc.T("chat.read_new_answers_aloud"), IsChecked = ViewModel.AutoSpeak };
         speak.Click += (_, _) => ViewModel.AutoSpeak = speak.IsChecked;
         ChatMenu.Items.Add(speak);
-        ChatMenu.Items.Add(Item(Loc.T(ViewModel.Chat?.Kind == "group" ? "แก้ชื่อและสมาชิกกลุ่ม…" : "แก้ชื่อแชต…"), () => _ = EditChat()));
-        ChatMenu.Items.Add(Item(Loc.T("ดาวน์โหลดแชตนี้ (CSV)"), () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv")));
+        ChatMenu.Items.Add(Item(Loc.T(ViewModel.Chat?.Kind == "group" ? "chat.rename_and_members" : "chat.rename_chat"), () => _ = EditChat()));
+        ChatMenu.Items.Add(Item(Loc.T("chat.download_this_chat_csv"), () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv")));
         ChatMenu.Items.Add(new MenuFlyoutSeparator());
-        ChatMenu.Items.Add(Item(Loc.T("ลบแชตนี้…"), () => _ = DeleteChat()));
+        ChatMenu.Items.Add(Item(Loc.T("chat.delete_this_chat"), () => _ = DeleteChat()));
     }
 
     private async Task EditChat()
     {
         if (ViewModel.Chat is not { } chat) return;
-        var title = new TextBox { Header = "ชื่อแชต (ว่าง = ใช้ชื่อสมาชิก)", Text = chat.Title };
+        var title = new TextBox { Header = Loc.T("chat.chat_name_empty_member_names"), Text = chat.Title };
         var content = new StackPanel { Spacing = 10 };
         content.Children.Add(title);
         var boxes = new List<(CheckBox Box, string Name)>();
         if (chat.Kind == "group")
         {
-            content.Children.Add(new TextBlock { Text = "สมาชิก (คนแรกตอบเมื่อไม่ได้ @ ใคร)", FontSize = 12 });
+            content.Children.Add(new TextBlock { Text = Loc.T("chat.members_the_first_answers_when_nobody"), FontSize = 12 });
             var members = chat.AgentNames.ToList();
             foreach (var (name, shown) in ViewModel.AllAgents.OrderBy(agent => members.IndexOf(agent.Name) is var at && at >= 0 ? at : 999))
             {
@@ -285,11 +336,12 @@ public sealed partial class ChatView : UserControl
         }
         var dialog = new ContentDialog
         {
+            FlowDirection = Controls.LayoutDirection.Flow,
             XamlRoot = XamlRoot,
-            Title = chat.Kind == "group" ? "แก้กลุ่ม" : "แก้ชื่อแชต",
+            Title = chat.Kind == "group" ? Loc.T("chat.edit_group_2") : Loc.T("chat.rename_chat_2"),
             Content = new ScrollViewer { Content = content, MaxHeight = 480 },
-            PrimaryButtonText = "บันทึก",
-            CloseButtonText = "ยกเลิก",
+            PrimaryButtonText = Loc.T("common.save"),
+            CloseButtonText = Loc.T("common.cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
         if (chat.Kind == "group")
@@ -307,7 +359,7 @@ public sealed partial class ChatView : UserControl
         var chosen = boxes.Where(entry => entry.Box.IsChecked == true).Select(entry => entry.Name).ToList();
         if (chat.Kind == "group" && chosen.Count < 2)
         {
-            ViewModel.Error = "กลุ่มต้องมีสมาชิกอย่างน้อย 2 ตัว";
+            ViewModel.Error = Loc.T("chat.a_group_needs_at_least_2");
             return;
         }
         ViewModel.UpdateChat(title.Text.Trim(), chat.Kind == "group" ? chosen : null);
@@ -317,11 +369,12 @@ public sealed partial class ChatView : UserControl
     {
         var dialog = new ContentDialog
         {
+            FlowDirection = Controls.LayoutDirection.Flow,
             XamlRoot = XamlRoot,
-            Title = Loc.T("ลบแชตนี้?"),
-            Content = new TextBlock { Text = Loc.T("ข้อความและ session ทั้งหมดของแชตนี้จะหายไป (agent ยังอยู่)"), TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = Loc.T("ลบ"),
-            CloseButtonText = Loc.T("ยกเลิก"),
+            Title = Loc.T("chat.delete_this_chat_2"),
+            Content = new TextBlock { Text = Loc.T("chat.all_messages_and_sessions_of_this"), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = Loc.T("common.delete"),
+            CloseButtonText = Loc.T("common.cancel"),
             DefaultButton = ContentDialogButton.Close,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -359,29 +412,29 @@ public sealed partial class ChatView : UserControl
             item.Click += (_, _) => act();
             return item;
         }
-        menu.Items.Add(Item(message.Loved ? $"❤️ {Loc.T("เลิกถูกใจ")}" : $"🤍 {Loc.T("ถูกใจ")}", () => ViewModel.React(message.Id, ChatViewModel.Love)));
-        var react = new MenuFlyoutSubItem { Text = $"😊 {Loc.T("รีแอ็กชัน")}" };
+        menu.Items.Add(Item(message.Loved ? $"❤️ {Loc.T("chat.unlike")}" : $"🤍 {Loc.T("chat.like")}", () => ViewModel.React(message.Id, ChatViewModel.Love)));
+        var react = new MenuFlyoutSubItem { Text = $"😊 {Loc.T("chat.react")}" };
         foreach (var emoji in ChatViewModel.QuickReactions)
         {
-            react.Items.Add(Item(message.ReactionList.Contains(emoji) ? $"{emoji}  ({Loc.T("เอาออก")})" : emoji, () => ViewModel.React(message.Id, emoji)));
+            react.Items.Add(Item(message.ReactionList.Contains(emoji) ? $"{emoji}  ({Loc.T("chat.remove")})" : emoji, () => ViewModel.React(message.Id, emoji)));
         }
         menu.Items.Add(react);
-        menu.Items.Add(Item($"↩ {Loc.T("ตอบกลับ")}", () =>
+        menu.Items.Add(Item($"↩ {Loc.T("chat.reply")}", () =>
         {
             ViewModel.ReplyTo(message.Id);
             FocusComposer();
         }));
-        var forward = new MenuFlyoutSubItem { Text = $"↪ {Loc.T("ส่งต่อ")}" };
+        var forward = new MenuFlyoutSubItem { Text = $"↪ {Loc.T("chat.forward")}" };
         foreach (var (id, title) in ViewModel.ForwardTargets) forward.Items.Add(Item(title, () => ViewModel.Forward(message.Id, id)));
-        if (forward.Items.Count == 0) forward.Items.Add(new MenuFlyoutItem { Text = Loc.T("ไม่มีแชตอื่นให้ส่งต่อ"), IsEnabled = false });
+        if (forward.Items.Count == 0) forward.Items.Add(new MenuFlyoutItem { Text = Loc.T("chat.no_other_chat_to_forward_to"), IsEnabled = false });
         menu.Items.Add(forward);
-        if (message.HasText) menu.Items.Add(Item($"⧉ {Loc.T("คัดลอกข้อความ")}", () => Copy(ViewModel.TextOf(message.Id))));
-        if (!message.IsUser && message.HasText) menu.Items.Add(Item($"🔊 {Loc.T("อ่านออกเสียง")}", () => ViewModel.Speak(message.Id)));
-        menu.Items.Add(Item($"📌 {Loc.T(message.Pinned ? "เลิกปักหมุด" : "ปักหมุด")}", () => ViewModel.TogglePin(message.Id)));
+        if (message.HasText) menu.Items.Add(Item($"⧉ {Loc.T("chat.copy_text")}", () => Copy(ViewModel.TextOf(message.Id))));
+        if (!message.IsUser && message.HasText) menu.Items.Add(Item($"🔊 {Loc.T("chat.read_aloud")}", () => ViewModel.Speak(message.Id)));
+        menu.Items.Add(Item($"📌 {Loc.T(message.Pinned ? "chat.unpin" : "chat.pin")}", () => ViewModel.TogglePin(message.Id)));
         if (message.IsUser)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(Item($"⟲ {Loc.T("ย้อนกลับมาแก้ไข")}", () => _ = AskRewind(message.Id)));
+            menu.Items.Add(Item($"⟲ {Loc.T("chat.rewind_and_edit")}", () => _ = AskRewind(message.Id)));
         }
         return menu;
     }
@@ -391,7 +444,7 @@ public sealed partial class ChatView : UserControl
         var package = new DataPackage();
         package.SetText(text);
         Clipboard.SetContent(package);
-        ViewModel.Info = Loc.T("คัดลอกแล้ว");
+        ViewModel.Info = Loc.T("chat.copied");
     }
 
     private async Task AskRewind(long id)
@@ -403,15 +456,16 @@ public sealed partial class ChatView : UserControl
         }
         var dialog = new ContentDialog
         {
+            FlowDirection = Controls.LayoutDirection.Flow,
             XamlRoot = XamlRoot,
-            Title = Loc.T("ย้อนบทสนทนากลับไปก่อนข้อความนี้?"),
+            Title = Loc.T("chat.rewind_to_before_this_message"),
             Content = new TextBlock
             {
-                Text = Loc.T("ข้อความนี้และทุกอย่างหลังจากนี้จะถูกซ่อน แล้วข้อความจะกลับมาอยู่ในช่องพิมพ์ให้แก้ไขส่งใหม่ (ไฟล์ที่ agent แก้ไปจะถูกย้อนกลับเท่าที่ทำได้ ส่วนสิ่งที่จำไว้แล้วจะไม่ถูกย้อน)"),
+                Text = Loc.T("chat.this_message_and_everything_after_it"),
                 TextWrapping = TextWrapping.Wrap,
             },
-            PrimaryButtonText = Loc.T("ย้อนกลับ"),
-            CloseButtonText = Loc.T("ยกเลิก"),
+            PrimaryButtonText = Loc.T("chat.rewind"),
+            CloseButtonText = Loc.T("common.cancel"),
             DefaultButton = ContentDialogButton.Close,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -442,7 +496,7 @@ public sealed partial class ChatView : UserControl
         }
         var list = new StackPanel { Spacing = 2, MinWidth = 260, MaxWidth = 380 };
         var flyout = new Flyout { Content = new ScrollViewer { Content = list, MaxHeight = 420 } };
-        list.Children.Add(new TextBlock { Text = $"📌 {Loc.T("ข้อความที่ปักหมุด")}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+        list.Children.Add(new TextBlock { Text = $"📌 {Loc.T("chat.pinned_messages")}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
         foreach (var pin in ViewModel.Pins)
         {
             var row = new Grid { ColumnSpacing = 6 };
@@ -461,7 +515,7 @@ public sealed partial class ChatView : UserControl
                 flyout.Hide();
                 ViewModel.GoTo(pin);
             };
-            var unpin = new Button { Content = Loc.T("เลิกปักหมุด"), FontSize = 12 };
+            var unpin = new Button { Content = Loc.T("chat.unpin"), FontSize = 12 };
             unpin.Click += (_, _) =>
             {
                 flyout.Hide();
@@ -518,12 +572,12 @@ public sealed partial class ChatView : UserControl
                 recordingClock.Tick -= OnRecordingTick;
                 recordingClock.Tick += OnRecordingTick;
                 recordingClock.Start();
-                ToolTipService.SetToolTip(MicButton, "กำลังอัด… กดอีกครั้งเพื่อแนบเสียง");
+                ToolTipService.SetToolTip(MicButton, Loc.T("chat.recording_press_again_to_attach_the"));
             }
             catch (Exception problem)
             {
                 MicButton.IsChecked = false;
-                ViewModel.Error = $"อัดเสียงไม่ได้: {problem.Message} (ตรวจสิทธิ์ไมโครโฟนใน Settings → Privacy → Microphone)";
+                ViewModel.Error = Loc.T("chat.cannot_record_check_microphone_access_in", ("message", problem.Message));
             }
             return;
         }
@@ -541,7 +595,7 @@ public sealed partial class ChatView : UserControl
         finishingRecording = true;
         MicButton.IsChecked = false;
         EndRecordingUi();
-        ToolTipService.SetToolTip(MicButton, "อัดข้อความเสียง (กดอีกครั้งเพื่อส่ง)");
+        ToolTipService.SetToolTip(MicButton, Loc.T("chat.record_a_voice_message_press_again"));
         var to = recordingFor; // the chat the recording was started in, whatever is open now
         byte[] wav;
         try
@@ -550,7 +604,7 @@ public sealed partial class ChatView : UserControl
         }
         catch (Exception problem)
         {
-            ViewModel.Error = $"อัดเสียงไม่ได้: {problem.Message}";
+            ViewModel.Error = Loc.T("chat.cannot_record", ("message", problem.Message));
             return;
         }
         finally
@@ -563,7 +617,7 @@ public sealed partial class ChatView : UserControl
         // A voice message alone goes out at once, like the web's mic button — only from its own chat; one that
         // ended up elsewhere (or did not upload) waits, and nothing else is sent in its place.
         if (!here) return;
-        if (!send) ViewModel.Info = Loc.T("หยุดอัดเสียงแล้ว — ไฟล์รออยู่ ยังไม่ได้ส่ง");
+        if (!send) ViewModel.Info = Loc.T("chat.recording_stopped_the_file_is_waiting");
         else if (ViewModel.Draft.Trim().Length == 0) ViewModel.Send();
     }
 
@@ -571,7 +625,7 @@ public sealed partial class ChatView : UserControl
     private void ShowRecording()
     {
         var seconds = (int)recorder.Elapsed.TotalSeconds;
-        ViewModel.Info = $"🔴 กำลังอัดเสียง {seconds / 60}:{seconds % 60:00} · กดไมค์อีกครั้งเพื่อส่ง · Esc เพื่อยกเลิก";
+        ViewModel.Info = Loc.T("chat.recording_press_the_mic_again_to", ("minutes", seconds / 60), ("seconds", $"{seconds % 60:00}"));
     }
 
     private void OnRecordingTick(object? sender, object e)

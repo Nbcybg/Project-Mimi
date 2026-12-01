@@ -1,8 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { z } from 'zod';
-import { REASONING_EFFORTS, type AgentPermissionMode } from '@mimi/shared';
+import { REASONING_EFFORTS, type AgentPermissionMode, type FolderGrant } from '@mimi/shared';
 import type { ModelSelection } from '../providers/routing.ts';
 import { modelRefString } from '../providers/settings.ts';
 import { RESERVED_NAMES } from '../loop/prompt-vars.ts';
@@ -53,6 +54,28 @@ const FrontmatterSchema = z.strictObject({
    * `overseer` has them by construction.
    */
   overseer_powers: z.boolean().default(false),
+  /**
+   * `private`: the agent's file tools see only its own folder and the shared one, and tools
+   * that reach past folders (shell, git, browser, computer control, MCP) are off.
+   * `shared` (the default): every allowed folder.
+   */
+  workspace: z.enum(['shared', 'private']).default('shared'),
+  /** The id of a browser profile of this agent's own; left out, it uses the shared browser. */
+  browser_profile: z.string().regex(/^p-[0-9a-f]{16}$/).optional(),
+  /** The folder relative paths start from; the agent may read and write it. */
+  working_folder: z.string().min(1).optional(),
+  /** What the agent was made to work on: without a working folder of this kind it does not run. */
+  requires_folder: z.enum(['repo', 'folder']).optional(),
+  /** With a private folder: may the agent read the shared folder (it never writes it directly). */
+  shared_folder: z.enum(['none', 'read']).default('none'),
+  /** With a private folder: project folders added to it, each read only unless it says `write`. */
+  folders: z.array(z.strictObject({ path: z.string().min(1), access: z.enum(['read', 'write']).default('read') })).max(20).default([]),
+  /**
+   * Commands (shell tools): `off`, `ask` (every command, whatever was allowed before) or
+   * `normal` (the agent's ordinary permissions). Left out: `off` with a private folder, else
+   * `normal`. A folder never holds a command in, so this is a choice of its own.
+   */
+  shell_policy: z.enum(['off', 'ask', 'normal']).optional(),
   /** Skills from the skill hub this agent may use. */
   skills: z.array(z.string()).default([]),
   can_message: z.array(agentName).default([]),
@@ -67,6 +90,16 @@ const FrontmatterSchema = z.strictObject({
     })
     .prefault({}),
 });
+
+/** A new browser profile for one agent. Random, so no later agent ever gets the same one. */
+export const newBrowserProfileId = (): string => `p-${randomBytes(8).toString('hex')}`;
+
+export type ShellPolicy = 'off' | 'ask' | 'normal';
+
+/** What the agent may do with commands: what it chose, else off next to a private folder. */
+export function shellPolicyOf(agent: Pick<AgentDefinition, 'workspace' | 'shellPolicy'>): ShellPolicy {
+  return agent.shellPolicy ?? (agent.workspace === 'private' ? 'off' : 'normal');
+}
 
 export interface AgentDefinition {
   name: string;
@@ -88,6 +121,19 @@ export interface AgentDefinition {
    * only when its file says `overseer_powers: true`.
    */
   overseerPowers?: boolean;
+  /** Present when the agent works only in its own folder and the shared one. */
+  workspace?: 'private';
+  /** Present when the agent has a browser of its own (its logins are not the other agents'). */
+  browserProfile?: string;
+  /** The folder relative paths start from (private or not). */
+  workingFolder?: string;
+  requiresFolder?: 'repo' | 'folder';
+  /** Present when a private agent may read the shared folder. */
+  sharedFolder?: 'read';
+  /** Project folders a private agent was given. Kept (and ignored) while it is not private. */
+  folders?: FolderGrant[];
+  /** Present when chosen; otherwise see `shellPolicyOf`. */
+  shellPolicy?: ShellPolicy;
   skills: string[];
   /** Agents this one is allowed to message. */
   canMessage: string[];
@@ -122,7 +168,7 @@ export function parseAgentFile(source: string, origin = 'agent file'): AgentDefi
 
   // `effort` stays accepted so old agent files keep loading; it is ignored now that effort
   // belongs to the model preset (one per model choice, independent for each capability).
-  const { name, display_name, description, intro, effort: _legacyEffort, tools, lazy_tools, permissions, permission_mode, overseer_powers, skills, can_message, budgets, character, idle_motion, ...models } = parsed.data;
+  const { name, display_name, description, intro, effort: _legacyEffort, tools, lazy_tools, permissions, permission_mode, overseer_powers, workspace, browser_profile, shell_policy, working_folder, requires_folder, shared_folder, folders, skills, can_message, budgets, character, idle_motion, ...models } = parsed.data;
   return {
     name,
     displayName: display_name,
@@ -134,6 +180,13 @@ export function parseAgentFile(source: string, origin = 'agent file'): AgentDefi
     ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
     ...(permission_mode !== 'ask' ? { permissionMode: permission_mode } : {}),
     ...(overseer_powers ? { overseerPowers: true } : {}),
+    ...(workspace === 'private' ? { workspace: 'private' as const } : {}),
+    ...(browser_profile ? { browserProfile: browser_profile } : {}),
+    ...(shell_policy ? { shellPolicy: shell_policy } : {}),
+    ...(working_folder ? { workingFolder: working_folder } : {}),
+    ...(requires_folder ? { requiresFolder: requires_folder } : {}),
+    ...(shared_folder === 'read' ? { sharedFolder: 'read' as const } : {}),
+    ...(folders.length > 0 ? { folders } : {}),
     skills,
     canMessage: can_message,
     ...(character !== 'sprite' ? { character } : {}),
@@ -169,10 +222,25 @@ export function listAgents(agentsDir: string): string[] {
     .sort();
 }
 
-/** Looks agents up by name. Files are read on every call, so edits apply to the next run. */
+/** An agent whose file cannot be loaded, and why. */
+export interface AgentFileProblem {
+  name: string;
+  file: string;
+  /** Starts with the file's path. */
+  message: string;
+}
+
+/**
+ * Looks agents up by name. Files are read on every call, so edits apply to the next run.
+ * These are files people write by hand, so one that cannot be loaded is left out of the
+ * list and reported; it never costs the other agents.
+ */
 export class AgentCatalog {
   private readonly agentsDir: string;
   private readonly modelOverrides: () => Record<string, string>;
+  private report = (problem: AgentFileProblem): void => console.warn(`agent "${problem.name}" skipped: ${problem.message}`);
+  /** Agent name -> the problem already told, so reading the list again does not repeat it. */
+  private readonly reported = new Map<string, string>();
 
   /** `modelOverrides` maps agent name -> chat model chosen in the app; it beats the agent file. */
   constructor(agentsDir: string, modelOverrides: () => Record<string, string> = () => ({})) {
@@ -186,15 +254,61 @@ export class AgentCatalog {
     return model ? { ...agent, models: { ...agent.models, model } } : agent;
   }
 
+  /** The agents that can be loaded, so `get` works for each of them. */
   names(): string[] {
-    return listAgents(this.agentsDir);
+    return this.scan().agents.map((agent) => agent.name);
   }
 
   list(): Array<{ name: string; displayName: string; description: string }> {
-    return this.names().map((name) => {
-      const agent = this.get(name);
-      return { name: agent.name, displayName: agent.displayName || agent.name, description: agent.description };
-    });
+    return this.scan().agents.map((agent) => ({ name: agent.name, displayName: agent.displayName || agent.name, description: agent.description }));
+  }
+
+  /**
+   * Every agent that has a file, loadable or not. For questions about what exists ("is this
+   * name taken?", "is this agent gone?"), where a broken file must not pass for no agent.
+   */
+  allNames(): string[] {
+    return listAgents(this.agentsDir);
+  }
+
+  has(name: string): boolean {
+    return this.allNames().includes(name);
+  }
+
+  problems(): AgentFileProblem[] {
+    return this.scan().problems;
+  }
+
+  /** Where problems are told from now on; the ones that exist already are told at once. */
+  reportTo(report: (problem: AgentFileProblem) => void): void {
+    this.report = report;
+    this.reported.clear();
+    this.scan();
+  }
+
+  private scan(): { agents: AgentDefinition[]; problems: AgentFileProblem[] } {
+    const agents: AgentDefinition[] = [];
+    const problems: AgentFileProblem[] = [];
+    for (const name of this.allNames()) {
+      try {
+        agents.push(loadAgent(this.agentsDir, name));
+        this.reported.delete(name); // mended: if it breaks again, that is said again
+      } catch (error) {
+        const file = agentFile(this.agentsDir, name);
+        const reason = (error as Error).message;
+        const problem = { name, file, message: reason.includes(file) ? reason : `${file}: ${reason}` };
+        problems.push(problem);
+        if (this.reported.get(name) === problem.message) continue;
+        // Marked first: telling it may read the agents again.
+        this.reported.set(name, problem.message);
+        try {
+          this.report(problem);
+        } catch (failure) {
+          console.warn(`${problem.message} (not reported: ${(failure as Error).message})`);
+        }
+      }
+    }
+    return { agents, problems };
   }
 }
 
@@ -213,6 +327,13 @@ export function serializeAgent(agent: AgentDefinition): string {
   if (agent.permissions && Object.keys(agent.permissions).length > 0) frontmatter.permissions = agent.permissions;
   if (agent.permissionMode && agent.permissionMode !== 'ask') frontmatter.permission_mode = agent.permissionMode;
   if (agent.overseerPowers) frontmatter.overseer_powers = true;
+  if (agent.workspace === 'private') frontmatter.workspace = 'private';
+  if (agent.browserProfile) frontmatter.browser_profile = agent.browserProfile;
+  if (agent.shellPolicy) frontmatter.shell_policy = agent.shellPolicy;
+  if (agent.workingFolder) frontmatter.working_folder = agent.workingFolder;
+  if (agent.requiresFolder) frontmatter.requires_folder = agent.requiresFolder;
+  if (agent.sharedFolder) frontmatter.shared_folder = agent.sharedFolder;
+  if (agent.folders && agent.folders.length > 0) frontmatter.folders = agent.folders;
   if (agent.skills.length > 0) frontmatter.skills = agent.skills;
   frontmatter.can_message = agent.canMessage;
   if (agent.character && agent.character !== 'sprite') frontmatter.character = agent.character;
@@ -221,10 +342,14 @@ export function serializeAgent(agent: AgentDefinition): string {
   return `---\n${stringifyYaml(frontmatter).trimEnd()}\n---\n${agent.systemPrompt.trim()}\n`;
 }
 
-/** Writes an agent file. The definition is re-parsed first, so an invalid one never reaches disk. */
+/**
+ * Writes an agent file. The definition is re-parsed first, so an invalid one never reaches disk.
+ * A file that is there but cannot be loaded is never written over: nobody saw what is in it.
+ */
 export function saveAgent(agentsDir: string, agent: AgentDefinition): AgentDefinition {
   const source = serializeAgent(agent);
   const parsed = parseAgentFile(source, `agent "${agent.name}"`);
+  if (fs.existsSync(agentFile(agentsDir, parsed.name))) loadAgent(agentsDir, parsed.name);
   fs.mkdirSync(path.join(agentsDir, parsed.name), { recursive: true });
   fs.writeFileSync(agentFile(agentsDir, parsed.name), source, 'utf8');
   return parsed;
@@ -236,7 +361,12 @@ export function deleteAgent(agentsDir: string, name: string): boolean {
   if (!AGENT_NAME.test(name) || !fs.existsSync(path.join(folder, AGENT_FILE))) return false;
   fs.rmSync(folder, { recursive: true, force: true });
   for (const other of listAgents(agentsDir)) {
-    const agent = loadAgent(agentsDir, other);
+    let agent: AgentDefinition;
+    try {
+      agent = loadAgent(agentsDir, other);
+    } catch {
+      continue; // a broken file is left as written; it must not stop the delete half way
+    }
     if (agent.canMessage.includes(name)) {
       saveAgent(agentsDir, { ...agent, canMessage: agent.canMessage.filter((peer) => peer !== name) });
     }

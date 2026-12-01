@@ -5,7 +5,8 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { isOrganizerReadOnly, organizeFilesTool, undoOrganizeTool } from '@mimi/pc-agent';
 
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-organize-')));
+// The organizer reports canonical paths; only the native realpath expands Windows short names.
+const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-organize-')));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 let counter = 0;

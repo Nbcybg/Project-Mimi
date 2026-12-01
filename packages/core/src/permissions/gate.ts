@@ -64,6 +64,8 @@ export interface ModeOptions {
   agent?: string;
   /** The agent's own default for tools that would need approval (see AgentPermissionMode). */
   mode?: AgentPermissionMode;
+  /** The user is asked for this very call: no grant, "allow" rule or agent mode answers for them. */
+  everyTime?: boolean;
 }
 
 export type PermissionAsk = Omit<PermissionRequest, 'id' | 'timeoutMs' | 'createdAt'>;
@@ -307,6 +309,9 @@ export class PermissionGate {
 
   /** How a call to `tool` is handled: run it, ask the user first, or refuse outright. */
   modeFor(tool: string, risk: RiskLevel, traceId?: string, options: ModeOptions = {}): 'auto' | 'ask' | 'deny' {
+    if (options.everyTime) {
+      return this.modeFor(tool, risk, traceId, { ...options, everyTime: false }) === 'deny' ? 'deny' : 'ask';
+    }
     const explicit = options.overrides?.[tool];
     const mode = options.mode;
     if (mode === 'deny') {

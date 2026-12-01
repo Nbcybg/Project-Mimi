@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { embedMany, generateText } from 'ai';
-import type { AgentEvent, CalendarChangeView, ConnectorRuntime, HistoryMessage, Notification, WorkflowRunResult } from '@mimi/shared';
-import { type AgentDefinition, AgentCatalog, saveAgent } from './agents/loader.ts';
+import type { AgentEvent, CalendarChangeView, ConnectorRuntime, HistoryMessage, Notification, ToolContext, WorkflowRunResult } from '@mimi/shared';
+import { type AgentDefinition, AgentCatalog, saveAgent, shellPolicyOf } from './agents/loader.ts';
 import type { AppSettings } from './app/app-settings.ts';
 import { SecretStore } from './app/secrets.ts';
 import {
@@ -62,6 +62,10 @@ import { AuthStore } from './providers/auth-store.ts';
 import { ChatGptPlan } from './providers/chatgpt-plan.ts';
 import { loadCatalog, type ModelCatalog } from './providers/catalog.ts';
 import { ProviderStore } from './providers/provider-store.ts';
+import { RuntimeService } from './providers/runtimes/service.ts';
+import { browserProfileForgetTool, WORKSPACES_DIR } from '@mimi/pc-agent';
+import { AgentWorkspaces, ConfinedExecutor } from './workspaces/agent-workspaces.ts';
+import { createShareTools, FileTransferStore, SHARE_TOOL_NAMES } from './workspaces/file-transfers.ts';
 import { type ModelInfo, parseModelRef, ProviderRegistry, providerOptionsFor } from './providers/registry.ts';
 import { ModelRouter, type ModelService } from './providers/routing.ts';
 import { loadSettings, type Settings } from './providers/settings.ts';
@@ -72,16 +76,17 @@ import { CalendarSync } from './calendar/sync.ts';
 import {
   createSkillFileTool,
   createUseSkillTool,
+  skillInstructions,
   loadPersona,
   loadSkills,
-  readSkillBody,
-  renderSkillFiles,
   renderSkillIndex,
   type Skill,
   type SkillRunner,
 } from './skills/skills.ts';
+import type { ToolDefinition } from './tools/registry.ts';
+import { McpSkillStore, remoteSkill } from './skills/mcp-skills.ts';
 import { HookEngine } from './hooks/hooks.ts';
-import { makePcRunner, type PcLink, RoutingExecutor } from './tools/executor.ts';
+import { BrowserProfileExecutor, makePcRunner, type PcLink, RoutingExecutor } from './tools/executor.ts';
 import { createToolRegistry } from './tools/index.ts';
 import { createExportTools } from './tools/export-tools.ts';
 import { createBrowserSecretTools } from './tools/browser-secret-tools.ts';
@@ -146,6 +151,8 @@ export interface CoreListeners {
   nodesChanged?: () => void;
   /** A skill file was added, changed or removed. */
   skillsChanged?: () => void;
+  /** The chat channels that read a Telegram bot. */
+  telegramChannels?: () => TelegramListener[];
   /** An OAuth sign-in finished (the account now has a fresh token). */
   oauthChanged?: () => void;
   /** Calendar subscription or delta state changed (broadcast to open screens). */
@@ -161,6 +168,10 @@ export interface CoreOptions {
   settings?: Settings;
   catalog?: ModelCatalog;
   models?: ModelService;
+  runtimes?: RuntimeService;
+  /** Tests point the messengers somewhere else. */
+  telegram?: { apiBase?: string; pollSeconds?: number; retryMs?: number };
+  slack?: { apiBase?: string; retryMs?: number };
 }
 
 export interface Core {
@@ -172,6 +183,12 @@ export interface Core {
   chatgptPlan: ChatGptPlan;
   /** Connected providers as syncable files under `providers/`. */
   providers: ProviderStore;
+  /** Agent CLIs and local model servers on this machine. */
+  runtimes: RuntimeService;
+  /** Per-agent folders (`workspace: private`). */
+  workspaces: AgentWorkspaces;
+  /** The manifest of files agents handed each other. */
+  fileTransfers: FileTransferStore;
   agents: AgentCatalog;
   /** Name of the agent used when none is given; null while no agent exists. */
   defaultAgentName(): string | null;
@@ -189,8 +206,16 @@ export interface Core {
   /** The situation gallery of each agent. */
   gallery: GalleryStore;
   attachments: AttachmentStore;
-  /** The skill hub as it is on disk right now. */
+  /** The skill hub as it is on disk right now, with the approved skills of MCP servers. */
   skills(): Skill[];
+  /** The same without the MCP ones: the names that are the user's own (or ship with the app). */
+  localSkills(): Skill[];
+  /** Skills MCP servers offer, and the user's approvals of them. */
+  mcpSkills: McpSkillStore;
+  /** Starts or stops reading bots after the Telegram listeners changed. */
+  syncTelegram(): void;
+  /** Deletes an agent's own browser profile (logins, cookies) from the computer that has it. */
+  forgetBrowserProfile(profile: string): Promise<void>;
   /** The tool pool: built-in tools, custom tools and their presets. */
   tools: ToolPool;
   /** Native connector specs and calls (Slack in Phase 0). */
@@ -351,9 +376,12 @@ export async function createCore(
   const auth = new AuthStore(config.authPath);
   const providerStore = new ProviderStore(config.providersDir);
   const chatgptPlan = new ChatGptPlan(path.join(path.dirname(config.authPath), 'chatgpt-plan.json'));
+  const runtimes = options.runtimes ?? new RuntimeService({ dir: config.runtimesDir, cwd: () => config.allowedDirs[0]! });
   const registry = new ProviderRegistry(catalog, settings.provider, process.env, {
     auth,
     chatgptPlan,
+    runtimeModel: (providerId, modelId) => runtimes.model(providerId, modelId),
+    claudeProvider: () => runtimes.claudeProvider(),
     // Provider files win over the legacy app-settings store.
     extra: () => ({ ...(options.app?.providerDefs() ?? {}), ...providerStore.defs() }),
     listed: () => ({ ...(options.app?.listedModels() ?? {}), ...providerStore.listed() }),
@@ -385,9 +413,27 @@ export async function createCore(
   const chats = new ChatStore(db);
   const status = new StatusStore(db);
   const memos = new MemoStore(db);
-  const wardrobe = new WardrobeStore(config.wardrobeDir, () => agents.names());
+  const wardrobe = new WardrobeStore(config.wardrobeDir, () => agents.allNames());
   const backgrounds = new BackgroundStore(config.backgroundsDir);
   const gallery = new GalleryStore(config.agentsDir);
+  const workspaces = new AgentWorkspaces({
+    base: () => config.allowedDirs[0]!,
+    declared: (name) => {
+      const agent = agents.get(name);
+      return {
+        private: agent.workspace === 'private',
+        shell: shellPolicyOf(agent),
+        sharedRead: agent.sharedFolder === 'read',
+        folders: agent.folders ?? [],
+        ...(agent.workingFolder ? { workingFolder: agent.workingFolder } : {}),
+        ...(agent.requiresFolder ? { requiresFolder: agent.requiresFolder } : {}),
+      };
+    },
+    allowedDirs: () => config.allowedDirs,
+    pcOnline: () => options.pc?.online === true,
+    agentsDir: config.agentsDir,
+    protectedDirs: [config.agentsDir, config.dataDir, config.skillsDir, config.workflowsDir, config.toolsDir, config.nodesDir, config.providersDir, config.triggersDir],
+  });
   const attachments = new AttachmentStore(db, config.filesDir, {
     // A cloud user's disk is bounded: the settings screen owns this number. It counts chat
     // media only (which expires); pictures and models the user keeps have their own quota.
@@ -487,13 +533,24 @@ export async function createCore(
   // works right away; a file broken by hand must not stop every agent, so the last good
   // list is kept. The index only changes when a skill does, which keeps the prefix cacheable.
   let knownSkills = loadSkills(config.skillsDir);
-  const currentSkills = (): Skill[] => {
+  /** Skills in the user's folder and the ones that ship with the app. */
+  const localSkills = (): Skill[] => {
     try {
       knownSkills = loadSkills(config.skillsDir);
     } catch {
       // keep the last list that loaded
     }
     return knownSkills;
+  };
+  /** Set once the MCP hub exists, further down. */
+  let mcpSkills: McpSkillStore | undefined;
+  /** Those, plus the approved skills of MCP servers; a name of the user's own always wins. */
+  const currentSkills = (): Skill[] => {
+    const local = localSkills();
+    if (!mcpSkills) return local;
+    const remote = mcpSkills.usable(new Set(local.map((skill) => skill.name)));
+    if (remote.length === 0) return local;
+    return [...local, ...remote.map((entry) => remoteSkill(mcpSkills!, entry))].sort((a, b) => a.name.localeCompare(b.name));
   };
   const skillsOf = (agent: { skills: string[] }) =>
     currentSkills().filter((skill) => agent.skills.includes(skill.name));
@@ -668,7 +725,10 @@ export async function createCore(
     configPath: path.join(config.toolsDir, 'mcp', 'servers.json'),
     cachePath: path.join(config.dataDir, 'mcp-tools.json'),
     secret: (name) => secrets.get(name) ?? process.env[name],
+    // A new skill list can end an approval or offer a new skill: the screens read it again.
+    skillsChanged: () => listeners.skillsChanged?.(),
   });
+  mcpSkills = new McpSkillStore(path.join(config.toolsDir, 'mcp', 'skills.json'), mcp);
   const toolPool = new ToolPool(tools, toolStore, secrets, mcp, pcRunner);
   // A quiet health check keeps an unreachable MCP server from looking alive forever.
   const mcpHealthTimer = setInterval(() => void mcp.healthCheck(), 15 * 60_000);
@@ -706,6 +766,11 @@ export async function createCore(
     // A muted agent still lands in the inbox, but no live toast, chime or push.
     if (!notifications.muted(notification.agent)) listeners.notification?.({ ...notification, id: item.id });
   };
+  // A broken agent file is skipped, so the person has to be told which one and why.
+  agents.reportTo(({ name, message }) => {
+    console.warn(`agent "${name}" skipped: ${message}`);
+    notify({ kind: 'info', title: `ไฟล์ของ agent "${name}" เสีย — ข้าม agent นี้จนกว่าจะแก้`, body: message });
+  });
   /** New mail in the watched accounts arrives as inbox notifications (push mail). */
   mailWatch = new MailWatch({
     dir: config.dataDir,
@@ -802,9 +867,40 @@ export async function createCore(
   }
 
   const fileSnapshots = new FileSnapshots(db);
-  const executor = new ToolFileExecutor(
-    new SnapshotExecutor(new RoutingExecutor({ pc: options.pc, localPcTools: config.localPcTools }), fileSnapshots, { pc: options.pc, localPcTools: config.localPcTools }),
-    attachments,
+  // Outermost, so every call of a private agent is confined before anything else sees it.
+  const executor = new ConfinedExecutor(
+    new BrowserProfileExecutor(
+      new ToolFileExecutor(
+        new SnapshotExecutor(new RoutingExecutor({ pc: options.pc, localPcTools: config.localPcTools }), fileSnapshots, { pc: options.pc, localPcTools: config.localPcTools }),
+        attachments,
+      ),
+      // An agent that cannot be read does not fall back to the shared logins: the call fails.
+      (name) => (name !== OVERSEER_NAME && agents.has(name) ? agents.get(name).browserProfile : undefined),
+    ),
+    workspaces,
+  );
+  /** Deletes an agent's own browser profile where the browser runs; says so when it cannot. */
+  async function forgetBrowserProfile(profile: string): Promise<void> {
+    const context = { traceId: randomUUID(), thread: 'agents', agent: 'mimi', allowedDirs: config.allowedDirs };
+    try {
+      if (options.pc?.online) await options.pc.execute('browser_profile_forget', { profile }, context);
+      else if (config.localPcTools) await browserProfileForgetTool.execute({ profile }, context);
+      else throw new Error('the computer with the browser is not connected');
+    } catch (error) {
+      // The id is never used again, so no other agent can reach what is left behind.
+      console.warn(`browser profile ${profile} was not deleted: ${(error as Error).message}`);
+      notify({ kind: 'info', title: 'ลบข้อมูลเบราว์เซอร์ของ agent ไม่ได้', body: `โฟลเดอร์ ${profile} (การล็อกอินและคุกกี้) ยังอยู่บนเครื่องที่เปิดเบราว์เซอร์ ใน browser-profile-agents ข้าง ๆ โปรไฟล์ของ Mimi ลบเองได้` });
+    }
+  }
+
+  const fileTransfers = new FileTransferStore(db);
+  tools.register(
+    ...createShareTools({
+      store: fileTransfers,
+      run: (tool, input, context) => executor.execute(tool, input, context),
+      location: () => (options.pc?.online ? 'pc' : 'core'),
+      agentNames: () => agents.names(),
+    }),
   );
   const permissionGate = new PermissionGate(broker, {
     timeoutMs: config.permissionTimeoutMs,
@@ -886,6 +982,7 @@ export async function createCore(
     memory,
     usage,
     models,
+    runtimes,
     tools: toolPool,
     executor,
     gate: permissionGate,
@@ -908,6 +1005,18 @@ export async function createCore(
     projectRoots: config.projectRoots,
     timezone: () => config.timezone,
     mesh,
+    workspaces,
+    // What a private agent is told its folders are: on the machine its file tools run on.
+    workspacePaths: (name) => {
+      const base = options.pc?.online ? options.pc.allowedDirs[0] : undefined;
+      if (base === undefined) {
+        const [own, shared] = workspaces.folders(name).allowedDirs;
+        return { own: own!, shared: shared! };
+      }
+      const slash = base.includes('\\') ? '\\' : '/';
+      const root = [base.replace(/[\\/]+$/, ''), WORKSPACES_DIR].join(slash);
+      return { own: [root, 'Agents', name].join(slash), shared: [root, 'Shared'].join(slash) };
+    },
     workingDir: () => (options.pc?.online ? options.pc.allowedDirs[0] : config.allowedDirs[0]),
     promptExtras: (agent) => {
       const own = skillsOf(agent);
@@ -915,11 +1024,18 @@ export async function createCore(
         own.length > 0
           ? renderSkillIndex(own, 'use_skill')
           : agent.tools.includes('load_skill')
-            ? renderSkillIndex(currentSkills())
+            ? renderSkillIndex(localSkills())
             : '';
       // Repo rules (AGENTS.md / CLAUDE.md / .mimi/rules.md) of the folders the agent may
       // work in: project roots when set, else every allowed folder's top level.
-      const rules = projectRules.render(config.projectRoots.length > 0 ? config.projectRoots : config.allowedDirs);
+      // A private agent reads the rules of its own folder only (the shared one is written by every agent).
+      // Granted project folders bring their rules too.
+      const folders = workspaces.isPrivate(agent.name) ? workspaces.folders(agent.name) : undefined;
+      const rules = projectRules.render(
+        folders
+          ? [...folders.allowedDirs, ...folders.readOnlyDirs.filter((folder) => folder !== folders.sharedDir)]
+          : [...(agent.workingFolder ? [agent.workingFolder] : []), ...(config.projectRoots.length > 0 ? config.projectRoots : config.allowedDirs)],
+      );
       return [persona, profileBlock(agent.name), index, agent.tools.includes('status_set') ? wardrobe.renderIndex() : '', rules]
         .filter(Boolean)
         .join('\n\n');
@@ -949,7 +1065,9 @@ export async function createCore(
       const own = skillsOf(agent);
       // The Overseer's powers: the reserved agent has them by construction; any other agent
       // only when its file says `overseer_powers: true`.
-      const powers = agent.name === OVERSEER_NAME || agent.overseerPowers === true;
+      // The powers can rewrite agent files, this agent's own included: never with a private folder.
+      const confined = agent.workspace === 'private' || workspaces.isPrivate(agent.name);
+      const powers = agent.name === OVERSEER_NAME || (agent.overseerPowers === true && !confined);
       if (powers && agent.name !== OVERSEER_NAME) {
         // The powers carry run_shell, so the untrusted/shell rule has to hold here too —
         // a shell in the injected capabilities would otherwise slip past the tool selection.
@@ -1046,7 +1164,8 @@ export async function createCore(
           : [];
       // Workflows with an "agent tool" trigger this agent may call (its own, or ones that list it).
       const flows = workflowsOfKind('tool')
-        .filter((workflow) => workflowToolCallers(workflow).includes(agent.name))
+        // Another agent's workflow runs with that agent's folders: a private agent only calls its own.
+        .filter((workflow) => workflowToolCallers(workflow).includes(agent.name) && (!confined || workflow.agent === agent.name))
         .map((workflow) => createWorkflowTool(workflow, (items) => runWorkflowWithHandler(workflow, items, 'tool')));
       const runOwnedWorkflow = async (owner: string, name: string, input?: JsonValue) => {
         const workflow = workflows.get(owner, name);
@@ -1123,12 +1242,20 @@ export async function createCore(
         .filter((name) => !agent.tools.includes(name))
         .map((name) => toolPool.get(name))
         .filter((tool): tool is NonNullable<typeof tool> => tool !== undefined);
+      // A private agent needs these to hand files over, and so do the agents that can message one.
+      const shares =
+        confined || agent.canMessage.some((peer) => workspaces.isPrivate(peer))
+          ? SHARE_TOOL_NAMES.filter((name) => !agent.tools.includes(name))
+              .map((name) => toolPool.get(name))
+              .filter((tool): tool is NonNullable<typeof tool> => tool !== undefined)
+          : [];
       return [
+        ...shares,
         ...taskTools,
         ...overseer,
         ...overseerCapabilities,
         ...workTools,
-        ...(own.length > 0 ? [createUseSkillTool(own, runSkill), createSkillFileTool(own)] : []),
+        ...(own.length > 0 ? ownSkillTools(agent, own, powers) : []),
         ...flows,
         ...authoring,
       ];
@@ -1204,25 +1331,61 @@ export async function createCore(
     return done.text.trim() || '(the agent returned no text)';
   };
 
+  /** Posts as an agent for a workflow; `folders` is where file paths may point. */
+  function speakWith(agentName: string | null, text: string, files: string[], folders?: string[]): void {
+    const speaker = agentName ?? defaultAgentName() ?? 'system';
+    // Resolved first: a missing file fails the node before anything is posted.
+    const ids = chatFiles(files, speaker, folders ?? (workspaces.isPrivate(speaker) ? workspaces.folders(speaker).allowedDirs : config.allowedDirs));
+    const posted = postAs(speaker, text, randomUUID());
+    if (ids.length > 0) attachments.link(ids, posted.messageId);
+    if (posted.chatId !== undefined) {
+      listeners.chatChanged?.(posted.chatId);
+      listeners.agentPosted?.(posted.chatId, speaker, text);
+    }
+  }
+
+  /** A tool as a workflow node runs it: confined when the workflow's owner or the acting agent is. */
+  function fencedTool(name: string, owner?: string) {
+    const tool = toolPool.get(name);
+    if (!tool) return undefined;
+    return {
+      ...tool,
+      execute: async (input: never, context: ToolContext, settings?: never) => {
+        const who = owner ?? context.agent;
+        const why = workspaces.refusal(who, tool, true);
+        if (why) throw new Error(`"${name}" is off for "${who}": ${why}.`);
+        const writing = workspaces.writeRefusal(who, tool, input);
+        if (writing) throw new Error(writing);
+        return workspaces.explaining(who, tool, () => tool.execute(input, workspaces.context(context, who, tool), settings as never));
+      },
+    };
+  }
+
   const workflowRunner: WorkflowRunnerDeps = {
     runAgent: runWorkflowAgent,
-    tool: (name) => toolPool.get(name),
+    // A tool node calls the tool itself, past the executor: the same rule is applied here, for
+    // the agent the node acts as.
+    tool: (name) => fencedTool(name),
+    scoped: (owner) => {
+      const settings = workspaces.settings(owner);
+      if (!settings.private && !settings.workingFolder && !settings.requiresFolder) return workflowRunner;
+      // The folders a file node works with, for an agent confined to its own or started in one.
+      const folders = workspaces.context({ traceId: 'workflow', thread: 'workflow', agent: owner, allowedDirs: config.allowedDirs }, owner).allowedDirs;
+      return {
+        ...workflowRunner,
+        allowedDirs: folders,
+        projectRoots: [],
+        tool: (name) => fencedTool(name, owner),
+        explainFailure: (message) => workspaces.explainFailure(owner, message),
+        speak: (agentName, text, files = []) => speakWith(agentName, text, files, folders),
+      };
+    },
     connector: connectors,
     notify: notifyUser,
-    speak: (agentName, text, files = []) => {
-      const speaker = agentName ?? defaultAgentName() ?? 'system';
-      // Resolved first: a missing file fails the node before anything is posted.
-      const ids = chatFiles(files, speaker);
-      const posted = postAs(speaker, text, randomUUID());
-      if (ids.length > 0) attachments.link(ids, posted.messageId);
-      if (posted.chatId !== undefined) {
-        listeners.chatChanged?.(posted.chatId);
-        listeners.agentPosted?.(posted.chatId, speaker, text);
-      }
-    },
+    speak: (agentName, text, files = []) => speakWith(agentName, text, files),
     requestApproval: async (request) => {
       const decision = approvals.request(request);
-      const chatId = agents.names().includes(request.agent) ? chats.directChat(request.agent).id : undefined;
+      const chatId = agents.has(request.agent) ? chats.directChat(request.agent).id : undefined;
       notify({ kind: 'approval', title: 'รออนุมัติ', body: request.text, agent: request.agent, ...(chatId !== undefined ? { chatId } : {}) });
       return decision;
     },
@@ -1425,8 +1588,9 @@ export async function createCore(
 
   const telegram = new TelegramHub({
     secret: (name) => secrets.get(name),
-    listeners: (): TelegramListener[] =>
-      workflowsOfKind('telegram').map((workflow) => {
+    ...options.telegram,
+    // Telegram lets one program read a bot: chat channels share the loop of the workflows.
+    listeners: (): TelegramListener[] => [...(listeners.telegramChannels?.() ?? []), ...workflowsOfKind('telegram').map((workflow): TelegramListener => {
         const config = workflow.trigger.config as Record<string, unknown>;
         return {
           id: `${workflow.agent}/${workflow.name}`,
@@ -1436,7 +1600,7 @@ export async function createCore(
           pattern: String(config.pattern ?? ''),
           run: (item) => runWorkflowWithHandler(workflow, [item], 'telegram'),
         };
-      }),
+      })],
     cursor: { get: (key) => workflowState.cursor(key), set: (key, value) => workflowState.setCursor(key, value) },
     report: (message) => notify({ kind: 'info', title: 'Telegram', body: message }),
   });
@@ -1604,6 +1768,27 @@ export async function createCore(
   }
 
   /**
+   * `use_skill` and `read_skill_file` for the skills an agent was given. A skill of an MCP
+   * server is third-party text, under the same rule as a tool that reads it: not next to a
+   * shell, the agent's own or the one a command-line runtime brings.
+   */
+  function ownSkillTools(agent: AgentDefinition, own: Skill[], powers: boolean): ToolDefinition[] {
+    const hasShell = powers || agent.tools.flatMap((name) => mcp.expand(name) ?? [name]).some((name) => toolPool.get(name)?.risk === 'shell');
+    const remote = {
+      refuse: (skill: Skill): string | undefined =>
+        skill.remote?.untrusted && hasShell
+          ? `E-PERMISSION: skill "${skill.name}" comes from MCP server "${skill.remote.server}" (third-party content), and "${agent.name}" has a shell. Give the skill to an agent without a shell, or mark the server as not carrying third-party content if you run it yourself.`
+          : undefined,
+    };
+    const use = createUseSkillTool(own, runSkill, remote);
+    const thirdParty = own.some((skill) => skill.remote?.untrusted) && !hasShell;
+    return [
+      thirdParty ? { ...(use as ToolDefinition), untrustedInput: true } : (use as ToolDefinition),
+      createSkillFileTool(own, remote) as ToolDefinition,
+    ];
+  }
+
+  /**
    * A skill with its own model runs as a separate job: the skill's instructions are the
    * system prompt, the model and tools are the skill's, and only the result comes back.
    */
@@ -1611,7 +1796,7 @@ export async function createCore(
     const owner = agents.get(context.agent);
     const worker = {
       ...owner,
-      systemPrompt: `${readSkillBody(skill)}${renderSkillFiles(skill)}`,
+      systemPrompt: await skillInstructions(skill, context.signal),
       models: { ...owner.models, model: skill.model },
       // A skill that runs as its own job reads its own bundled files through the registry's
       // read_skill_file; no other tool is added to the skill's list.
@@ -1693,7 +1878,7 @@ export async function createCore(
    * Attachment ids for files a workflow posts: ids found in the text (a file that already
    * belongs to a message is copied, so it stays there too) or paths in the allowed folders.
    */
-  function chatFiles(entries: string[], speaker: string): string[] {
+  function chatFiles(entries: string[], speaker: string, folders: string[]): string[] {
     const ids: string[] = [];
     for (const entry of entries) {
       const found = entry.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi);
@@ -1705,7 +1890,7 @@ export async function createCore(
         }
         continue;
       }
-      const file = allowedPath(entry, config.allowedDirs);
+      const file = allowedPath(entry, folders);
       if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`chat node: "${entry}" is not a file`);
       if (fs.statSync(file).size > MAX_ATTACHMENT_BYTES) throw new Error(`chat node: "${entry}" is larger than 25 MB`);
       const saved = attachments.save({ name: path.basename(file), mime: kindOfFile(file).mime, data: fs.readFileSync(file) });
@@ -1722,7 +1907,7 @@ export async function createCore(
   function postAs(speaker: string, text: string, traceId: string): { chatId?: number; messageId: number } {
     let chatId: number | undefined;
     let thread = USER_THREAD;
-    if (agents.names().includes(speaker)) {
+    if (agents.has(speaker)) {
       const chat = chats.directChat(speaker);
       const { session } = chats.currentSession(chat.id, sessionIdleMs(), sessionMaxTokens());
       chats.touch(session.id);
@@ -1956,6 +2141,9 @@ export async function createCore(
     auth,
     chatgptPlan,
     providers: providerStore,
+    runtimes,
+    workspaces,
+    fileTransfers,
     agents,
     defaultAgentName,
     models,
@@ -1969,6 +2157,10 @@ export async function createCore(
     gallery,
     attachments,
     skills: currentSkills,
+    localSkills,
+    mcpSkills: mcpSkills!,
+    forgetBrowserProfile,
+    syncTelegram: () => telegram.sync(),
     tools: toolPool,
     connectors,
     importedConnectors,

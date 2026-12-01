@@ -237,7 +237,7 @@ test('HTTP: a session reaches only its own core; the core token never leaves the
   assert.deepEqual(Object.keys(JSON.parse(body) as object).sort(), ['expiresAt', 'recoveryCodes', 'twoFactor', 'username', 'webhookBase']);
   for (const person of Object.values(booted.people)) assert.ok(!body.includes(person.coreToken));
 
-  assert.deepEqual(await (await fetch(`${booted.http}/health`)).json(), { ok: true, version: JSON.parse(fs.readFileSync('package.json', 'utf8')).version, api: API_VERSION, minClientApi: MIN_CLIENT_API, accounts: true });
+  assert.deepEqual(await (await fetch(`${booted.http}/health`)).json(), { ok: true, version: JSON.parse(fs.readFileSync('package.json', 'utf8')).version, api: API_VERSION, minClientApi: MIN_CLIENT_API, accounts: true, license: 'AGPL-3.0-only', source: 'https://github.com/Nbcybg/Project-Mimi' });
   assert.equal((await fetch(`${booted.http}/`)).status, 404, 'the gateway serves no page');
   assert.equal((await fetch(`${booted.http}/app/show`, { method: 'POST' })).status, 404);
 });

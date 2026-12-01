@@ -10,6 +10,7 @@ using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using Windows.System;
+using Mimi.Core;
 
 namespace Mimi.App.Views;
 
@@ -183,7 +184,7 @@ public sealed partial class ChatView
         }
         catch (Exception error)
         {
-            ViewModel.Error = $"วางรูปไม่ได้: {error.Message}";
+            ViewModel.Error = Loc.T("chat.could_not_paste_the_picture", ("message", error.Message));
         }
     }
 }

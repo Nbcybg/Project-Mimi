@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Mimi.Core.Hub;
+using Mimi.Core;
 
 namespace Mimi.App.Controls;
 
@@ -244,10 +245,10 @@ public sealed class JsonForm : StackPanel
     private FrameworkElement Choice(FieldSpec field)
     {
         var current = Show(Get(field.Path));
-        var box = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "(ว่าง)" };
+        var box = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = Loc.T("form.empty") };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, field.Label);
         var options = Options(field).ToList();
-        if (!options.Any(option => option.Value.Length == 0)) options.Insert(0, ("", "(ว่าง)"));
+        if (!options.Any(option => option.Value.Length == 0)) options.Insert(0, ("", Loc.T("form.empty")));
         if (current.Length > 0 && !options.Any(option => option.Value == current)) options.Add((current, current));
         foreach (var (value, label) in options) box.Items.Add(new ComboBoxItem { Content = label, Tag = value });
         box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => (string)entry.Tag == current);
@@ -287,7 +288,7 @@ public sealed class JsonForm : StackPanel
         var options = Options(field);
         if (options.Count == 0) return box;
         // Pick from the list as well as typing.
-        var pick = new DropDownButton { Content = "เลือกจากรายการ…", Margin = new Thickness(0, 4, 0, 0) };
+        var pick = new DropDownButton { Content = Loc.T("form.pick_from_the_list"), Margin = new Thickness(0, 4, 0, 0) };
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
@@ -318,6 +319,7 @@ public sealed class JsonForm : StackPanel
         var current = Get(field.Path);
         var box = new TextBox
         {
+            FlowDirection = FlowDirection.LeftToRight,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             FontFamily = new FontFamily("Cascadia Mono, Consolas"),
@@ -347,7 +349,7 @@ public sealed class JsonForm : StackPanel
             catch (JsonException error)
             {
                 problems.Add(field.Label);
-                problem.Text = $"JSON ไม่ถูกต้อง: {error.Message}";
+                problem.Text = Loc.T("common.invalid_json", ("message", error.Message));
             }
         };
         var panel = new StackPanel();
@@ -416,10 +418,10 @@ public sealed class JsonForm : StackPanel
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var name = new TextBox { Text = entries[i].Key, PlaceholderText = "ชื่อ", IsSpellCheckEnabled = false, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, $"{field.Label} แถว {index + 1} ชื่อ");
-                var value = new TextBox { Text = entries[i].Value, PlaceholderText = "ค่า", IsSpellCheckEnabled = false, FontSize = 12 };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(value, $"{field.Label} แถว {index + 1} ค่า");
+                var name = new TextBox { Text = entries[i].Key, PlaceholderText = Loc.T("common.name"), IsSpellCheckEnabled = false, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, Loc.T("form.row_name", ("label", field.Label), ("row", index + 1)));
+                var value = new TextBox { Text = entries[i].Value, PlaceholderText = Loc.T("common.value"), IsSpellCheckEnabled = false, FontSize = 12 };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(value, Loc.T("form.row_value", ("label", field.Label), ("row", index + 1)));
                 name.TextChanged += (_, _) =>
                 {
                     entries[index] = (name.Text, entries[index].Value);
@@ -430,7 +432,7 @@ public sealed class JsonForm : StackPanel
                     entries[index] = (entries[index].Key, value.Text);
                     Store();
                 };
-                var remove = Small("✕", $"ลบแถว {index + 1} ของ {field.Label}", () =>
+                var remove = Small("✕", Loc.T("form.delete_row_of", ("row", index + 1), ("label", field.Label)), () =>
                 {
                     entries.RemoveAt(index);
                     Store();
@@ -443,17 +445,17 @@ public sealed class JsonForm : StackPanel
                 grid.Children.Add(remove);
                 rows.Children.Add(grid);
             }
-            rows.Children.Add(Small("+ เพิ่ม", $"เพิ่มแถวใน {field.Label}", () =>
+            rows.Children.Add(Small(Loc.T("common.add"), Loc.T("form.add_a_row_to", ("label", field.Label)), () =>
             {
                 entries.Add(("", ""));
                 Paint();
             }));
-            if (entries.Count == 0) rows.Children.Insert(0, Caption("ยังไม่มี — กด \"+ เพิ่ม\""));
+            if (entries.Count == 0) rows.Children.Insert(0, Caption(Loc.T("form.nothing_yet_press_add")));
         }
         Paint();
         var panel = new StackPanel { Spacing = 2 };
         panel.Children.Add(rows);
-        panel.Children.Add(Caption("ตัวเลข true/false หรือ JSON ใส่ได้ตรง ๆ · ข้อความใส่ได้เลย (\"123\" = ข้อความ 123)"));
+        panel.Children.Add(Caption(Loc.T("form.numbers_true_false_or_json_can")));
         return panel;
     }
 
@@ -484,7 +486,7 @@ public sealed class JsonForm : StackPanel
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 head.Children.Add(new TextBlock { Text = entry.Str("label") is { Length: > 0 } title ? title : $"#{index + 1}", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiAccentTextBrush"), VerticalAlignment = VerticalAlignment.Center });
-                var remove = Small("✕", $"ลบ {field.Label} #{index + 1}", () =>
+                var remove = Small("✕", Loc.T("form.delete", ("label", field.Label), ("number", index + 1)), () =>
                 {
                     List().RemoveAt(index);
                     Paint();
@@ -504,8 +506,8 @@ public sealed class JsonForm : StackPanel
                     Background = Brush("MimiRaisedBrush"),
                 });
             }
-            if (list.Count == 0) stack.Children.Add(Caption("ยังไม่มี — กด \"+ เพิ่ม\""));
-            stack.Children.Add(Small("+ เพิ่ม", $"เพิ่ม {field.Label}", () =>
+            if (list.Count == 0) stack.Children.Add(Caption(Loc.T("form.nothing_yet_press_add")));
+            stack.Children.Add(Small(Loc.T("common.add"), Loc.T("form.add", ("label", field.Label)), () =>
             {
                 var list = List();
                 list.Add(field.NewRow?.Invoke(list) ?? new JsonObject());
@@ -520,8 +522,8 @@ public sealed class JsonForm : StackPanel
     private FrameworkElement Audience(FieldSpec field)
     {
         var panel = new StackPanel { Spacing = 4 };
-        var everyone = new RadioButton { Content = "agent ทุกตัวเห็น", GroupName = $"aud{GetHashCode()}{field.Path}" };
-        var some = new RadioButton { Content = "เฉพาะ agent ที่เลือก", GroupName = everyone.GroupName };
+        var everyone = new RadioButton { Content = Loc.T("form.every_agent_can_see_it"), GroupName = $"aud{GetHashCode()}{field.Path}" };
+        var some = new RadioButton { Content = Loc.T("form.only_selected_agents"), GroupName = everyone.GroupName };
         var picks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(26, 0, 0, 0) };
         void Paint()
         {
@@ -544,7 +546,7 @@ public sealed class JsonForm : StackPanel
                 };
                 picks.Children.Add(box);
             }
-            if (picks.Children.Count == 0) picks.Children.Add(Caption("ยังไม่มี agent"));
+            if (picks.Children.Count == 0) picks.Children.Add(Caption(Loc.T("form.no_agents_yet")));
         }
         everyone.Checked += (_, _) =>
         {

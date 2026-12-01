@@ -20,9 +20,9 @@ internal static partial class Win32
     public const uint NOTIFYICON_VERSION_4 = 4;
 
     public const uint MF_STRING = 0, MF_GRAYED = 1, MF_CHECKED = 8, MF_POPUP = 0x10, MF_SEPARATOR = 0x800, MF_RADIOCHECK = 0x200;
-    public const uint TPM_RETURNCMD = 0x100, TPM_RIGHTBUTTON = 2, TPM_BOTTOMALIGN = 0x20;
+    public const uint TPM_RETURNCMD = 0x100, TPM_RIGHTBUTTON = 2, TPM_BOTTOMALIGN = 0x20, TPM_LAYOUTRTL = 0x8000;
 
-    public const uint MB_YESNO = 4, MB_OK = 0, MB_ICONWARNING = 0x30, MB_ICONERROR = 0x10, MB_ICONQUESTION = 0x20, MB_DEFBUTTON2 = 0x100, MB_TOPMOST = 0x40000, MB_SETFOREGROUND = 0x10000;
+    public const uint MB_YESNO = 4, MB_OK = 0, MB_ICONWARNING = 0x30, MB_ICONERROR = 0x10, MB_ICONQUESTION = 0x20, MB_DEFBUTTON2 = 0x100, MB_TOPMOST = 0x40000, MB_SETFOREGROUND = 0x10000, MB_RIGHT = 0x80000, MB_RTLREADING = 0x100000;
     public const int IDYES = 6;
 
     public const uint IMAGE_ICON = 1, LR_LOADFROMFILE = 0x10;
@@ -173,8 +173,10 @@ internal static partial class Win32
 
     /// <summary>A system message box (works with the window hidden), like Electron's dialog.showMessageBox.</summary>
     public static bool Ask(string title, string text, bool defaultNo = true) =>
-        MessageBoxW(0, text, title, MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND | (defaultNo ? MB_DEFBUTTON2 : 0)) == IDYES;
+        MessageBoxW(0, text, title, MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND | Reading | (defaultNo ? MB_DEFBUTTON2 : 0)) == IDYES;
 
     public static void Tell(string title, string text, bool error = false) =>
-        MessageBoxW(0, text, title, MB_OK | (error ? MB_ICONERROR : MB_ICONWARNING) | MB_TOPMOST | MB_SETFOREGROUND);
+        MessageBoxW(0, text, title, MB_OK | (error ? MB_ICONERROR : MB_ICONWARNING) | MB_TOPMOST | MB_SETFOREGROUND | Reading);
+
+    private static uint Reading => Mimi.Core.Loc.IsRightToLeft ? MB_RIGHT | MB_RTLREADING : 0;
 }

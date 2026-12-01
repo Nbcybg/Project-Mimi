@@ -27,7 +27,7 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
     private TimeSpan retry = TimeSpan.FromSeconds(2);
     private CancellationTokenSource? restart;
 
-    public string Status { get; private set; } = "ปิด";
+    public string Status { get; private set; } = Loc.T("common.off");
     public bool Running => process is not null;
 
     public event Action<string>? StatusChanged;
@@ -69,9 +69,9 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
 
     /// <summary>What one line of the agent's output means for its status; null = nothing to show.</summary>
     public static string? StatusOf(string line) =>
-        IsConnected(line) ? Loc.T("เชื่อมต่อแล้ว")
-        : line.Contains("rejected the token", StringComparison.Ordinal) ? Loc.T("เซิร์ฟเวอร์ไม่รับ")
-        : line.Contains("disconnected", StringComparison.Ordinal) ? Loc.T("หลุด กำลังต่อใหม่…")
+        IsConnected(line) ? Loc.T("common.connected")
+        : line.Contains("rejected the token", StringComparison.Ordinal) ? Loc.T("pc.refused_by_the_server")
+        : line.Contains("disconnected", StringComparison.Ordinal) ? Loc.T("pc.dropped_reconnecting")
         : null;
 
     public static ConsentRequest? ParseConsent(string line)
@@ -124,10 +124,15 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         var what = launch();
         if (what is null)
         {
-            SetStatus("ไม่มีโฟลเดอร์ที่ใช้ได้");
+            SetStatus(Loc.T("pc.no_usable_folder"));
             return;
         }
-        var start = new ProcessStartInfo(what.Node, [what.Entry])
+        if (Programs.Resolve(what.Node) is not { } node)
+        {
+            SetStatus(Loc.T("pc.could_not_start_was_not_found", ("node", what.Node)));
+            return;
+        }
+        var start = new ProcessStartInfo(node, [what.Entry])
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -147,11 +152,11 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            SetStatus($"เริ่มไม่ได้: {error.Message}");
+            SetStatus(Loc.T("pc.could_not_start", ("message", error.Message)));
             return;
         }
         lock (gate) process = child;
-        SetStatus(Loc.T("กำลังเชื่อมต่อ…"));
+        SetStatus(Loc.T("common.connecting"));
         child.StandardInput.AutoFlush = true;
         // stdin stays open: closing it stops the agent.
         child.StandardInput.WriteLine(what.Token);
@@ -195,10 +200,10 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         child.Dispose();
         if (!again)
         {
-            SetStatus("ปิด");
+            SetStatus(Loc.T("common.off"));
             return;
         }
-        SetStatus("หยุดไป กำลังเริ่มใหม่…");
+        SetStatus(Loc.T("pc.stopped_starting_again"));
         _ = Task.Delay(wait, cancel).ContinueWith(task =>
         {
             if (!task.IsCanceled) Start();
@@ -232,7 +237,7 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         }
         if (child is null)
         {
-            SetStatus("ปิด");
+            SetStatus(Loc.T("common.off"));
             return;
         }
         try
@@ -257,7 +262,7 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
             {
             }
         }
-        SetStatus("ปิด");
+        SetStatus(Loc.T("common.off"));
     }
 
     public void Dispose() => _ = Stop();

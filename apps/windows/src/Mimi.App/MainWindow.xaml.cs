@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Mimi.App.Views;
+using Mimi.App.Controls;
 using Mimi.Core;
 using Mimi.Core.Desktop;
 using Mimi.Core.Net;
@@ -47,6 +48,12 @@ public sealed partial class MainWindow : Window
     {
         this.app = app;
         InitializeComponent();
+        LayoutDirection.Follow(this, Root);
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(Caption);
+        void PlaceMenu() => MoreMenu.Placement = LayoutDirection.TrailingEdge;
+        PlaceMenu();
+        Loc.Changed += () => DispatcherQueue.TryEnqueue(PlaceMenu); // the main window lives as long as the app
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Mimi.ico"));
         AppWindow.Title = "Mimi";
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -55,7 +62,7 @@ public sealed partial class MainWindow : Window
             presenter.PreferredMinimumHeight = 560;
             presenter.IsAlwaysOnTop = app.Config.Window.OnTop;
         }
-        Services.Theme.Apply(app.Config.Theme, Root, AppWindow);
+        Services.Theme.Apply(app.Config.Theme, Root, AppWindow, app.ChosenPalette);
         Place();
         AppWindow.Closing += (_, args) =>
         {
@@ -159,22 +166,21 @@ public sealed partial class MainWindow : Window
         UpdateHeader();
         // The chat list is the home (the web's side panel); every other page goes back to it.
         BackButton.Visibility = page == Page.Chats ? Visibility.Collapsed : Visibility.Visible;
-        Logo.Visibility = page == Page.Chats ? Visibility.Visible : Visibility.Collapsed;
         ConnText.Visibility = page == Page.Chats ? Visibility.Visible : Visibility.Collapsed;
         Dot.Visibility = page == Page.Chats ? Visibility.Collapsed : Visibility.Visible;
         ChatsButton.Visibility = page is Page.Chats or Page.Chat ? Visibility.Collapsed : Visibility.Visible;
         TitleText.Text = title ?? page switch
         {
             Page.Chats => "Mimi",
-            Page.Settings => "ตั้งค่า",
-            Page.Search => Loc.T("ค้นหา"),
-            Page.Inbox => "การแจ้งเตือน",
-            Page.Agents => "ผู้ช่วย",
-            Page.Hub => "ของกลาง",
-            Page.Workflows => "งานอัตโนมัติ",
-            Page.Overseer => "ผู้ช่วยตั้งค่า",
-            Page.MimiSettings => "ตั้งค่า",
-            Page.WorkflowEditor => "งานอัตโนมัติ",
+            Page.Settings => Loc.T("common.settings"),
+            Page.Search => Loc.T("common.search"),
+            Page.Inbox => Loc.T("common.notifications"),
+            Page.Agents => Loc.T("common.assistants"),
+            Page.Hub => Loc.T("common.shared_hub"),
+            Page.Workflows => Loc.T("common.automation"),
+            Page.Overseer => Loc.T("common.setup_assistant"),
+            Page.MimiSettings => Loc.T("common.settings"),
+            Page.WorkflowEditor => Loc.T("common.automation"),
             _ => "Mimi",
         };
         RefreshAttention();
@@ -197,7 +203,7 @@ public sealed partial class MainWindow : Window
 
     public void SetTitle(string title)
     {
-        if (CurrentPage == Page.Chat) TitleText.Text = title.Length > 0 ? title : Loc.T("แชต");
+        if (CurrentPage == Page.Chat) TitleText.Text = title.Length > 0 ? title : Loc.T("common.chat");
     }
 
     /// <summary>The connection dot and the line under the header.</summary>
@@ -206,14 +212,14 @@ public sealed partial class MainWindow : Window
         var (brush, text) = state switch
         {
             SocketState.Online => ("MimiOkBrush", ""),
-            SocketState.Connecting => ("MimiWarnBrush", "กำลังเชื่อมต่อ…"),
-            SocketState.Offline offline => ("MimiWarnBrush", offline.RetryIn > TimeSpan.Zero ? $"หลุดการเชื่อมต่อ ลองใหม่ใน {Math.Ceiling(offline.RetryIn.TotalSeconds)} วินาที…" : "หลุดการเชื่อมต่อ กำลังต่อใหม่…"),
-            SocketState.RateLimited => ("MimiBadBrush", "ใส่รหัสผิดหลายครั้งเกินไป รอ 15 นาทีแล้วจะลองใหม่เอง"),
-            SocketState.AppTooOld => ("MimiBadBrush", "เซิร์ฟเวอร์ต้องการแอปเวอร์ชันใหม่กว่านี้ กรุณาอัปเดต Mimi"),
+            SocketState.Connecting => ("MimiWarnBrush", Loc.T("common.connecting")),
+            SocketState.Offline offline => ("MimiWarnBrush", offline.RetryIn > TimeSpan.Zero ? Loc.T("main.disconnected_retrying_in_s", ("seconds", Math.Ceiling(offline.RetryIn.TotalSeconds))) : Loc.T("main.disconnected_reconnecting")),
+            SocketState.RateLimited => ("MimiBadBrush", Loc.T("main.too_many_wrong_passwords_it_retries")),
+            SocketState.AppTooOld => ("MimiBadBrush", Loc.T("main.the_server_needs_a_newer_app")),
             _ => ("MimiFaintBrush", ""),
         };
         Dot.Fill = (Brush)Application.Current.Resources[brush];
-        ConnText.Text = state is SocketState.Online ? "online" : "offline";
+        ConnText.Text = Loc.T(state is SocketState.Online ? "main.online" : "main.offline");
         ConnText.Foreground = (Brush)Application.Current.Resources[state is SocketState.Online ? "MimiOkBrush" : "MimiBadBrush"];
         OfflineText.Text = text;
         Offline.Visibility = text.Length > 0 && CurrentPage != Page.Connect ? Visibility.Visible : Visibility.Collapsed;
@@ -242,7 +248,7 @@ public sealed partial class MainWindow : Window
         {
             Attention.Children.Add(new TextBlock
             {
-                Text = $"และอีก {items.Count - 3} รายการที่รออยู่",
+                Text = Loc.T("main.and_more_waiting", ("count", items.Count - 3)),
                 FontSize = 12,
                 Foreground = Services.Theme.Brush("Muted"),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -277,7 +283,7 @@ public sealed partial class MainWindow : Window
     private static string Left(DateTimeOffset until)
     {
         var left = until - DateTimeOffset.Now;
-        return left <= TimeSpan.Zero ? "หมดเวลา" : $"เหลือ {(int)left.TotalMinutes}:{left.Seconds:00}";
+        return left <= TimeSpan.Zero ? Loc.T("main.time_is_up") : Loc.T("main.left", ("minutes", (int)left.TotalMinutes), ("seconds", $"{left.Seconds:00}"));
     }
 
     /// <summary>
@@ -288,10 +294,10 @@ public sealed partial class MainWindow : Window
     {
         var who = item.Agent.Length > 0 ? app.Session.AgentName(item.Agent) : "Mimi";
         var body = new StackPanel { Spacing = 6 };
-        body.Children.Add(new TextBlock { Text = $"{who} (งานเบื้องหลัง) ขออนุญาต — {item.Summary}", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Services.Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis });
+        body.Children.Add(new TextBlock { Text = Loc.T("main.background_work_asks_permission", ("who", who), ("summary", item.Summary)), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Services.Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis });
         body.Children.Add(new TextBlock { Text = $"{item.Tool}{(item.Risk.Length > 0 ? $" ({item.Risk})" : "")} {item.Detail}", FontSize = 11.5, Foreground = Services.Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true });
-        var allow = new Button { Content = "อนุญาตครั้งนี้", FontSize = 12, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-        var deny = new Button { Content = "ไม่อนุญาต", FontSize = 12 };
+        var allow = new Button { Content = Loc.T("common.allow_once"), FontSize = 12, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var deny = new Button { Content = Loc.T("common.deny"), FontSize = 12 };
         AutomationProperties.SetAutomationId(allow, $"attention-allow-{item.Id}");
         AutomationProperties.SetAutomationId(deny, $"attention-deny-{item.Id}");
         void Answer(bool yes)
@@ -328,8 +334,8 @@ public sealed partial class MainWindow : Window
         var open = app.OpenChatId;
         var inThisChat = item.ChatId is { } chatId && open == chatId;
         var text = item.AtPc
-            ? $"{where} รออนุญาตที่หน้าจอ {item.PcName ?? "PC"} — {item.Summary}"
-            : $"{where} รออนุญาต — {(inThisChat ? "ดูการ์ดในแชตนี้" : item.ChatId is null ? item.Summary : "แตะเพื่อเปิดแชต")}";
+            ? Loc.T("main.waits_for_approval_on_the_screen", ("where", where), ("computer", item.PcName ?? "PC"), ("summary", item.Summary))
+            : Loc.T("main.waits_for_approval", ("where", where), ("what", (inThisChat ? Loc.T("main.see_the_card_in_this_chat") : item.ChatId is null ? item.Summary : Loc.T("main.tap_to_open_the_chat"))));
         var ink = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x2A, 0x1D, 0x05));
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -357,7 +363,7 @@ public sealed partial class MainWindow : Window
             Background = Services.Theme.Brush(item.AtPc ? "Info" : "Warn"),
             BorderThickness = new Thickness(0),
         };
-        if (item.AtPc) ToolTipService.SetToolTip(row, "ต้องกดอนุญาตที่หน้าจอเครื่อง PC เอง (มือถืออนุญาตแทนไม่ได้) · ถ้าไม่มีใครตอบจะถือว่าไม่อนุญาต");
+        if (item.AtPc) ToolTipService.SetToolTip(row, Loc.T("main.you_must_approve_on_the_pcs"));
         AutomationProperties.SetAutomationId(row, item.AtPc ? $"attention-pc-{item.Id}" : $"attention-{item.Id}");
         row.Click += (_, _) =>
         {
@@ -371,7 +377,7 @@ public sealed partial class MainWindow : Window
     {
         InboxBadge.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
         InboxCount.Text = badge;
-        AutomationProperties.SetName(InboxButton, unread > 0 ? $"การแจ้งเตือน ({unread} ใหม่)" : "การแจ้งเตือน");
+        AutomationProperties.SetName(InboxButton, unread > 0 ? Loc.T("common.notifications_new", ("unread", unread)) : Loc.T("common.notifications"));
     }
 
     private void OnAgents(object sender, RoutedEventArgs e) => app.ShowManage(Page.Agents);

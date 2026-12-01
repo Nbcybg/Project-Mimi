@@ -107,7 +107,10 @@ public sealed partial class FirstRunJobTests : IDisposable
         ById(window, "CheckButton").AsButton().Invoke();
         Type(ById(window, "TokenBox"), Environment.GetEnvironmentVariable("MIMI_UI_TEST_TOKEN")!);
         ById(window, "SignInButton").AsButton().Invoke();
+        // On a first run the setup wizard takes over as soon as the server says it cannot chat yet, which can be
+        // before the chat list is ever seen.
         Retry(() => window.FindFirstDescendant(cf => cf.ByAutomationId("ChatList"))
+            ?? window.FindFirstDescendant(cf => cf.ByAutomationId("setup-step-0"))
             ?? (window.FindFirstDescendant(cf => cf.ByAutomationId("ConnectError")) is { } error && !string.IsNullOrEmpty(error.Properties.Name.ValueOrDefault) ? throw new InvalidOperationException($"sign-in: {error.Properties.Name.ValueOrDefault}") : null), "ChatList", 30);
     }
 

@@ -86,7 +86,13 @@ public sealed class AppConfig
     /// <summary>Seen notification id: the next start shows only newer ones (push-and-background.md 1.2).</summary>
     public long LastNotificationId { get; set; }
     /// <summary>"dark" or "light"; the account's choice (ui-set mimi.theme) wins once it is known.</summary>
-    public string Theme { get; set; } = "dark";
+    public string Theme { get; set; } = "light";
+
+    /// <summary>A theme file in use on this computer (its id), or empty for the built-in <see cref="Theme"/>.</summary>
+    public string Palette { get; set; } = "";
+
+    /// <summary>The language last shown, so the next start speaks it before the server has answered.</summary>
+    public string Language { get; set; } = Loc.DefaultLanguage;
     /// <summary>Text size of chats without their own: 0 small, 1 normal, 2 large.</summary>
     public int TextSize { get; set; } = 1;
     /// <summary>The character on the stage of direct chats, unless a chat says otherwise.</summary>
@@ -171,7 +177,9 @@ public sealed class AppConfig
         if (saved["windows"] is JsonObject mine)
         {
             config.LastNotificationId = Math.Max(0, Long(mine["lastNotificationId"]));
-            config.Theme = Text(mine["theme"]) == "light" ? "light" : "dark";
+            config.Theme = Text(mine["theme"]) == "dark" ? "dark" : "light";
+            config.Palette = Text(mine["palette"]);
+            if (Text(mine["language"]) is { Length: > 0 } language) config.Language = language;
             config.TextSize = mine["textSize"] is null ? 1 : Math.Clamp(Int(mine["textSize"]), 0, 2);
             config.Character = mine["character"] is null || Bool(mine["character"]);
             config.WorkspaceRoot = Text(mine["workspaceRoot"]);
@@ -206,6 +214,8 @@ public sealed class AppConfig
         {
             ["lastNotificationId"] = LastNotificationId,
             ["theme"] = Theme,
+            ["palette"] = Palette,
+            ["language"] = Language,
             ["textSize"] = TextSize,
             ["character"] = Character,
             ["workspaceRoot"] = WorkspaceRoot,
@@ -221,15 +231,15 @@ public sealed class AppConfig
     /// <summary>The PC agent may only use folders inside the Windows account's home (and never the home itself).</summary>
     public static string? FolderProblem(string dir, string home)
     {
-        if (string.IsNullOrWhiteSpace(dir) || !Path.IsPathFullyQualified(dir)) return "ต้องเป็นโฟลเดอร์แบบเต็ม (absolute path)";
+        if (string.IsNullOrWhiteSpace(dir) || !Path.IsPathFullyQualified(dir)) return Loc.T("pc.must_be_a_full_folder_path");
         var real = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
         var homeReal = Path.TrimEndingDirectorySeparator(Path.GetFullPath(home));
-        if (string.Equals(real, homeReal, StringComparison.OrdinalIgnoreCase)) return "เลือกโฟลเดอร์ย่อยในโฮม ไม่ใช่โฮมทั้งหมด";
-        if (!real.StartsWith(homeReal + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return "ต้องอยู่ในโฮมของผู้ใช้เครื่องนี้";
+        if (string.Equals(real, homeReal, StringComparison.OrdinalIgnoreCase)) return Loc.T("pc.choose_a_subfolder_of_your_home");
+        if (!real.StartsWith(homeReal + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return Loc.T("pc.must_be_inside_the_home_folder");
         var first = real[(homeReal.Length + 1)..].Split(Path.DirectorySeparatorChar)[0];
         // App data and SSH keys of the Windows account stay out of reach.
         string[] system = ["Library", ".ssh", ".gnupg", "AppData", ".mimi"];
-        if (system.Contains(first, StringComparer.OrdinalIgnoreCase)) return $"\"{first}\" เป็นโฟลเดอร์ของระบบ ใช้ไม่ได้";
+        if (system.Contains(first, StringComparer.OrdinalIgnoreCase)) return Loc.T("pc.is_a_system_folder_and_cannot", ("first", first));
         return null;
     }
 

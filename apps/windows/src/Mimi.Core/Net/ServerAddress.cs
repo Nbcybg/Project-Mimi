@@ -14,14 +14,14 @@ public static class ServerAddress
     public static string Normalize(string raw)
     {
         var text = (raw ?? "").Trim();
-        if (text.Length == 0) throw new FormatException("ใส่ที่อยู่เซิร์ฟเวอร์ เช่น https://mimi.example.com");
+        if (text.Length == 0) throw new FormatException(Loc.T("connect.enter_the_server_address_e_g"));
         if (!text.Contains("://", StringComparison.Ordinal)) text = "https://" + text;
-        if (!Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Host.Length == 0) throw new FormatException("ที่อยู่ไม่ถูกต้อง ใส่แบบ https://mimi.example.com");
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Host.Length == 0) throw new FormatException(Loc.T("connect.invalid_address_enter_it_like_https"));
         if (url.Scheme != Uri.UriSchemeHttps && !(url.Scheme == Uri.UriSchemeHttp && IsLocal(url)))
         {
-            throw new FormatException("ต้องเป็น https:// (http:// ใช้ได้เฉพาะเซิร์ฟเวอร์ในเครื่องนี้)");
+            throw new FormatException(Loc.T("connect.must_be_https_http_works_only"));
         }
-        if (url.UserInfo.Length > 0) throw new FormatException("ที่อยู่ต้องไม่มีชื่อผู้ใช้หรือรหัสผ่านอยู่ข้างใน");
+        if (url.UserInfo.Length > 0) throw new FormatException(Loc.T("connect.the_address_must_not_contain_a"));
         return url.GetLeftPart(UriPartial.Authority);
     }
 

@@ -164,10 +164,14 @@ function swapScript({ pid, source, target, stageDir, platform = process.platform
   if (platform === 'win32') {
     return [
       '@echo off',
+      // cmd would take a tasklist.bat or robocopy.exe from the current folder before Windows' own.
+      'set "NoDefaultCurrentDirectoryInExePath=1"',
       ':wait',
       `tasklist /FI "PID eq ${pid}" 2>nul | find "${pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)`,
       // /XF: the installer's uninstaller is not in the zip and stays.
       `robocopy "${source}" "${target}" /MIR /XF "Uninstall Mimi.exe" /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul`,
+      // The new app (and the terminals it opens) starts without it.
+      'set "NoDefaultCurrentDirectoryInExePath="',
       `start "" "${path.join(target, 'Mimi.exe')}"`,
       `rmdir /s /q "${stageDir}"`,
       '',
@@ -192,7 +196,7 @@ function startSwap({ source, target, stageDir, pid = process.pid, platform = pro
   fs.writeFileSync(script, swapScript({ pid, source, target, stageDir, platform, keepQuarantine }), { mode: 0o755 });
   const child =
     platform === 'win32'
-      ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true })
+      ? spawn(process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true })
       : spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' });
   child.unref();
 }

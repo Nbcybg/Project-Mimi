@@ -11,7 +11,7 @@
   const STEPS = ['ผู้ให้บริการ', 'Agent', 'โฟลเดอร์', 'PC agent', 'ทดสอบแชต'];
   const TEST_TEXT = 'สวัสดี ช่วยแนะนำตัวสั้น ๆ ว่าช่วยอะไรฉันได้บ้าง';
 
-  /** { step, presets, presetId, agentName, created, dirsDraft } while the wizard is open. */
+  /** { step, presets, presetId, agentName, created, dirsDraft, workingFolder } while the wizard is open. */
   let wizard = null;
 
   const settings = () => M().state.settings;
@@ -20,7 +20,7 @@
   const isOpen = () => Boolean(wizard) && Boolean(document.getElementById('setupWizard'));
 
   function open(step = 0) {
-    wizard = { step, presets: null, presetId: 'secretary', agentName: '', created: '', dirsDraft: null };
+    wizard = { step, presets: null, presetId: 'secretary', agentName: '', created: '', dirsDraft: null, workingFolder: '' };
     M().send({ type: 'agent-presets' });
     render();
   }
@@ -67,7 +67,8 @@
     if (existing.length > 0 && !wizard.created) {
       body.append(el('p', 'pill ok', `มี agent แล้ว: ${existing.map((agent) => agent.displayName || agent.name).join(', ')} · ข้ามขั้นนี้ได้ หรือสร้างเพิ่มจากแบบด้านล่าง`));
     }
-    if (wizard.created) body.append(el('p', 'pill ok', `สร้าง ${wizard.created} แล้ว ✓`));
+    // เฉพาะที่เซิร์ฟเวอร์บันทึกแล้วจริง: การสร้างอาจถูกปฏิเสธ (เช่น ยังไม่ได้เลือกโฟลเดอร์ที่ใช้ได้)
+    if (existing.some((agent) => agent.name === wizard.created)) body.append(el('p', 'pill ok', `สร้าง ${wizard.created} แล้ว ✓`));
     body.append(el('p', 'hint', 'เลือกแบบตั้งต้น แล้วแก้ชื่อ คำสั่ง และเครื่องมือได้ภายหลังที่หน้า Agent · agent ที่อ่านเว็บ/อีเมลจะไม่มีสิทธิ์รันคำสั่งบนเครื่อง (กันข้อความแปลกปลอมสั่งเครื่อง)'));
     if (!wizard.presets) {
       body.append(el('p', 'hint', 'กำลังโหลดแบบตั้งต้น…'));
@@ -81,6 +82,7 @@
       card.onclick = () => {
         wizard.presetId = preset.id;
         wizard.agentName = '';
+        wizard.workingFolder = '';
         render();
       };
       cards.append(card);
@@ -94,6 +96,18 @@
     name.oninput = () => {
       wizard.agentName = name.value;
     };
+    if (preset.requiresFolder) {
+      // แบบนี้ทำงานกับไฟล์ของคุณ: เลือกโฟลเดอร์ตอนสร้าง ไม่มีค่าเริ่มต้นให้
+      const folder = M().textInput(wizard.workingFolder, 'path เต็มของโฟลเดอร์');
+      folder.id = 'setupWorkingFolder';
+      folder.oninput = () => {
+        wizard.workingFolder = folder.value;
+      };
+      body.append(
+        M().labelled(preset.requiresFolder === 'repo' ? 'git repo ที่จะให้ทำงาน (โฟลเดอร์รากที่มี .git)' : 'โฟลเดอร์ที่จะให้จัดการ', folder),
+        el('p', 'hint', `ต้องอยู่ในโฟลเดอร์ที่อนุญาต (เพิ่มและบันทึกได้ที่ขั้น "โฟลเดอร์") ตอนนี้อนุญาต: ${(settings()?.allowedDirs || []).join(' · ')} · ใช้โฟลเดอร์แรกทั้งโฟลเดอร์ไม่ได้ เพราะมีโฟลเดอร์ของ agent ทุกตัวอยู่ข้างใน`),
+      );
+    }
     const row = el('div', 'hstack');
     row.append(
       M().labelled('ชื่อ agent', name),
@@ -101,6 +115,8 @@
         const id = name.value.trim().toLowerCase();
         if (!/^[a-z][a-z0-9_-]*$/.test(id)) return M().toast('ชื่อ agent ใช้ได้แค่ a-z, 0-9, - และ _', null, true);
         if (taken.has(id)) return M().toast(`มี agent ชื่อ "${id}" แล้ว`, 'เปลี่ยนชื่อ', true);
+        const workingFolder = wizard.workingFolder.trim();
+        if (preset.requiresFolder && !workingFolder) return M().toast('เลือกโฟลเดอร์ที่จะให้ทำงานก่อน', null, true);
         wizard.created = id;
         M().send({
           type: 'agent-save',
@@ -111,6 +127,7 @@
             systemPrompt: preset.systemPrompt,
             models: {},
             tools: preset.tools,
+            ...(preset.requiresFolder ? { requiresFolder: preset.requiresFolder, workingFolder } : {}),
             canMessage: [],
             budgets: { maxRounds: 12, maxTokens: 200000 },
           },

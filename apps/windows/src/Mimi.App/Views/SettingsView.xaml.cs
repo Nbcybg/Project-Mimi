@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Mimi.Core.Desktop;
+using Mimi.Core;
 
 namespace Mimi.App.Views;
 
@@ -14,7 +15,7 @@ public sealed partial class SettingsView : UserControl
     {
         this.app = app;
         InitializeComponent();
-        foreach (var minutes in AppConfig.LockChoices) AutoLock.Items.Add(minutes == 0 ? "ปิด" : $"ไม่ได้ใช้ {minutes} นาที");
+        foreach (var minutes in AppConfig.LockChoices) AutoLock.Items.Add(minutes == 0 ? Loc.T("common.off") : Loc.T("common.after_minutes_idle", ("minutes", minutes)));
         Loaded += (_, _) => Refresh();
     }
 
@@ -30,12 +31,12 @@ public sealed partial class SettingsView : UserControl
         PcAgent.IsOn = config.PcAgent.Enabled;
         PcShell.IsOn = config.PcAgent.Shell;
         PcShell.IsEnabled = config.PcAgent.Enabled;
-        PcStatus.Text = $"สถานะ: {app.PcStatus}";
+        PcStatus.Text = Loc.T("settings.status", ("pcStatus", app.PcStatus));
         Folders.Items.Clear();
         foreach (var folder in config.PcAgent.Folders) Folders.Items.Add(folder);
-        Version.Text = $"Mimi สำหรับ Windows {App.Version}" + (app.Session.Server is null ? "" : $" · เซิร์ฟเวอร์ API {app.Session.CoreApi}");
+        Version.Text = Loc.T("settings.mimi_for_windows", ("version", App.Version)) + (app.Session.Server is null ? "" : Loc.T("common.api_server", ("coreApi", app.Session.CoreApi)));
         Update.Visibility = app.PendingUpdate is null ? Visibility.Collapsed : Visibility.Visible;
-        Update.Content = app.PendingUpdate is { } update ? $"อัปเดตเป็น {update.Version}" : "อัปเดต";
+        Update.Content = app.PendingUpdate is { } update ? Loc.T("settings.update_to", ("version", update.Version)) : Loc.T("common.update");
         loading = false;
     }
 

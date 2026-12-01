@@ -146,9 +146,13 @@
     return form;
   }
 
-  /** Claude through the user's own Claude Code login (Pro/Max plan): no API key. */
+  /**
+   * Claude through the user's own Claude Code login (Pro/Max plan): no API key. It needs
+   * Anthropic's own component, which Mimi does not ship; one button installs it when missing.
+   * Offered when already connected too: an install from before the component was taken out needs it.
+   */
   function planBox(entries) {
-    if (entries.some((entry) => entry.id === 'claude-subscription')) return null;
+    const connected = entries.some((entry) => entry.id === 'claude-subscription');
     const box = el('div', 'prov');
     const info = el('div');
     info.append(
@@ -156,14 +160,15 @@
       el(
         'small',
         '',
-        'ใช้บัญชี Claude Pro/Max ของคุณแทน API key · ต้องติดตั้ง Claude Code และรัน "claude auth login" ในเครื่องที่รัน Mimi ก่อน (บนเซิร์ฟเวอร์: "claude setup-token" แล้วตั้ง CLAUDE_CODE_OAUTH_TOKEN) · ใช้โควตาของแผนรายเดือนและต้องเป็นไปตามข้อกำหนดของ Anthropic · เหมาะกับบัญชีของคนเดียว ไม่ควรแชร์ให้หลายคน',
+        'ใช้บัญชี Claude Pro/Max ของคุณแทน API key · ใช้ส่วนประกอบของ Anthropic (ไม่ใช่โอเพนซอร์ส) ซึ่งไม่ได้แถมมากับ Mimi: ปุ่มนี้จะดาวน์โหลดจาก npm เมื่อยังไม่มี (ใช้พื้นที่ราว 300 MB) · ครั้งแรกต้องล็อกอินด้วยคำสั่งที่ Mimi จะบอก (บนเซิร์ฟเวอร์: setup-token แล้วตั้ง CLAUDE_CODE_OAUTH_TOKEN) · ใช้โควตาของแผนรายเดือนและต้องเป็นไปตามข้อกำหนดของ Anthropic · เหมาะกับบัญชีของคนเดียว ไม่ควรแชร์ให้หลายคน',
       ),
     );
     box.append(
       info,
-      button('btn pri', 'เชื่อมต่อ', () => {
-        M().toast('กำลังตรวจการล็อกอิน Claude Code…', 'claude-subscription');
-        M().send({ type: 'provider-connect', id: 'claude-subscription' });
+      button(connected ? 'btn' : 'btn pri', connected ? 'ติดตั้งส่วนประกอบ / เชื่อมต่อใหม่' : 'ติดตั้งและเชื่อมต่อ', () => {
+        if (!confirm('ถ้ายังไม่มี Mimi จะดาวน์โหลดส่วนประกอบของ Anthropic (ไม่ใช่โอเพนซอร์ส) จาก npm ลงเครื่องที่รัน Mimi (ใช้พื้นที่ราว 300 MB) แล้วเชื่อมต่อ ดำเนินการต่อ?')) return;
+        M().toast('กำลังติดตั้งและเชื่อมต่อ Claude… ครั้งแรกอาจใช้หลายนาที', 'claude-subscription');
+        M().send({ type: 'runtime-install', id: 'claude-plan', connect: true });
       }),
     );
     return box;

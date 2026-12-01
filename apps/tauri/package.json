@@ -2,6 +2,7 @@
   "name": "mimi-tauri-spike",
   "private": true,
   "version": "0.0.1",
+  "license": "AGPL-3.0-only",
   "description": "Spike: Tauri 2 shell that shows packages/ui (desktop + Android). Not part of the npm workspaces.",
   "scripts": {
     "sync-ui": "node ../../scripts/sync-ui.mjs",

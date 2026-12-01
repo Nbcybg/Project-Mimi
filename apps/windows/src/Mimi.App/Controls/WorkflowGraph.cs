@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Mimi.Core.Hub;
+using Mimi.Core;
 
 namespace Mimi.App.Controls;
 
@@ -43,7 +44,7 @@ public static class WorkflowGraph
 
     private static Canvas Draw(JsonElement workflow)
     {
-        var canvas = new Canvas { Background = Brush("MimiBgBrush") };
+        var canvas = new Canvas { FlowDirection = FlowDirection.LeftToRight, Background = Brush("MimiBgBrush") };
         var nodes = workflow.A("nodes").ToList();
         var places = new Dictionary<string, (double X, double Y)>();
         // Where the web stored a position use it; otherwise left to right in file order.
@@ -108,7 +109,7 @@ public static class WorkflowGraph
             var (x, y) = At(id);
             var panel = new StackPanel { Spacing = 2 };
             panel.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInkBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
-            panel.Children.Add(new TextBlock { Text = disabled ? $"{type} · ปิดอยู่" : type, FontSize = 11, Foreground = Brush("MimiMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
+            panel.Children.Add(new TextBlock { Text = disabled ? Loc.T("flow.off", ("type", type)) : type, FontSize = 11, Foreground = Brush("MimiMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
             var border = new Border
             {
                 Width = Width0,
@@ -127,7 +128,7 @@ public static class WorkflowGraph
             canvas.Children.Add(border);
         }
         var triggerType = workflow.S("trigger.type") is { Length: > 0 } kind ? kind : "manual";
-        Box("@trigger", "เริ่มเมื่อ", triggerType, false, true);
+        Box("@trigger", Loc.T("flow.starts_when"), triggerType, false, true);
         foreach (var node in nodes)
         {
             Box(node.S("id"), node.S("title") is { Length: > 0 } title ? title : node.S("id"), node.S("type"), node.B("disabled"), node.S("type").StartsWith("trigger", StringComparison.Ordinal));

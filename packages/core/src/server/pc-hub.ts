@@ -132,6 +132,20 @@ export class PcHub implements PcLink {
       return Promise.reject(new Error(`The PC agent does not provide the tool "${tool}".`));
     }
 
+    // An older PC agent ignores `workspace` and would run this with every allowed folder.
+    if ((context.workspace !== undefined || context.workingFolder !== undefined) && this.hello?.workspaces !== true) {
+      return Promise.reject(
+        new Error(`E-CONFIG: "${context.workspace ?? context.agent}" has its own folder or working folder, and the PC agent that is connected cannot keep it there. Update Mimi on that computer, then try again.`),
+      );
+    }
+
+    // And it would open the shared browser, with every agent's logins.
+    if (context.browserProfile !== undefined && this.hello?.browserProfiles !== true) {
+      return Promise.reject(
+        new Error(`E-CONFIG: "${context.agent}" has a browser of its own, and the PC agent that is connected cannot give it one. Update Mimi on that computer, or set this agent to the shared browser.`),
+      );
+    }
+
     const id = randomUUID();
     let granted: PcRequest['granted'];
     try {
@@ -150,6 +164,16 @@ export class PcHub implements PcLink {
       ...(context.taskId ? { taskId: context.taskId } : {}),
       ...(granted ? { granted } : {}),
       ...(context.projectRoots?.length ? { projectRoots: context.projectRoots } : {}),
+      ...(context.workingFolder === undefined ? {} : { workingFolder: context.workingFolder }),
+      ...(context.browserProfile === undefined ? {} : { browserProfile: context.browserProfile }),
+      ...(context.workspace === undefined
+        ? {}
+        : {
+            workspace: context.workspace,
+            ...(context.workspaceShell ? { workspaceShell: true } : {}),
+            ...(context.workspaceSharedRead ? { workspaceSharedRead: true } : {}),
+            ...(context.workspaceFolders?.length ? { workspaceFolders: context.workspaceFolders } : {}),
+          }),
     };
     return new Promise<string>((resolve, reject) => {
       const finish = (settle: () => void) => {

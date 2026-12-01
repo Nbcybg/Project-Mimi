@@ -32,7 +32,7 @@ public static partial class WorkflowAssist
     private static IEnumerable<(string Value, string Label)> ConnectionChoices(IEnumerable<JsonElement> connections, string connector, string fallback) =>
         new[] { ("", fallback) }.Concat(connections
             .Where(entry => entry.S("connector") == connector)
-            .Select(entry => (entry.S("id"), $"{entry.S("name")}{(entry.B("default") ? " ★" : "")}{(entry.B("connected") ? "" : " (ยังไม่เชื่อมต่อ)")}")));
+            .Select(entry => (entry.S("id"), $"{entry.S("name")}{(entry.B("default") ? " ★" : "")}{(entry.B("connected") ? "" : Loc.T("common.not_connected_yet"))}")));
 
     /// <summary>
     /// The fields a node's panel shows (fieldsOfNode): a connector node gets service / version / operation /
@@ -52,7 +52,7 @@ public static partial class WorkflowAssist
         var chosen = custom.FirstOrDefault(entry => entry.S("name") == Str(config["pool"]));
         var list = new List<JsonElement>
         {
-            Element(Field("pool", "trigger จาก pool", "string", custom.Count == 0 ? "ยังไม่มี trigger ที่สร้างเอง — สร้างได้ที่ Hub → Trigger" : null, required: true,
+            Element(Field("pool", Loc.T("flow.trigger_from_pool"), "string", custom.Count == 0 ? Loc.T("flow.no_custom_triggers_yet_create_one") : null, required: true,
                 options: new JsonArray(custom.Select(entry => (JsonNode)JsonValue.Create(entry.S("name"))!).ToArray()))),
         };
         if (chosen.ValueKind == JsonValueKind.Object) list.AddRange(chosen.A("fields").Where(field => field.S("key") != "pool").Select(field => field.Clone()));
@@ -65,7 +65,7 @@ public static partial class WorkflowAssist
         if (connector.ValueKind != JsonValueKind.Object) connector = connectors.FirstOrDefault();
         var fields = new List<JsonObject>
         {
-            Field("connector", "Service", "string", connector.ValueKind == JsonValueKind.Object ? connector.S("description") : "ยังไม่มี connector ที่ติดตั้ง", required: true,
+            Field("connector", "Service", "string", connector.ValueKind == JsonValueKind.Object ? connector.S("description") : Loc.T("flow.no_connector_installed_yet"), required: true,
                 options: Pairs(connectors.Select(entry => (entry.S("key"), entry.S("label") is { Length: > 0 } label ? $"{label} ({entry.S("key")})" : entry.S("key"))))),
         };
         if (connector.ValueKind != JsonValueKind.Object) return fields;
@@ -74,22 +74,22 @@ public static partial class WorkflowAssist
         var latest = connector.S("version");
         var versions = connector.Strings("versions").ToList();
         if (versions.Count == 0 && latest.Length > 0) versions.Add(latest);
-        fields.Add(Field("version", "Connector version", "string", "เว้นว่าง = ใช้ version ล่าสุด · workflow ที่ pin version เก่าไว้จะยังรัน version เดิม",
+        fields.Add(Field("version", "Connector version", "string", Loc.T("flow.leave_empty_to_use_the_latest"),
             options: Pairs(new[] { ("", $"latest{(latest.Length > 0 ? $" (v{latest})" : "")}") }.Concat(versions.Select(entry => (entry, entry == latest ? $"{entry} (latest)" : entry))))));
         var operation = operations.FirstOrDefault(entry => entry.S("key") == operationKey);
         fields.Add(Field("operation", "Operation", "string", operation.ValueKind == JsonValueKind.Object ? operation.S("description") : null, required: true,
             options: Pairs(operations.Select(entry => (entry.S("key"), entry.S("label") is { Length: > 0 } label ? $"{label} ({entry.S("key")})" : entry.S("key"))))));
         if (connector.S("key").StartsWith("google_", StringComparison.Ordinal))
         {
-            var account = Field("account", "บัญชี Google", "account", "เว้นว่าง = บัญชี Google เริ่มต้น");
+            var account = Field("account", Loc.T("flow.google_account"), "account", Loc.T("flow.leave_empty_to_use_the_default"));
             account["service"] = "google";
             fields.Add(account);
         }
         else
         {
             var own = connections.Count(entry => entry.S("connector") == connector.S("key"));
-            fields.Add(Field("account", "Connection", "string", own == 0 ? "ยังไม่มี connection — เพิ่มได้ที่ Hub → บัญชี" : null,
-                options: Pairs(ConnectionChoices(connections, connector.S("key"), "— connection เริ่มต้น —"))));
+            fields.Add(Field("account", "Connection", "string", own == 0 ? Loc.T("flow.no_connection_yet_add_one_in") : null,
+                options: Pairs(ConnectionChoices(connections, connector.S("key"), Loc.T("common.default_connection")))));
         }
         if (operation.ValueKind != JsonValueKind.Object) return fields;
         foreach (var spec in operation.A("fields"))
@@ -102,7 +102,7 @@ public static partial class WorkflowAssist
             }
             fields.Add(field);
         }
-        if (operation.S("risk") != "read") fields.Add(Field("allow", "อนุญาตให้ทำงานนี้ (write/delete)", "boolean", "ต้องเปิดเพื่อให้ workflow เรียก operation นี้ได้"));
+        if (operation.S("risk") != "read") fields.Add(Field("allow", Loc.T("flow.allow_this_operation_write_delete"), "boolean", Loc.T("flow.must_be_on_for_the_workflow")));
         return fields;
     }
 
@@ -116,7 +116,7 @@ public static partial class WorkflowAssist
         if (trigger.ValueKind != JsonValueKind.Object) trigger = triggers.FirstOrDefault();
         var fields = new List<JsonObject>
         {
-            Field("connector", "Service", "string", connector.ValueKind == JsonValueKind.Object ? connector.S("description") : "ยังไม่มี connector ที่มี trigger", required: true,
+            Field("connector", "Service", "string", connector.ValueKind == JsonValueKind.Object ? connector.S("description") : Loc.T("flow.no_connector_with_triggers_yet"), required: true,
                 options: Pairs(withTriggers.Select(entry => (entry.S("key"), entry.S("label") is { Length: > 0 } label ? label : entry.S("key"))))),
             Field("trigger", "Trigger", "string", trigger.ValueKind == JsonValueKind.Object ? trigger.S("description") : null, required: true,
                 options: Pairs(triggers.Select(entry => (entry.S("key"), entry.S("label") is { Length: > 0 } label ? label : entry.S("key"))))),
@@ -125,8 +125,8 @@ public static partial class WorkflowAssist
         if (connector.S("auth.kind") != "none")
         {
             var own = connections.Count(entry => entry.S("connector") == connector.S("key"));
-            fields.Add(Field("account", "Connection", "string", own == 0 ? "ยังไม่มี connection — เพิ่มได้ที่ Hub → บัญชี" : null,
-                options: Pairs(ConnectionChoices(connections, connector.S("key"), "connection เริ่มต้น"))));
+            fields.Add(Field("account", "Connection", "string", own == 0 ? Loc.T("flow.no_connection_yet_add_one_in") : null,
+                options: Pairs(ConnectionChoices(connections, connector.S("key"), Loc.T("flow.default_connection")))));
         }
         var poolName = WorkflowDraft.PoolOf(node) ?? $"connector:{connector.S("key")}:{trigger.S("key")}";
         var entry = pool.FirstOrDefault(item => item.S("name") == poolName);
@@ -134,7 +134,7 @@ public static partial class WorkflowAssist
         {
             if (field.S("key") != "input") fields.Add((JsonObject)JsonNode.Parse(field.GetRawText())!);
         }
-        fields.Add(Field("input", "Input (JSON)", "json", "ค่าเพิ่มเติมที่ส่งไปกับทุก event ของ trigger นี้"));
+        fields.Add(Field("input", "Input (JSON)", "json", Loc.T("flow.extra_values_sent_with_every_event")));
         return fields;
     }
 
@@ -212,13 +212,13 @@ public static partial class WorkflowAssist
     public static (JsonObject Json, JsonObject Nodes, string Note) Sample(WorkflowDraft draft, JsonObject node, JsonElement lastRun, IReadOnlyList<JsonElement> pool)
     {
         var id = WorkflowDraft.IdOf(node);
-        var note = "จากการรันล่าสุด";
+        var note = Loc.T("flow.from_the_latest_run");
         var json = FirstJson(RunOf(lastRun, id).At("input"));
         json ??= Ancestors(draft, id).Select(other => FirstJson(RunOf(lastRun, WorkflowDraft.IdOf(other)).At("output"))).FirstOrDefault(found => found is not null);
         if (json is null)
         {
             json = TriggerSample(draft, pool);
-            note = "ตัวอย่างจาก trigger — รันก่อนเพื่อเห็นข้อมูลจริง";
+            note = Loc.T("flow.sample_from_the_trigger_run_it");
         }
         var nodes = new JsonObject();
         foreach (var view in lastRun.A("nodes"))
@@ -300,20 +300,20 @@ public static partial class WorkflowAssist
     public static IReadOnlyList<PathGroup> Groups(WorkflowDraft draft, JsonObject node, JsonElement lastRun, IReadOnlyList<JsonElement> pool)
     {
         var (json, _, note) = Sample(draft, node, lastRun, pool);
-        var groups = new List<PathGroup> { new($"ข้อมูลที่ไหลเข้ามา ($json) · {note}", PathsOf(json, "$json")) };
+        var groups = new List<PathGroup> { new(Loc.T("flow.incoming_data_json", ("note", note)), PathsOf(json, "$json")) };
         foreach (var other in Ancestors(draft, WorkflowDraft.IdOf(node)))
         {
             if (FirstJson(RunOf(lastRun, WorkflowDraft.IdOf(other)).At("output")) is not { } output) continue;
             var name = Str(other["title"]).Trim() is { Length: > 0 } title ? title : WorkflowDraft.IdOf(other);
-            groups.Add(new PathGroup($"ผลของ node \"{name}\"", PathsOf(output, $"$node[{JsonSerializer.Serialize(name, Plain)}].json")));
+            groups.Add(new PathGroup(Loc.T("flow.output_of_node", ("name", name)), PathsOf(output, $"$node[{JsonSerializer.Serialize(name, Plain)}].json")));
         }
         var vars = PathsOf(draft.Workflow["vars"], "$vars");
-        if (vars.Count > 0) groups.Add(new PathGroup("ตัวแปรของ workflow", vars));
-        groups.Add(new PathGroup("ค่าพื้นฐาน",
+        if (vars.Count > 0) groups.Add(new PathGroup(Loc.T("flow.workflow_variables"), vars));
+        groups.Add(new PathGroup(Loc.T("flow.built_in_values"),
         [
-            new("$today", "วันนี้ YYYY-MM-DD"),
-            new("$now", "เวลาตอนนี้ (ISO)"),
-            new("$index", "ลำดับของ item"),
+            new("$today", Loc.T("flow.today_yyyy_mm_dd")),
+            new("$now", Loc.T("flow.current_time_iso")),
+            new("$index", Loc.T("flow.item_index")),
             new("$execution.mode", "manual / schedule / webhook…"),
             new("$workflow.title", Str(draft.Workflow["title"]) is { Length: > 0 } shown ? shown : Str(draft.Workflow["name"])),
         ]));
@@ -451,7 +451,7 @@ public static class NodePresets
             ["config"] = node["config"]?.DeepClone() ?? new JsonObject(),
             ["updatedAt"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
         }.ToJsonString();
-        if (value.Length > Limit) throw new InvalidOperationException($"preset ใหญ่เกินไป ({value.Length} ตัวอักษร, สูงสุด {Limit})");
+        if (value.Length > Limit) throw new InvalidOperationException(Loc.T("flow.preset_is_too_large_characters_maximum", ("count", value.Length), ("limit", Limit)));
         return (Prefix + id, value);
     }
 }

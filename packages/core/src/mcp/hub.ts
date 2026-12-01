@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type McpServerSpec, type McpServerView, type McpToolView, RISK_LEVELS, type RiskLevel } from '@mimi/shared';
 import { z } from 'zod';
+import { listServerSkills, type McpSkillEntry, SKILLS_EXTENSION } from '../skills/mcp-skills.ts';
 import { renderTemplate, truncateOutput } from '../tools/custom-tools.ts';
 import { PC_OFFLINE, type PcRunner } from '../tools/executor.ts';
 import type { ToolContext, ToolDefinition } from '../tools/registry.ts';
@@ -30,6 +31,10 @@ interface CachedServer {
   checkedAt?: string;
   latencyMs?: number;
   error?: string;
+  /** The server's skill list (names, descriptions, file digests; never file contents). */
+  skills?: McpSkillEntry[];
+  /** The server offers skills and the list could not be read. */
+  skillsError?: string;
 }
 
 /** Environment a stdio server starts with: enough to find programs, none of Mimi's keys. */
@@ -45,6 +50,9 @@ export interface McpReconnectOptions {
   maxAttempts?: number;
 }
 
+/** The part of a cached entry that survives a failed health check. */
+const skillsOf = (cached: CachedServer | undefined): Pick<CachedServer, 'skills'> => (cached?.skills ? { skills: cached.skills } : {});
+
 export interface McpHubOptions {
   /** `tools/mcp/servers.json`: the servers (synced with the user folder). */
   configPath: string;
@@ -58,6 +66,8 @@ export interface McpHubOptions {
   reconnect?: boolean | McpReconnectOptions;
   /** Tests swap the transport. */
   link?(spec: McpServerSpec, render: (text: string) => string): McpLink;
+  /** A server's skill list is not what it was. */
+  skillsChanged?(): void;
 }
 
 /** What the hub needs from a connection: a real MCP client, or a stand-in that works through the PC agent. */
@@ -66,6 +76,9 @@ export interface McpSession {
   callTool(name: string, args: unknown, signal?: AbortSignal, context?: ToolContext): Promise<McpCallResult>;
   close(): Promise<void>;
   onClose?: (error: Error) => void;
+  /** What the server declared; absent for a stand-in that cannot tell. */
+  readonly capabilities?: { extensions?: Record<string, unknown> };
+  request?(method: string, params?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<unknown>;
 }
 
 /** An MCP server that runs on the user's PC: every call is a message to the PC agent, which keeps the server alive. */
@@ -94,6 +107,18 @@ class PcMcpSession implements McpSession {
 
   async close(): Promise<void> {
     await this.run({ action: 'close' }).catch(() => {});
+  }
+
+  capabilities?: { extensions?: Record<string, unknown> };
+
+  /** A PC agent from before this does not know the action; the server then shows no skills. */
+  async readCapabilities(): Promise<void> {
+    this.capabilities = JSON.parse(await this.run({ action: 'capabilities' })) as { extensions?: Record<string, unknown> };
+  }
+
+  async request(method: string, params?: unknown, options: { signal?: AbortSignal } = {}): Promise<unknown> {
+    const base: ToolContext = { traceId: 'mcp', thread: 'mcp', agent: 'mcp', allowedDirs: [], ...(options.signal ? { signal: options.signal } : {}) };
+    return JSON.parse(await this.run({ action: 'request', method, params: params ?? {} }, base)) as unknown;
   }
 }
 
@@ -159,6 +184,8 @@ export class McpHub {
         ...(cached?.checkedAt ? { checkedAt: cached.checkedAt } : {}),
         ...(cached?.latencyMs !== undefined ? { latencyMs: cached.latencyMs } : {}),
         ...(cached?.error ? { error: cached.error } : {}),
+        ...(cached?.skills ? { skillCount: cached.skills.length } : {}),
+        ...(cached?.skillsError ? { skillsError: cached.skillsError } : {}),
       };
     });
   }
@@ -210,14 +237,43 @@ export class McpHub {
       const tools = await client.listTools();
       // `listTools` proves the server is alive; the round-trip time is its health figure.
       this.cancelReconnect(name);
-      this.setCache(name, { tools, checkedAt: new Date().toISOString(), latencyMs: Date.now() - started });
+      const latencyMs = Date.now() - started;
+      this.setCache(name, { tools, checkedAt: new Date().toISOString(), latencyMs, ...(await this.readSkillList(client, name)) });
     } catch (error) {
       const previous = this.cache()[name];
-      this.setCache(name, { tools: previous?.tools ?? [], checkedAt: new Date().toISOString(), error: (error as Error).message.slice(0, 500) });
+      this.setCache(name, { tools: previous?.tools ?? [], checkedAt: new Date().toISOString(), error: (error as Error).message.slice(0, 500), ...skillsOf(previous) });
       await this.disconnect(name);
       this.scheduleReconnect(name);
     }
     return this.views().find((view) => view.name === name)!;
+  }
+
+  /** The skills a server listed last time; undefined when it offers none. Never connects. */
+  listedSkills(name: string): McpSkillEntry[] | undefined {
+    return this.cache()[name]?.skills;
+  }
+
+  /** One request over a server's connection (used to read the files of an approved skill). */
+  async request(name: string, method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+    const client = await this.client(name);
+    if (!client.request) throw new Error(`MCP server "${name}" cannot be asked for "${method}".`);
+    return client.request(method, params, { signal, timeoutMs: 60_000 });
+  }
+
+  /**
+   * The skill list, when the server declares the skills extension. Its failure does not
+   * take the server's tools down: the reason is kept for the screen and the old list stays.
+   */
+  private async readSkillList(client: McpSession, name: string): Promise<Pick<CachedServer, 'skills' | 'skillsError'>> {
+    try {
+      if (client instanceof PcMcpSession) await client.readCapabilities();
+      if (!client.capabilities?.extensions?.[SKILLS_EXTENSION] || !client.request) return {};
+      return { skills: await listServerSkills((method, params) => client.request!(method, params, { timeoutMs: 60_000 })) };
+    } catch (error) {
+      // An older PC agent does not know these requests: that is not a fault of the server.
+      if (client instanceof PcMcpSession && !client.capabilities) return {};
+      return { ...skillsOf(this.cache()[name]), skillsError: (error as Error).message.slice(0, 500) };
+    }
   }
 
   /** Tool names agents may list (enabled servers only). */
@@ -256,9 +312,11 @@ export class McpHub {
         const client = await this.client(spec.name);
         const tools = await client.listTools();
         this.cancelReconnect(spec.name);
-        this.setCache(spec.name, { tools, checkedAt: new Date().toISOString(), latencyMs: Date.now() - started });
+        const latencyMs = Date.now() - started;
+        this.setCache(spec.name, { tools, checkedAt: new Date().toISOString(), latencyMs, ...(await this.readSkillList(client, spec.name)) });
       } catch (error) {
         this.setCache(spec.name, {
+          ...skillsOf(previous),
           tools: previous?.tools ?? [],
           checkedAt: new Date().toISOString(),
           ...(previous?.latencyMs !== undefined ? { latencyMs: previous.latencyMs } : {}),
@@ -346,6 +404,7 @@ export class McpHub {
         // Show the drop on the Tools screen; a successful reconnect clears it.
         const previous = this.cache()[name];
         this.setCache(name, {
+          ...skillsOf(previous),
           tools: previous?.tools ?? [],
           checkedAt: new Date().toISOString(),
           ...(previous?.latencyMs !== undefined ? { latencyMs: previous.latencyMs } : {}),
@@ -430,10 +489,12 @@ export class McpHub {
     try {
       const client = await this.client(name);
       const tools = await client.listTools();
-      this.setCache(name, { tools, checkedAt: new Date().toISOString(), latencyMs: Date.now() - started });
+      const latencyMs = Date.now() - started;
+      this.setCache(name, { tools, checkedAt: new Date().toISOString(), latencyMs, ...(await this.readSkillList(client, name)) });
     } catch (error) {
       const previous = this.cache()[name];
       this.setCache(name, {
+        ...skillsOf(previous),
         tools: previous?.tools ?? [],
         checkedAt: new Date().toISOString(),
         ...(previous?.latencyMs !== undefined ? { latencyMs: previous.latencyMs } : {}),
@@ -466,10 +527,12 @@ export class McpHub {
 
   private setCache(name: string, value: CachedServer | undefined): void {
     const cache = this.cache();
+    const before = JSON.stringify(cache[name]?.skills ?? null);
     if (value) cache[name] = value;
     else delete cache[name];
     fs.mkdirSync(path.dirname(this.options.cachePath), { recursive: true });
     fs.writeFileSync(this.options.cachePath, `${JSON.stringify(cache, null, 2)}\n`);
+    if (before !== JSON.stringify(value?.skills ?? null)) this.options.skillsChanged?.();
   }
 
   private write(servers: McpServerSpec[]): void {

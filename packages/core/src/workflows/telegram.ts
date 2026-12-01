@@ -14,6 +14,8 @@ export interface TelegramListener {
   match: string;
   pattern: string;
   run(item: FlowItem): Promise<unknown>;
+  /** A chat channel takes each message as Telegram sent it, instead of a workflow item. */
+  raw?(message: TelegramMessage): void;
 }
 
 export interface TelegramHubDeps {
@@ -32,7 +34,15 @@ export interface TelegramHubDeps {
   pollSeconds?: number;
 }
 
-interface TelegramMessage {
+export interface TelegramMessage {
+  /** Present when the message carries a file of some kind. */
+  photo?: unknown;
+  document?: unknown;
+  voice?: unknown;
+  audio?: unknown;
+  video?: unknown;
+  video_note?: unknown;
+  sticker?: unknown;
   message_id: number;
   date: number;
   text?: string;
@@ -190,6 +200,10 @@ export class TelegramHub {
           if (!message) continue;
           for (const listener of this.deps.listeners()) {
             if (listener.tokenSecret !== secret) continue;
+            if (listener.raw) {
+              listener.raw(message);
+              continue;
+            }
             const matched = telegramMatch(listener, message);
             if (!matched.ok) continue;
             // A run may wait (an approval, a slow model): the poll goes on meanwhile.

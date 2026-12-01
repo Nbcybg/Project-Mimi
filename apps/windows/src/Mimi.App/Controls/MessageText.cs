@@ -73,6 +73,7 @@ public sealed class MessageText : ContentControl
                         Content = new TextBlock
                         {
                             Text = code.Text,
+                            FlowDirection = FlowDirection.LeftToRight,
                             FontFamily = new FontFamily("Cascadia Mono, Consolas"),
                             FontSize = Math.Max(9, TextSize - 1.5),
                             IsTextSelectionEnabled = true,

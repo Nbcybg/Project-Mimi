@@ -57,8 +57,9 @@ export const AGENT_PRESETS: AgentPresetView[] = [
     name: 'tim',
     displayName: 'ทิม',
     label: 'ผู้ช่วยจัดการเครื่อง',
+    requiresFolder: 'folder',
     description: 'PC helper: files and commands inside the allowed folders',
-    summary: 'จัดไฟล์ ย้าย/คัดลอก ค้นหาไฟล์ และรันคำสั่งในโฟลเดอร์ที่อนุญาต (ถามก่อนทุกครั้งที่เขียนหรือรัน) — ไม่อ่านเว็บ',
+    summary: 'จัดไฟล์ ย้าย/คัดลอก และค้นหาไฟล์ในโฟลเดอร์ที่คุณเลือกตอนสร้าง (ถามก่อนทุกครั้งที่เขียน) — การรันคำสั่งปิดไว้จนกว่าคุณจะเปิดเอง · ไม่อ่านเว็บ',
     systemPrompt:
       'คุณคือผู้ช่วยจัดการเครื่องคอมพิวเตอร์ ตอบเป็นภาษาไทย\n' +
       '- ทำงานเฉพาะในโฟลเดอร์ที่ได้รับอนุญาต\n' +
@@ -86,8 +87,9 @@ export const AGENT_PRESETS: AgentPresetView[] = [
     name: 'dev',
     displayName: 'เดฟ',
     label: 'ผู้ช่วยเขียนโค้ด',
+    requiresFolder: 'repo',
     description: 'Coding assistant: read, patch and test code in a project folder',
-    summary: 'อ่าน/แก้โค้ด รันเทสต์ และใช้ git ในโฟลเดอร์โปรเจกต์ที่อนุญาต — ไม่อ่านเว็บ',
+    summary: 'อ่าน/แก้โค้ดใน git repo ที่คุณเลือกตอนสร้าง ดู git status / diff / log ได้ — การรันเทสต์และ commit ต้องเปิด shell เอง · ไม่อ่านเว็บ',
     systemPrompt:
       'You are a careful coding assistant. Reply in the user\'s language.\n' +
       '- Read the code before changing it; keep changes small and explain them.\n' +
@@ -96,6 +98,15 @@ export const AGENT_PRESETS: AgentPresetView[] = [
     tools: ['list_dir', 'find_files', 'read_file', 'grep', 'write_file', 'apply_patch', 'run_shell', 'shell_output', 'shell_stop', 'git_status', 'git_diff', 'git_log', 'git_commit'],
   },
 ];
+
+/**
+ * The preset a definition was copied from, told by its instructions: an app that copies a preset
+ * without saying which still gets the preset's requirement.
+ */
+export function presetOf(systemPrompt: string): AgentPresetView | undefined {
+  const given = systemPrompt.trim();
+  return AGENT_PRESETS.find((preset) => preset.systemPrompt.trim() === given);
+}
 
 /** The presets, with each tool list cut down to the tools this build has. */
 export function agentPresets(hasTool: (name: string) => boolean): AgentPresetView[] {

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { copyLicenseFiles } from './license-files.mjs';
 
 // The core for a native app's "เซิร์ฟเวอร์ในเครื่องนี้" (apps/windows Desktop/LocalCore.cs → native-host.ts):
 //   <stage>/core/package.json, mimi.json, packages/{core,shared,pc-agent}, node_modules (production only)
@@ -32,6 +33,7 @@ export function packCore(root, stage, { platform = `${process.platform}-${proces
       },
     });
   }
+  copyLicenseFiles(root, target);
   log('core sources copied');
 
   // Production dependencies; scripts stay off (better-sqlite3 ships its binaries in prebuilds/).

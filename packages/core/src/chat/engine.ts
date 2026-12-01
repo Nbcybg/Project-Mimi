@@ -171,7 +171,12 @@ export class ChatEngine {
     const chat = deps.chats.getChat(input.chatId);
     if (!chat) throw new Error(`No chat #${input.chatId}.`);
     const members = this.members(chat);
-    if (members.length === 0) throw new Error('The agents of this chat no longer exist.');
+    if (members.length === 0) {
+      // A member whose file is broken says why, instead of passing for deleted.
+      const broken = chat.agents.find((name) => deps.agents.has(name));
+      if (broken) deps.agents.get(broken);
+      throw new Error('The agents of this chat no longer exist.');
+    }
     const group = chat.kind === 'group';
 
     const { session, started } = deps.chats.currentSession(chat.id, deps.idleMs, deps.maxSessionTokens);

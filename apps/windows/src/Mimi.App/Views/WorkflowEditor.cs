@@ -32,7 +32,8 @@ internal sealed partial class WorkflowEditor : UserControl
     private const double CardWidth = 200;
     private readonly MimiSession session;
     private readonly Lookups lookups;
-    private readonly Canvas canvas = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+    // The graph keeps its own coordinates: mirroring it would flip every saved position.
+    private readonly Canvas canvas = new() { FlowDirection = FlowDirection.LeftToRight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly Canvas linkLayer = new();
     private readonly Canvas nodeLayer = new();
     private readonly Canvas noteLayer = new();
@@ -77,6 +78,7 @@ internal sealed partial class WorkflowEditor : UserControl
         canvas.Children.Add(nodeLayer);
         scroller = new ScrollViewer
         {
+            FlowDirection = FlowDirection.LeftToRight,
             Content = canvas,
             ZoomMode = ZoomMode.Enabled,
             MinZoomFactor = 0.3f,
@@ -98,7 +100,7 @@ internal sealed partial class WorkflowEditor : UserControl
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbar.Children.Add(heading);
-        var add = new DropDownButton { Content = "+ node", FontSize = 12.5, CornerRadius = new CornerRadius(8) };
+        var add = new DropDownButton { Content = Loc.T("flow.add_node"), FontSize = 12.5, CornerRadius = new CornerRadius(8) };
         AutomationProperties.SetAutomationId(add, "AddNode");
         var addMenu = new MenuFlyout();
         addMenu.Opening += (_, _) => FillAddMenu(addMenu);
@@ -111,12 +113,12 @@ internal sealed partial class WorkflowEditor : UserControl
             return button;
         }
         var tools = Ui.Row(4,
-            Glyph("↶", Undo, "UndoWorkflow", "ย้อน", "ย้อน (Ctrl+Z)"),
-            Glyph("↷", Redo, "RedoWorkflow", "ทำซ้ำ", "ทำซ้ำ (Ctrl+Y)"),
-            Glyph("📝", AddNote, "AddNote", "เพิ่มโน้ต", "เพิ่มโน้ต"),
+            Glyph("↶", Undo, "UndoWorkflow", Loc.T("common.undo"), Loc.T("flow.undo_ctrl_z")),
+            Glyph("↷", Redo, "RedoWorkflow", Loc.T("flow.redo"), Loc.T("flow.redo_ctrl_y")),
+            Glyph("📝", AddNote, "AddNote", Loc.T("flow.add_a_note"), Loc.T("flow.add_a_note")),
             add,
-            Ui.Button("บันทึก", () => _ = Save(), "pri", "SaveWorkflow"),
-            Ui.Button("รัน", () => _ = Run(), id: "RunWorkflow", tip: "บันทึกแล้วรันด้วยข้อมูลเข้าที่พิมพ์"),
+            Ui.Button(Loc.T("common.save"), () => _ = Save(), "pri", "SaveWorkflow"),
+            Ui.Button(Loc.T("flow.run"), () => _ = Run(), id: "RunWorkflow", tip: Loc.T("flow.save_then_run_with_the_typed")),
             More());
         Grid.SetColumn(tools, 1);
         toolbar.Children.Add(tools);
@@ -190,7 +192,7 @@ internal sealed partial class WorkflowEditor : UserControl
         lastRun = default;
         optionCache.Clear();
         history.Reset(draft.Workflow);
-        Status(draft.IsNew ? "workflow ใหม่ — ตั้งชื่อที่แสดงในแผงด้านล่างแล้วกดบันทึก (ชื่อไฟล์เว้นว่างได้)" : "", "Muted");
+        Status(draft.IsNew ? Loc.T("flow.new_workflow_set_its_display_name") : "", "Muted");
         Redraw();
         ShowPanel();
         scroller.ChangeView(0, 0, 1f, disableAnimation: true);
@@ -217,9 +219,9 @@ internal sealed partial class WorkflowEditor : UserControl
         if (ticket == checkpointTicket && draft is not null) history.Checkpoint(draft.Workflow);
     }
 
-    private void Undo() => Restore(draft is null ? null : history.Undo(draft.Workflow), "ย้อนไม่ได้แล้ว");
+    private void Undo() => Restore(draft is null ? null : history.Undo(draft.Workflow), Loc.T("flow.nothing_left_to_undo"));
 
-    private void Redo() => Restore(history.Redo(), "ไม่มีอะไรให้ทำซ้ำ");
+    private void Redo() => Restore(history.Redo(), Loc.T("flow.nothing_to_redo"));
 
     private void Restore(JsonObject? workflow, string none)
     {
@@ -266,7 +268,7 @@ internal sealed partial class WorkflowEditor : UserControl
             if (selected is { } id && draft?.Node(id) is { } node && !WorkflowDraft.IsTrigger(WorkflowDraft.TypeOf(node)))
             {
                 clipboard = (JsonObject)node.DeepClone();
-                Status($"คัดลอก {id} แล้ว — Ctrl+V เพื่อวาง", "Muted");
+                Status(Loc.T("flow.copied_ctrl_v_to_paste", ("id", id)), "Muted");
             }
         });
         Add(VirtualKey.V, VirtualKeyModifiers.Control, () =>
@@ -294,7 +296,7 @@ internal sealed partial class WorkflowEditor : UserControl
     {
         if (draft is null) return;
         var flow = draft.Workflow;
-        var title = flow.Str("title") is { Length: > 0 } shown ? shown : flow.Str("name") is { Length: > 0 } name ? name : "workflow ใหม่";
+        var title = flow.Str("title") is { Length: > 0 } shown ? shown : flow.Str("name") is { Length: > 0 } name ? name : Loc.T("flow.new_workflow");
         heading.Text = $"{(dirty ? "● " : "")}{title}";
         heading.Foreground = Theme.Brush("Ink");
     }
@@ -383,8 +385,8 @@ internal sealed partial class WorkflowEditor : UserControl
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, PortY(outputs.Count, i) - 7, -7, 0),
             };
-            AutomationProperties.SetName(dot, $"ทางออก {key} ของ {id}");
-            ToolTipService.SetToolTip(dot, $"ลากไปวางบน node เพื่อเชื่อม ({(label.Length > 0 ? label : key)})");
+            AutomationProperties.SetName(dot, Loc.T("flow.output_of", ("key", key), ("id", id)));
+            ToolTipService.SetToolTip(dot, Loc.T("flow.drag_onto_a_node_to_connect", ("port", (label.Length > 0 ? label : key))));
             var output = key;
             dot.PointerPressed += (_, e) =>
             {
@@ -451,26 +453,26 @@ internal sealed partial class WorkflowEditor : UserControl
             Redraw();
         };
         var menu = new MenuFlyout();
-        menu.Items.Add(Item("แก้ node นี้", () => Select(id)));
-        menu.Items.Add(Item("ทดสอบ node นี้", () =>
+        menu.Items.Add(Item(Loc.T("flow.edit_this_node"), () => Select(id)));
+        menu.Items.Add(Item(Loc.T("flow.test_this_node"), () =>
         {
             Select(id);
             _ = TestNode(node, null);
         }));
-        menu.Items.Add(Item(disabled ? "เปิด node นี้" : "ปิด node นี้ (ส่งผ่าน)", () =>
+        menu.Items.Add(Item(disabled ? Loc.T("flow.turn_this_node_on") : Loc.T("flow.turn_this_node_off_pass_through"), () =>
         {
             node["disabled"] = !disabled;
             Dirty();
             Redraw();
         }));
-        menu.Items.Add(Item("ทำสำเนา", () =>
+        menu.Items.Add(Item(Loc.T("flow.duplicate"), () =>
         {
             var copy = draft!.Duplicate(node);
             Dirty();
             Select(WorkflowDraft.IdOf(copy));
         }));
-        menu.Items.Add(Item("บันทึกเป็น preset…", () => _ = SavePreset(node)));
-        menu.Items.Add(Item("ลบ node", () => RemoveNode(id)));
+        menu.Items.Add(Item(Loc.T("flow.save_as_preset"), () => _ = SavePreset(node)));
+        menu.Items.Add(Item(Loc.T("flow.delete_node"), () => RemoveNode(id)));
         card.ContextFlyout = menu;
         return card;
     }
@@ -537,7 +539,7 @@ internal sealed partial class WorkflowEditor : UserControl
                         ShowPanel();
                     };
                     var menu = new MenuFlyout();
-                    menu.Items.Add(Item("ลบเส้นเชื่อม", () => RemoveLink(f, o, t)));
+                    menu.Items.Add(Item(Loc.T("flow.delete_connection"), () => RemoveLink(f, o, t)));
                     hit.ContextFlyout = menu;
                     linkLayer.Children.Add(line);
                     linkLayer.Children.Add(hit);
@@ -571,7 +573,7 @@ internal sealed partial class WorkflowEditor : UserControl
         if (draft!.Link(link.From, link.Output, target))
         {
             Dirty();
-            Status($"เชื่อม {link.From} → {target} แล้ว", "Ok");
+            Status(Loc.T("flow.connected", ("from", link.From), ("target", target)), "Ok");
         }
         DrawLinks();
     }
@@ -608,16 +610,16 @@ internal sealed partial class WorkflowEditor : UserControl
         menu.Items.Clear();
         if (nodeTypes.Count == 0)
         {
-            menu.Items.Add(new MenuFlyoutItem { Text = "กำลังโหลดชนิดของ node…", IsEnabled = false });
+            menu.Items.Add(new MenuFlyoutItem { Text = Loc.T("flow.loading_node_types"), IsEnabled = false });
             session.Send(ClientFrames.Simple("workflows-list"));
             return;
         }
-        var triggers = new MenuFlyoutSubItem { Text = "ทริกเกอร์" };
-        var ai = new MenuFlyoutSubItem { Text = "AI" };
-        var data = new MenuFlyoutSubItem { Text = "ข้อมูล" };
-        var flow = new MenuFlyoutSubItem { Text = "ทางแยก / ควบคุม" };
-        var files = new MenuFlyoutSubItem { Text = "ไฟล์" };
-        var other = new MenuFlyoutSubItem { Text = "บริการ / อื่น ๆ" };
+        var triggers = new MenuFlyoutSubItem { Text = Loc.T("flow.triggers") };
+        var ai = new MenuFlyoutSubItem { Text = Loc.T("flow.ai_menu") };
+        var data = new MenuFlyoutSubItem { Text = Loc.T("flow.data") };
+        var flow = new MenuFlyoutSubItem { Text = Loc.T("flow.branching_control") };
+        var files = new MenuFlyoutSubItem { Text = Loc.T("flow.files") };
+        var other = new MenuFlyoutSubItem { Text = Loc.T("flow.services_other") };
         foreach (var spec in nodeTypes)
         {
             var type = spec.S("type");
@@ -635,8 +637,8 @@ internal sealed partial class WorkflowEditor : UserControl
         foreach (var group in new[] { triggers, ai, data, files, flow, other }.Where(group => group.Items.Count > 0)) menu.Items.Add(group);
         var presets = NodePresets.Read(session.UiValues);
         if (presets.Count == 0) return;
-        var mine = new MenuFlyoutSubItem { Text = "Preset ของฉัน" };
-        var forget = new MenuFlyoutSubItem { Text = "ลบ preset" };
+        var mine = new MenuFlyoutSubItem { Text = Loc.T("flow.my_presets") };
+        var forget = new MenuFlyoutSubItem { Text = Loc.T("flow.delete_a_preset") };
         foreach (var preset in presets)
         {
             var item = new MenuFlyoutItem { Text = preset.Title };
@@ -647,7 +649,7 @@ internal sealed partial class WorkflowEditor : UserControl
             remove.Click += (_, _) =>
             {
                 session.SetUi(NodePresets.Prefix + preset.Id, null);
-                Status($"ลบ preset \"{preset.Title}\" แล้ว", "Muted");
+                Status(Loc.T("flow.deleted_preset", ("title", preset.Title)), "Muted");
             };
             forget.Items.Add(remove);
         }
@@ -673,27 +675,27 @@ internal sealed partial class WorkflowEditor : UserControl
 
     private async Task SavePreset(JsonObject node)
     {
-        var name = new TextBox { Text = node.Str("title") is { Length: > 0 } title ? title : Spec(WorkflowDraft.TypeOf(node))?.S("label") ?? WorkflowDraft.TypeOf(node), PlaceholderText = "ชื่อ preset" };
-        var description = new TextBox { PlaceholderText = "ไว้ทำอะไร (ไม่บังคับ)" };
+        var name = new TextBox { Text = node.Str("title") is { Length: > 0 } title ? title : Spec(WorkflowDraft.TypeOf(node))?.S("label") ?? WorkflowDraft.TypeOf(node), PlaceholderText = Loc.T("common.preset_name") };
+        var description = new TextBox { PlaceholderText = Loc.T("flow.what_it_is_for_optional") };
         var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(Ui.Hint("ค่าที่ตั้งไว้ใน node นี้จะถูกเก็บไว้ (ใช้ร่วมทุกเครื่องของบัญชีนี้) · วางซ้ำได้จาก \"+ node\" → Preset ของฉัน"));
-        body.Children.Add(Ui.Field("ชื่อ preset", name));
-        body.Children.Add(Ui.Field("คำอธิบาย", description));
-        if (await Dialog("บันทึกเป็น node preset", body, "บันทึก") != ContentDialogResult.Primary) return;
+        body.Children.Add(Ui.Hint(Loc.T("flow.this_nodes_settings_are_saved_shared")));
+        body.Children.Add(Ui.Field(Loc.T("common.preset_name"), name));
+        body.Children.Add(Ui.Field(Loc.T("common.description"), description));
+        if (await Dialog(Loc.T("flow.save_as_a_node_preset"), body, Loc.T("common.save")) != ContentDialogResult.Primary) return;
         if (name.Text.Trim().Length == 0)
         {
-            Status("ยังไม่ได้ตั้งชื่อ preset", "Bad");
+            Status(Loc.T("flow.the_preset_has_no_name_yet"), "Bad");
             return;
         }
         try
         {
             var (key, value) = NodePresets.Make(name.Text.Trim(), description.Text.Trim(), node, DateTimeOffset.Now);
             session.SetUi(key, value);
-            Status($"บันทึก preset \"{name.Text.Trim()}\" แล้ว ✓", "Ok");
+            Status(Loc.T("flow.saved_preset", ("trim", name.Text.Trim())), "Ok");
         }
         catch (InvalidOperationException error)
         {
-            Status($"บันทึกไม่ได้: {error.Message}", "Bad");
+            Status(Loc.T("common.could_not_save", ("refused", error.Message)), "Bad");
         }
     }
 
@@ -702,7 +704,7 @@ internal sealed partial class WorkflowEditor : UserControl
         if (draft is null) return;
         if (WorkflowDraft.IsTrigger(type) && draft.NodeList.Any(node => WorkflowDraft.IsTrigger(WorkflowDraft.TypeOf(node))))
         {
-            Status("workflow หนึ่งมีทริกเกอร์ได้ตัวเดียว — ลบตัวเดิมก่อน หรือแก้ตัวเดิม", "Warn");
+            Status(Loc.T("flow.a_workflow_can_have_only_one"), "Warn");
             return;
         }
         // Next to the selected node, else at the right of everything.
@@ -724,9 +726,9 @@ internal sealed partial class WorkflowEditor : UserControl
         if (selectedLink is { } link)
         {
             panel.Content = Ui.Card(
-                Ui.Section("เส้นเชื่อม"),
+                Ui.Section(Loc.T("flow.connections")),
                 Ui.Title($"{link.From} ({link.Output}) → {link.To}", 14),
-                Ui.Button("ลบเส้นเชื่อม", () => RemoveLink(link.From, link.Output, link.To), id: "RemoveLink"));
+                Ui.Button(Loc.T("flow.delete_connection"), () => RemoveLink(link.From, link.Output, link.To), id: "RemoveLink"));
             return;
         }
         if (selected is { } id && draft.Node(id) is { } node)
@@ -741,17 +743,17 @@ internal sealed partial class WorkflowEditor : UserControl
     {
         var flow = draft!.Workflow;
         var stack = new StackPanel { Spacing = 10 };
-        stack.Children.Add(Ui.Section("workflow นี้"));
-        stack.Children.Add(Ui.Hint("คลิก node เพื่อแก้ · ลากจุดสีชมพูด้านขวาของ node ไปวางบน node อื่นเพื่อเชื่อม · คลิกเส้นเพื่อลบ · คลิกขวาที่ node = ทดสอบ/ทำสำเนา/ลบ · Ctrl+ล้อเมาส์ = ซูม"));
+        stack.Children.Add(Ui.Section(Loc.T("flow.this_workflow")));
+        stack.Children.Add(Ui.Hint(Loc.T("flow.click_a_node_to_edit_it")));
         var fields = new List<FieldSpec>
         {
-            new("name", "ชื่อไฟล์ (a-z, 0-9, -)", Hint: draft.IsNew ? null : "เปลี่ยนชื่อ = ย้ายไฟล์ (ประวัติการรันยังอยู่)"),
-            new("title", "ชื่อที่แสดง"),
-            new("description", "คำอธิบาย", FieldKind.Multiline),
-            new("agent", "เป็นของ agent", FieldKind.Choice, OptionsFrom: "agents"),
-            new("enabled", "เปิดใช้ (ทริกเกอร์ทำงานเอง)", FieldKind.Bool),
-            new("errorWorkflow", "workflow ที่รันเมื่อผิดพลาด", Hint: "ชื่อ workflow ของ agent เดียวกัน (ไม่บังคับ)"),
-            new("vars", "ตัวแปร ($vars)", FieldKind.KeyValue, "เช่น city = Bangkok แล้วใช้ {{ $vars.city }}"),
+            new("name", Loc.T("flow.file_name_a_z_0_9"), Hint: draft.IsNew ? null : Loc.T("flow.renaming_moves_the_file_run_history")),
+            new("title", Loc.T("common.display_name")),
+            new("description", Loc.T("common.description"), FieldKind.Multiline),
+            new("agent", Loc.T("common.belongs_to_agent"), FieldKind.Choice, OptionsFrom: "agents"),
+            new("enabled", Loc.T("flow.enabled_triggers_fire_by_themselves"), FieldKind.Bool),
+            new("errorWorkflow", Loc.T("common.workflow_to_run_on_error"), Hint: Loc.T("flow.name_of_a_workflow_of_the")),
+            new("vars", Loc.T("flow.variables_vars"), FieldKind.KeyValue, Loc.T("flow.e_g_city_bangkok_then_use")),
         };
         var form = new JsonForm(flow, fields, lookups);
         // Every edit marks the draft unsaved.
@@ -761,8 +763,8 @@ internal sealed partial class WorkflowEditor : UserControl
         if (!draft.IsNew)
         {
             stack.Children.Add(Ui.Row(6,
-                Ui.Button("ประวัติการรัน", () => _ = History()),
-                Ui.Button("ลบ workflow นี้", () => _ = Delete(), "ghost")));
+                Ui.Button(Loc.T("common.run_history"), () => _ = History()),
+                Ui.Button(Loc.T("flow.delete_this_workflow"), () => _ = Delete(), "ghost")));
         }
         return stack;
     }
@@ -776,21 +778,21 @@ internal sealed partial class WorkflowEditor : UserControl
         var head = new Grid();
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(Ui.Section($"node {id} · {spec?.S("label") ?? type}"));
-        var close = Ui.Button("✕", () => Select(null), "ghost", tip: "กลับไปที่ตั้งค่า workflow");
+        head.Children.Add(Ui.Section(Loc.T("flow.node_heading", ("id", id), ("label", spec?.S("label") ?? type))));
+        var close = Ui.Button("✕", () => Select(null), "ghost", tip: Loc.T("flow.back_to_workflow_settings"));
         Grid.SetColumn(close, 1);
         head.Children.Add(close);
         stack.Children.Add(head);
         if (spec?.S("description") is { Length: > 0 } description) stack.Children.Add(Ui.Hint(description));
         var title = new TextBox { Text = node.Str("title"), PlaceholderText = id };
-        AutomationProperties.SetName(title, "ชื่อ node");
+        AutomationProperties.SetName(title, Loc.T("flow.node_name"));
         title.TextChanged += (_, _) =>
         {
             node["title"] = title.Text;
             Dirty();
             if (cards.TryGetValue(id, out var card) && card.Child is Grid grid && grid.Children[0] is StackPanel texts && texts.Children[1] is TextBlock shown) shown.Text = title.Text.Length > 0 ? title.Text : id;
         };
-        stack.Children.Add(Ui.Field("ชื่อ node", title));
+        stack.Children.Add(Ui.Field(Loc.T("flow.node_name"), title));
         var config = node["config"] as JsonObject ?? (JsonObject)(node["config"] = new JsonObject());
         // Connector nodes and pool triggers get the fields of what they are set to (feature-workflows.js fieldsOfNode).
         var fields = WorkflowAssist.FieldsOf(node, nodeTypes, pool, connectors, connections);
@@ -813,7 +815,7 @@ internal sealed partial class WorkflowEditor : UserControl
         if (!WorkflowDraft.IsTrigger(type))
         {
             var onError = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-            foreach (var (value, label) in new[] { ("stop", "หยุดทั้ง workflow (ปกติ)"), ("continue", "ทำต่อด้วยข้อมูลเดิม"), ("branch", "ส่งไปทางออก error") }) onError.Items.Add(new ComboBoxItem { Content = label, Tag = value });
+            foreach (var (value, label) in new[] { ("stop", Loc.T("flow.stop_the_whole_workflow_normal")), ("continue", Loc.T("flow.continue_with_the_same_data")), ("branch", Loc.T("flow.send_to_the_error_output")) }) onError.Items.Add(new ComboBoxItem { Content = label, Tag = value });
             onError.SelectedItem = onError.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == (node.Str("onError") is { Length: > 0 } chosen ? chosen : "stop"));
             onError.SelectionChanged += (_, _) =>
             {
@@ -830,10 +832,10 @@ internal sealed partial class WorkflowEditor : UserControl
                 else node["retries"] = (int)args.NewValue;
                 Dirty();
             };
-            var advanced = new Expander { Header = "เมื่อผิดพลาด / ลองใหม่", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            var advanced = new Expander { Header = Loc.T("flow.on_error_retry"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             var inner = new StackPanel { Spacing = 8 };
-            inner.Children.Add(Ui.Field("เมื่อ node นี้ผิดพลาด", onError));
-            inner.Children.Add(Ui.Field("ลองใหม่กี่ครั้ง", retries));
+            inner.Children.Add(Ui.Field(Loc.T("flow.when_this_node_fails"), onError));
+            inner.Children.Add(Ui.Field(Loc.T("flow.how_many_retries"), retries));
             advanced.Content = inner;
             stack.Children.Add(advanced);
         }
@@ -841,6 +843,7 @@ internal sealed partial class WorkflowEditor : UserControl
         // Test this node alone (workflow-test-node).
         var input = new TextBox
         {
+            FlowDirection = FlowDirection.LeftToRight,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             FontFamily = new FontFamily("Cascadia Mono, Consolas"),
@@ -850,28 +853,28 @@ internal sealed partial class WorkflowEditor : UserControl
             IsSpellCheckEnabled = false,
             Text = SampleInput(),
         };
-        AutomationProperties.SetName(input, "ข้อมูลเข้าสำหรับทดสอบ");
+        AutomationProperties.SetName(input, Loc.T("flow.test_input"));
         AutomationProperties.SetAutomationId(input, "TestInput");
         var result = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(result, "TestResult");
-        var test = new Expander { Header = "ทดสอบ node นี้", IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var test = new Expander { Header = Loc.T("flow.test_this_node"), IsExpanded = false, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(test, "TestExpander");
         var testBody = new StackPanel { Spacing = 8 };
-        testBody.Children.Add(Ui.Hint("รันเฉพาะ node นี้กับข้อมูลเข้าด้านล่าง (object หรือ list ของ object) — ไม่บันทึก ไม่รัน node อื่น"));
+        testBody.Children.Add(Ui.Hint(Loc.T("flow.runs_only_this_node_with_the")));
         testBody.Children.Add(input);
-        testBody.Children.Add(Ui.Button("รัน node นี้", () => _ = TestNode(node, input.Text, result), "pri", "RunNodeTest"));
+        testBody.Children.Add(Ui.Button(Loc.T("flow.run_this_node"), () => _ = TestNode(node, input.Text, result), "pri", "RunNodeTest"));
         testBody.Children.Add(result);
         test.Content = testBody;
         stack.Children.Add(test);
         stack.Children.Add(Ui.Row(6,
-            Ui.Button("ทำสำเนา", () =>
+            Ui.Button(Loc.T("flow.duplicate"), () =>
             {
                 var copy = draft!.Duplicate(node);
                 Dirty();
                 Select(WorkflowDraft.IdOf(copy));
             }, "ghost"),
-            Ui.Button("ลบ node", () => RemoveNode(id), "ghost", "RemoveNode"),
-            Ui.Button("รันใหม่จากตรงนี้", () => _ = RunFrom(id), "ghost", tip: "ใช้ข้อมูลของการรันครั้งล่าสุด รันตั้งแต่ node นี้ไป")));
+            Ui.Button(Loc.T("flow.delete_node"), () => RemoveNode(id), "ghost", "RemoveNode"),
+            Ui.Button(Loc.T("flow.re_run_from_here"), () => _ = RunFrom(id), "ghost", tip: Loc.T("flow.uses_the_data_of_the_latest"))));
         return stack;
     }
 
@@ -944,7 +947,7 @@ internal sealed partial class WorkflowEditor : UserControl
         Dirty();
         Redraw();
         if (noteLayer.Children.OfType<Border>().LastOrDefault()?.Child is Grid { Children: [_, TextBox text, ..] }) text.Focus(FocusState.Programmatic);
-        Status($"เพิ่มโน้ต {note.Str("id")} แล้ว — ลากแถบบนเพื่อย้าย, มุมขวาล่างเพื่อขยาย", "Muted");
+        Status(Loc.T("flow.added_note_drag_the_top_bar", ("id", note.Str("id"))), "Muted");
     }
 
     /// <summary>The notes under the nodes (feature-canvas.js drawNotes): dragged by their strip, resized by the corner, text edited in place.</summary>
@@ -965,10 +968,10 @@ internal sealed partial class WorkflowEditor : UserControl
             strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            AutomationProperties.SetName(strip, $"แถบของโน้ต {id}");
+            AutomationProperties.SetName(strip, Loc.T("flow.bar_of_note", ("id", id)));
             var color = new Button { Content = "●", FontSize = 11, Padding = new Thickness(6, 0, 6, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Foreground = ink };
-            ToolTipService.SetToolTip(color, "เปลี่ยนสี");
-            AutomationProperties.SetName(color, $"เปลี่ยนสีโน้ต {id}");
+            ToolTipService.SetToolTip(color, Loc.T("flow.change_colour"));
+            AutomationProperties.SetName(color, Loc.T("flow.change_the_colour_of_note", ("id", id)));
             color.Click += (_, _) =>
             {
                 WorkflowDraft.CycleColor(note);
@@ -976,8 +979,8 @@ internal sealed partial class WorkflowEditor : UserControl
                 DrawNotes();
             };
             var remove = new Button { Content = "✕", FontSize = 11, Padding = new Thickness(6, 0, 6, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Foreground = ink };
-            ToolTipService.SetToolTip(remove, "ลบโน้ต");
-            AutomationProperties.SetName(remove, $"ลบโน้ต {id}");
+            ToolTipService.SetToolTip(remove, Loc.T("flow.delete_note"));
+            AutomationProperties.SetName(remove, Loc.T("flow.delete_note_2", ("id", id)));
             remove.Click += (_, _) =>
             {
                 draft!.RemoveNote(id);
@@ -991,7 +994,7 @@ internal sealed partial class WorkflowEditor : UserControl
             var text = new TextBox
             {
                 Text = note.Str("text"),
-                PlaceholderText = "โน้ต…",
+                PlaceholderText = Loc.T("flow.note"),
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
@@ -1000,7 +1003,7 @@ internal sealed partial class WorkflowEditor : UserControl
                 BorderThickness = new Thickness(0),
                 IsSpellCheckEnabled = false,
             };
-            AutomationProperties.SetName(text, $"โน้ต {id}");
+            AutomationProperties.SetName(text, Loc.T("flow.note_2", ("id", id)));
             text.TextChanged += (_, _) =>
             {
                 if (note.Str("text") == text.Text) return;
@@ -1015,7 +1018,7 @@ internal sealed partial class WorkflowEditor : UserControl
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Bottom,
             };
-            AutomationProperties.SetName(corner, $"ขยายโน้ต {id}");
+            AutomationProperties.SetName(corner, Loc.T("flow.resize_note", ("id", id)));
             Grid.SetRow(corner, 1);
             grid.Children.Add(strip);
             grid.Children.Add(text);
@@ -1108,7 +1111,7 @@ internal sealed partial class WorkflowEditor : UserControl
         var agent = draft.Workflow.Str("agent");
         if (agent.Length == 0)
         {
-            Status("เลือก agent ก่อนบันทึก (แผงด้านล่าง)", "Bad");
+            Status(Loc.T("flow.choose_an_agent_before_saving_panel"), "Bad");
             Select(null);
             return false;
         }
@@ -1116,7 +1119,7 @@ internal sealed partial class WorkflowEditor : UserControl
         {
             if (!draft.IsNew || await FreeName(draft, agent) is not { } made)
             {
-                Status("ใส่ชื่อไฟล์ก่อนบันทึก (แผงด้านล่าง)", "Bad");
+                Status(Loc.T("flow.enter_a_file_name_before_saving"), "Bad");
                 Select(null);
                 return false;
             }
@@ -1126,7 +1129,7 @@ internal sealed partial class WorkflowEditor : UserControl
         }
         // The server wants a title; the file name stands in until one is typed.
         if (draft.Workflow.Str("title").Trim().Length == 0) draft.Workflow["title"] = name;
-        Status("กำลังบันทึก…", "Muted");
+        Status(Loc.T("common.saving"), "Muted");
         try
         {
             var saving = draft;
@@ -1139,7 +1142,7 @@ internal sealed partial class WorkflowEditor : UserControl
             kept = sending;
             dirty = FormChanges.Changed(kept, draft.Workflow, "webhook");
             Heading();
-            Status("บันทึกแล้ว", "Ok");
+            Status(Loc.T("common.saved"), "Ok");
             if (reply.A("workflows").FirstOrDefault(flow => flow.S("agent") == agent && flow.S("name") == name) is { ValueKind: JsonValueKind.Object } saved)
             {
                 draft.Workflow["webhook"] = saved.At("webhook").ValueKind == JsonValueKind.String ? saved.S("webhook") : null;
@@ -1148,7 +1151,7 @@ internal sealed partial class WorkflowEditor : UserControl
         }
         catch (Exception error) when (error is TimeoutException or InvalidOperationException)
         {
-            Status($"บันทึกไม่ได้: {error.Message}", "Bad");
+            Status(Loc.T("common.could_not_save", ("refused", error.Message)), "Bad");
             return false;
         }
     }
@@ -1175,8 +1178,8 @@ internal sealed partial class WorkflowEditor : UserControl
     private async Task Run()
     {
         if (draft is null || (dirty || draft.IsNew) && !await Save()) return;
-        var input = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, MinHeight = 120, Text = SampleInput() };
-        if (await Dialog("รัน workflow", Ui.Field("ข้อมูลเข้า (JSON)", input, "เหมือนกดรันเอง: ข้อมูลนี้เป็น item แรก"), "รัน") != ContentDialogResult.Primary) return;
+        var input = new TextBox { FlowDirection = FlowDirection.LeftToRight, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, MinHeight = 120, Text = SampleInput() };
+        if (await Dialog(Loc.T("flow.run_workflow"), Ui.Field(Loc.T("flow.input_json"), input, Loc.T("flow.like_running_it_by_hand_this")), Loc.T("flow.run")) != ContentDialogResult.Primary) return;
         JsonNode? data;
         try
         {
@@ -1184,10 +1187,10 @@ internal sealed partial class WorkflowEditor : UserControl
         }
         catch (JsonException error)
         {
-            Status($"JSON ไม่ถูกต้อง: {error.Message}", "Bad");
+            Status(Loc.T("common.invalid_json", ("message", error.Message)), "Bad");
             return;
         }
-        Status("กำลังรัน…", "Muted");
+        Status(Loc.T("flow.running"), "Muted");
         try
         {
             var reply = await session.Ask(ClientFrames.Json("workflow-run", new JsonObject
@@ -1198,12 +1201,12 @@ internal sealed partial class WorkflowEditor : UserControl
                 ["pins"] = true,
             }), "workflow-result", "workflow-run", timeout: TimeSpan.FromMinutes(5));
             lastRun = reply.At("result").Clone();
-            Status(reply.At("result").B("ok") ? "รันเสร็จ" : "รันแล้วมีข้อผิดพลาด", reply.At("result").B("ok") ? "Ok" : "Bad");
-            await Dialog("ผลการรัน", ResultView.Build("workflow-result", reply));
+            Status(reply.At("result").B("ok") ? Loc.T("flow.run_finished") : Loc.T("flow.ran_with_errors"), reply.At("result").B("ok") ? "Ok" : "Bad");
+            await Dialog(Loc.T("flow.run_result"), ResultView.Build("workflow-result", reply));
         }
         catch (Exception error) when (error is TimeoutException or InvalidOperationException)
         {
-            Status($"รันไม่ได้: {error.Message}", "Bad");
+            Status(Loc.T("flow.could_not_run", ("message", error.Message)), "Bad");
         }
     }
 
@@ -1217,22 +1220,22 @@ internal sealed partial class WorkflowEditor : UserControl
         }
         catch (JsonException error)
         {
-            Status($"ข้อมูลเข้าไม่ใช่ JSON: {error.Message}", "Bad");
+            Status(Loc.T("flow.the_input_is_not_json", ("message", error.Message)), "Bad");
             return;
         }
-        Status($"กำลังทดสอบ {WorkflowDraft.IdOf(node)}…", "Muted");
+        Status(Loc.T("flow.testing", ("node", WorkflowDraft.IdOf(node))), "Muted");
         try
         {
             var reply = await session.Ask(draft.TestFrame(node, items), "workflow-node-result", "workflow-test-node", timeout: TimeSpan.FromMinutes(3));
             var ok = reply.At("result").B("ok");
-            Status(ok ? "ทดสอบผ่าน" : "node นี้ผิดพลาด", ok ? "Ok" : "Bad");
+            Status(ok ? Loc.T("flow.test_passed") : Loc.T("flow.this_node_failed"), ok ? "Ok" : "Bad");
             var view = ResultView.Build("workflow-node-result", reply);
             if (into is not null) into.Content = view;
-            else await Dialog($"ทดสอบ {WorkflowDraft.IdOf(node)}", view);
+            else await Dialog(Loc.T("flow.test", ("node", WorkflowDraft.IdOf(node))), view);
         }
         catch (Exception error) when (error is TimeoutException or InvalidOperationException)
         {
-            Status($"ทดสอบไม่ได้: {error.Message}", "Bad");
+            Status(Loc.T("flow.could_not_test", ("message", error.Message)), "Bad");
         }
     }
 
@@ -1244,7 +1247,7 @@ internal sealed partial class WorkflowEditor : UserControl
             var runs = await session.Ask(ClientFrames.Json("workflow-runs", new JsonObject { ["agent"] = draft.Workflow.Str("agent"), ["name"] = draft.Workflow.Str("name") }), "workflow-runs", "workflow-runs");
             if (runs.A("runs").FirstOrDefault() is not { ValueKind: JsonValueKind.Object } last)
             {
-                Status("ยังไม่เคยรัน — รันทั้ง workflow ก่อนหนึ่งครั้ง", "Warn");
+                Status(Loc.T("flow.never_run_yet_run_the_whole"), "Warn");
                 return;
             }
             if (dirty && !await Save()) return;
@@ -1256,11 +1259,11 @@ internal sealed partial class WorkflowEditor : UserControl
                 ["runId"] = last.At("id").GetInt64(),
             }), "workflow-result", "workflow-run-from", timeout: TimeSpan.FromMinutes(5));
             lastRun = reply.At("result").Clone();
-            await Dialog($"รันจาก {nodeId}", ResultView.Build("workflow-result", reply));
+            await Dialog(Loc.T("flow.run_from", ("nodeId", nodeId)), ResultView.Build("workflow-result", reply));
         }
         catch (Exception error) when (error is TimeoutException or InvalidOperationException or FormatException)
         {
-            Status($"รันไม่ได้: {error.Message}", "Bad");
+            Status(Loc.T("flow.could_not_run", ("message", error.Message)), "Bad");
         }
     }
 
@@ -1270,18 +1273,18 @@ internal sealed partial class WorkflowEditor : UserControl
         try
         {
             var runs = await session.Ask(ClientFrames.Json("workflow-runs", new JsonObject { ["agent"] = draft.Workflow.Str("agent"), ["name"] = draft.OriginalName }), "workflow-runs", "workflow-runs");
-            await Dialog("ประวัติการรัน", ResultView.Build("workflow-runs", runs));
+            await Dialog(Loc.T("common.run_history"), ResultView.Build("workflow-runs", runs));
         }
         catch (Exception error) when (error is TimeoutException or InvalidOperationException)
         {
-            Status($"โหลดประวัติไม่ได้: {error.Message}", "Bad");
+            Status(Loc.T("flow.could_not_load_the_history", ("message", error.Message)), "Bad");
         }
     }
 
     private async Task Delete()
     {
         if (draft is null || draft.IsNew) return;
-        if (await Dialog("ลบ workflow", Ui.Hint($"ลบ \"{draft.OriginalName}\"? ประวัติการรันยังเก็บไว้"), "ลบ") != ContentDialogResult.Primary) return;
+        if (await Dialog(Loc.T("flow.delete_workflow"), Ui.Hint(Loc.T("flow.delete_run_history_is_kept", ("originalName", draft.OriginalName))), Loc.T("common.delete")) != ContentDialogResult.Primary) return;
         session.Send(ClientFrames.Json("workflow-delete", new JsonObject { ["agent"] = draft.Workflow.Str("agent"), ["name"] = draft.OriginalName }));
         draft = null;
         Closed?.Invoke();
@@ -1295,11 +1298,12 @@ internal sealed partial class WorkflowEditor : UserControl
         {
             var dialog = new ContentDialog
             {
+                FlowDirection = LayoutDirection.Flow,
                 XamlRoot = XamlRoot,
                 RequestedTheme = Theme.Element,
                 Title = title,
                 Content = Ui.Scroll(content, 560),
-                CloseButtonText = primary is null ? "ปิด" : "ยกเลิก",
+                CloseButtonText = primary is null ? Loc.T("common.close") : Loc.T("common.cancel"),
                 DefaultButton = primary is null ? ContentDialogButton.Close : ContentDialogButton.Primary,
             };
             if (primary is not null) dialog.PrimaryButtonText = primary;
@@ -1316,11 +1320,11 @@ internal sealed partial class WorkflowEditor : UserControl
     private DropDownButton More()
     {
         var more = new DropDownButton { Content = "⋯", CornerRadius = new CornerRadius(8) };
-        AutomationProperties.SetName(more, "เพิ่มเติม");
+        AutomationProperties.SetName(more, Loc.T("flow.more"));
         moreMenu = new MenuFlyout();
-        moreMenu.Items.Add(Item("ตั้งค่า workflow", () => Select(null)));
-        moreMenu.Items.Add(Item("ประวัติการรัน", () => _ = History()));
-        moreMenu.Items.Add(Item("จัดเรียง node อัตโนมัติ", () =>
+        moreMenu.Items.Add(Item(Loc.T("flow.workflow_settings"), () => Select(null)));
+        moreMenu.Items.Add(Item(Loc.T("common.run_history"), () => _ = History()));
+        moreMenu.Items.Add(Item(Loc.T("flow.arrange_nodes_automatically"), () =>
         {
             if (draft is null) return;
             draft.AutoLayout(node => Outputs(node).Count);
@@ -1328,12 +1332,12 @@ internal sealed partial class WorkflowEditor : UserControl
             Redraw();
             Fit();
         }));
-        moreMenu.Items.Add(Item("ย้อน (Ctrl+Z)", Undo));
-        moreMenu.Items.Add(Item("ทำซ้ำ (Ctrl+Y)", Redo));
-        moreMenu.Items.Add(Item("พอดีจอ", Fit));
-        moreMenu.Items.Add(Item("ซูม 100%", () => scroller.ChangeView(null, null, 1f)));
+        moreMenu.Items.Add(Item(Loc.T("flow.undo_ctrl_z"), Undo));
+        moreMenu.Items.Add(Item(Loc.T("flow.redo_ctrl_y"), Redo));
+        moreMenu.Items.Add(Item(Loc.T("flow.fit_to_screen"), Fit));
+        moreMenu.Items.Add(Item(Loc.T("flow.zoom_100"), () => scroller.ChangeView(null, null, 1f)));
         moreMenu.Items.Add(new MenuFlyoutSeparator());
-        moreMenu.Items.Add(Item("ลบ workflow นี้", () => _ = Delete()));
+        moreMenu.Items.Add(Item(Loc.T("flow.delete_this_workflow"), () => _ = Delete()));
         more.Flyout = moreMenu;
         return more;
     }
@@ -1355,7 +1359,7 @@ internal sealed partial class WorkflowEditor : UserControl
     public async Task<bool> CanLeave()
     {
         if (!Unsaved) return true;
-        return await Dialog("ยังไม่ได้บันทึก", Ui.Hint("ออกจาก workflow นี้โดยไม่บันทึก? การแก้ไขจะหาย"), "ออกโดยไม่บันทึก") == ContentDialogResult.Primary;
+        return await Dialog(Loc.T("common.not_saved_yet"), Ui.Hint(Loc.T("flow.leave_this_workflow_without_saving_your")), Loc.T("flow.leave_without_saving")) == ContentDialogResult.Primary;
     }
 
     /// <summary>The person chose to lose the changes (or the account is signing out).</summary>

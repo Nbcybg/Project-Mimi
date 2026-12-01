@@ -17,6 +17,7 @@ using Mimi.Core.Protocol;
 using Mimi.Core.ViewModels;
 using Windows.Storage.Pickers;
 using ChatView = Mimi.App.Views.ChatView;
+using Mimi.App.Controls;
 
 namespace Mimi.App;
 
@@ -61,7 +62,7 @@ public sealed partial class App : Application
     /// <summary>This computer's WNS channel as the signed-in server knows it.</summary>
     private string? pushChannel;
     private PcAgentHost pc = null!;
-    private const string ConsentTitle = "Mimi ขออนุญาตบนเครื่องนี้";
+    private static readonly TextKey ConsentTitle = Loc.Key("app.mimi_asks_permission_on_this_computer");
     private ConsentQueue consents = null!;
     private ConnectViewModel connect = null!;
     private ChatListViewModel chatList = null!;
@@ -77,6 +78,10 @@ public sealed partial class App : Application
     private SetupWizard setup = null!;
     private bool setupOffered;
     private Speaker? speaker;
+    private ThemePalette? palette;
+
+    /// <summary>The theme file in use, or null (the main window paints itself before there is a chat to ask).</summary>
+    internal ThemePalette? ChosenPalette => palette;
     private readonly Dictionary<Page, ManagePage> managed = [];
     private SavedSession? current;
     private DispatcherQueueTimer? saveTimer;
@@ -95,7 +100,7 @@ public sealed partial class App : Application
     internal long? OpenChatId => window.CurrentPage == Page.Chat && chat.ChatId != 0 ? chat.ChatId : null;
     internal Images Images { get; private set; } = null!;
     internal UpdateInfo? PendingUpdate { get; private set; }
-    internal string PcStatus => Config.PcAgent.Enabled ? (current is null ? "รอเข้าสู่ระบบ" : pc.Status) : "ปิด";
+    internal string PcStatus => Config.PcAgent.Enabled ? (current is null ? Loc.T("app.waiting_for_sign_in") : pc.Status) : Loc.T("common.off");
 
     public App(AppInstance instance, string[] args)
     {
@@ -150,6 +155,14 @@ public sealed partial class App : Application
         // which signing out wipes — not beside Mimi.exe.
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(folders.Cache, "WebView2"));
         Config = AppConfig.Read(folders.Config, home);
+        // Before any page is built: its words and the direction of its layout come from the language.
+        Loc.Set(Config.Language);
+        Loc.Changed += () => ui.Post(() =>
+        {
+            Config.Language = Loc.Language;
+            SaveConfig(later: true);
+        });
+        LoadPalette();
         vault = new SessionVault(folders.Session);
         Session = new MimiSession(http, ui, Version);
         Images = new Images(() => Session.Api);
@@ -202,7 +215,7 @@ public sealed partial class App : Application
             }
             catch (Exception error)
             {
-                chat.Error = $"อ่านออกเสียงไม่ได้: {error.Message}";
+                chat.Error = Loc.T("app.could_not_read_aloud", ("message", error.Message));
             }
         };
         settingsView = new SettingsView(this);
@@ -265,7 +278,7 @@ public sealed partial class App : Application
         settings.AddSection("appearance", SettingsSections.Appearance(this));
         settings.AddSectionBelow("defaults", SettingsSections.HubShortcut(this));
         settings.AddSection("system", settingsView);
-        settings.MenuLead = () => $"แก้แล้วกดบันทึก · แอป v{Version}{(Session.Server is null ? "" : $" · เซิร์ฟเวอร์ API {Session.CoreApi}")}";
+        settings.MenuLead = () => Loc.T("app.press_save_after_editing_app_v", ("version", Version), ("server", (Session.Server is null ? "" : Loc.T("common.api_server", ("coreApi", Session.CoreApi)))));
         settings.MenuActions = (() => _ = SettingsSections.ShowCredits(this), ShowSetup);
         Session.Raw += (type, json) =>
         {
@@ -332,7 +345,7 @@ public sealed partial class App : Application
     /// <summary>Starts the core on this computer (once); its address is remembered so signing in to it keeps it starting with the app.</summary>
     internal async Task<LocalCoreReady> StartLocalCore()
     {
-        if (localLaunch is null) throw new InvalidOperationException("ชุดติดตั้งนี้ไม่มี core (ใช้ตัวติดตั้งที่มีเซิร์ฟเวอร์ในตัว)");
+        if (localLaunch is null) throw new InvalidOperationException(Loc.T("app.this_installation_has_no_core_use"));
         var ready = await localCore.Start(localLaunch);
         localAddress = ready.Address;
         return ready;
@@ -356,7 +369,7 @@ public sealed partial class App : Application
             ui.Post(() =>
             {
                 window.Show(Page.Connect);
-                connect.Error = $"เปิดเซิร์ฟเวอร์ในเครื่องนี้ไม่ได้: {problem.Message}";
+                connect.Error = Loc.T("common.could_not_start_the_server_on", ("message", problem.Message));
             });
         }
     }
@@ -443,8 +456,8 @@ public sealed partial class App : Application
             Images.Clear();
             toasts.Clear();
             WipeCache();
-            if (reason == "locked") toasts.Show("Mimi ออกจากระบบแล้ว", "ไม่ได้ใช้งานนานเกินเวลาที่ตั้งไว้ เข้าสู่ระบบใหม่เพื่อใช้ต่อ", null);
-            if (reason == "expired") toasts.Show("Mimi ออกจากระบบแล้ว", "การเข้าสู่ระบบหมดอายุหรือถูกยกเลิก เข้าสู่ระบบใหม่เพื่อใช้ต่อ", null);
+            if (reason == "locked") toasts.Show(Loc.T("app.mimi_signed_you_out"), Loc.T("app.you_were_idle_longer_than_your"), null);
+            if (reason == "expired") toasts.Show(Loc.T("app.mimi_signed_you_out"), Loc.T("app.your_sign_in_expired_or_was"), null);
             if (then == "connect")
             {
                 Config.Server = "";
@@ -514,10 +527,10 @@ public sealed partial class App : Application
             case ServerFrame.Error error when error.ChatId is { } chatId && !(windowActive && window.CurrentPage == Page.Chat && chat.ChatId == chatId):
                 // A turn that failed in a chat that is not on screen still has to be heard,
                 // with the code that says why (the open chat shows it in the log instead).
-                toasts.Show($"ผิดพลาด [{error.Code ?? "E-INTERNAL"}]", MessageFormat.Preview(error.Message, 300), chatId);
+                toasts.Show(Loc.T("app.failed", ("code", error.Code ?? "E-INTERNAL")), MessageFormat.Preview(error.Message, 300), chatId);
                 break;
             case ServerFrame.SecurityAlert:
-                toasts.Show("Mimi: มีการเข้าสู่ระบบใหม่", "บัญชีนี้เพิ่งเข้าสู่ระบบจากอุปกรณ์อื่น ถ้าไม่ใช่คุณ ให้เปลี่ยนรหัสผ่าน", null);
+                toasts.Show(Loc.T("app.mimi_new_sign_in"), Loc.T("app.this_account_was_just_signed_in"), null);
                 break;
         }
     }
@@ -664,7 +677,7 @@ public sealed partial class App : Application
     internal void ShowWorkflowEditor(System.Text.Json.JsonElement? workflow)
     {
         if (current is null || HoldForUnsaved(() => ShowWorkflowEditor(workflow))) return;
-        window.Show(Page.WorkflowEditor, workflow is { } flow && flow.TryGetProperty("title", out var title) && title.GetString() is { Length: > 0 } shown ? shown : "งานอัตโนมัติ");
+        window.Show(Page.WorkflowEditor, workflow is { } flow && flow.TryGetProperty("title", out var title) && title.GetString() is { Length: > 0 } shown ? shown : Loc.T("common.automation"));
         workflowEditor.Open(workflow);
         ApplyTheme();
     }
@@ -720,12 +733,14 @@ public sealed partial class App : Application
         }
     }
 
-    internal void ShowSetup()
+    internal void ShowSetup() => ShowSetupAt(0, null);
+
+    private void ShowSetupAt(int step, string? job)
     {
-        if (current is null || HoldForUnsaved(ShowSetup)) return;
+        if (current is null || HoldForUnsaved(() => ShowSetupAt(step, job))) return;
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.Setup);
-        setup.Open();
+        setup.Open(step, job);
         ApplyTheme();
     }
 
@@ -763,10 +778,11 @@ public sealed partial class App : Application
                 await JobsNotReady();
                 return;
             }
-            var agent = await JobAgent(job);
+            var (agent, needsFolder) = await JobAgent(job);
             if (agent is null)
             {
-                await JobsNotReady();
+                if (needsFolder) await JobNeedsFolder(job);
+                else await JobsNotReady();
                 return;
             }
             StartJobChat(agent, job.DraftText);
@@ -777,34 +793,48 @@ public sealed partial class App : Application
         }
     }
 
-    /// <summary>ใครทำงานนี้: ผู้ช่วยที่มาจากแบบของงาน → ผู้ช่วยหลัก → ตัวแรก — ยังไม่มีเลยก็สร้างจากแบบ (agent-presets + agent-save เดิม)</summary>
-    private async Task<string?> JobAgent(FirstJob job)
+    /// <summary>
+    /// ใครทำงานนี้: ผู้ช่วยที่มาจากแบบของงาน → ผู้ช่วยหลัก → ตัวแรก — ยังไม่มีเลยก็สร้างจากแบบ (agent-presets + agent-save เดิม)
+    /// งานที่แบบต้องมีโฟลเดอร์ (จัดไฟล์) ไม่สร้างเองและไม่ยกให้ผู้ช่วยอื่น: คืน NeedsFolder ให้ผู้ใช้ไปเลือกโฟลเดอร์
+    /// </summary>
+    private async Task<(string? Agent, bool NeedsFolder)> JobAgent(FirstJob job)
     {
         var reply = await Session.Ask(ClientFrames.Simple("agent-presets"), "agent-presets", "agent-presets");
         var preset = reply.A("presets").FirstOrDefault(entry => entry.S("id") == job.PresetId);
+        if (preset.ValueKind == System.Text.Json.JsonValueKind.Object && PresetAgents.Needs(preset).Length > 0)
+        {
+            var listed = await Session.Ask(ClientFrames.Simple("agents-list"), "agents", "agents-list");
+            var suited = PresetAgents.ForFolderWork(preset, listed.A("agents"));
+            return (suited, suited is null);
+        }
         var known = Session.Agents.Values.Where(agent => agent.Name != "overseer").ToList();
         var presetName = preset.S("name");
-        if (known.FirstOrDefault(agent => agent.Name == presetName) is { } fromPreset) return fromPreset.Name;
-        if (known.Count > 0) return Session.DefaultAgent is { Length: > 0 } && Session.DefaultAgent != "overseer" ? Session.DefaultAgent : known[0].Name;
-        if (preset.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+        if (known.FirstOrDefault(agent => agent.Name == presetName) is { } fromPreset) return (fromPreset.Name, false);
+        if (known.Count > 0) return (Session.DefaultAgent is { Length: > 0 } && Session.DefaultAgent != "overseer" ? Session.DefaultAgent : known[0].Name, false);
+        if (preset.ValueKind != System.Text.Json.JsonValueKind.Object) return (null, false);
         // สร้างเหมือนตัวช่วยตั้งค่า: ชื่อภายในเป็น slug จากชื่อที่แสดง (งาน 4) ซ้ำได้เติม -2, -3
         var shown = preset.S("displayName");
         var name = AgentSlug.Unique(AgentSlug.Slug(shown, presetName), Session.Agents.Keys.Append("overseer"));
-        await Session.Ask(ClientFrames.Json("agent-save", new JsonObject
+        await Session.Ask(ClientFrames.Json("agent-save", new JsonObject { ["agent"] = PresetAgents.View(preset, name, shown) }), "agents", "agent-save");
+        return (name, false);
+    }
+
+    /// <summary>งานนี้ต้องมีผู้ช่วยที่เลือกโฟลเดอร์แล้ว: พาไปขั้น "งานแรก" ของตัวช่วยตั้งค่าที่เลือกงานนี้ไว้</summary>
+    private async Task JobNeedsFolder(FirstJob job)
+    {
+        if (DialogRoot is not { } root) return;
+        var dialog = new ContentDialog
         {
-            ["agent"] = new JsonObject
-            {
-                ["name"] = name,
-                ["displayName"] = shown,
-                ["description"] = preset.S("description"),
-                ["systemPrompt"] = preset.S("systemPrompt"),
-                ["models"] = new JsonObject(),
-                ["tools"] = new JsonArray(preset.Strings("tools").Select(tool => (JsonNode)tool).ToArray()),
-                ["canMessage"] = new JsonArray(),
-                ["budgets"] = new JsonObject { ["maxRounds"] = 12, ["maxTokens"] = 200000 },
-            },
-        }), "agents", "agent-save");
-        return name;
+            FlowDirection = LayoutDirection.Flow,
+            XamlRoot = root,
+            RequestedTheme = Services.Theme.Element,
+            Title = Loc.T("app.choose_a_folder_before_starting_this"),
+            Content = new TextBlock { Text = Loc.T("app.the_job_needs_an_assistant_you", ("title", job.Title)), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = Loc.T("app.choose_a_folder"),
+            CloseButtonText = Loc.T("common.close"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) ShowSetupAt(1, job.Key);
     }
 
     /// <summary>ยังเริ่มงานไม่ได้ (ยังไม่ได้เชื่อมผู้ให้บริการ): บอกเหตุพร้อมปุ่มไปขั้น 0 ของตัวช่วยตั้งค่า — หน้าแชตยังอยู่เบื้องหลัง ไม่ปิด ไม่ throw</summary>
@@ -813,12 +843,13 @@ public sealed partial class App : Application
         if (DialogRoot is not { } root) return;
         var dialog = new ContentDialog
         {
+            FlowDirection = LayoutDirection.Flow,
             XamlRoot = root,
             RequestedTheme = Services.Theme.Element,
-            Title = "ยังเริ่มงานนี้ไม่ได้",
-            Content = new TextBlock { Text = "เชื่อมต่อผู้ให้บริการก่อน แล้วกลับมาเริ่มงานนี้", TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = "ไปตั้งค่า (3 ขั้น)",
-            CloseButtonText = "ปิด",
+            Title = Loc.T("app.this_job_cannot_start_yet"),
+            Content = new TextBlock { Text = Loc.T("app.connect_a_provider_first_then_come"), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = Loc.T("app.set_up_3_steps"),
+            CloseButtonText = Loc.T("common.close"),
             DefaultButton = ContentDialogButton.Primary,
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary) ShowSetup();
@@ -858,7 +889,36 @@ public sealed partial class App : Application
     /// <summary>The theme the open chat asks for, or null (the app's).</summary>
     internal string? ChatThemeOverride => window.CurrentPage == Page.Chat && chat.ChatId != 0 ? Config.Look(chat.ChatId).Theme : null;
 
-    internal void ApplyTheme() => Services.Theme.Apply(ChatThemeOverride ?? Config.Theme, window.RootElement, window.AppWindow);
+    // A chat that asks for dark or light gets that built-in theme; otherwise the chosen theme file, if it works.
+    internal void ApplyTheme() => Services.Theme.Apply(ChatThemeOverride ?? Config.Theme, window.RootElement, window.AppWindow,
+        ChatThemeOverride is null ? palette : null);
+
+    /// <summary>The theme files the app can use, and those it refuses with the reason.</summary>
+    internal ThemeFolder Themes() => ThemePalette.Load(folders.ThemesDir);
+
+    private void LoadPalette() => palette = Config.Palette.Length == 0 ? null : Themes().Themes.FirstOrDefault(theme => theme.Id == Config.Palette);
+
+    /// <summary>Reads the chosen theme file again (it was added, changed or removed) and shows the result.</summary>
+    internal void ReloadThemes()
+    {
+        LoadPalette();
+        ApplyTheme();
+    }
+
+    /// <summary>A theme from a file, for this computer; the account's dark or light stays as it is.</summary>
+    internal void SetPalette(ThemePalette theme)
+    {
+        Config.Palette = theme.Id;
+        SaveConfig();
+        palette = theme;
+        ApplyTheme();
+    }
+
+    internal void OpenThemesFolder()
+    {
+        Directory.CreateDirectory(folders.ThemesDir);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folders.ThemesDir) { UseShellExecute = true })?.Dispose();
+    }
 
     /// <summary>The chat switched to the full-window character screen (or back): the window header follows.</summary>
     internal void ChatSoloChanged(bool solo) => window.SetChatSolo(solo);
@@ -866,6 +926,8 @@ public sealed partial class App : Application
     internal void SetAppTheme(string theme)
     {
         Config.Theme = theme == "light" ? "light" : "dark";
+        Config.Palette = "";
+        palette = null;
         SaveConfig();
         if (current is not null) Session.SetUi("mimi.theme", Config.Theme);
         ApplyTheme();
@@ -884,11 +946,18 @@ public sealed partial class App : Application
 
     internal void OpenChat(long chatId) => OpenChat(chatId, null, null);
 
+    /// <summary>Opens a chat with text ready to send. What the person had already typed there stays.</summary>
+    internal void OpenChatWithDraft(long chatId, string text)
+    {
+        OpenChat(chatId);
+        if (chat.ChatId == chatId && !chat.Suggest(text)) toasts.Show(Loc.T("app.there_is_unsent_text_in_this"), Loc.T("app.it_was_not_overwritten_the_request", ("text", text)), null);
+    }
+
     /// <summary>Opens a chat; with a session and message (a search hit) it shows that session scrolled to the message.</summary>
     internal void OpenChat(long chatId, long? sessionId, long? messageId)
     {
         if (current is null || HoldForUnsaved(() => OpenChat(chatId, sessionId, messageId))) return;
-        window.Show(Page.Chat, Session.Chats.FirstOrDefault(item => item.Id == chatId) is { } found ? Session.ChatTitle(found) : "แชต");
+        window.Show(Page.Chat, Session.Chats.FirstOrDefault(item => item.Id == chatId) is { } found ? Session.ChatTitle(found) : Loc.T("common.chat"));
         chat.Open(chatId, sessionId, messageId);
         ApplyTheme();
         chatView.ApplyLook();
@@ -899,7 +968,7 @@ public sealed partial class App : Application
     {
         if (current is null)
         {
-            toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงค้นหาได้", null);
+            toasts.Show(Loc.T("app.not_signed_in"), Loc.T("app.sign_in_first_to_search"), null);
             return;
         }
         if (HoldForUnsaved(ShowSearch)) return;
@@ -913,7 +982,7 @@ public sealed partial class App : Application
     {
         if (current is null || !managed.TryGetValue(page, out var view))
         {
-            if (current is null) toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงใช้หน้านี้ได้", null);
+            if (current is null) toasts.Show(Loc.T("app.not_signed_in"), Loc.T("app.sign_in_first_to_use_this"), null);
             return;
         }
         if (HoldForUnsaved(() => ShowManage(page))) return;
@@ -948,7 +1017,7 @@ public sealed partial class App : Application
     {
         if (current is null)
         {
-            toasts.Show("ยังไม่ได้เข้าสู่ระบบ", "เข้าสู่ระบบก่อนจึงดูการแจ้งเตือนได้", null);
+            toasts.Show(Loc.T("app.not_signed_in"), Loc.T("app.sign_in_first_to_see_notifications"), null);
             return;
         }
         if (HoldForUnsaved(ShowInbox)) return;
@@ -1029,7 +1098,7 @@ public sealed partial class App : Application
         var browser = AgentBrowser.Find(Environment.GetEnvironmentVariable, File.Exists);
         if (browser is null)
         {
-            toasts.Show("เปิดเบราว์เซอร์ของ Mimi ไม่ได้", "ไม่พบ Edge หรือ Chrome บนเครื่องนี้ (หรือตั้ง MIMI_BROWSER_PATH)", null);
+            toasts.Show(Loc.T("app.could_not_open_mimis_browser"), Loc.T("app.edge_or_chrome_was_not_found"), null);
             return;
         }
         var profile = folders.AgentBrowserDir(Config.Server, current.Username);
@@ -1042,7 +1111,7 @@ public sealed partial class App : Application
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            toasts.Show("เปิดเบราว์เซอร์ของ Mimi ไม่ได้", error.Message, null);
+            toasts.Show(Loc.T("app.could_not_open_mimis_browser"), error.Message, null);
         }
     }
 
@@ -1070,7 +1139,7 @@ public sealed partial class App : Application
         }
         catch (Exception error)
         {
-            chat.Error = $"เปิด {file.Name} ไม่ได้: {error.Message}";
+            chat.Error = Loc.T("app.could_not_open", ("name", file.Name), ("message", error.Message));
         }
     }
 
@@ -1085,7 +1154,7 @@ public sealed partial class App : Application
         if (target is null) return;
         await File.WriteAllBytesAsync(target.Path, await Session.Api.Bytes(file.Path));
         DownloadedFiles.MarkFromInternet(target.Path);
-        chat.Info = $"บันทึกที่ {target.Path} แล้ว — Mimi ไม่เปิดไฟล์ชนิดนี้ให้เอง เปิดเองเมื่อไว้ใจที่มาของไฟล์";
+        chat.Info = Loc.T("app.saved_to_mimi_does_not_open", ("path", target.Path));
     }
 
     /// <summary>Downloads a server file (a CSV export, a backup) to where the person chooses.</summary>
@@ -1095,7 +1164,7 @@ public sealed partial class App : Application
         {
             var picker = new FileSavePicker { SuggestedFileName = name };
             var extension = Path.GetExtension(name);
-            picker.FileTypeChoices.Add(extension.Length > 0 ? extension : "ไฟล์", [extension.Length > 0 ? extension : ".bin"]);
+            picker.FileTypeChoices.Add(extension.Length > 0 ? extension : Loc.T("common.file"), [extension.Length > 0 ? extension : ".bin"]);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, window.Handle);
             var target = await picker.PickSaveFileAsync();
             if (target is null) return;
@@ -1104,7 +1173,7 @@ public sealed partial class App : Application
         catch (Exception error)
         {
             // Also used by pages that have no line for it (settings, backups): there it is said in a box.
-            var problem = $"ดาวน์โหลด {name} ไม่ได้: {error.Message}";
+            var problem = Loc.T("app.could_not_download", ("name", name), ("message", error.Message));
             if (window.CurrentPage == Page.Chat) chat.Error = problem;
             else Win32.Tell("Mimi", problem, error: true);
         }
@@ -1158,22 +1227,21 @@ public sealed partial class App : Application
     /// <summary>The PC agent asks before it changes something on this computer (one box at a time: ConsentQueue).</summary>
     private bool AskConsent(ConsentRequest request)
     {
-        var who = request.Agent.Length > 0 ? $"\n{Loc.T("จาก agent: {agent}", request.Agent)}" : "";
+        var who = request.Agent.Length > 0 ? $"\n{Loc.T("app.from_agent", ("agent", request.Agent))}" : "";
         // "No" is the default button (Win32.Ask): this box takes the focus while the person may be typing
         // somewhere else, and a stray Enter must not let anything happen on this computer.
         return Win32.Ask(
             Loc.T(ConsentTitle),
-            $"{(request.Summary.Length > 0 ? request.Summary : Loc.T("Mimi ขอใช้ {tool} บนเครื่องนี้", request.Tool))}\n\n{Loc.T("เครื่องมือ")}: {request.Tool} ({(request.Risk.Length > 0 ? request.Risk : "write")}){who}\n" +
-            Loc.T("คำขอนี้มาจาก Mimi บนเซิร์ฟเวอร์ และจะทำบนเครื่องนี้เท่านั้น อ่านรายละเอียดก่อนกดอนุญาต (Yes = อนุญาต · ไม่ตอบภายใน 5 นาทีจะถือว่าไม่อนุญาต)"));
+            $"{(request.Summary.Length > 0 ? request.Summary : Loc.T("app.mimi_wants_to_use_on_this", ("tool", request.Tool)))}\n\n{Loc.T("common.tool")}: {request.Tool} ({(request.Risk.Length > 0 ? request.Risk : "write")}){who}\n" +
+            Loc.T("app.this_request_comes_from_mimi_on"));
     }
 
     internal async Task SetPcAgent(bool enabled)
     {
         if (enabled && !Config.PcAgent.Enabled)
         {
-            var ok = Win32.Ask("ให้ Mimi ใช้เครื่องนี้?",
-                $"agent บนเซิร์ฟเวอร์จะสั่งงานบนเครื่องนี้ได้ในชื่อผู้ใช้ \"{Environment.UserName}\": อ่าน/เขียนไฟล์ในโฟลเดอร์ที่อนุญาต รันคำสั่ง และเปิดเบราว์เซอร์ของ agent " +
-                $"(คำสั่งที่เสี่ยงยังต้องให้คุณกดอนุญาตในแชต)\n\nโฟลเดอร์ที่อนุญาต:\n{string.Join("\n", Config.PcAgent.Folders)}");
+            var ok = Win32.Ask(Loc.T("app.let_mimi_use_this_computer"),
+                Loc.T("app.agents_on_the_server_will_be", ("userName", Environment.UserName), ("list", string.Join("\n", Config.PcAgent.Folders))));
             if (!ok)
             {
                 RefreshTray();
@@ -1189,9 +1257,8 @@ public sealed partial class App : Application
 
     internal async Task SetPcShell(bool enabled)
     {
-        if (enabled && !Win32.Ask("ให้ Mimi รันคำสั่งบนเครื่องนี้?",
-                $"คำสั่ง (shell), ปิด/หยุดโปรแกรม, ปิดเครื่อง และ MCP server บนเครื่องนี้ ทำงานด้วยสิทธิ์เต็มของผู้ใช้ \"{Environment.UserName}\" " +
-                "ไม่ได้จำกัดอยู่ในโฟลเดอร์ที่อนุญาต (อ่านไฟล์อื่นในโฮมได้) ทุกคำสั่งยังต้องให้คุณกดอนุญาตในแชต"))
+        if (enabled && !Win32.Ask(Loc.T("app.let_mimi_run_commands_on_this"),
+                Loc.T("app.shell_commands_closing_or_stopping", ("userName", Environment.UserName))))
         {
             RefreshTray();
             return;
@@ -1217,7 +1284,7 @@ public sealed partial class App : Application
         if (folder is null) return;
         if (AppConfig.FolderProblem(folder.Path, home) is { } problem)
         {
-            Win32.Tell("ใช้โฟลเดอร์นี้ไม่ได้", $"{folder.Path}: {problem}");
+            Win32.Tell(Loc.T("app.cannot_use_this_folder"), $"{folder.Path}: {problem}");
             return;
         }
         if (!Config.PcAgent.Folders.Contains(folder.Path, StringComparer.OrdinalIgnoreCase)) Config.PcAgent.Folders.Add(folder.Path);
@@ -1229,7 +1296,7 @@ public sealed partial class App : Application
     {
         if (Config.PcAgent.Folders.Count <= 1)
         {
-            Win32.Tell("Mimi", "ต้องมีโฟลเดอร์อย่างน้อยหนึ่งโฟลเดอร์ (เพิ่มโฟลเดอร์ใหม่ก่อนแล้วค่อยเอาอันนี้ออก)");
+            Win32.Tell("Mimi", Loc.T("app.at_least_one_folder_is_required"));
             return;
         }
         Config.PcAgent.Folders.RemoveAll(dir => string.Equals(dir, folder, StringComparison.OrdinalIgnoreCase));
@@ -1251,7 +1318,7 @@ public sealed partial class App : Application
             return; // offline or GitHub unreachable: the next check tries again
         }
         RefreshTray();
-        if (PendingUpdate is { } update) toasts.Show($"Mimi {update.Version} พร้อมอัปเดต", "เลือก \"อัปเดต\" ที่ไอคอน Mimi หรือในหน้าตั้งค่า", null);
+        if (PendingUpdate is { } update) toasts.Show(Loc.T("app.mimi_is_ready_to_install", ("version", update.Version)), Loc.T("app.choose_update_on_the_mimi_icon"), null);
     }
 
     internal async Task InstallUpdate()
@@ -1261,10 +1328,10 @@ public sealed partial class App : Application
         {
             // The update closes the app, and its own question can still be answered "no": nothing is discarded here.
             ShowWindow();
-            Win32.Tell("อัปเดต Mimi", "workflow ที่เปิดอยู่ยังไม่ได้บันทึก — บันทึกหรือออกจากหน้านั้นก่อน แล้วกดอัปเดตอีกครั้ง");
+            Win32.Tell(Loc.T("app.update_mimi"), Loc.T("app.the_open_workflow_is_not_saved"));
             return;
         }
-        if (!Win32.Ask("อัปเดต Mimi", $"อัปเดต Mimi เป็นเวอร์ชัน {update.Version}?\n\nตอนนี้ {Version} · ดาวน์โหลด ~{Math.Round(update.Size / 1048576.0)} MB แล้ว Mimi จะปิดและเปิดใหม่เอง (ยังเข้าสู่ระบบอยู่เหมือนเดิม)", defaultNo: false)) return;
+        if (!Win32.Ask(Loc.T("app.update_mimi"), Loc.T("app.update_mimi_to_version_current_download", ("version", update.Version), ("current", Version), ("size", Math.Round(update.Size / 1048576.0))), defaultNo: false)) return;
         updating = true;
         RefreshTray();
         try
@@ -1281,7 +1348,7 @@ public sealed partial class App : Application
         {
             updating = false;
             RefreshTray();
-            Win32.Tell("อัปเดต Mimi ไม่สำเร็จ", $"{error.Message}\n\nลองใหม่ภายหลัง หรือดาวน์โหลดเองจากหน้า Releases ของ Mimi บน GitHub", error: true);
+            Win32.Tell(Loc.T("app.mimi_update_failed"), Loc.T("app.try_again_later_or_download_it", ("message", error.Message)), error: true);
         }
     }
 
@@ -1289,10 +1356,10 @@ public sealed partial class App : Application
 
     private void RefreshTray()
     {
-        chatListView?.PcAgent(Session.PcOnline, Config.PcAgent.Enabled ? pc.Status : "ไม่ได้เชื่อมต่อ");
+        chatListView?.PcAgent(Session.PcOnline, Config.PcAgent.Enabled ? pc.Status : Loc.T("app.not_connected"));
         if (tray is null) return;
         var unread = Session.Chats.Count(item => item.Unread);
-        tray.Tip = current is null ? "Mimi" : $"Mimi{(current.Username.Length > 0 ? $" · {current.Username}" : "")}{(unread > 0 ? $" · ยังไม่อ่าน {unread}" : "")}";
+        tray.Tip = current is null ? "Mimi" : $"Mimi{(current.Username.Length > 0 ? $" · {current.Username}" : "")}{(unread > 0 ? Loc.T("app.unread", ("unread", unread)) : "")}";
     }
 
     private IReadOnlyList<TrayItem> BuildMenu()
@@ -1301,26 +1368,26 @@ public sealed partial class App : Application
         var items = new List<TrayItem>();
         if (PendingUpdate is { } update)
         {
-            items.Add(new TrayItem(updating ? $"กำลังอัปเดตเป็น {update.Version}…" : $"⬆ อัปเดตเป็น {update.Version}", () => ui.Post(() => _ = InstallUpdate()), Enabled: !updating));
+            items.Add(new TrayItem(updating ? Loc.T("app.updating_to", ("version", update.Version)) : Loc.T("app.update_to", ("version", update.Version)), () => ui.Post(() => _ = InstallUpdate()), Enabled: !updating));
             items.Add(TrayItem.Separator);
         }
-        items.Add(new TrayItem("เปิด Mimi", () => ui.Post(ShowWindow)));
+        items.Add(new TrayItem(Loc.T("app.open_mimi"), () => ui.Post(ShowWindow)));
         if (signedIn)
         {
-            items.Add(new TrayItem("ตั้งค่า", () => ui.Post(() =>
+            items.Add(new TrayItem(Loc.T("common.settings"), () => ui.Post(() =>
             {
                 ShowWindow();
                 ShowSettings("system");
             })));
-            items.Add(new TrayItem("เปิดเบราว์เซอร์ของ Mimi", () => ui.Post(OpenAgentBrowser)));
-            items.Add(new TrayItem("Workspace", () => ui.Post(ShowWorkspace)));
+            items.Add(new TrayItem(Loc.T("common.open_mimis_browser"), () => ui.Post(OpenAgentBrowser)));
+            items.Add(new TrayItem(Loc.T("app.tray_workspace"), () => ui.Post(ShowWorkspace)));
         }
         items.Add(TrayItem.Separator);
-        items.Add(new TrayItem("ให้ Mimi ใช้เครื่องนี้ (PC agent)", () => ui.Post(() => _ = SetPcAgent(!Config.PcAgent.Enabled)), Checked: Config.PcAgent.Enabled));
-        items.Add(new TrayItem($"   สถานะ: {PcStatus}", Enabled: false));
-        items.Add(new TrayItem("อนุญาตให้รันคำสั่งบนเครื่องนี้ (shell)", () => ui.Post(() => _ = SetPcShell(!Config.PcAgent.Shell)), Checked: Config.PcAgent.Shell, Enabled: Config.PcAgent.Enabled));
-        items.Add(new TrayItem("ออกจากระบบอัตโนมัติ", Children: AppConfig.LockChoices.Select(minutes => new TrayItem(
-            minutes == 0 ? "ปิด" : $"ไม่ได้ใช้ {minutes} นาที",
+        items.Add(new TrayItem(Loc.T("common.let_mimi_use_this_computer_pc"), () => ui.Post(() => _ = SetPcAgent(!Config.PcAgent.Enabled)), Checked: Config.PcAgent.Enabled));
+        items.Add(new TrayItem(Loc.T("app.status", ("pcStatus", PcStatus)), Enabled: false));
+        items.Add(new TrayItem(Loc.T("common.allow_running_commands_on_this_computer"), () => ui.Post(() => _ = SetPcShell(!Config.PcAgent.Shell)), Checked: Config.PcAgent.Shell, Enabled: Config.PcAgent.Enabled));
+        items.Add(new TrayItem(Loc.T("common.automatic_sign_out"), Children: AppConfig.LockChoices.Select(minutes => new TrayItem(
+            minutes == 0 ? Loc.T("common.off") : Loc.T("common.after_minutes_idle", ("minutes", minutes)),
             () => ui.Post(() =>
             {
                 Config.AutoLockMinutes = minutes;
@@ -1329,16 +1396,16 @@ public sealed partial class App : Application
             Checked: Config.AutoLockMinutes == minutes,
             Radio: true)).ToList()));
         items.Add(TrayItem.Separator);
-        items.Add(new TrayItem("ซ่อนเมื่อคลิกที่อื่น", () => ui.Post(() =>
+        items.Add(new TrayItem(Loc.T("common.hide_when_clicking_elsewhere"), () => ui.Post(() =>
         {
             Config.Window.HideOnBlur = !Config.Window.HideOnBlur;
             SaveConfig();
         }), Checked: Config.Window.HideOnBlur));
-        items.Add(new TrayItem("อยู่บนสุดเสมอ", () => ui.Post(() => SetOnTop(!Config.Window.OnTop)), Checked: Config.Window.OnTop));
+        items.Add(new TrayItem(Loc.T("common.always_on_top"), () => ui.Post(() => SetOnTop(!Config.Window.OnTop)), Checked: Config.Window.OnTop));
         items.Add(TrayItem.Separator);
-        if (Config.Server.Length > 0) items.Add(new TrayItem("เปลี่ยนเซิร์ฟเวอร์…", () => ui.Post(() => _ = SignOut("server", then: "connect"))));
-        if (signedIn) items.Add(new TrayItem("ออกจากระบบ", () => ui.Post(() => _ = SignOut("logout"))));
-        items.Add(new TrayItem("ออกจาก Mimi", () => ui.Post(() => _ = QuitAsked())));
+        if (Config.Server.Length > 0) items.Add(new TrayItem(Loc.T("common.change_server"), () => ui.Post(() => _ = SignOut("server", then: "connect"))));
+        if (signedIn) items.Add(new TrayItem(Loc.T("common.sign_out"), () => ui.Post(() => _ = SignOut("logout"))));
+        items.Add(new TrayItem(Loc.T("app.quit_mimi"), () => ui.Post(() => _ = QuitAsked())));
         return items;
     }
 

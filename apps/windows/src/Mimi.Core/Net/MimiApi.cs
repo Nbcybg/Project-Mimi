@@ -82,7 +82,7 @@ public sealed class MimiApi(HttpClient http, Func<string?> server, Func<string?>
     public async Task<Health> Health(string address, CancellationToken cancel = default)
     {
         using var response = await http.GetAsync(new Uri(new Uri(address), "/health"), cancel).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) throw new MimiHttpException(response.StatusCode, "ไม่ใช่เซิร์ฟเวอร์ Mimi");
+        if (!response.IsSuccessStatusCode) throw new MimiHttpException(response.StatusCode, Loc.T("connect.not_a_mimi_server"));
         return (await response.Content.ReadFromJsonAsync<Health>(MimiJson.Options, cancel).ConfigureAwait(false)) ?? new Health();
     }
 

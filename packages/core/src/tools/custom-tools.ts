@@ -1,4 +1,5 @@
 import { exec } from 'node:child_process';
+import { userCommandEnv } from '@mimi/shared';
 import path from 'node:path';
 import { sandbox } from '../workflows/sandbox.ts';
 import type { CustomToolSpec, ToolSettingField, ToolSettingValues } from '@mimi/shared';
@@ -187,7 +188,7 @@ async function runShell(
   return new Promise((resolve, reject) => {
     exec(
       command,
-      { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      { cwd, env: userCommandEnv(), timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         const output = truncateOutput([stdout, stderr].filter(Boolean).join('\n').trim());
         if (error) {

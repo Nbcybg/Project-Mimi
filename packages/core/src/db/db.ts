@@ -30,6 +30,9 @@ const MIGRATIONS = [
   '022-tasks.sql',
   '023-tool-calls.sql',
   '024-native-push.sql',
+  '025-turn-queue.sql',
+  '026-file-transfers.sql',
+  '027-channel-links.sql',
 ];
 
 function migrate(db: Db): void {

@@ -87,6 +87,9 @@ public sealed record AppFolders(string Root, string Config, string Session, stri
         return new AppFolders(root, Path.Combine(root, "config.json"), Path.Combine(root, "session.dpapi"), Path.Combine(localAppData, "Mimi"));
     }
 
+    /// <summary>The theme files a person adds (<see cref="ThemePalette"/>); signing out leaves them.</summary>
+    public string ThemesDir => Path.Combine(Root, "themes");
+
     /// <summary>The agent's browser profile of one Mimi account on one server; the name does not reveal the account.</summary>
     public string AgentBrowserDir(string server, string username)
     {

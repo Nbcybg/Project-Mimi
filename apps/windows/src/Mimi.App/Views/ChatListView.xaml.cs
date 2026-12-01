@@ -5,16 +5,17 @@ using Microsoft.UI.Xaml.Controls;
 using Mimi.App.Services;
 using Mimi.Core;
 using Mimi.Core.ViewModels;
+using Mimi.App.Controls;
 
 namespace Mimi.App.Views;
 
 public sealed partial class ChatListView : UserControl
 {
     /// <summary>เมนูหน้า (nav): (key, label) — key ไปที่ <see cref="Navigate"/> และ automation id ไม่เปลี่ยน งาน 7 เปลี่ยนแค่คำบนปุ่มเป็นภาษางาน</summary>
-    private static readonly (string Key, string Label)[] Pages =
+    private static readonly (string Key, TextKey Label)[] Pages =
     [
-        ("chat", "แชต"), ("overseer", "ผู้ช่วยตั้งค่า"), ("agents", "ผู้ช่วย"), ("hub", "ของกลาง"),
-        ("workflows", "งานอัตโนมัติ"), ("workspace", "ไฟล์และเบราว์เซอร์"), ("settings", "ตั้งค่า"),
+        ("chat", Loc.Key("common.chat")), ("overseer", Loc.Key("common.setup_assistant")), ("agents", Loc.Key("common.assistants")), ("hub", Loc.Key("common.shared_hub")),
+        ("workflows", Loc.Key("common.automation")), ("workspace", Loc.Key("common.files_and_browser")), ("settings", Loc.Key("common.settings")),
     ];
 
     public ChatListView(ChatListViewModel viewModel)
@@ -25,19 +26,33 @@ public sealed partial class ChatListView : UserControl
         {
             var (key, label) = Pages[i];
             // ปุ่มแค่หนึ่งในสี่ของจอแคบ: คำยาวอย่าง "ไฟล์และเบราว์เซอร์" ต้อง wrap ได้ ไม่ใช่โดนตัด
-            var text = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+            var text = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, FontSize = 11, Foreground = Theme.Brush(key == "chat" ? "Ink" : "Muted") };
+            if (key == "chat") text.FontWeight = FontWeights.SemiBold;
+            var content = new StackPanel { Spacing = 3 };
+            // The page being shown has its icon on a solid label.
+            content.Children.Add(new Border
+            {
+                Width = 46,
+                Height = 28,
+                CornerRadius = new CornerRadius(14),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Background = key == "chat" ? Theme.Brush("Strong") : null,
+                Child = new FontIcon { Glyph = PageGlyph(key), FontSize = 15, Foreground = Theme.Brush(key == "chat" ? "StrongInk" : "Ink2") },
+            });
+            content.Children.Add(text);
             var button = new Button
             {
-                Content = text,
+                Content = content,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(2, 6, 2, 6),
-                FontSize = 12,
-                CornerRadius = new CornerRadius(7),
-                Background = key == "chat" ? Theme.Brush("Raised") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Theme.Transparent),
-                Foreground = key == "chat" ? Theme.Brush("Accent") : Theme.Brush("Ink2"),
+                VerticalAlignment = VerticalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Top,
+                Padding = new Thickness(2, 4, 2, 4),
+                CornerRadius = new CornerRadius(16),
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Theme.Transparent),
                 BorderThickness = new Thickness(0),
             };
             text.Text = Loc.T(label);
+            AutomationProperties.SetName(button, text.Text);
             AutomationProperties.SetAutomationId(button, $"nav-{key}");
             button.Tag = label;
             button.Click += (_, _) => Navigate?.Invoke(key);
@@ -46,44 +61,103 @@ public sealed partial class ChatListView : UserControl
             Nav.Children.Add(button);
         }
         // จอแคบ: สามคอลัมน์ — สี่คอลัมน์ทำให้ "ไฟล์และเบราว์เซอร์" ถูกตัดกลางคำ
-        Nav.SizeChanged += (_, args) => LayOutNav(args.NewSize.Width < 360 ? 3 : 4);
+        Nav.SizeChanged += (_, args) => LayOutNav(args.NewSize.Width < 320 ? 3 : 4);
         // งานแรกสี่การ์ด (FirstJobs): หน้าแชตว่างเป็นทางเริ่มงาน ไม่ใช่หน้าจอที่บอกแค่ว่า "ยังไม่มีแชต" (งาน 5)
-        foreach (var job in FirstJobs.All)
+        foreach (var (job, index) in FirstJobs.All.Select((job, index) => (job, index)))
         {
             var key = job.Key;
             var text = new StackPanel { Spacing = 2 };
-            text.Children.Add(new TextBlock { Text = job.Title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink") });
-            text.Children.Add(new TextBlock { Text = job.Description, FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
+            var top = new Grid();
+            top.Children.Add(IconTile(key));
+            // An arrow up and out: the forward arrow turned.
+            top.Children.Add(new FontIcon
+            {
+                Glyph = "\uE72A", FontSize = 12, Foreground = Theme.Brush("Faint"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5), RenderTransform = new Microsoft.UI.Xaml.Media.RotateTransform { Angle = -45 },
+            });
+            text.Children.Add(top);
+            text.Children.Add(new TextBlock { Text = job.Title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
+            text.Children.Add(new TextBlock { Text = job.Description, FontSize = 11.5, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
             var card = new Button
             {
                 Content = text,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 9, 12, 9),
-                CornerRadius = new CornerRadius(10),
+                VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Top,
+                Padding = new Thickness(13, 12, 13, 10),
+                CornerRadius = new CornerRadius(22),
                 Background = Theme.Brush("Panel"),
-                BorderBrush = Theme.Brush("Line"),
+                BorderBrush = Theme.Brush("LineSoft"),
+                BorderThickness = new Thickness(1),
             };
             AutomationProperties.SetAutomationId(card, $"FirstJob{FirstJobs.Pascal(key)}");
+            AutomationProperties.SetName(card, job.Title);
             card.Click += (_, _) => JobChosen?.Invoke(key);
+            if (index % 2 == 0) JobCards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(card, index % 2);
+            Grid.SetRow(card, index / 2);
             JobCards.Children.Add(card);
         }
+        void Hello() => HelloText.Text = Loc.T(Mimi.Core.Desktop.Greeting.For(DateTime.Now.Hour));
+        Loaded += (_, _) => Hello();
+        // The list is the home page: each return to it says the hello of that hour.
+        RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => Hello());
         // The words of this screen follow the app's language, also when it changes while the screen is up.
         void Words()
         {
             foreach (var button in Nav.Children.OfType<Button>())
             {
-                if (button.Content is TextBlock text) text.Text = Loc.T((string)button.Tag);
+                if (button.Content is not StackPanel content || content.Children[1] is not TextBlock text) continue;
+                text.Text = Loc.T((TextKey)button.Tag);
+                AutomationProperties.SetName(button, text.Text);
             }
-            ChatsTitle.Text = Loc.T("แชต");
-            DirectTabButton.Content = Loc.T("ตัวต่อตัว");
-            EmptyTitle.Text = Loc.T("เริ่มจากงานที่อยากให้ช่วย");
+            Hello();
+            DirectTabButton.Content = Loc.T("chatlist.one_to_one");
+            EmptyTitle.Text = Loc.T("chatlist.start_with_a_job_you_want");
+            AgentFlyout.Placement = Controls.LayoutDirection.TrailingEdge;
         }
         Words();
         Loc.Changed += () => DispatcherQueue.TryEnqueue(Words);
     }
 
     public ChatListViewModel ViewModel { get; }
+
+    private static string PageGlyph(string page) => page switch
+    {
+        "chat" => "\uE8BD",
+        "overseer" => "\uE99A",
+        "agents" => "\uE77B",
+        "hub" => "\uE8F1",
+        "workflows" => "\uE9D5",
+        "workspace" => "\uE7F4",
+        _ => "\uE713",
+    };
+
+    /// <summary>A job's icon, white on a rounded square of its own two colours.</summary>
+    private static Border IconTile(string job)
+    {
+        var (glyph, from, to) = job switch
+        {
+            "reply" => ("\uE8BD", 0xFFFF9A6Bu, 0xFFF4624Fu),
+            "email" => ("\uE715", 0xFFA78BFAu, 0xFF6D4EE8u),
+            "files" => ("\uE8B7", 0xFFFF8FBAu, 0xFFE84F8Cu),
+            _ => ("\uE70F", 0xFF63C8FFu, 0xFF2F6BF0u),
+        };
+        static Windows.UI.Color Of(uint argb) => Windows.UI.Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+        var fill = new Microsoft.UI.Xaml.Media.LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1) };
+        fill.GradientStops.Add(new Microsoft.UI.Xaml.Media.GradientStop { Color = Of(from), Offset = 0 });
+        fill.GradientStops.Add(new Microsoft.UI.Xaml.Media.GradientStop { Color = Of(to), Offset = 1 });
+        return new Border
+        {
+            Width = 38,
+            Height = 38,
+            CornerRadius = new CornerRadius(13),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = fill,
+            Child = new FontIcon { Glyph = glyph, FontSize = 17, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White) },
+        };
+    }
 
     private void LayOutNav(int columns)
     {
@@ -119,7 +193,7 @@ public sealed partial class ChatListView : UserControl
     public void PcAgent(bool online, string status)
     {
         PcDot.Fill = Theme.Brush(online ? "Ok" : "Faint");
-        PcText.Text = $"PC agent: {(online ? "เชื่อมต่อแล้ว" : status)}";
+        PcText.Text = Loc.T("chatlist.pc_agent_status", ("status", online ? Loc.T("common.connected") : status));
     }
 
     private void OnSearch(object sender, RoutedEventArgs e) => Navigate?.Invoke("search");
@@ -134,10 +208,10 @@ public sealed partial class ChatListView : UserControl
     private async void OnNewGroup(object sender, RoutedEventArgs e)
     {
         AgentFlyout.Hide();
-        var title = new TextBox { Header = "ชื่อกลุ่ม" };
+        var title = new TextBox { Header = Loc.T("chatlist.group_name") };
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(title);
-        content.Children.Add(new TextBlock { Text = "สมาชิก (คนแรกที่ติ๊กจะตอบเมื่อไม่ได้ @ ใคร)", FontSize = 12 });
+        content.Children.Add(new TextBlock { Text = Loc.T("chatlist.members_the_first_one_ticked_answers"), FontSize = 12 });
         var boxes = ViewModel.Agents.Select(agent => (Box: new CheckBox { Content = agent.Shown }, agent.Name)).ToList();
         foreach (var (box, _) in boxes) content.Children.Add(box);
         var order = new List<string>();
@@ -146,15 +220,16 @@ public sealed partial class ChatListView : UserControl
             box.Checked += (_, _) => order.Add(name);
             box.Unchecked += (_, _) => order.Remove(name);
         }
-        content.Children.Add(new TextBlock { Text = "เลือกอย่างน้อย 2 ตัว", FontSize = 12, Foreground = Theme.Brush("Muted") });
+        content.Children.Add(new TextBlock { Text = Loc.T("chatlist.choose_at_least_2"), FontSize = 12, Foreground = Theme.Brush("Muted") });
         var dialog = new ContentDialog
         {
+            FlowDirection = LayoutDirection.Flow,
             XamlRoot = XamlRoot,
             RequestedTheme = Theme.Element,
-            Title = "สร้างแชตกลุ่ม",
+            Title = Loc.T("chatlist.create_a_group_chat"),
             Content = new ScrollViewer { Content = content, MaxHeight = 480 },
-            PrimaryButtonText = "สร้าง",
-            CloseButtonText = "ยกเลิก",
+            PrimaryButtonText = Loc.T("chatlist.create"),
+            CloseButtonText = Loc.T("common.cancel"),
             DefaultButton = ContentDialogButton.Primary,
             IsPrimaryButtonEnabled = false,
         };
@@ -166,7 +241,7 @@ public sealed partial class ChatListView : UserControl
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         if (ViewModel.NewGroup(title.Text, order) is { } problem)
         {
-            await new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = Theme.Element, Title = "สร้างกลุ่มไม่ได้", Content = problem, CloseButtonText = "ปิด" }.ShowAsync();
+            await new ContentDialog { FlowDirection = LayoutDirection.Flow, XamlRoot = XamlRoot, RequestedTheme = Theme.Element, Title = Loc.T("chatlist.could_not_create_the_group"), Content = problem, CloseButtonText = Loc.T("common.close") }.ShowAsync();
         }
     }
 

@@ -114,6 +114,16 @@ test('the app starts with no agents; they are created, edited, renamed and delet
     portrait: null,
     sprites: {},
     permissionMode: 'ask',
+    overseerPowers: false,
+    // A new agent gets a folder of its own when that takes none of its tools away.
+    privateWorkspace: true,
+    // And a browser of its own.
+    browserProfile: 'own',
+    shellPolicy: 'default',
+    sharedFolderRead: false,
+    folders: [],
+    workingFolder: '',
+    offTools: [],
     character: 'sprite',
     idleMotion: null,
     model: null,

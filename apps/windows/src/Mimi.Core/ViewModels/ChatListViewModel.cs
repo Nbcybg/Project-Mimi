@@ -7,7 +7,7 @@ namespace Mimi.Core.ViewModels;
 
 public sealed record ChatRow(long Id, string Title, string Preview, string When, bool Unread, bool Busy, bool Group, string? Avatar, string Initial)
 {
-    public override string ToString() => $"{Title}{(Unread ? $" — {Loc.T("ยังไม่อ่าน")}" : "")}{(Busy ? $" — {Loc.T("กำลังตอบ…")}" : "")}";
+    public override string ToString() => $"{Title}{(Unread ? $" — {Loc.T("common.unread")}" : "")}{(Busy ? $" — {Loc.T("common.replying")}" : "")}";
 }
 
 public sealed record AgentChoice(string Name, string Shown, string Description)
@@ -89,8 +89,8 @@ public sealed partial class ChatListViewModel : ObservableObject
         if (iso is null || !DateTimeOffset.TryParse(iso, out var at)) return "";
         var local = at.ToLocalTime();
         if (local.Date == now.ToLocalTime().Date) return local.ToString("HH:mm");
-        if (local.Year == now.Year) return local.ToString("d MMM", new System.Globalization.CultureInfo("th-TH"));
-        return local.ToString("d MMM yy", new System.Globalization.CultureInfo("th-TH"));
+        if (local.Year == now.Year) return local.ToString("d MMM", Loc.Culture);
+        return local.ToString("d MMM yy", Loc.Culture);
     }
 
     public void Refresh()
@@ -132,8 +132,8 @@ public sealed partial class ChatListViewModel : ObservableObject
         var known = session.ChatsLoaded && session.State is Net.SocketState.Online;
         ShowJobs = Empty && known && ShowingDirect;
         EmptyNote = !Empty || ShowJobs ? ""
-            : !known ? Loc.T("กำลังเชื่อมต่อ — รายการแชตจะแสดงเมื่อต่อได้")
-            : Loc.T("ยังไม่มีแชตกลุ่ม — กด \"+ ใหม่\" แล้วเลือก \"สร้างแชตกลุ่ม\"");
+            : !known ? Loc.T("chatlist.connecting_the_chats_show_once_connected")
+            : Loc.T("chatlist.no_group_chat_yet_press_and");
     }
 
     [RelayCommand]
@@ -161,7 +161,7 @@ public sealed partial class ChatListViewModel : ObservableObject
     /// <summary>A group chat: at least two agents, the first answers when nobody is addressed.</summary>
     public string? NewGroup(string title, IReadOnlyList<string> agents)
     {
-        if (agents.Count < 2) return "กลุ่มต้องมี agent อย่างน้อย 2 ตัว";
+        if (agents.Count < 2) return Loc.T("chatlist.a_group_needs_at_least_2");
         waitingGroup = agents;
         var json = new System.Text.Json.Nodes.JsonObject
         {

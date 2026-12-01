@@ -129,7 +129,7 @@ internal sealed class TrayIcon : IDisposable
         GetCursorPos(out var at);
         // The menu closes when clicking elsewhere only if its window is in front.
         SetForegroundWindow(window);
-        var chosen = TrackPopupMenuEx(root, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, at.X, at.Y, window, 0);
+        var chosen = TrackPopupMenuEx(root, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | (Mimi.Core.Loc.IsRightToLeft ? TPM_LAYOUTRTL : 0), at.X, at.Y, window, 0);
         PostMessageW(window, 0, 0, 0);
         DestroyMenu(root);
         if (chosen > 0 && chosen <= actions.Count) actions[chosen - 1]?.Invoke();

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildZip, unzip } from '../zip.ts';
+import { recordRevision } from './skill-history.ts';
 import { parseSkill, readSkillBody, skillSource, SKILL_NAME, type Skill } from './skills.ts';
 
 /** A zip of a whole skill folder: `SKILL.md` plus every file it bundles. */
@@ -12,7 +13,8 @@ export interface SkillArchive {
 
 /** The skill as a zip: the folder the Anthropic format describes, under `<name>/`. */
 export function skillArchive(skill: Skill | null): Buffer | null {
-  if (!skill || (skill.builtin && skill.body === undefined)) return null;
+  // A skill of an MCP server is the server's: there is no folder here to export.
+  if (!skill || skill.remote || (skill.builtin && skill.body === undefined)) return null;
   const files: Array<[string, Buffer]> = [];
   // On disk the SKILL.md is kept as written (frontmatter fields this app does not model stay
   // intact); a built-in is rebuilt from what it carries.
@@ -64,7 +66,9 @@ export function readSkillArchive(data: Buffer): SkillArchive {
 export function saveSkillArchive(skillsDir: string, archive: SkillArchive): Skill {
   if (!SKILL_NAME.test(archive.name)) throw new Error(`Skill name: lowercase letters, digits and "-", not "${archive.name}".`);
   const dir = path.join(skillsDir, archive.name);
-  // The folder is the skill: replacing it replaces its bundled files too.
+  // The folder is the skill: replacing it replaces its bundled files too. The one it
+  // replaces is kept as a revision.
+  recordRevision(skillsDir, archive.name);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const files: string[] = [];
@@ -74,5 +78,6 @@ export function saveSkillArchive(skillsDir: string, archive: SkillArchive): Skil
     fs.writeFileSync(target, entry.data);
     if (entry.path !== 'SKILL.md') files.push(entry.path);
   }
+  recordRevision(skillsDir, archive.name);
   return parseSkill(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8'), path.join(dir, 'SKILL.md'), dir);
 }

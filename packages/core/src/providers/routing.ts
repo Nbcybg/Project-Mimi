@@ -7,6 +7,7 @@ import {
   type ProviderRegistry,
   type SamplingParams,
 } from './registry.ts';
+import { adapterByProvider } from './runtimes/adapters.ts';
 import type { Settings } from './settings.ts';
 
 /** The opencode-style model keys, usable globally (settings file) and per agent (frontmatter). */
@@ -93,8 +94,16 @@ export class ModelRouter implements ModelService {
     switch (capability) {
       case 'chat':
         return parse(chat);
-      case 'summarize':
-        return parse(pick('small_model'));
+      case 'summarize': {
+        // A CLI agent is slow to start and cannot use the memory writer's tools: when it is only
+        // the chat model, summaries go to the app's default model if that is an API model.
+        const chosen = parse(pick('small_model'));
+        if (!(agent.small_model ?? defaults.small_model) && this.isRuntime(chosen)) {
+          const fallback = parse(defaults.model);
+          if (!this.isRuntime(fallback)) return fallback;
+        }
+        return chosen;
+      }
       case 'vision':
         return parse(pick('vision_model'));
       case 'transcript': {
@@ -127,6 +136,10 @@ export class ModelRouter implements ModelService {
         return parse(name);
       }
     }
+  }
+
+  private isRuntime(ref: ModelRef): boolean {
+    return adapterByProvider(ref.provider) !== undefined;
   }
 
   info(ref: ModelRef): ModelInfo {

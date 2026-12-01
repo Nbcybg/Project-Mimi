@@ -8,8 +8,10 @@ import type { ReasoningEffort } from '@mimi/shared';
 import type { EmbeddingModel, LanguageModel, SystemModelMessage } from 'ai';
 import type { AuthStore } from './auth-store.ts';
 import { type ChatGptPlan, CHATGPT_PLAN_API, CHATGPT_PLAN_ID } from './chatgpt-plan.ts';
+import { type ClaudeModule, loadClaudeModule } from './claude-component.ts';
 import { isClaudeSubscription } from './claude-subscription.ts';
 import type { ModelCatalog } from './catalog.ts';
+import { isAcpRuntime } from './runtimes/adapters.ts';
 import type { ModelDef, ProviderDef, Settings } from './settings.ts';
 
 type SharedProviderOptions = NonNullable<SystemModelMessage['providerOptions']>;
@@ -97,6 +99,10 @@ export interface RegistrySources {
   listed?: () => Record<string, string[]>;
   /** The signed-in ChatGPT plan, for the `chatgpt-plan` provider. */
   chatgptPlan?: ChatGptPlan;
+  /** A CLI agent as a plain text model (summaries and the like): no tools, every request refused. */
+  runtimeModel?: (providerId: string, modelId: string) => LanguageModel;
+  /** The Claude plan component the user installed (providers/claude-component.ts). */
+  claudeProvider?: () => Promise<ClaudeModule>;
 }
 
 interface ProviderSdk {
@@ -329,6 +335,11 @@ export class ProviderRegistry {
   }
 
   private async loadSdk(provider: ResolvedProvider, npm: string, baseURL: string | undefined): Promise<ProviderSdk> {
+    if (isAcpRuntime(npm)) {
+      const make = this.sources.runtimeModel;
+      if (!make) throw new Error(`"${provider.id}" runs a command-line agent, which this setup cannot start.`);
+      return { languageModel: (modelId) => make(provider.id, modelId) };
+    }
     if (provider.id === CHATGPT_PLAN_ID && this.sources.chatgptPlan) {
       // The plan's token is fetched per call (it expires), so the SDK gets a signing fetch, not a key.
       return createOpenAI({
@@ -350,8 +361,9 @@ export class ProviderRegistry {
 
     let factory = BUNDLED[npm];
     if (!factory && isClaudeSubscription(npm)) {
-      // Loaded on demand: the Claude Code SDK is heavy and only this provider needs it.
-      factory = (await import('ai-sdk-provider-claude-code')).createClaudeCode as unknown as ProviderFactory;
+      // Not part of Mimi: the user installs it (providers/claude-component.ts).
+      const load = this.sources.claudeProvider ?? (() => loadClaudeModule(null));
+      factory = (await load()).createClaudeCode as unknown as ProviderFactory;
     }
     if (!factory) {
       let module: Record<string, unknown>;

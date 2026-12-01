@@ -92,6 +92,12 @@ public sealed record ChatTimeline(
 
     public ChatTimeline AddPending(PendingMessage message) => this with { Pending = [.. PendingList, message] };
 
+    /// <summary>Removes "on its way" bubbles of messages dropped from the server's queue. A refused one stays: it holds the only copy of the words.</summary>
+    public ChatTimeline DropPending(IReadOnlySet<string> clientIds) =>
+        PendingList.Any(sent => sent.Failed is null && clientIds.Contains(sent.ClientId))
+            ? this with { Pending = PendingList.Where(sent => sent.Failed is not null || !clientIds.Contains(sent.ClientId)).ToList() }
+            : this;
+
     private static IReadOnlyList<ChatMessageView> MergeById(IReadOnlyList<ChatMessageView> a, IReadOnlyList<ChatMessageView> b)
     {
         var byId = new Dictionary<long, ChatMessageView>();
@@ -368,15 +374,15 @@ public sealed record ChatTimeline(
                 }
                 Note? note = finish.Reason switch
                 {
-                    "error" => new Note($"{Loc.T("ผิดพลาด")} [{finish.ErrorCode ?? "E-INTERNAL"}]: {finish.Error ?? ""}", true),
-                    "handoff" when finish.HandoffTo is not null => new Note($"↪ {Loc.T("ส่งต่อให้")} {finish.HandoffTo}", false),
+                    "error" => new Note($"{Loc.T("common.failed")} [{finish.ErrorCode ?? "E-INTERNAL"}]: {finish.Error ?? ""}", true),
+                    "handoff" when finish.HandoffTo is not null => new Note($"↪ {Loc.T("chat.handed_to")} {finish.HandoffTo}", false),
                     "handoff" or "stop" => null,
                     // เหตุผลที่ผู้ใช้ตั้งใจให้หยุดหรืองบที่ตั้งไว้ บอกเฉย ๆ เหมือนบรรทัด "ถูกสั่งหยุด" ของเว็บ (app.js REASONS)
-                    "aborted" => new Note(Loc.T("ถูกสั่งหยุด"), false),
-                    "max_rounds" => new Note(Loc.T("ครบจำนวนรอบสูงสุด"), false),
-                    "max_tokens" => new Note(Loc.T("ใช้ token ครบงบ"), false),
-                    "trace_budget" => new Note(Loc.T("ใช้งบของรอบนี้หมด"), false),
-                    _ => new Note($"{Loc.T("หยุด")}: {finish.Reason}", true),
+                    "aborted" => new Note(Loc.T("chat.stopped_on_request"), false),
+                    "max_rounds" => new Note(Loc.T("chat.reached_the_round_limit"), false),
+                    "max_tokens" => new Note(Loc.T("chat.reached_the_token_budget"), false),
+                    "trace_budget" => new Note(Loc.T("chat.used_up_this_turns_budget"), false),
+                    _ => new Note($"{Loc.T("chat.stopped")}: {finish.Reason}", true),
                 };
                 var handingOff = finish.Reason == "handoff" && finish.HandoffTo is not null;
                 return this with

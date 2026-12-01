@@ -7,6 +7,7 @@ import type { ModelService } from '../providers/routing.ts';
 import type { UsageLogger } from '../usage/logger.ts';
 import { timeZoneName, type TimeZoneSource } from '../timezone.ts';
 import { LAYER1_PATHS, MemoryError, type MemoryStore } from './store.ts';
+import { isAcpRuntime } from '../providers/runtimes/adapters.ts';
 
 export interface WriterResult {
   /** Paths that were created or updated. */
@@ -130,6 +131,9 @@ export class MemoryWriter {
 
     const ref = models.resolve('summarize', agent.models);
     const info = models.info(ref);
+    // The writer works through its own tools, which a CLI agent cannot call back as a plain
+    // model: starting one after every turn would spend the user's quota and save nothing.
+    if (isAcpRuntime(info.npm)) return result;
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: timeZoneName(this.deps.timezone) }).format(
       this.deps.now?.() ?? new Date(),
     );

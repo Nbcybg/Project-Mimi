@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import '@mimi/shared'; // turns off the lookup of programs in the current folder (Windows)
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';

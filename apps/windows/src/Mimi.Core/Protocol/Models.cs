@@ -51,7 +51,11 @@ public static class MimiJson
     public static string Encode<T>(T value) => JsonSerializer.Serialize(value, Options);
 }
 
-public sealed record Health(bool Ok = false, string Version = "", int Api = 0, int MinClientApi = 0, bool Accounts = false);
+public sealed record Health(bool Ok = false, string Version = "", int Api = 0, int MinClientApi = 0, bool Accounts = false, string License = "", string Source = "")
+{
+    /// <summary>Where the server says its source is (AGPL section 13); only a web address becomes a link.</summary>
+    public Uri? SourceLink => Uri.TryCreate(Source, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" ? uri : null;
+}
 
 public sealed record LoginRequest(string Username, string Password, string? Code = null);
 

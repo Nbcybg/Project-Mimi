@@ -9,12 +9,14 @@ import type {
   PackRemoveView,
   PackReportView,
   PackSummaryView,
+  PackUpdateView,
   ToolDefinition,
   WorkflowNode,
   WorkflowView,
 } from '@mimi/shared';
 import type { ImportedConnectors } from '../connectors/imported.ts';
 import { AGENT_NAME, WORKFLOW_NAME } from '../workflows/workflow-store.ts';
+import { compareVersions } from './versions.ts';
 
 /**
  * Packs: starter agents, OpenAPI connectors and workflows that belong together, installed
@@ -40,6 +42,8 @@ export interface PackAgent {
   description: string;
   systemPrompt: string;
   tools: string[];
+  /** `shared`: this agent is made to work in all allowed folders. Left out = a folder of its own. */
+  workspace?: 'shared';
 }
 
 export interface PackConnector {
@@ -72,6 +76,21 @@ export interface MimiPack {
   connectors?: PackConnector[];
   workflows?: PackWorkflow[];
   credentials?: PackCredential[];
+  /** What each release changed, newest first. */
+  changelog?: Array<{ version: string; notes: string }>;
+  /** Requests to try the pack with, each for one of its agents. */
+  examples?: Array<{ agent: string; prompt: string }>;
+}
+
+/** Where an installed pack came from; it is updated from the same place only. */
+export type PackOrigin = 'builtin' | 'remote' | 'file';
+
+/** The parts of an agent a pack sets; the rest of the agent is the user's. */
+export interface PackAgentFields {
+  displayName: string;
+  description: string;
+  systemPrompt: string;
+  tools: string[];
 }
 
 export interface PackDeps {
@@ -87,6 +106,12 @@ export interface PackDeps {
   workflowNames(agent: string): string[];
   /** Validates, stores and schedules; throws when the workflow is not valid. */
   saveWorkflow(view: WorkflowView): void;
+  /** A workflow as stored now, to tell whether the user changed it. */
+  workflow(agent: string, name: string): WorkflowView | undefined;
+  /** The pack-set fields of an agent as it is now. */
+  agentFields(name: string): PackAgentFields | undefined;
+  /** Writes those fields and leaves everything else of the agent as it is. */
+  updateAgent(name: string, fields: PackAgentFields): void;
   /** Removes one workflow and its schedules/runs; false when it was already gone. */
   deleteWorkflow(agent: string, name: string): boolean;
   /** Removes an imported connector and its tools; native connectors throw. */
@@ -103,6 +128,17 @@ export interface PackPlan {
   installed?: boolean;
 }
 
+export interface PackUpdatePlan {
+  report?: PackUpdateView;
+  errors: string[];
+  /** Apply only: the update ran (errors then list the parts that failed). */
+  updated?: boolean;
+}
+
+const originWords = (origin: PackOrigin) => (origin === 'builtin' ? 'the app' : origin === 'remote' ? 'the remote catalog' : 'a file or link');
+
+const describeTools = (tools: string[], risky: string[]) => `${tools.length} tools${risky.length ? ` · risky: ${risky.join(', ')}` : ''}`;
+
 export interface PackRemovePlan {
   report?: PackRemoveView;
   errors: string[];
@@ -113,16 +149,53 @@ export interface PackRemovePlan {
 interface PackCreated {
   agents: string[];
   connectors: string[];
-  workflows: Array<{ agent: string; name: string }>;
+  /** `source` is the name in the pack, when the saved one had to differ. */
+  workflows: Array<{ agent: string; name: string; source?: string; digest?: string }>;
+  /** Each created agent as it was saved, to tell whether the user changed it since. */
+  agentDigests?: Record<string, string>;
 }
 
 interface StoredPack {
   format: number;
   installedAt: string;
+  updatedAt?: string;
   builtin: boolean;
+  origin?: PackOrigin;
   pack: MimiPack;
   created?: PackCreated;
 }
+
+const digestOf = (value: unknown): string => {
+  const sorted = (entry: unknown): unknown =>
+    Array.isArray(entry)
+      ? entry.map(sorted)
+      : typeof entry === 'object' && entry !== null
+        ? Object.fromEntries(
+            Object.keys(entry)
+              .sort()
+              .flatMap((key) => ((entry as Record<string, unknown>)[key] === undefined ? [] : [[key, sorted((entry as Record<string, unknown>)[key])]])),
+          )
+        : entry;
+  return createHash('sha256').update(JSON.stringify(sorted(value)) ?? '', 'utf8').digest('hex');
+};
+
+/** What of a workflow the pack wrote. Switching it on or off is not a change of it. */
+const workflowDigest = (view: WorkflowView): string =>
+  digestOf({ title: view.title, description: view.description, trigger: view.trigger, nodes: view.nodes, vars: view.vars ?? {}, notes: view.notes ?? [] });
+
+const agentDigest = (fields: PackAgentFields): string =>
+  digestOf({ displayName: fields.displayName, description: fields.description, systemPrompt: fields.systemPrompt.trim(), tools: [...fields.tools].sort() });
+
+const fieldsOfPackAgent = (agent: PackAgent): PackAgentFields => ({
+  displayName: agent.displayName ?? agent.name,
+  description: agent.description,
+  systemPrompt: agent.systemPrompt,
+  tools: agent.tools,
+});
+
+/** The pack's own wording of a workflow, to tell whether a new release changed it. */
+const packWorkflowDigest = (workflow: PackWorkflow): string =>
+  digestOf({ title: workflow.title, description: workflow.description, trigger: workflow.trigger, nodes: workflow.nodes, vars: workflow.vars ?? {}, notes: workflow.notes ?? [] });
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown, max: number): string | undefined => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined);
@@ -163,6 +236,7 @@ export function parsePack(source: unknown): MimiPack {
       description: text(entry.description, 300) ?? '',
       systemPrompt: typeof entry.systemPrompt === 'string' ? entry.systemPrompt.slice(0, MAX_PROMPT) : '',
       tools,
+      ...(entry.workspace === 'shared' ? { workspace: 'shared' as const } : {}),
     };
   });
   const connectors = list<unknown>('connectors', MAX_CONNECTORS).map((entry, index) => {
@@ -206,6 +280,12 @@ export function parsePack(source: unknown): MimiPack {
     ];
   });
   const tags = Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.slice(0, 30)).slice(0, 10) : [];
+  const changelog = list<unknown>('changelog', 100).flatMap((entry) =>
+    isObject(entry) && text(entry.version, 20) && text(entry.notes, 2000) ? [{ version: text(entry.version, 20)!, notes: text(entry.notes, 2000)! }] : [],
+  );
+  const examples = list<unknown>('examples', 8).flatMap((entry) =>
+    isObject(entry) && text(entry.agent, 40) && text(entry.prompt, 500) ? [{ agent: text(entry.agent, 40)!, prompt: text(entry.prompt, 500)! }] : [],
+  );
   return {
     format: PACK_FORMAT,
     id,
@@ -218,8 +298,13 @@ export function parsePack(source: unknown): MimiPack {
     connectors,
     workflows,
     credentials,
+    ...(changelog.length > 0 ? { changelog } : {}),
+    ...(examples.length > 0 ? { examples } : {}),
   };
 }
+
+/** One value for the whole content of a pack: an update applies what was previewed. */
+export const packDigest = (pack: MimiPack): string => digestOf(pack);
 
 /** Reads a remote catalog: a JSON array of packs or `{ "packs": [...] }`. */
 export function parsePackList(source: unknown, reserved: Iterable<string> = []): { packs: MimiPack[]; errors: string[] } {
@@ -261,6 +346,8 @@ export function packSummary(pack: MimiPack, builtin: boolean, installedAt?: stri
     workflows: (pack.workflows ?? []).map((workflow) => workflow.title),
     builtin,
     ...(installedAt ? { installedAt } : {}),
+    ...(pack.changelog?.length ? { changelog: pack.changelog } : {}),
+    ...(pack.examples?.length ? { examples: pack.examples } : {}),
   };
 }
 
@@ -297,15 +384,28 @@ export async function fetchPackText(url: string, sha256?: string, fetchFn: typeo
 
 export class PackInstaller {
   private readonly deps: PackDeps;
-  private readonly catalog: Map<string, MimiPack>;
+  private catalog = new Map<string, MimiPack>();
+  private readonly builtin: MimiPack[];
   private readonly builtinIds: Set<string>;
-  private readonly remoteIds: Set<string>;
+  private remoteIds = new Set<string>();
 
   constructor(deps: PackDeps, catalog: MimiPack[] = [], remote: MimiPack[] = []) {
     this.deps = deps;
+    this.builtin = catalog;
     this.builtinIds = new Set(catalog.map((pack) => pack.id));
-    this.remoteIds = new Set(remote.map((pack) => pack.id));
-    this.catalog = new Map([...catalog, ...remote].map((pack) => [pack.id, pack]));
+    this.setRemote(remote);
+  }
+
+  /** Replaces the remote part of the catalog (it was read again). */
+  setRemote(remote: MimiPack[]): void {
+    const added = remote.filter((pack) => !this.builtinIds.has(pack.id));
+    this.remoteIds = new Set(added.map((pack) => pack.id));
+    this.catalog = new Map([...this.builtin, ...added].map((pack) => [pack.id, pack]));
+  }
+
+  /** Whether the catalog has this pack, and from where. */
+  originOf(id: string): PackOrigin | undefined {
+    return this.builtinIds.has(id) ? 'builtin' : this.remoteIds.has(id) ? 'remote' : undefined;
   }
 
   catalogViews(): PackSummaryView[] {
@@ -412,7 +512,7 @@ export class PackInstaller {
       }
       const risky = known.filter((name) => ['shell', 'delete'].includes(toolInfo(name)!.risk));
       if (reuse) warnings.push(`มี agent "${agent.name}" อยู่แล้ว workflow ของแพ็กจะใช้ตัวนี้ (ไม่แก้เครื่องมือหรือคำสั่งของมัน)`);
-      agents.push({ name: agent.name, displayName: agent.displayName ?? agent.name, action: reuse ? 'reuse' : 'create', tools: agent.tools, risky, systemPrompt: agent.systemPrompt });
+      agents.push({ name: agent.name, displayName: agent.displayName ?? agent.name, action: reuse ? 'reuse' : 'create', tools: agent.tools, risky, systemPrompt: agent.systemPrompt, ...(agent.workspace === 'shared' ? { usesAllFolders: true } : {}) });
     }
 
     const agentNames = new Set([...existing, ...(pack.agents ?? []).map((agent) => agent.name)]);
@@ -475,6 +575,7 @@ export class PackInstaller {
       agents: [...new Set(previous?.agents ?? [])],
       connectors: [...new Set(previous?.connectors ?? [])],
       workflows: [...(previous?.workflows ?? [])],
+      agentDigests: { ...previous?.agentDigests },
     };
     for (const entry of pack.connectors ?? []) {
       const row = plan.report.connectors.find((connector) => connector.key === entry.key);
@@ -493,10 +594,14 @@ export class PackInstaller {
           systemPrompt: agent.systemPrompt,
           models: {},
           tools: agent.tools,
+          // Only what the pack itself declares; the installer sees it in the report.
+          ...(agent.workspace === 'shared' ? { privateWorkspace: false } : {}),
           canMessage: [],
           budgets: { maxRounds: 12, maxTokens: 200_000 },
         });
         if (!created.agents.includes(agent.name)) created.agents.push(agent.name);
+        const saved = this.deps.agentFields(agent.name);
+        if (saved) created.agentDigests![agent.name] = agentDigest(saved);
       } catch (error) {
         errors.push(`agent "${agent.name}": ${(error as Error).message}`);
       }
@@ -517,20 +622,297 @@ export class PackInstaller {
           ...(workflow.notes ? { notes: workflow.notes } : {}),
         });
         if (!created.workflows.some((entry) => entry.agent === row.agent && entry.name === row.name)) {
-          created.workflows.push({ agent: row.agent, name: row.name });
+          const saved = this.deps.workflow(row.agent, row.name);
+          created.workflows.push({ agent: row.agent, name: row.name, source: workflow.name, ...(saved ? { digest: workflowDigest(saved) } : {}) });
         }
       } catch (error) {
         errors.push(`workflow "${row.name}": ${(error as Error).message}`);
       }
     }
-    const stored: StoredPack = { format: PACK_FORMAT, installedAt: new Date().toISOString(), builtin, pack, created };
-    fs.mkdirSync(this.deps.dir, { recursive: true });
-    const file = path.join(this.deps.dir, `${pack.id}.json`);
-    fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(stored, null, 2)}\n`, 'utf8');
-    fs.renameSync(`${file}.tmp`, file);
+    const origin: PackOrigin = builtin ? 'builtin' : this.catalog.get(pack.id) === pack ? 'remote' : 'file';
+    this.writeStored({ format: PACK_FORMAT, installedAt: new Date().toISOString(), builtin, origin, pack, created });
     // The checklist after installing: connectors that now exist may need a connection.
     const after = this.plan(pack).report;
     return { report: { ...plan.report, credentials: after?.credentials ?? plan.report.credentials }, errors, installed: true };
+  }
+
+  private writeStored(stored: StoredPack): void {
+    fs.mkdirSync(this.deps.dir, { recursive: true });
+    const file = path.join(this.deps.dir, `${stored.pack.id}.json`);
+    fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(stored, null, 2)}\n`, 'utf8');
+    fs.renameSync(`${file}.tmp`, file);
+  }
+
+  /**
+   * What moving an installed pack to a newer release would do, or does. `next` comes from
+   * the same place the pack was installed from. Nothing the user changed is overwritten or
+   * removed; an added or replaced workflow is saved switched off; agents and connectors the
+   * new release dropped are kept. `expect` is the digest of the release that was previewed.
+   */
+  update(next: MimiPack, from: PackOrigin, apply?: { expect: string }): PackUpdatePlan {
+    const stored = this.readStored(next.id);
+    if (!stored) return { errors: [`no installed pack "${next.id}"`] };
+    const origin: PackOrigin | undefined = stored.origin ?? (stored.builtin ? 'builtin' : undefined);
+    if (!stored.created || !origin) {
+      return { errors: ['this pack was installed before updates were tracked: remove it and install it again'] };
+    }
+    if (origin !== from) {
+      return { errors: [`"${next.id}" was installed from ${originWords(origin)}; it is not updated from ${originWords(from)}`] };
+    }
+    const old = parsePack(stored.pack);
+    if (compareVersions(next.version, old.version) <= 0) {
+      return { errors: [`version ${next.version} is not newer than the installed ${old.version}`] };
+    }
+    const digest = packDigest(next);
+    if (apply && apply.expect !== digest) return { errors: ['the new release changed since it was previewed: preview it again'] };
+
+    const created = stored.created;
+    const items: PackUpdateView['items'] = [];
+    const errors: string[] = [];
+    const steps: Array<{ label: string; run: () => void }> = [];
+
+    const newConnectorTools = new Map<string, { risk: string; untrusted: boolean }>();
+    const oldConnectors = new Map((old.connectors ?? []).map((entry) => [entry.key, entry]));
+    for (const entry of next.connectors ?? []) {
+      const before = oldConnectors.get(entry.key);
+      const ours = created.connectors.includes(entry.key) && this.deps.imported.has(entry.key);
+      if (this.deps.connector(entry.key) && !ours) continue;
+      if (ours && before && digestOf(before.openapi) === digestOf(entry.openapi)) continue;
+      const options = { key: entry.key, ...(entry.label ? { label: entry.label } : {}) };
+      const planned = this.deps.imported.plan(JSON.stringify(entry.openapi), options);
+      if (!planned.spec || planned.errors.length > 0) {
+        errors.push(...planned.errors.map((error) => `connector "${entry.key}": ${error}`));
+        continue;
+      }
+      for (const operation of planned.spec.operations) newConnectorTools.set(`${planned.spec.key}_${operation.key}`, { risk: operation.risk, untrusted: true });
+      items.push({ kind: 'connector', name: entry.key, action: ours ? 'replace' : 'add', detail: `${planned.spec.operations.length} operation` });
+      steps.push({
+        label: `connector "${entry.key}"`,
+        run: () => {
+          const saved = this.deps.imported.save(JSON.stringify(entry.openapi), options);
+          if (saved.errors.length > 0) throw new Error(saved.errors.join('; '));
+          if (!created.connectors.includes(entry.key)) created.connectors.push(entry.key);
+        },
+      });
+    }
+    for (const key of created.connectors) {
+      if (!(next.connectors ?? []).some((entry) => entry.key === key)) items.push({ kind: 'connector', name: key, action: 'keep', detail: 'not in the new release; kept' });
+    }
+
+    const toolInfo = (name: string) => {
+      const tool = this.deps.tool(name);
+      return newConnectorTools.get(name) ?? (tool ? { risk: tool.risk, untrusted: Boolean(tool.untrustedInput && !tool.allowWithShell) } : undefined);
+    };
+    const checkTools = (agent: PackAgent): boolean => {
+      const unknown = agent.tools.filter((name) => !toolInfo(name));
+      if (unknown.length > 0) errors.push(`agent "${agent.name}": unknown tools ${unknown.join(', ')}`);
+      const mixed = agent.tools.some((name) => toolInfo(name)?.untrusted) && agent.tools.some((name) => toolInfo(name)?.risk === 'shell');
+      if (mixed) errors.push(`agent "${agent.name}": tools that read outside content cannot share an agent with shell tools`);
+      return unknown.length === 0 && !mixed;
+    };
+
+    const existing = new Set(this.deps.agentNames());
+    const added = new Set<string>();
+    const oldAgents = new Map((old.agents ?? []).map((agent) => [agent.name, agent]));
+    const noteAgent = (name: string) => {
+      const saved = this.deps.agentFields(name);
+      if (saved) (created.agentDigests ??= {})[name] = agentDigest(saved);
+    };
+    for (const agent of next.agents ?? []) {
+      const before = oldAgents.get(agent.name);
+      const ours = created.agents.includes(agent.name);
+      if (!existing.has(agent.name)) {
+        if (ours) {
+          items.push({ kind: 'agent', name: agent.name, action: 'keep', detail: 'you deleted it; not created again' });
+          continue;
+        }
+        if (!checkTools(agent)) continue;
+        added.add(agent.name);
+        const risky = agent.tools.filter((name) => ['shell', 'delete'].includes(toolInfo(name)!.risk));
+        items.push({
+          kind: 'agent',
+          name: agent.name,
+          action: 'add',
+          detail: `${agent.tools.length} tools${risky.length ? ` · risky: ${risky.join(', ')}` : ''}`,
+          systemPrompt: agent.systemPrompt,
+          ...(agent.workspace === 'shared' ? { usesAllFolders: true } : {}),
+        });
+        steps.push({
+          label: `agent "${agent.name}"`,
+          run: () => {
+            this.deps.saveAgent({
+              name: agent.name,
+              ...fieldsOfPackAgent(agent),
+              models: {},
+              ...(agent.workspace === 'shared' ? { privateWorkspace: false } : {}),
+              canMessage: [],
+              budgets: { maxRounds: 12, maxTokens: 200_000 },
+            });
+            created.agents.push(agent.name);
+            noteAgent(agent.name);
+          },
+        });
+        continue;
+      }
+      // An agent that was there before the pack is the user's: an update does not touch it.
+      if (!ours) continue;
+      if (before && agentDigest(fieldsOfPackAgent(before)) === agentDigest(fieldsOfPackAgent(agent))) continue;
+      const current = this.deps.agentFields(agent.name);
+      if (!current || created.agentDigests?.[agent.name] !== agentDigest(current)) {
+        items.push({ kind: 'agent', name: agent.name, action: 'keep', detail: 'you changed it; yours is kept' });
+        continue;
+      }
+      if (!checkTools(agent)) continue;
+      const gained = agent.tools.filter((name) => !current.tools.includes(name));
+      const lost = current.tools.filter((name) => !agent.tools.includes(name));
+      items.push({
+        kind: 'agent',
+        name: agent.name,
+        action: 'replace',
+        detail: [
+          gained.length ? `new tools: ${gained.join(', ')}` : '',
+          lost.length ? `tools taken away: ${lost.join(', ')}` : '',
+          current.systemPrompt.trim() !== agent.systemPrompt.trim() ? 'new instructions' : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        systemPrompt: agent.systemPrompt,
+      });
+      steps.push({
+        label: `agent "${agent.name}"`,
+        run: () => {
+          this.deps.updateAgent(agent.name, fieldsOfPackAgent(agent));
+          noteAgent(agent.name);
+        },
+      });
+    }
+    for (const name of created.agents) {
+      if (!(next.agents ?? []).some((agent) => agent.name === name)) items.push({ kind: 'agent', name, action: 'keep', detail: 'not in the new release; kept' });
+    }
+
+    const willExist = new Set([...existing, ...added]);
+    const oldWorkflows = new Map((old.workflows ?? []).map((workflow) => [`${workflow.agent}/${workflow.name}`, workflow]));
+    const mine = new Map(created.workflows.map((entry) => [`${entry.agent}/${entry.source ?? entry.name}`, entry]));
+    const taken = new Map<string, Set<string>>();
+    const namesOf = (agent: string) => {
+      if (!taken.has(agent)) taken.set(agent, new Set(existing.has(agent) ? this.deps.workflowNames(agent) : []));
+      return taken.get(agent)!;
+    };
+    const checkWorkflow = (workflow: PackWorkflow): boolean => {
+      const problems: string[] = [];
+      if (!willExist.has(workflow.agent)) problems.push(`its agent "${workflow.agent}" would not exist`);
+      if (!this.deps.hasTrigger(workflow.trigger.pool)) problems.push(`unknown trigger "${workflow.trigger.pool}"`);
+      for (const node of workflow.nodes) {
+        const tool = isObject(node) && node.type === 'tool' && isObject(node.config) ? node.config.tool : undefined;
+        if (typeof tool === 'string' && !tool.includes('{{') && !toolInfo(tool)) problems.push(`unknown tool "${tool}"`);
+      }
+      errors.push(...problems.map((problem) => `workflow "${workflow.name}": ${problem}`));
+      return problems.length === 0;
+    };
+    const viewOf = (workflow: PackWorkflow, name: string): WorkflowView => ({
+      name,
+      agent: workflow.agent,
+      title: workflow.title,
+      description: workflow.description,
+      enabled: false,
+      trigger: workflow.trigger,
+      webhook: null,
+      nodes: workflow.nodes,
+      ...(workflow.vars ? { vars: workflow.vars } : {}),
+      ...(workflow.notes ? { notes: workflow.notes } : {}),
+    });
+    for (const workflow of next.workflows ?? []) {
+      const key = `${workflow.agent}/${workflow.name}`;
+      const before = oldWorkflows.get(key);
+      const entry = mine.get(key);
+      if (before && packWorkflowDigest(before) === packWorkflowDigest(workflow)) continue;
+      if (!entry) {
+        if (before) continue; // the pack had it and this install never created it
+        if (!checkWorkflow(workflow)) continue;
+        const names = namesOf(workflow.agent);
+        let name = workflow.name;
+        for (let index = 2; names.has(name); index += 1) name = `${workflow.name}-${index}`;
+        names.add(name);
+        items.push({ kind: 'workflow', name: `${workflow.agent}/${name}`, action: 'add', detail: 'saved switched off' });
+        steps.push({
+          label: `workflow "${name}"`,
+          run: () => {
+            this.deps.saveWorkflow(viewOf(workflow, name));
+            const saved = this.deps.workflow(workflow.agent, name);
+            created.workflows.push({ agent: workflow.agent, name, source: workflow.name, ...(saved ? { digest: workflowDigest(saved) } : {}) });
+          },
+        });
+        continue;
+      }
+      const shown = `${entry.agent}/${entry.name}`;
+      const current = this.deps.workflow(entry.agent, entry.name);
+      if (!current) {
+        items.push({ kind: 'workflow', name: shown, action: 'keep', detail: 'you deleted it; not created again' });
+        continue;
+      }
+      if (entry.digest !== workflowDigest(current)) {
+        items.push({ kind: 'workflow', name: shown, action: 'keep', detail: 'you changed it; yours is kept' });
+        continue;
+      }
+      if (!checkWorkflow(workflow)) continue;
+      items.push({ kind: 'workflow', name: shown, action: 'replace', detail: current.enabled ? 'it is switched off until you check it again' : 'stays switched off' });
+      steps.push({
+        label: `workflow "${entry.name}"`,
+        run: () => {
+          this.deps.saveWorkflow(viewOf(workflow, entry.name));
+          const saved = this.deps.workflow(entry.agent, entry.name);
+          if (saved) entry.digest = workflowDigest(saved);
+        },
+      });
+    }
+    for (const [key, entry] of mine) {
+      if ((next.workflows ?? []).some((workflow) => `${workflow.agent}/${workflow.name}` === key)) continue;
+      const shown = `${entry.agent}/${entry.name}`;
+      const current = this.deps.workflow(entry.agent, entry.name);
+      if (!current) continue;
+      if (entry.digest !== workflowDigest(current)) {
+        items.push({ kind: 'workflow', name: shown, action: 'keep', detail: 'not in the new release, and you changed it; kept' });
+        continue;
+      }
+      items.push({ kind: 'workflow', name: shown, action: 'remove', detail: 'not in the new release' });
+      steps.push({
+        label: `workflow "${entry.name}"`,
+        run: () => {
+          this.deps.deleteWorkflow(entry.agent, entry.name);
+          created.workflows.splice(created.workflows.indexOf(entry), 1);
+        },
+      });
+    }
+
+    const report: PackUpdateView = {
+      id: next.id,
+      name: next.name,
+      from: old.version,
+      to: next.version,
+      changelog: (next.changelog ?? []).filter((entry) => compareVersions(entry.version, old.version) > 0),
+      items,
+      digest,
+    };
+    if (!apply || errors.length > 0) return { report, errors };
+    const failed: string[] = [];
+    for (const step of steps) {
+      try {
+        step.run();
+      } catch (error) {
+        failed.push(`${step.label}: ${(error as Error).message}`);
+      }
+    }
+    // A partly applied update keeps the old version on record, so it is offered again.
+    this.writeStored({ ...stored, updatedAt: new Date().toISOString(), origin, pack: failed.length === 0 ? next : old, created });
+    return { report, errors: failed, updated: true };
+  }
+
+  /** The release the catalog has for an installed pack, when it is newer and from the same place. */
+  private newerInCatalog(stored: StoredPack): MimiPack | undefined {
+    const origin: PackOrigin | undefined = stored.origin ?? (stored.builtin ? 'builtin' : undefined);
+    const candidate = this.catalog.get(stored.pack.id);
+    if (!candidate || !stored.created || origin !== this.originOf(stored.pack.id)) return undefined;
+    return compareVersions(candidate.version, stored.pack.version) > 0 ? candidate : undefined;
   }
 
   private readStored(id: string): StoredPack | undefined {
@@ -573,7 +955,7 @@ export class PackInstaller {
     const planned = new Set<string>();
     for (const workflow of stored.created.workflows) {
       if (!workflowNames(workflow.agent).includes(workflow.name)) continue;
-      report.remove.workflows.push(workflow);
+      report.remove.workflows.push({ agent: workflow.agent, name: workflow.name });
       planned.add(`${workflow.agent}/${workflow.name}`);
     }
     const agents: string[] = [];
@@ -598,6 +980,7 @@ export class PackInstaller {
     }
 
     if (!apply) return { report, errors };
+    // The report carries names only; what the record keeps about each workflow stays in the record.
     for (const workflow of [...report.remove.workflows]) {
       try {
         this.deps.deleteWorkflow(workflow.agent, workflow.name);
@@ -641,7 +1024,14 @@ export class PackInstaller {
         const stored = JSON.parse(fs.readFileSync(path.join(this.deps.dir, name), 'utf8')) as StoredPack;
         const pack = parsePack(stored.pack);
         const planned = new Map<string, ConnectorSpec>();
-        return [{ ...packSummary(pack, Boolean(stored.builtin), stored.installedAt), credentials: this.credentials(pack, pack.workflows ?? [], [], planned) }];
+        const newer = this.newerInCatalog({ ...stored, pack });
+        return [
+          {
+            ...packSummary(pack, Boolean(stored.builtin), stored.installedAt),
+            credentials: this.credentials(pack, pack.workflows ?? [], [], planned),
+            ...(newer ? { updateVersion: newer.version } : {}),
+          },
+        ];
       } catch {
         return [];
       }

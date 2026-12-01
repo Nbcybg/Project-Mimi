@@ -22,10 +22,11 @@ public static class Catalog
 
     private static JsonArray Arr(IEnumerable<string> items) => new(items.Select(item => (JsonNode?)JsonValue.Create(item)).ToArray());
 
-    private static string When(string iso) => DateTimeOffset.TryParse(iso, out var at) ? at.ToLocalTime().ToString("d MMM yy HH:mm", new System.Globalization.CultureInfo("th-TH")) : "";
+    private static string When(string iso) => DateTimeOffset.TryParse(iso, out var at) ? at.ToLocalTime().ToString("d MMM yy HH:mm", Loc.Culture) : "";
 
-    private static readonly IReadOnlyList<(string, string)> Reasoning =
-        [("", "ค่าเริ่มต้นของผู้ให้บริการ"), ("none", "none — ไม่คิด (เร็วสุด)"), ("minimal", "minimal"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max — คิดเต็มที่ (ช้าสุด)")];
+    private static readonly PerLanguage<IReadOnlyList<(string, string)>> wordsReasoning = new(() =>
+        [("", Loc.T("manage.provider_default")), ("none", Loc.T("manage.none_no_thinking_fastest")), ("minimal", "minimal"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", Loc.T("manage.max_full_thinking_slowest"))]);
+    private static IReadOnlyList<(string, string)> Reasoning => wordsReasoning.Value;
 
     private static readonly IReadOnlyList<(string, string)> Risks = [("read", "read"), ("write", "write"), ("shell", "shell"), ("delete", "delete"), ("network", "network")];
 
@@ -33,31 +34,35 @@ public static class Catalog
 
     // "ชื่อที่แสดง" กับ "ชื่อภายใน" (slug) ไม่อยู่ในลิสต์นี้: ManagePage.Agent.AgentNames เป็นผู้วาด (งาน 4) —
     // ชื่อที่แสดงรับได้ทุกภาษา ส่วนชื่อภายในอ่านอย่างเดียว สร้างให้จากชื่อที่แสดง จะได้ไม่มีสองช่องแก้ค่าเดียวกัน
-    public static readonly IReadOnlyList<FieldSpec> AgentFields =
+    private static readonly PerLanguage<IReadOnlyList<FieldSpec>> wordsAgentFields = new(() =>
     [
-        new("description", "คำอธิบายสั้น ๆ"),
-        new("intro", "การ์ดแนะนำตัว (agent อื่นเห็น)", FieldKind.Multiline),
-        new("systemPrompt", "บุคลิกและคำสั่ง (system prompt)", FieldKind.Multiline,
-            "ตัวแปรที่ใช้ได้: {{user}} = ข้อมูลผู้ใช้จากโปรไฟล์, {{char}} = agent นี้, {{id <ชื่อ agent>}} = agent อื่น, {{tim}} = เวลา — ข้อมูลผู้ใช้ถูกเติมตอนรัน ไม่ต้องพิมพ์เอง"),
-        new("models.model", "โมเดลหลัก (core) — ตอบทุกอย่าง", FieldKind.Choice, "ว่าง = ใช้โมเดลเริ่มต้นในตั้งค่า", OptionsFrom: "models"),
-        new("models.small_model", "โมเดลเล็ก (สรุป ความจำ งานเบื้องหลัง)", FieldKind.Choice, OptionsFrom: "models"),
-        new("models.vision_model", "ตัวช่วยอ่านรูป / PDF / วิดีโอ → ข้อความ", FieldKind.Choice, OptionsFrom: "models"),
-        new("models.transcript_model", "ตัวช่วยถอดเสียง → ข้อความ", FieldKind.Choice, OptionsFrom: "models"),
-        new("models.image_model", "สร้างรูปภาพ (generate_image)", FieldKind.Choice, OptionsFrom: "models"),
-        new("models.speech_model", "สร้างเสียงพูด (text_to_speech)", FieldKind.Choice, OptionsFrom: "models"),
-        new("models.video_model", "สร้างวิดีโอ (generate_video)", FieldKind.Choice, OptionsFrom: "models"),
-        new("skills", "Skill ที่ใช้ได้", FieldKind.List, OptionsFrom: "skills"),
-        new("canMessage", "ส่งข้อความหา agent เหล่านี้ได้", FieldKind.List, OptionsFrom: "agents"),
-        new("budgets.maxRounds", "รอบสูงสุดต่อคำถาม", FieldKind.Number),
-        new("budgets.maxTokens", "token สูงสุดต่อคำถาม", FieldKind.Number),
-        new("character", "แสดงตัวเป็น", FieldKind.Choice, Options: [("sprite", "รูปนิ่ง (sprite)"), ("vrm", "โมเดล 3D (VRM)")]),
-        new("idleMotion", "ท่าตอนยืนเฉย (ชื่อคลิป Mixamo)"),
-    ];
+        new("description", Loc.T("manage.short_description")),
+        new("intro", Loc.T("manage.introduction_card_seen_by_other_agents"), FieldKind.Multiline),
+        new("systemPrompt", Loc.T("manage.personality_and_instructions_system"), FieldKind.Multiline,
+            Loc.T("manage.available_variables_user_details_from")),
+        new("models.model", Loc.T("manage.main_model_core_answers_everything"), FieldKind.Choice, Loc.T("manage.empty_use_the_default_model_from"), OptionsFrom: "models"),
+        new("models.small_model", Loc.T("manage.small_model_summaries_memory_background"), FieldKind.Choice, OptionsFrom: "models"),
+        new("models.vision_model", Loc.T("manage.reader_for_images_pdf_video_text"), FieldKind.Choice, OptionsFrom: "models"),
+        new("models.transcript_model", Loc.T("manage.transcriber_for_audio_text"), FieldKind.Choice, OptionsFrom: "models"),
+        new("models.image_model", Loc.T("manage.image_generation_generate_image"), FieldKind.Choice, OptionsFrom: "models"),
+        new("models.speech_model", Loc.T("manage.speech_generation_text_to_speech"), FieldKind.Choice, OptionsFrom: "models"),
+        new("models.video_model", Loc.T("manage.video_generation_generate_video"), FieldKind.Choice, OptionsFrom: "models"),
+        new("browserProfile", Loc.T("manage.agents_browser"), FieldKind.Choice,
+            Loc.T("manage.own_sign_ins_and_cookies_kept"),
+            Options: [("own", Loc.T("manage.its_own")), ("shared", Loc.T("manage.shared_with_other_agents"))]),
+        new("skills", Loc.T("manage.available_skills"), FieldKind.List, OptionsFrom: "skills"),
+        new("canMessage", Loc.T("manage.can_send_messages_to_these_agents"), FieldKind.List, OptionsFrom: "agents"),
+        new("budgets.maxRounds", Loc.T("manage.maximum_rounds_per_question"), FieldKind.Number),
+        new("budgets.maxTokens", Loc.T("manage.maximum_tokens_per_question"), FieldKind.Number),
+        new("character", Loc.T("manage.shown_as"), FieldKind.Choice, Options: [("sprite", Loc.T("manage.still_image_sprite")), ("vrm", Loc.T("manage.3d_model_vrm"))]),
+        new("idleMotion", Loc.T("manage.idle_motion_mixamo_clip_name")),
+    ]);
+    public static IReadOnlyList<FieldSpec> AgentFields => wordsAgentFields.Value;
 
     private static readonly string[] AgentReadOnly = ["status", "avatar", "portrait", "sprites", "model", "motions"];
 
-    public static readonly EntityDef Agents = new(
-        "agents", "ผู้ช่วย", "แต่ละตัวมีบุคลิก โมเดล skill และเครื่องมือของตัวเอง คุยตัวต่อตัวหรือจับเข้ากลุ่มก็ได้",
+    private static readonly PerLanguage<EntityDef> wordsAgents = new(() => new(
+        "agents", Loc.T("common.assistants"), Loc.T("manage.each_has_its_own_personality_model"),
         F("agents-list"), "agents",
         reply => reply.A("agents"),
         agent => agent.S("name"),
@@ -72,43 +77,53 @@ public static class Catalog
         Requests: ["agent-save", "agent-delete"],
         Actions:
         [
-            new("ทักแชต agent นี้", (_, _) => null, View: "chat"),
-            new("ตัวละคร 3D: ดู / เล่นท่า / ท่ายืนเฉย", (_, _) => null, View: "vrm", When: agent => agent.S("model").Length > 0),
-            new("อัปโหลดโมเดล 3D (.vrm)", (_, _) => null, UploadPath: (agent, _) => $"/api/agent-model/{Uri.EscapeDataString(agent.S("name"))}", UploadFilter: ".vrm"),
-            new("ลบโมเดล 3D", (_, _) => null, DeletePath: agent => $"/api/agent-model/{Uri.EscapeDataString(agent.S("name"))}", Confirm: "ลบโมเดล 3D?", When: agent => agent.S("model").Length > 0),
-            new("เพิ่มท่า (Mixamo .fbx)", (_, _) => null, Ask: [new("name", "ชื่อท่า")],
+            new(Loc.T("manage.chat_with_this_agent"), (_, _) => null, View: "chat"),
+            new(Loc.T("manage.3d_character_view_play_motions_idle"), (_, _) => null, View: "vrm", When: agent => agent.S("model").Length > 0),
+            new(Loc.T("manage.upload_a_3d_model_vrm"), (_, _) => null, UploadPath: (agent, _) => $"/api/agent-model/{Uri.EscapeDataString(agent.S("name"))}", UploadFilter: ".vrm"),
+            new(Loc.T("manage.delete_the_3d_model"), (_, _) => null, DeletePath: agent => $"/api/agent-model/{Uri.EscapeDataString(agent.S("name"))}", Confirm: Loc.T("manage.delete_the_3d_model_2"), When: agent => agent.S("model").Length > 0),
+            new(Loc.T("manage.add_a_motion_mixamo_fbx"), (_, _) => null, Ask: [new("name", Loc.T("manage.motion_name"))],
                 UploadPath: (agent, input) => $"/api/agent-motion/{Uri.EscapeDataString(agent.S("name"))}/{Uri.EscapeDataString(input.Str("name"))}", UploadFilter: ".fbx"),
-            new("แกลเลอรีภาพสถานการณ์ (ค้นหา / เพิ่มหลายรูป / แก้ / แสดงในแชต)", (_, _) => null, View: "gallery"),
-        ]);
+            new(Loc.T("manage.scene_picture_gallery_search_add_several"), (_, _) => null, View: "gallery"),
+        ]));
+    public static EntityDef Agents => wordsAgents.Value;
+
+    private static FieldSpec PresetName => new("name", Loc.T("manage.name_id_empty_use_the_suggested"));
+
+    private static FieldSpec PresetModel => new("model", Loc.T("manage.main_model_empty_default_model"), FieldKind.Choice, OptionsFrom: "models");
 
     /// <summary>The setup wizard's starter agents (feature-setup.js): pick one and it becomes an ordinary agent.</summary>
-    public static readonly EntityDef AgentPresets = new(
-        "agent-presets", "แบบผู้ช่วยสำเร็จรูป", "เลขาส่วนตัว / นักค้นคว้า / ผู้ช่วยจัดการเครื่อง / ผู้ช่วยเขียนโค้ด — สร้างแล้วแก้ต่อได้ที่รายการผู้ช่วย",
+    private static readonly PerLanguage<EntityDef> wordsAgentPresets = new(() => new(
+        "agent-presets", Loc.T("manage.ready_made_assistants"), Loc.T("manage.personal_secretary_researcher_computer"),
         F("agent-presets"), "agent-presets",
         reply => reply.A("presets"),
         preset => preset.S("id"),
         preset => $"{preset.S("label")} — {preset.S("displayName")}",
         preset => preset.S("summary"),
-        Fields: [new("description", "คำอธิบาย", FieldKind.ReadOnly), new("summary", "ทำอะไรได้ / ไม่ได้", FieldKind.ReadOnly), new("tools", "เครื่องมือ", FieldKind.ReadOnly), new("systemPrompt", "บุคลิกและคำสั่ง", FieldKind.ReadOnly)],
+        Fields: [new("description", Loc.T("common.description"), FieldKind.ReadOnly), new("summary", Loc.T("manage.what_it_can_and_cannot_do"), FieldKind.ReadOnly), new("tools", Loc.T("common.tools"), FieldKind.ReadOnly), new("systemPrompt", Loc.T("manage.personality_and_instructions"), FieldKind.ReadOnly)],
         Requests: ["agent-save"],
         Actions:
         [
-            new("สร้าง agent จากแบบนี้", (preset, input) => F("agent-save", ("agent", J.O(
-                    ("name", N(input.Str("name") is { Length: > 0 } name ? name : preset.S("name"))),
-                    ("displayName", N(preset.S("displayName"))),
-                    ("description", N(preset.S("description"))),
-                    ("systemPrompt", N(preset.S("systemPrompt"))),
-                    ("models", input.Str("model") is { Length: > 0 } model ? J.O(("model", N(model))) : new JsonObject()),
-                    ("tools", Arr(preset.Strings("tools"))),
-                    ("canMessage", new JsonArray()),
-                    ("budgets", J.O(("maxRounds", 12), ("maxTokens", 200000)))))),
-                Ask: [new("name", "ชื่อ (id) — ว่าง = ใช้ชื่อที่แนะนำ"), new("model", "โมเดลหลัก (ว่าง = โมเดลเริ่มต้น)", FieldKind.Choice, OptionsFrom: "models")]),
-        ]);
+            new(Loc.T("manage.create_an_agent_from_this"), (preset, input) => PresetSave(preset, input),
+                Ask: [PresetName, PresetModel],
+                When: preset => PresetAgents.Needs(preset).Length == 0),
+            // coder และ pc-helper ต้องเลือกโฟลเดอร์ตอนสร้าง เซิร์ฟเวอร์ไม่บันทึกถ้าไม่มี
+            new(Loc.T("manage.create_an_agent_from_this_choose"), (preset, input) => PresetSave(preset, input),
+                Ask: [PresetName, new("workingFolder", PresetAgents.FolderLabel), PresetModel],
+                When: preset => PresetAgents.Needs(preset).Length > 0),
+        ]));
+    public static EntityDef AgentPresets => wordsAgentPresets.Value;
+
+    private static string PresetSave(JsonElement preset, JsonObject input) => F("agent-save", ("agent", PresetAgents.View(
+        preset,
+        input.Str("name") is { Length: > 0 } name ? name : preset.S("name"),
+        preset.S("displayName"),
+        input.Str("model"),
+        input.Str("workingFolder"))));
 
     // ---------- Hub ----------
 
-    public static readonly EntityDef Presets = new(
-        "presets", "กองโมเดล", "ชุด \"โมเดล + ค่าการสุ่ม\" ที่ตั้งชื่อไว้ แล้วเลือกใช้ได้ทุกที่ที่เลือกโมเดล (agent, skill, workflow)",
+    private static readonly PerLanguage<EntityDef> wordsPresets = new(() => new(
+        "presets", Loc.T("manage.model_stack"), Loc.T("manage.named_model_sampling_settings_sets_that"),
         F("settings-get"), "settings",
         reply => reply.A("settings.presets"),
         preset => preset.S("name"),
@@ -119,64 +134,178 @@ public static class Catalog
         Delete: preset => F("preset-delete", ("name", N(preset.S("name")))),
         Fields:
         [
-            new("name", "ชื่อ preset"),
-            new("model", "โมเดล", FieldKind.Choice, OptionsFrom: "models-only"),
+            new("name", Loc.T("common.preset_name")),
+            new("model", Loc.T("manage.model"), FieldKind.Choice, OptionsFrom: "models-only"),
         ],
-        Requests: ["preset-save", "preset-delete"]);
+        Requests: ["preset-save", "preset-delete"]));
+    public static EntityDef Presets => wordsPresets.Value;
 
     /// <summary>
     /// ช่อง preset ที่คนเริ่มต้นไม่ต้องเห็น (งาน 6 ของแอป Windows): จำนวน token ที่ตอบ ค่าลงโทษ และความคิดก่อนตอบ
     /// วาดเป็นฟอร์มย่อยหลัง "ขั้นสูง" ของ PresetExtras — ค่าที่เก็บเหมือนเดิมทุกช่อง แค่พับไว้
     /// </summary>
-    public static readonly IReadOnlyList<FieldSpec> PresetAdvancedFields =
+    private static readonly PerLanguage<IReadOnlyList<FieldSpec>> wordsPresetAdvancedFields = new(() =>
     [
-        new("maxOutputTokens", "token ตอบสูงสุด", FieldKind.Number),
-        new("minTokens", "token ตอบอย่างน้อย", FieldKind.Number),
+        new("maxOutputTokens", Loc.T("manage.maximum_reply_tokens"), FieldKind.Number),
+        new("minTokens", Loc.T("manage.minimum_reply_tokens"), FieldKind.Number),
         new("presencePenalty", "presence penalty", FieldKind.Number),
         new("frequencyPenalty", "frequency penalty", FieldKind.Number),
         new("repetitionPenalty", "repetition penalty", FieldKind.Number),
-        new("reasoning", "ความคิดก่อนตอบ (reasoning)", FieldKind.Choice, Options: Reasoning),
-    ];
+        new("reasoning", Loc.T("manage.thinking_before_replying_reasoning"), FieldKind.Choice, Options: Reasoning),
+    ]);
+    public static IReadOnlyList<FieldSpec> PresetAdvancedFields => wordsPresetAdvancedFields.Value;
 
-    public static readonly EntityDef Skills = new(
-        "skills", "Skill", "คู่มือการทำงานเฉพาะเรื่อง (เช่น เขียนเพลง ตรวจสัญญา) ที่ agent หยิบไปใช้เมื่องานตรงเรื่อง · เขียนเอง นำเข้าไฟล์ .md / .zip (รับของ Claude ได้) หรือส่งออกไปแชร์ต่อ",
+    private static readonly PerLanguage<EntityDef> wordsSkills = new(() => new(
+        "skills", "Skill", Loc.T("manage.how_to_guides_for_specific_jobs"),
         F("skills-list"), "skills",
         reply => reply.A("skills"),
         skill => skill.S("name"),
-        skill => skill.B("builtin") ? $"{skill.S("name")} (มากับแอป)" : skill.S("name"),
-        skill => J.Join([skill.S("model") is { Length: > 0 } model ? $"โมเดล {model}" : "", skill.A("files").Count() is int files and > 0 ? $"{files} ไฟล์ประกอบ" : "", skill.S("description"), skill.A("tools").Count() > 0 ? $"{skill.A("tools").Count()} tools" : ""], " · "),
-        New: () => J.O(("name", N("")), ("description", N("")), ("model", N("")), ("tools", new JsonArray()), ("body", N(""))),
-        Save: (skill, before) => F("skill-save", ("skill", skill.Without("builtin", "files")), ("renameFrom", before is not null ? N(before) : null)),
+        skill => skill.B("builtin") ? Loc.T("manage.built_in", ("name", skill.S("name"))) : skill.S("name"),
+        skill => J.Join([
+            skill.B("builtinUpdate") ? Loc.T("manage.the_app_has_a_newer_version") : "",
+            skill.S("mcpServer") is { Length: > 0 } server ? Loc.T("manage.from_mcp_cannot_be_edited_here", ("server", server)) : "",
+            skill.S("version") is { Length: > 0 } version ? $"v{version}" : "",
+            skill.S("revision") is { Length: > 0 } revision ? Loc.T("manage.history_version_s", ("revision", revision)) : "",
+            skill.S("model") is { Length: > 0 } model ? Loc.T("manage.model_2", ("model", model)) : "", skill.A("files").Count() is int files and > 0 ? Loc.T("manage.attached_file_s", ("files", files)) : "", skill.S("description"), skill.A("tools").Count() > 0 ? $"{skill.A("tools").Count()} tools" : ""], " · "),
+        New: () => J.O(("name", N("")), ("description", N("")), ("model", N("")), ("tools", new JsonArray()), ("body", N("")), ("examples", new JsonArray())),
+        Save: (skill, before) => F("skill-save", ("skill", skill.Without("builtin", "files", "version", "revision", "mcpServer", "builtinUpdate")), ("renameFrom", before is not null ? N(before) : null)),
         Delete: skill => F("skill-delete", ("name", N(skill.S("name")))),
         // A built-in skill is removed from agents, not deleted; editing it makes a user copy.
         CanDelete: skill => !skill.B("builtin"),
         Fields:
         [
-            new("name", "ชื่อ skill"),
-            new("description", "ใช้เมื่อไร (agent อ่านบรรทัดนี้เพื่อเลือก)", FieldKind.Multiline),
-            new("model", "รันด้วยโมเดลของตัวเอง", FieldKind.Choice, "ว่าง = agent ทำตามคู่มือเอง", OptionsFrom: "models"),
-            new("tools", "เครื่องมือที่ skill ใช้ได้", FieldKind.List, "ใช้เฉพาะเมื่อ skill รันแยกด้วยโมเดลของตัวเอง", OptionsFrom: "tools"),
-            new("body", "คู่มือ (Markdown)", FieldKind.Multiline),
+            new("name", Loc.T("manage.skill_name")),
+            new("description", Loc.T("manage.when_to_use_it_the_agent"), FieldKind.Multiline),
+            new("model", Loc.T("manage.run_with_its_own_model"), FieldKind.Choice, Loc.T("manage.empty_the_agent_follows_the_guide"), OptionsFrom: "models"),
+            new("tools", Loc.T("manage.tools_the_skill_may_use"), FieldKind.List, Loc.T("manage.only_used_when_the_skill_runs"), OptionsFrom: "tools"),
+            new("body", Loc.T("manage.guide_markdown"), FieldKind.Multiline),
+            new("examples", Loc.T("manage.example_requests_one_per_line_the"), FieldKind.List),
         ],
         Actions:
         [
+            new(Loc.T("manage.try_this_skill_opens_a_chat"),
+                (skill, input) => F("skill-try", ("name", N(skill.S("name"))), ("agent", input["agent"]?.DeepClone()), ("example", input.Str("example") is { Length: > 0 } example ? N(example) : null)),
+                Ask:
+                [
+                    new("agent", Loc.T("manage.agent_to_try_with_the_skill"), FieldKind.Choice, OptionsFrom: "agents"),
+                    new("example", Loc.T("manage.request_empty_the_skills_first_example")),
+                ],
+                Reply: "skill-try"),
+            new(Loc.T("manage.version_history"), (skill, _) => F("skill-history", ("name", N(skill.S("name")))), Reply: "skill-history",
+                When: skill => skill.S("revision").Length > 0),
+            new(Loc.T("manage.restore_an_earlier_version"), (skill, input) => F("skill-restore", ("name", N(skill.S("name"))), ("revision", input["revision"]?.DeepClone())),
+                Ask: [new("revision", Loc.T("manage.version_number_see_version_history"), FieldKind.Number)], Reply: "skill-history",
+                Confirm: Loc.T("manage.replace_the_skill_with_this_version"), When: skill => skill.S("revision").Length > 0),
+            new(Loc.T("manage.use_the_newer_built_in_version"), (skill, _) => F("skill-builtin-update", ("name", N(skill.S("name")))),
+                Confirm: Loc.T("manage.use_the_built_in_version_instead"), When: skill => skill.B("builtinUpdate")),
+            new(Loc.T("manage.keep_my_version_hide_the_new"), (skill, _) => F("skill-builtin-update", ("name", N(skill.S("name"))), ("keep", JsonValue.Create(true))),
+                When: skill => skill.B("builtinUpdate")),
             // A skill that bundles files (the Anthropic folder format) exports as its folder, zip and all.
-            new("ส่งออก .zip", (_, _) => null, DownloadPath: skill => ($"/api/skill-archive/{Uri.EscapeDataString(skill.S("name"))}", $"{skill.S("name")}.zip"),
-                When: skill => skill.A("files").Count() > 0),
+            new(Loc.T("manage.export_zip"), (_, _) => null, DownloadPath: skill => ($"/api/skill-archive/{Uri.EscapeDataString(skill.S("name"))}", $"{skill.S("name")}.zip"),
+                When: skill => skill.A("files").Count() > 0 && skill.S("mcpServer").Length == 0),
         ],
-        Requests: ["skill-save", "skill-delete"]);
+        Requests: ["skill-save", "skill-delete", "skill-try", "skill-history", "skill-restore", "skill-builtin-update"]));
+    public static EntityDef Skills => wordsSkills.Value;
 
-    public static readonly EntityDef Tools = new(
-        "tools", "เครื่องมือทั้งหมด", "ทุกอย่างที่ agent เรียกใช้ได้ และวางใน workflow ได้ (มากับแอป, MCP, connector, ที่เพิ่มเอง)",
+    /// <summary>Skills the MCP servers offer. Nothing is used before the person approves it, and any change ends the approval.</summary>
+    private static readonly PerLanguage<EntityDef> wordsMcpSkills = new(() => new(
+        "mcp-skills", Loc.T("manage.skills_from_mcp"),
+        Loc.T("manage.skills_that_mcp_servers_declare_add"),
+        F("mcp-skills-list"), "mcp-skills",
+        reply => reply.A("skills"),
+        skill => skill.S("id"),
+        skill => $"{McpSkillState(skill.S("state"))} {skill.S("name")}",
+        skill => J.Join([skill.S("serverTitle"), skill.S("problem"), Loc.T("manage.file_s", ("fileCount", skill.S("fileCount"))), skill.S("description")], " · "),
+        Fields:
+        [
+            new("description", Loc.T("manage.description_from_the_server"), FieldKind.ReadOnly),
+            new("uri", Loc.T("manage.address"), FieldKind.ReadOnly),
+            new("state", Loc.T("common.status"), FieldKind.ReadOnly),
+            new("problem", Loc.T("manage.note"), FieldKind.ReadOnly),
+            new("changes", Loc.T("manage.changed_since_approval"), FieldKind.ReadOnly),
+            new("files", Loc.T("manage.files_sizes_in_bytes"), FieldKind.ReadOnly),
+            new("requestedTools", Loc.T("manage.tools_the_skill_asks_for_mimi"), FieldKind.ReadOnly),
+            new("untrusted", Loc.T("manage.treated_as_outside_content_not_usable"), FieldKind.ReadOnly),
+        ],
+        Requests: ["mcp-skill-approve", "mcp-skill-revoke"],
+        Actions:
+        [
+            // The manifest is the one on this screen: a list that changed meanwhile is refused, not approved unseen.
+            new(Loc.T("manage.approve_for_use"), (skill, _) => F("mcp-skill-approve", ("server", N(skill.S("server"))), ("uri", N(skill.S("uri"))), ("manifest", N(skill.S("manifest")))),
+                Confirm: Loc.T("manage.approve_this_skill_its_instructions_come"),
+                When: skill => skill.S("state") is "available" or "changed"),
+            new(Loc.T("manage.revoke_approval_also_removes_it_from"), (skill, _) => F("mcp-skill-revoke", ("server", N(skill.S("server"))), ("uri", N(skill.S("uri")))),
+                Confirm: Loc.T("manage.revoke_approval_of_this_skill"),
+                When: skill => skill.S("state") is "approved" or "changed" or "unavailable"),
+        ]));
+    public static EntityDef McpSkills => wordsMcpSkills.Value;
+
+    /// <summary>Telegram and Slack as places to talk to a chat. A link is claimed with a one-time code, in a private conversation.</summary>
+    private static readonly PerLanguage<EntityDef> wordsChannels = new(() => new(
+        "channels", Loc.T("manage.external_chat_channels"),
+        Loc.T("manage.talk_to_an_agent_over_telegram"),
+        F("channels-list"), "channels",
+        reply => reply.A("links"),
+        link => link.S("id"),
+        link => $"{ChannelName(link.S("kind"))} → {link.S("chatTitle")}",
+        link => J.Join([ChannelState(link.S("state")), link.S("externalLabel"), link.S("error") is { Length: > 0 } error ? Loc.T("manage.error", ("error", error)) : ""], " · "),
+        Delete: link => F("channel-delete", ("id", JsonValue.Create(link.At("id").GetInt32()))),
+        Fields:
+        [
+            new("kind", Loc.T("manage.service"), FieldKind.ReadOnly), new("chatTitle", Loc.T("manage.chat_in_mimi"), FieldKind.ReadOnly), new("state", Loc.T("common.status"), FieldKind.ReadOnly),
+            new("externalLabel", Loc.T("manage.linked_person"), FieldKind.ReadOnly), new("tokenSecret", Loc.T("manage.bot_token_secret_name"), FieldKind.ReadOnly),
+            new("appSecret", Loc.T("manage.app_token_secret_name_slack"), FieldKind.ReadOnly), new("error", Loc.T("common.error"), FieldKind.ReadOnly),
+        ],
+        Requests: ["channel-create", "channel-code", "channel-update", "channel-delete"],
+        Actions:
+        [
+            new(Loc.T("manage.connect_telegram"), (_, input) => F("channel-create", ("kind", N("telegram")), ("agent", input["agent"]?.DeepClone()), ("tokenSecret", N(input.Str("tokenSecret")))),
+                Ask: [new("agent", Loc.T("manage.agent_to_talk_to"), FieldKind.Choice, OptionsFrom: "agents"), new("tokenSecret", Loc.T("manage.bot_token_secret_name_empty_telegram"))],
+                Reply: "channel-pairing", ForItem: false),
+            new(Loc.T("manage.connect_slack_socket_mode"), (_, input) => F("channel-create", ("kind", N("slack")), ("agent", input["agent"]?.DeepClone()), ("tokenSecret", N(input.Str("tokenSecret"))), ("appSecret", N(input.Str("appSecret")))),
+                Ask: [new("agent", Loc.T("manage.agent_to_talk_to"), FieldKind.Choice, OptionsFrom: "agents"), new("tokenSecret", Loc.T("manage.secret_name_of_the_xoxb_bot")), new("appSecret", Loc.T("manage.secret_name_of_the_xapp_app"))],
+                Reply: "channel-pairing", ForItem: false),
+            new(Loc.T("manage.new_code_unlinks_the_current_person"), (link, _) => F("channel-code", ("id", JsonValue.Create(link.At("id").GetInt32()))), Reply: "channel-pairing",
+                Confirm: Loc.T("manage.create_a_new_code_the_linked")),
+            new(Loc.T("manage.turn_the_channel_off_for_now"), (link, _) => F("channel-update", ("id", JsonValue.Create(link.At("id").GetInt32())), ("enabled", JsonValue.Create(false))),
+                When: link => link.S("state") != "off"),
+            new(Loc.T("manage.turn_the_channel_on"), (link, _) => F("channel-update", ("id", JsonValue.Create(link.At("id").GetInt32())), ("enabled", JsonValue.Create(true))),
+                When: link => link.S("state") == "off"),
+        ]));
+    public static EntityDef Channels => wordsChannels.Value;
+
+    private static string ChannelName(string kind) => kind == "slack" ? "Slack" : "Telegram";
+
+    private static string ChannelState(string state) => state switch
+    {
+        "linked" => Loc.T("manage.linked"),
+        "pairing" => Loc.T("manage.waiting_for_the_code"),
+        "expired" => Loc.T("manage.code_expired_create_a_new_one"),
+        "off" => Loc.T("manage.off"),
+        _ => state,
+    };
+
+    private static string McpSkillState(string state) => state switch
+    {
+        "approved" => "●",
+        "changed" => Loc.T("manage.needs_approval_again"),
+        "blocked" => "✕",
+        "unavailable" => "!",
+        _ => "○",
+    };
+
+    private static readonly PerLanguage<EntityDef> wordsTools = new(() => new(
+        "tools", Loc.T("manage.all_tools"), Loc.T("manage.everything_agents_can_call_and_workflows"),
         F("tools-list"), "tools",
         reply => reply.A("tools"),
         tool => tool.S("name"),
         tool => tool.S("name"),
-        tool => J.Join([tool.S("risk"), tool.S("target") == "pc" ? "บนเครื่อง (PC)" : "", tool.S("familyLabel"), tool.S("mcp") is { Length: > 0 } mcp ? $"MCP {mcp}" : "", tool.S("description")], " · "),
-        Fields: [new("name", "ชื่อ", FieldKind.ReadOnly), new("description", "คำอธิบาย", FieldKind.ReadOnly), new("risk", "ความเสี่ยง", FieldKind.ReadOnly), new("target", "ทำงานที่", FieldKind.ReadOnly), new("settings", "ค่าที่ตั้งได้ (preset)", FieldKind.ReadOnly), new("presets", "preset", FieldKind.ReadOnly)]);
+        tool => J.Join([tool.S("risk"), tool.S("target") == "pc" ? Loc.T("manage.on_this_computer_pc") : "", tool.S("familyLabel"), tool.S("mcp") is { Length: > 0 } mcp ? $"MCP {mcp}" : "", tool.S("description")], " · "),
+        Fields: [new("name", Loc.T("common.name"), FieldKind.ReadOnly), new("description", Loc.T("common.description"), FieldKind.ReadOnly), new("risk", Loc.T("manage.risk"), FieldKind.ReadOnly), new("target", Loc.T("manage.runs_on"), FieldKind.ReadOnly), new("settings", Loc.T("manage.settings_preset"), FieldKind.ReadOnly), new("presets", "preset", FieldKind.ReadOnly)]));
+    public static EntityDef Tools => wordsTools.Value;
 
-    public static readonly EntityDef ToolPresets = new(
-        "tool-presets", "Preset ของเครื่องมือ", "เครื่องมือที่ตั้งค่าไว้แล้ว (เช่น บัญชี, ช่อง Slack) เพื่อใช้ซ้ำ",
+    private static readonly PerLanguage<EntityDef> wordsToolPresets = new(() => new(
+        "tool-presets", Loc.T("manage.tool_presets"), Loc.T("manage.preconfigured_tools_such_as_an_account"),
         null, "tools",
         reply => reply.A("presets"),
         preset => preset.S("name"),
@@ -187,16 +316,17 @@ public static class Catalog
         Delete: preset => F("tool-preset-delete", ("name", N(preset.S("name")))),
         Fields:
         [
-            new("name", "ชื่อ preset"),
-            new("tool", "เครื่องมือ", FieldKind.Choice, OptionsFrom: "tools"),
-            new("label", "ชื่อที่แสดง"),
-            new("description", "คำอธิบาย", FieldKind.Multiline),
-            new("settings", "ค่าที่ตั้งของเครื่องมือนี้", FieldKind.Dynamic, Expand: ServerFields.PresetSettings),
+            new("name", Loc.T("common.preset_name")),
+            new("tool", Loc.T("common.tool"), FieldKind.Choice, OptionsFrom: "tools"),
+            new("label", Loc.T("common.display_name")),
+            new("description", Loc.T("common.description"), FieldKind.Multiline),
+            new("settings", Loc.T("manage.this_tools_settings"), FieldKind.Dynamic, Expand: ServerFields.PresetSettings),
         ],
-        Requests: ["tool-preset-save", "tool-preset-delete"]);
+        Requests: ["tool-preset-save", "tool-preset-delete"]));
+    public static EntityDef ToolPresets => wordsToolPresets.Value;
 
-    public static readonly EntityDef CustomTools = new(
-        "custom-tools", "เครื่องมือที่เพิ่มเอง", "HTTP request, โค้ด หรือคำสั่ง shell ที่ห่อเป็นเครื่องมือ",
+    private static readonly PerLanguage<EntityDef> wordsCustomTools = new(() => new(
+        "custom-tools", Loc.T("manage.custom_tools"), Loc.T("manage.http_requests_code_or_shell_commands"),
         null, "tools",
         reply => reply.A("custom"),
         tool => tool.S("name"),
@@ -208,101 +338,106 @@ public static class Catalog
         Delete: tool => F("tool-delete", ("name", N(tool.S("name")))),
         Fields:
         [
-            new("name", "ชื่อเครื่องมือ (a-z, _)"),
-            new("description", "agent ใช้เมื่อไร", FieldKind.Multiline),
-            new("kind", "ชนิด", FieldKind.Choice, Options: [("http", "HTTP request"), ("code", "โค้ด JavaScript"), ("shell", "คำสั่ง shell")]),
-            new("params", "พารามิเตอร์ที่ agent ส่ง", FieldKind.Json, "[{\"key\":\"q\",\"type\":\"string\",\"description\":\"…\",\"required\":true}]"),
-            new("settings", "ค่าที่ตั้งได้ (preset)", FieldKind.Json),
-            new("config", "การทำงาน (url, method, headers, body / code / command)", FieldKind.Json),
+            new("name", Loc.T("manage.tool_name_a_z")),
+            new("description", Loc.T("manage.when_the_agent_uses_it"), FieldKind.Multiline),
+            new("kind", Loc.T("manage.kind"), FieldKind.Choice, Options: [("http", "HTTP request"), ("code", Loc.T("manage.javascript_code")), ("shell", Loc.T("manage.shell_command"))]),
+            new("params", Loc.T("manage.parameters_the_agent_sends"), FieldKind.Json, "[{\"key\":\"q\",\"type\":\"string\",\"description\":\"…\",\"required\":true}]"),
+            new("settings", Loc.T("manage.settings_preset"), FieldKind.Json),
+            new("config", Loc.T("manage.action_url_method_headers_body_code"), FieldKind.Json),
         ],
-        Requests: ["tool-save", "tool-delete"]);
+        Requests: ["tool-save", "tool-delete"]));
+    public static EntityDef CustomTools => wordsCustomTools.Value;
 
-    public static readonly EntityDef McpServers = new(
-        "mcp", "MCP server", "เครื่องมือจาก MCP server (stdio, Streamable HTTP, HTTP+SSE) · ใส่ {{secret.ชื่อ}} ใน env/headers ได้",
+    private static readonly PerLanguage<EntityDef> wordsMcpServers = new(() => new(
+        "mcp", "MCP server", Loc.T("manage.tools_from_mcp_servers_stdio_streamable"),
         null, "tools",
         reply => reply.A("mcp"),
         server => server.S("name"),
         server => server.S("title") is { Length: > 0 } title ? $"{title} ({server.S("name")})" : server.S("name"),
-        server => J.Join([server.B("enabled") ? "เปิด" : "ปิด", server.S("transport"), $"{server.A("tools").Count()} เครื่องมือ", server.S("error") is { Length: > 0 } error ? $"ผิดพลาด: {error}" : ""], " · "),
+        server => J.Join([server.B("enabled") ? Loc.T("common.on") : Loc.T("common.off"), server.S("transport"), Loc.T("manage.tool_s", ("count", server.A("tools").Count())), server.S("error") is { Length: > 0 } error ? Loc.T("manage.error", ("error", error)) : ""], " · "),
         New: () => J.O(("name", N("")), ("enabled", true), ("transport", N("stdio")), ("command", N("")), ("args", new JsonArray())),
         Save: (server, before) => F("mcp-save", ("server", server.Without("tools", "checkedAt", "latencyMs", "error")), ("renameFrom", before is not null ? N(before) : null)),
         Delete: server => F("mcp-delete", ("name", N(server.S("name")))),
         Fields:
         [
-            new("name", "ชื่อ (a-z)"),
-            new("title", "ชื่อที่แสดง"),
-            new("enabled", "เปิดใช้", FieldKind.Bool),
-            new("transport", "ต่อแบบ", FieldKind.Choice, Options: [("stdio", "stdio (รันโปรแกรม)"), ("http", "Streamable HTTP"), ("sse", "HTTP + SSE")]),
-            new("command", "คำสั่ง (stdio)"),
-            new("args", "อาร์กิวเมนต์ (บรรทัดละตัว)", FieldKind.List),
-            new("cwd", "โฟลเดอร์ที่รัน"),
-            new("env", "ตัวแปรแวดล้อม (JSON)", FieldKind.Json),
+            new("name", Loc.T("manage.name_a_z")),
+            new("title", Loc.T("common.display_name")),
+            new("enabled", Loc.T("manage.enabled"), FieldKind.Bool),
+            new("transport", Loc.T("manage.connection_type"), FieldKind.Choice, Options: [("stdio", Loc.T("manage.stdio_run_a_program")), ("http", "Streamable HTTP"), ("sse", "HTTP + SSE")]),
+            new("command", Loc.T("manage.command_stdio")),
+            new("args", Loc.T("manage.arguments_one_per_line"), FieldKind.List),
+            new("cwd", Loc.T("manage.working_directory")),
+            new("env", Loc.T("manage.environment_variables_json"), FieldKind.Json),
             new("url", "URL (http / sse)"),
             new("headers", "header (JSON)", FieldKind.Json),
-            new("risk", "ความเสี่ยงของเครื่องมือ", FieldKind.Choice, Options: Risks),
-            new("untrusted", "ผลลัพธ์ไม่น่าเชื่อถือ (กัน prompt injection)", FieldKind.Bool),
-            new("runsOn", "รันที่", FieldKind.Choice, Options: [("core", "เซิร์ฟเวอร์ (core)"), ("pc", "เครื่องนี้ (PC agent)")]),
+            new("risk", Loc.T("manage.tool_risk"), FieldKind.Choice, Options: Risks),
+            new("untrusted", Loc.T("manage.results_are_untrusted_guards_against"), FieldKind.Bool),
+            new("runsOn", Loc.T("manage.runs_on_2"), FieldKind.Choice, Options: [("core", Loc.T("manage.server_core")), ("pc", Loc.T("manage.this_computer_pc_agent"))]),
         ],
         Requests: ["mcp-save", "mcp-delete", "mcp-refresh"],
-        Actions: [new("ตรวจ / โหลดเครื่องมือใหม่", (server, _) => F("mcp-refresh", ("name", N(server.S("name")))))]);
+        Actions: [new(Loc.T("manage.check_reload_tools"), (server, _) => F("mcp-refresh", ("name", N(server.S("name")))))]));
+    public static EntityDef McpServers => wordsMcpServers.Value;
 
-    public static readonly EntityDef ImportedConnectors = new(
-        "connectors", "Connector", "บริการที่ต่อไว้ (มากับแอป หรือนำเข้าจาก OpenAPI) · นำเข้า OpenAPI ได้จากปุ่มด้านบน",
+    private static readonly PerLanguage<EntityDef> wordsImportedConnectors = new(() => new(
+        "connectors", "Connector", Loc.T("manage.connected_services_built_in_or_imported"),
         null, "tools",
         reply => reply.A("connectors"),
         connector => connector.S("key"),
         connector => connector.S("label") is { Length: > 0 } label ? label : connector.S("key"),
-        connector => J.Join([connector.S("category"), connector.S("imported") == "true" ? "นำเข้า" : "", $"{connector.A("operations").Count()} operation"], " · "),
+        connector => J.Join([connector.S("category"), connector.S("imported") == "true" ? Loc.T("manage.imported") : "", $"{connector.A("operations").Count()} operation"], " · "),
         Delete: connector => F("connector-import-delete", ("key", N(connector.S("key")))),
-        Fields: [new("key", "key", FieldKind.ReadOnly), new("label", "ชื่อ", FieldKind.ReadOnly), new("description", "คำอธิบาย", FieldKind.ReadOnly), new("operations", "operation", FieldKind.ReadOnly)],
+        Fields: [new("key", "key", FieldKind.ReadOnly), new("label", Loc.T("common.name"), FieldKind.ReadOnly), new("description", Loc.T("common.description"), FieldKind.ReadOnly), new("operations", "operation", FieldKind.ReadOnly)],
         Requests: ["connector-import-delete", "connector-import-preview", "connector-import-save"],
         Actions:
         [
-            new("ตรวจไฟล์ OpenAPI (ยังไม่บันทึก)", (_, input) => F("connector-import-preview", ("source", input["source"]?.DeepClone()), ("key", input["key"]?.DeepClone()), ("label", input["label"]?.DeepClone())),
-                Ask: [new("source", "เนื้อหา OpenAPI 3.x (JSON)", FieldKind.Multiline), new("key", "key (ไม่บังคับ)"), new("label", "ชื่อ (ไม่บังคับ)")], Reply: "connector-import-report", ForItem: false),
-            new("นำเข้า OpenAPI", (_, input) => F("connector-import-save", ("source", input["source"]?.DeepClone()), ("key", input["key"]?.DeepClone()), ("label", input["label"]?.DeepClone()), ("replace", input["replace"]?.DeepClone())),
-                Ask: [new("source", "เนื้อหา OpenAPI 3.x (JSON)", FieldKind.Multiline), new("key", "key (ไม่บังคับ)"), new("label", "ชื่อ (ไม่บังคับ)"), new("replace", "เขียนทับของเดิมที่ key เดียวกัน", FieldKind.Bool)],
+            new(Loc.T("manage.check_an_openapi_file_not_saved"), (_, input) => F("connector-import-preview", ("source", input["source"]?.DeepClone()), ("key", input["key"]?.DeepClone()), ("label", input["label"]?.DeepClone())),
+                Ask: [new("source", Loc.T("manage.openapi_3_x_content_json"), FieldKind.Multiline), new("key", Loc.T("manage.key_optional")), new("label", Loc.T("manage.name_optional"))], Reply: "connector-import-report", ForItem: false),
+            new(Loc.T("manage.import_openapi"), (_, input) => F("connector-import-save", ("source", input["source"]?.DeepClone()), ("key", input["key"]?.DeepClone()), ("label", input["label"]?.DeepClone()), ("replace", input["replace"]?.DeepClone())),
+                Ask: [new("source", Loc.T("manage.openapi_3_x_content_json"), FieldKind.Multiline), new("key", Loc.T("manage.key_optional")), new("label", Loc.T("manage.name_optional")), new("replace", Loc.T("manage.overwrite_the_existing_one_with_the"), FieldKind.Bool)],
                 Reply: "connector-import-report", ForItem: false),
-        ]);
+        ]));
+    public static EntityDef ImportedConnectors => wordsImportedConnectors.Value;
 
-    public static readonly IReadOnlyList<FieldSpec> TriggerFields =
+    private static readonly PerLanguage<IReadOnlyList<FieldSpec>> wordsTriggerFields = new(() =>
     [
-        new("kind", "ชนิด", FieldKind.Choice, Options: [("reminder", "เตือน (แจ้งข้อความ)"), ("agent_task", "งานของ agent (agent ทำตามคำสั่ง)")]),
-        new("title", "ชื่อ"),
-        new("text", "ข้อความเตือน / คำสั่งให้ agent", FieldKind.Multiline),
+        new("kind", Loc.T("manage.kind"), FieldKind.Choice, Options: [("reminder", Loc.T("manage.reminder_sends_a_message")), ("agent_task", Loc.T("manage.agent_task_the_agent_follows_the"))]),
+        new("title", Loc.T("common.name")),
+        new("text", Loc.T("manage.reminder_text_instruction_to_the_agent"), FieldKind.Multiline),
         new("agent", "agent", FieldKind.Choice, OptionsFrom: "agents"),
-        new("fireAt", "เวลา (ครั้งเดียว)", Hint: "เช่น 2026-11-04T09:00:00"),
-        new("cron", "ทำซ้ำ (cron)", Hint: "เช่น 0 9 * * 1-5 = 9 โมงวันจันทร์–ศุกร์"),
-        new("repeat", "ทำซ้ำ", FieldKind.Bool),
-        new("webhook", "เริ่มเมื่อมีคนยิง webhook (แทนเวลา)", FieldKind.Bool),
-    ];
+        new("fireAt", Loc.T("manage.time_once"), Hint: Loc.T("manage.e_g_2026_11_04t09_00")),
+        new("cron", Loc.T("manage.repeat_cron"), Hint: Loc.T("manage.e_g_0_9_1_5")),
+        new("repeat", Loc.T("manage.repeat"), FieldKind.Bool),
+        new("webhook", Loc.T("manage.start_when_a_webhook_is_called"), FieldKind.Bool),
+    ]);
+    public static IReadOnlyList<FieldSpec> TriggerFields => wordsTriggerFields.Value;
 
-    public static readonly EntityDef Triggers = new(
-        "triggers", "Trigger", "สิ่งที่ทำให้งานเริ่มเอง: ถึงเวลา, มีคนยิง webhook, มีเมลใหม่, ปฏิทินเปลี่ยน…",
+    private static readonly PerLanguage<EntityDef> wordsTriggers = new(() => new(
+        "triggers", "Trigger", Loc.T("manage.things_that_start_work_by_themselves"),
         F("triggers-list"), "triggers",
         reply => reply.A("triggers").Where(trigger => trigger.S("status") != "cancelled"),
         trigger => trigger.S("id"),
         trigger => $"{(trigger.S("kind") == "agent_task" ? "🤖" : "⏰")} {trigger.S("title")}",
         trigger => J.Join([
-            trigger.S("status") == "active" ? "ทำงานอยู่" : trigger.S("status") == "fired" ? "ทำแล้ว" : trigger.S("status"),
+            trigger.S("status") == "active" ? Loc.T("manage.active") : trigger.S("status") == "fired" ? Loc.T("manage.done") : trigger.S("status"),
             trigger.S("cron") is { Length: > 0 } cron ? $"cron {cron}" : "",
             trigger.S("webhook") is { Length: > 0 } hook ? $"webhook {hook}" : "",
-            trigger.S("nextFireAt") is { Length: > 0 } next ? $"ครั้งต่อไป {When(next)}" : "",
+            trigger.S("nextFireAt") is { Length: > 0 } next ? Loc.T("manage.next", ("time", When(next))) : "",
             trigger.S("agent"),
-            trigger.S("workflow") is { Length: > 0 } flow ? $"ของ workflow {flow}" : "",
+            trigger.S("workflow") is { Length: > 0 } flow ? Loc.T("manage.of_workflow", ("flow", flow)) : "",
         ], " · "),
         New: () => J.O(("kind", N("reminder")), ("title", N("")), ("text", N("")), ("repeat", false)),
         Save: (trigger, before) => before is null
             ? F("trigger-create", ("trigger", Pick(trigger, "kind", "title", "text", "agent", "repeat", "fireAt", "cron", "webhook")))
             : F("trigger-update", ("id", long.Parse(before)), ("patch", Pick(trigger, "title", "text", "agent", "repeat", "fireAt", "cron"))),
         Delete: trigger => F("trigger-delete", ("id", trigger.At("id").GetInt64())),
-        Fields: [.. TriggerFields, new("nextFireAt", "ครั้งต่อไป", FieldKind.ReadOnly), new("lastFiredAt", "ทำล่าสุด", FieldKind.ReadOnly), new("lastResult", "ผลครั้งล่าสุด", FieldKind.ReadOnly)],
+        Fields: [.. TriggerFields, new("nextFireAt", Loc.T("manage.next_run"), FieldKind.ReadOnly), new("lastFiredAt", Loc.T("manage.last_run"), FieldKind.ReadOnly), new("lastResult", Loc.T("manage.last_result"), FieldKind.ReadOnly)],
         Requests: ["trigger-create", "trigger-update", "trigger-delete", "trigger-run", "trigger-cancel"],
         Actions:
         [
-            new("ทำเลยตอนนี้", (trigger, _) => F("trigger-run", ("id", trigger.At("id").GetInt64()))),
-            new("ยกเลิก", (trigger, _) => F("trigger-cancel", ("id", trigger.At("id").GetInt64())), Confirm: "ยกเลิก trigger นี้?", When: trigger => trigger.S("status") == "active"),
-        ]);
+            new(Loc.T("manage.run_now"), (trigger, _) => F("trigger-run", ("id", trigger.At("id").GetInt64()))),
+            new(Loc.T("common.cancel"), (trigger, _) => F("trigger-cancel", ("id", trigger.At("id").GetInt64())), Confirm: Loc.T("manage.cancel_this_trigger"), When: trigger => trigger.S("status") == "active"),
+        ]));
+    public static EntityDef Triggers => wordsTriggers.Value;
 
     /// <summary>Only these fields of an edited item, empty strings and nulls left out.</summary>
     private static JsonObject Pick(JsonObject item, params string[] keys)
@@ -317,97 +452,102 @@ public static class Catalog
         return picked;
     }
 
-    public static readonly EntityDef TriggerPool = new(
-        "trigger-pool", "ชนิดของ trigger (สำหรับ workflow)", "ชนิดที่มากับแอป และชนิด poll ที่เพิ่มเอง (ถาม URL เป็นระยะ)",
+    private static readonly PerLanguage<EntityDef> wordsTriggerPool = new(() => new(
+        "trigger-pool", Loc.T("manage.trigger_types_for_workflows"), Loc.T("manage.built_in_types_and_your_own"),
         F("workflows-list"), "workflows",
         reply => reply.A("pool"),
         entry => entry.S("name"),
         entry => entry.S("label") is { Length: > 0 } label ? label : entry.S("name"),
-        entry => J.Join([entry.S("kind"), entry.B("builtin") ? "มากับแอป" : "", entry.S("description")], " · "),
+        entry => J.Join([entry.S("kind"), entry.B("builtin") ? Loc.T("manage.built_in_2") : "", entry.S("description")], " · "),
         New: () => J.O(("name", N("")), ("label", N("")), ("description", N("")), ("kind", N("poll")), ("builtin", false), ("fields", new JsonArray()), ("sample", new JsonObject())),
         Save: (entry, _) => F("trigger-pool-save", ("entry", entry)),
         Delete: entry => F("trigger-pool-delete", ("name", N(entry.S("name")))),
         Fields:
         [
-            new("name", "ชื่อ (a-z)"),
-            new("label", "ชื่อที่แสดง"),
-            new("description", "คำอธิบาย", FieldKind.Multiline),
-            new("kind", "ชนิด", FieldKind.Choice, Options: [("poll", "poll (ถาม URL เป็นระยะ)"), ("manual", "manual"), ("schedule", "schedule"), ("webhook", "webhook"), ("mail", "mail"), ("calendar", "calendar"), ("chat", "chat"), ("telegram", "telegram"), ("tool", "tool")]),
-            new("fields", "ช่องที่ตั้งค่าได้ (JSON)", FieldKind.Json),
-            new("sample", "ข้อมูลตัวอย่าง (JSON)", FieldKind.Json),
+            new("name", Loc.T("manage.name_a_z")),
+            new("label", Loc.T("common.display_name")),
+            new("description", Loc.T("common.description"), FieldKind.Multiline),
+            new("kind", Loc.T("manage.kind"), FieldKind.Choice, Options: [("poll", Loc.T("manage.poll_check_a_url_periodically")), ("manual", "manual"), ("schedule", "schedule"), ("webhook", "webhook"), ("mail", "mail"), ("calendar", "calendar"), ("chat", "chat"), ("telegram", "telegram"), ("tool", "tool")]),
+            new("fields", Loc.T("manage.configurable_fields_json"), FieldKind.Json),
+            new("sample", Loc.T("manage.sample_data_json"), FieldKind.Json),
         ],
-        Requests: ["trigger-pool-save", "trigger-pool-delete"]);
+        Requests: ["trigger-pool-save", "trigger-pool-delete"]));
+    public static EntityDef TriggerPool => wordsTriggerPool.Value;
 
-    public static readonly EntityDef OAuthAccounts = new(
-        "oauth", "บัญชี Google / Microsoft", "แต่ละบัญชีมี OAuth client ของตัวเอง · กด \"เชื่อมต่อ\" แล้วล็อกอินในเบราว์เซอร์",
+    private static readonly PerLanguage<EntityDef> wordsOAuthAccounts = new(() => new(
+        "oauth", Loc.T("manage.google_microsoft_accounts"), Loc.T("manage.each_account_has_its_own_oauth"),
         F("oauth-accounts"), "oauth-accounts",
         reply => reply.A("accounts"),
         account => account.S("id"),
         account => $"{(account.S("service") == "google" ? "Google" : "Microsoft")}: {account.S("name")}",
-        account => J.Join([account.B("connected") ? "เชื่อมต่อแล้ว ✓" : "ยังไม่เชื่อมต่อ", account.B("default") ? "ค่าเริ่มต้น" : "", account.S("clientId")], " · "),
+        account => J.Join([account.B("connected") ? Loc.T("manage.connected") : Loc.T("manage.not_connected"), account.B("default") ? Loc.T("manage.default") : "", account.S("clientId")], " · "),
         New: () => J.O(("service", N("google")), ("name", N("")), ("clientId", N("")), ("clientSecret", N(""))),
         Save: (account, before) => F("oauth-account-save", ("id", before is null ? null : N(before)),
             ("account", Pick(account, "service", "name", "clientId", "clientSecret", "tenant"))),
         Delete: account => F("oauth-account-remove", ("id", N(account.S("id")))),
         Fields:
         [
-            new("service", "บริการ", FieldKind.Choice, Options: [("google", "Google"), ("microsoft", "Microsoft")]),
-            new("name", "ชื่อบัญชี"),
+            new("service", Loc.T("manage.service"), FieldKind.Choice, Options: [("google", "Google"), ("microsoft", "Microsoft")]),
+            new("name", Loc.T("manage.account_name")),
             new("clientId", "Client ID"),
-            new("clientSecret", "Client secret", FieldKind.Secret, "ว่าง = ใช้ของเดิม"),
-            new("tenant", "Tenant (Microsoft)", Hint: "ว่าง = common"),
+            new("clientSecret", "Client secret", FieldKind.Secret, Loc.T("manage.empty_keep_the_current_one")),
+            new("tenant", "Tenant (Microsoft)", Hint: Loc.T("manage.empty_common")),
         ],
         Requests: ["oauth-account-save", "oauth-account-remove", "oauth-account-default", "oauth-account-connect"],
         Actions:
         [
-            new("เชื่อมต่อ (ล็อกอินในเบราว์เซอร์)", (account, _) => F("oauth-account-connect", ("id", N(account.S("id")))), Reply: "oauth-auth-url"),
-            new("ตั้งเป็นค่าเริ่มต้น", (account, _) => F("oauth-account-default", ("id", N(account.S("id")))), When: account => !account.B("default")),
-        ]);
+            new(Loc.T("manage.connect_sign_in_in_the_browser"), (account, _) => F("oauth-account-connect", ("id", N(account.S("id")))), Reply: "oauth-auth-url"),
+            new(Loc.T("manage.set_as_default"), (account, _) => F("oauth-account-default", ("id", N(account.S("id")))), When: account => !account.B("default")),
+        ]));
+    public static EntityDef OAuthAccounts => wordsOAuthAccounts.Value;
 
     private static bool Mailbox(JsonObject account) => account.Str("kind") is "imap" or "pop3" or "";
 
-    private static readonly IReadOnlyList<(string, string)> MailSecurity = [("tls", "TLS/SSL (แนะนำ)"), ("starttls", "STARTTLS"), ("none", "ไม่เข้ารหัส (เฉพาะ LAN)")];
+    private static readonly PerLanguage<IReadOnlyList<(string, string)>> wordsMailSecurity = new(() => [("tls", Loc.T("manage.tls_ssl_recommended")), ("starttls", "STARTTLS"), ("none", Loc.T("manage.no_encryption_lan_only"))]);
+    private static IReadOnlyList<(string, string)> MailSecurity => wordsMailSecurity.Value;
 
     /// <summary>The receiving server (MailIncomingSettings), as feature-mail.js lays it out.</summary>
-    public static readonly IReadOnlyList<FieldSpec> MailIncoming =
+    private static readonly PerLanguage<IReadOnlyList<FieldSpec>> wordsMailIncoming = new(() =>
     [
-        new("protocol", "โปรโตคอล", FieldKind.Choice, Options: [("imap", "IMAP"), ("pop3", "POP3")]),
-        new("host", "เซิร์ฟเวอร์ (host)", Hint: "เช่น imap.gmail.com, outlook.office365.com"),
-        new("port", "พอร์ต", FieldKind.Number, "0 = เลือกให้ตามการเข้ารหัส (IMAP 993/143, POP3 995/110)"),
-        new("security", "การเข้ารหัส", FieldKind.Choice, Options: MailSecurity),
-        new("user", "ชื่อผู้ใช้", Hint: "ปกติคืออีเมลเต็ม"),
-        new("folder", "โฟลเดอร์ (IMAP)", Hint: "ว่าง = INBOX"),
-        new("query", "คำค้น", Hint: "IMAP criteria หรือคำในเมล · ว่าง = เมลใหม่สุด"),
-        new("unseenOnly", "เฉพาะที่ยังไม่อ่าน", FieldKind.Bool),
-        new("sinceDays", "ย้อนหลังกี่วัน", FieldKind.Number, "0 = ไม่จำกัด"),
-        new("maxMessages", "จำนวนสูงสุดต่อครั้ง", FieldKind.Number, "1–100"),
-        new("markRead", "ทำเครื่องหมายว่าอ่านแล้วเมื่อ agent อ่าน", FieldKind.Bool),
-        new("deleteAfterFetch", "ลบออกจากเซิร์ฟเวอร์หลังดึง (POP3)", FieldKind.Bool),
-        new("pollMinutes", "เช็คเมลใหม่ทุก (นาที)", FieldKind.Number, "0 = ใช้ค่ากลาง"),
-        new("rejectUnauthorized", "ตรวจใบรับรองของเซิร์ฟเวอร์", FieldKind.Bool),
-    ];
+        new("protocol", Loc.T("manage.protocol"), FieldKind.Choice, Options: [("imap", "IMAP"), ("pop3", "POP3")]),
+        new("host", Loc.T("manage.server_host"), Hint: Loc.T("manage.e_g_imap_gmail_com_outlook")),
+        new("port", Loc.T("manage.port"), FieldKind.Number, Loc.T("manage.0_chosen_from_the_encryption_imap")),
+        new("security", Loc.T("manage.encryption"), FieldKind.Choice, Options: MailSecurity),
+        new("user", Loc.T("common.user_name"), Hint: Loc.T("manage.usually_the_full_email_address")),
+        new("folder", Loc.T("manage.folder_imap"), Hint: Loc.T("manage.empty_inbox")),
+        new("query", Loc.T("manage.search"), Hint: Loc.T("manage.imap_criteria_or_words_in_the")),
+        new("unseenOnly", Loc.T("manage.unread_only"), FieldKind.Bool),
+        new("sinceDays", Loc.T("manage.days_back"), FieldKind.Number, Loc.T("manage.0_no_limit")),
+        new("maxMessages", Loc.T("manage.maximum_per_fetch"), FieldKind.Number, "1–100"),
+        new("markRead", Loc.T("manage.mark_as_read_when_an_agent"), FieldKind.Bool),
+        new("deleteAfterFetch", Loc.T("manage.delete_from_the_server_after_fetching"), FieldKind.Bool),
+        new("pollMinutes", Loc.T("manage.check_for_new_mail_every_minutes"), FieldKind.Number, Loc.T("manage.0_use_the_global_value")),
+        new("rejectUnauthorized", Loc.T("manage.verify_the_server_certificate"), FieldKind.Bool),
+    ]);
+    public static IReadOnlyList<FieldSpec> MailIncoming => wordsMailIncoming.Value;
 
     /// <summary>The sending server (MailOutgoingSettings).</summary>
-    public static readonly IReadOnlyList<FieldSpec> MailOutgoing =
+    private static readonly PerLanguage<IReadOnlyList<FieldSpec>> wordsMailOutgoing = new(() =>
     [
-        new("host", "เซิร์ฟเวอร์ SMTP", Hint: "เช่น smtp.gmail.com"),
-        new("port", "พอร์ต", FieldKind.Number, "0 = เลือกให้ (465/587/25)"),
-        new("security", "การเข้ารหัส", FieldKind.Choice, Options: MailSecurity),
-        new("user", "ชื่อผู้ใช้ SMTP", Hint: "ว่าง = ใช้ชื่อเดียวกับขาเข้า"),
-        new("useIncomingPassword", "ใช้รหัสผ่านเดียวกับขาเข้า", FieldKind.Bool),
-        new("fromEmail", "ส่งในนาม (อีเมล)"),
-        new("fromName", "ชื่อผู้ส่ง"),
-        new("replyTo", "ตอบกลับไปที่"),
-        new("rejectUnauthorized", "ตรวจใบรับรองของเซิร์ฟเวอร์", FieldKind.Bool),
-    ];
+        new("host", Loc.T("manage.smtp_server"), Hint: Loc.T("manage.e_g_smtp_gmail_com")),
+        new("port", Loc.T("manage.port"), FieldKind.Number, Loc.T("manage.0_chosen_automatically_465_587_25")),
+        new("security", Loc.T("manage.encryption"), FieldKind.Choice, Options: MailSecurity),
+        new("user", Loc.T("manage.smtp_user_name"), Hint: Loc.T("manage.empty_same_as_incoming")),
+        new("useIncomingPassword", Loc.T("manage.use_the_same_password_as_incoming"), FieldKind.Bool),
+        new("fromEmail", Loc.T("manage.send_as_email")),
+        new("fromName", Loc.T("manage.sender_name")),
+        new("replyTo", Loc.T("manage.reply_to")),
+        new("rejectUnauthorized", Loc.T("manage.verify_the_server_certificate"), FieldKind.Bool),
+    ]);
+    public static IReadOnlyList<FieldSpec> MailOutgoing => wordsMailOutgoing.Value;
 
-    public static readonly EntityDef MailAccounts = new(
-        "mail", "กล่องเมล", "Gmail, Outlook หรือ IMAP / POP3 + SMTP · รหัสผ่านเก็บในเครื่องนี้เท่านั้น",
+    private static readonly PerLanguage<EntityDef> wordsMailAccounts = new(() => new(
+        "mail", Loc.T("manage.mailboxes"), Loc.T("manage.gmail_outlook_or_imap_pop3_smtp"),
         F("mail-watch"), "mail-watch",
         reply => reply.A("accounts"),
         account => account.S("id"),
         account => account.S("name") is { Length: > 0 } name ? name : account.S("id"),
-        account => J.Join([account.S("kind"), account.S("email"), account.B("connected") ? "เชื่อมต่อแล้ว ✓" : "ยังไม่ครบ", account.B("default") ? "ค่าเริ่มต้น" : ""], " · "),
+        account => J.Join([account.S("kind"), account.S("email"), account.B("connected") ? Loc.T("manage.connected") : Loc.T("manage.incomplete"), account.B("default") ? Loc.T("manage.default") : ""], " · "),
         New: () => J.O(("id", N("")), ("kind", N("imap")), ("name", N("")), ("email", N("")),
             ("incoming", J.O(("protocol", N("imap")), ("host", N("")), ("port", 0), ("security", N("tls")), ("rejectUnauthorized", true), ("user", N("")), ("folder", N("INBOX")))),
             ("outgoing", J.O(("host", N("")), ("port", 0), ("security", N("tls")), ("rejectUnauthorized", true), ("useIncomingPassword", true), ("fromEmail", N(""))))),
@@ -422,30 +562,31 @@ public static class Catalog
         Fields:
         [
             new("id", "id (a-z)"),
-            new("kind", "ชนิด", FieldKind.Choice, Options: [("imap", "IMAP"), ("pop3", "POP3"), ("google", "Gmail (บัญชี Google)"), ("microsoft", "Outlook (บัญชี Microsoft)")]),
-            new("name", "ชื่อ"),
-            new("email", "อีเมล"),
-            new("query", "คำค้นของเมลที่เฝ้า (Gmail / Outlook)", Hint: "เช่น is:unread หรือ from:boss@example.com", ShowWhen: item => !Mailbox(item)),
-            new("incoming", "ขาเข้า (รับเมล)", FieldKind.Group, "เซิร์ฟเวอร์ที่ใช้อ่านเมล — ดูได้จากหน้าตั้งค่าของผู้ให้บริการเมล", Children: MailIncoming, ShowWhen: Mailbox),
-            new("password", "รหัสผ่านขาเข้า", FieldKind.Secret, "ว่าง = ใช้ของเดิม · Gmail/Outlook แบบ IMAP ใช้ app password", ShowWhen: Mailbox),
-            new("outgoing", "ขาออก (ส่งเมล SMTP)", FieldKind.Group, "ไม่ใส่ host = บัญชีนี้ส่งเมลไม่ได้", Children: MailOutgoing, ShowWhen: Mailbox),
-            new("smtpPassword", "รหัสผ่าน SMTP (ถ้าต่างจากขาเข้า)", FieldKind.Secret, ShowWhen: Mailbox),
-            new("default", "บัญชีส่งเมลเริ่มต้น", FieldKind.Bool, ShowWhen: Mailbox),
+            new("kind", Loc.T("manage.kind"), FieldKind.Choice, Options: [("imap", "IMAP"), ("pop3", "POP3"), ("google", Loc.T("manage.gmail_google_account")), ("microsoft", Loc.T("manage.outlook_microsoft_account"))]),
+            new("name", Loc.T("common.name")),
+            new("email", Loc.T("manage.email")),
+            new("query", Loc.T("manage.search_for_watched_mail_gmail_outlook"), Hint: Loc.T("manage.e_g_is_unread_or_from"), ShowWhen: item => !Mailbox(item)),
+            new("incoming", Loc.T("manage.incoming_receive_mail"), FieldKind.Group, Loc.T("manage.server_used_to_read_mail_see"), Children: MailIncoming, ShowWhen: Mailbox),
+            new("password", Loc.T("manage.incoming_password"), FieldKind.Secret, Loc.T("manage.empty_keep_the_current_one_gmail"), ShowWhen: Mailbox),
+            new("outgoing", Loc.T("manage.outgoing_send_mail_over_smtp"), FieldKind.Group, Loc.T("manage.without_a_host_this_account_cannot"), Children: MailOutgoing, ShowWhen: Mailbox),
+            new("smtpPassword", Loc.T("manage.smtp_password_if_different_from_incoming"), FieldKind.Secret, ShowWhen: Mailbox),
+            new("default", Loc.T("manage.default_sending_account"), FieldKind.Bool, ShowWhen: Mailbox),
         ],
         Requests: ["mail-watch-save", "mail-watch-delete", "mail-account-test", "mail-watch-check"],
         Actions:
         [
-            new("ทดสอบการเชื่อมต่อ", (account, _) => F("mail-account-test", ("id", N(account.S("id")))), Reply: "mail-watch"),
-            new("ตรวจเมลใหม่ตอนนี้", (_, _) => F("mail-watch-check"), Reply: "mail-watch", ForItem: false),
-        ]);
+            new(Loc.T("manage.test_the_connection"), (account, _) => F("mail-account-test", ("id", N(account.S("id")))), Reply: "mail-watch"),
+            new(Loc.T("manage.check_for_new_mail_now"), (_, _) => F("mail-watch-check"), Reply: "mail-watch", ForItem: false),
+        ]));
+    public static EntityDef MailAccounts => wordsMailAccounts.Value;
 
-    public static readonly EntityDef Connections = new(
-        "connections", "Connection ของบริการอื่น", "API key, bot token, PAT หรือ OAuth2 ของ connector (Slack, GitHub, Notion…)",
+    private static readonly PerLanguage<EntityDef> wordsConnections = new(() => new(
+        "connections", Loc.T("manage.connections_to_other_services"), Loc.T("manage.connector_api_keys_bot_tokens_pats"),
         F("connector-connections"), "connector-connections",
         reply => reply.A("connections"),
         connection => connection.S("id"),
         connection => $"{connection.S("connector")}: {connection.S("name")}",
-        connection => J.Join([connection.S("authKind"), connection.B("connected") ? "เชื่อมต่อแล้ว ✓" : "ยังไม่เชื่อมต่อ", connection.B("default") ? "ค่าเริ่มต้น" : ""], " · "),
+        connection => J.Join([connection.S("authKind"), connection.B("connected") ? Loc.T("manage.connected") : Loc.T("manage.not_connected"), connection.B("default") ? Loc.T("manage.default") : ""], " · "),
         New: () => J.O(("connector", N("")), ("name", N("")), ("fields", new JsonObject()), ("default", true)),
         Save: (connection, before) => F("connector-connection-save", ("id", before is null ? null : N(before)),
             ("connection", Pick(connection, "connector", "name", "fields", "default", "oauth"))),
@@ -453,40 +594,42 @@ public static class Catalog
         Fields:
         [
             new("connector", "connector", FieldKind.Choice, OptionsFrom: "connectors"),
-            new("name", "ชื่อ connection"),
-            new("fields", "ค่าที่ต้องใช้", FieldKind.Dynamic, "ค่าเก่าไม่แสดง — เว้นว่าง = คงเดิม, ใส่ใหม่เมื่อจะเปลี่ยน", Expand: ServerFields.ConnectionFields),
-            new("default", "ใช้เป็นค่าเริ่มต้นของ connector นี้", FieldKind.Bool),
+            new("name", Loc.T("manage.connection_name")),
+            new("fields", Loc.T("manage.required_values"), FieldKind.Dynamic, Loc.T("manage.old_values_are_not_shown_empty"), Expand: ServerFields.ConnectionFields),
+            new("default", Loc.T("manage.use_as_this_connectors_default"), FieldKind.Bool),
         ],
         Requests: ["connector-connection-save", "connector-connection-remove", "connector-connection-default", "connector-connection-connect"],
         Actions:
         [
-            new("เชื่อมต่อ OAuth2", (connection, _) => F("connector-connection-connect", ("id", N(connection.S("id")))), Reply: "connector-auth-url", When: connection => connection.S("authKind") == "oauth2"),
-            new("ตั้งเป็นค่าเริ่มต้น", (connection, _) => F("connector-connection-default", ("id", N(connection.S("id")))), When: connection => !connection.B("default")),
-        ]);
+            new(Loc.T("manage.connect_oauth2"), (connection, _) => F("connector-connection-connect", ("id", N(connection.S("id")))), Reply: "connector-auth-url", When: connection => connection.S("authKind") == "oauth2"),
+            new(Loc.T("manage.set_as_default"), (connection, _) => F("connector-connection-default", ("id", N(connection.S("id")))), When: connection => !connection.B("default")),
+        ]));
+    public static EntityDef Connections => wordsConnections.Value;
 
-    public static readonly EntityDef Calendar = new(
-        "calendar", "ปฏิทิน (sync แบบทันที)", "Google / Outlook แจ้งเมื่อปฏิทินเปลี่ยน แล้ว trigger ชนิด calendar เริ่มงาน · poll ทุก 15 นาทีเป็นตัวสำรอง",
+    private static readonly PerLanguage<EntityDef> wordsCalendar = new(() => new(
+        "calendar", Loc.T("manage.calendar_instant_sync"), Loc.T("manage.google_outlook_notify_when_the_calendar"),
         F("calendar-sync"), "calendar-sync",
         reply => reply.At("calendar") is { ValueKind: JsonValueKind.Object } calendar ? [calendar] : [],
         _ => "calendar",
-        _ => "สถานะการ sync",
+        _ => Loc.T("manage.sync_status"),
         calendar => calendar.GetRawText().Length > 160 ? calendar.GetRawText()[..160] + "…" : calendar.GetRawText(),
-        Fields: [new("", "สถานะ", FieldKind.ReadOnly)],
+        Fields: [new("", Loc.T("common.status"), FieldKind.ReadOnly)],
         Actions:
         [
-            new("sync ตอนนี้", (_, _) => F("calendar-sync-now"), Reply: "calendar-sync", ForItem: false),
-            new("ปฏิทินของบัญชี Google", (_, input) => F("calendar-calendars", ("account", input["account"]?.DeepClone())), Ask: [new("account", "id บัญชี")], Reply: "calendar-calendars", ForItem: false),
-            new("เลือกปฏิทินที่เฝ้า", (_, input) => F("calendar-set", ("account", input["account"]?.DeepClone()), ("calendarId", input["calendarId"]?.DeepClone())),
-                Ask: [new("account", "id บัญชี"), new("calendarId", "id ปฏิทิน (Microsoft: * = ทุกปฏิทิน)")], Reply: "calendar-sync", ForItem: false),
+            new(Loc.T("manage.sync_now"), (_, _) => F("calendar-sync-now"), Reply: "calendar-sync", ForItem: false),
+            new(Loc.T("manage.a_google_accounts_calendars"), (_, input) => F("calendar-calendars", ("account", input["account"]?.DeepClone())), Ask: [new("account", Loc.T("manage.account_id"))], Reply: "calendar-calendars", ForItem: false),
+            new(Loc.T("manage.choose_calendars_to_watch"), (_, input) => F("calendar-set", ("account", input["account"]?.DeepClone()), ("calendarId", input["calendarId"]?.DeepClone())),
+                Ask: [new("account", Loc.T("manage.account_id")), new("calendarId", Loc.T("manage.calendar_id_microsoft_every_calendar"))], Reply: "calendar-sync", ForItem: false),
         ],
-        Single: true);
+        Single: true));
+    public static EntityDef Calendar => wordsCalendar.Value;
 
-    public static readonly EntityDef ToolKeys = new(
-        "tool-keys", "คีย์ของเครื่องมือค้นหา", "Serper (ค้นเว็บ) และ OpenWeather (อากาศ) · ใส่ค่าว่างเพื่อลบ",
+    private static readonly PerLanguage<EntityDef> wordsToolKeys = new(() => new(
+        "tool-keys", Loc.T("manage.search_tool_keys"), Loc.T("manage.serper_web_search_and_openweather"),
         F("settings-get"), "settings",
         reply => reply.At("settings.toolKeys") is { ValueKind: JsonValueKind.Object } keys ? [keys] : [],
         _ => "keys",
-        _ => "คีย์ของเครื่องมือ",
+        _ => Loc.T("manage.tool_keys"),
         keys => $"Serper {(keys.B("serper") ? "✓" : "—")} · OpenWeather {(keys.B("openweather") ? "✓" : "—")}",
         Save: (keys, _) =>
         {
@@ -495,136 +638,172 @@ public static class Catalog
             if (keys.Str("OPENWEATHER_API_KEY") is { Length: > 0 } weather) values["OPENWEATHER_API_KEY"] = weather == "-" ? "" : weather;
             return F("settings-save", ("keys", values));
         },
-        Fields: [new("SERPER_API_KEY", "Serper API key", FieldKind.Secret, "ว่าง = ไม่เปลี่ยน · ใส่ - เพื่อลบ"), new("OPENWEATHER_API_KEY", "OpenWeather API key", FieldKind.Secret, "ว่าง = ไม่เปลี่ยน · ใส่ - เพื่อลบ")],
+        Fields: [new("SERPER_API_KEY", "Serper API key", FieldKind.Secret, Loc.T("manage.empty_unchanged_enter_to_remove")), new("OPENWEATHER_API_KEY", "OpenWeather API key", FieldKind.Secret, Loc.T("manage.empty_unchanged_enter_to_remove"))],
         Requests: ["settings-save"],
-        Single: true);
+        Single: true));
+    public static EntityDef ToolKeys => wordsToolKeys.Value;
 
-    public static readonly EntityDef Secrets = new(
-        "secrets", "คีย์ลับ", "API key / token ที่เครื่องมืออ้างถึงด้วย {{secret.ชื่อ}} · เก็บในเครื่องนี้เท่านั้น (ไม่แสดงค่า)",
+    private static readonly PerLanguage<EntityDef> wordsSecrets = new(() => new(
+        "secrets", Loc.T("manage.secrets"), Loc.T("manage.api_keys_tokens_that_tools_refer"),
         F("secrets-list"), "secrets",
         reply => reply.A("names"),
         name => name.GetString() ?? "",
         name => name.GetString() ?? "",
-        _ => "มีค่าแล้ว",
+        _ => Loc.T("manage.has_a_value"),
         New: () => J.O(("name", N("")), ("value", N(""))),
         Save: (secret, before) => F("secrets-save", ("values", J.O((before ?? secret.Str("name"), N(secret.Str("value")))))),
         Delete: name => F("secrets-save", ("values", J.O((name.GetString() ?? "", N(""))))),
-        Fields: [new("name", "ชื่อ (เช่น SLACK_TOKEN)"), new("value", "ค่า", FieldKind.Secret, "ค่าเดิมไม่แสดง ใส่ใหม่เพื่อเปลี่ยน")],
-        Requests: ["secrets-save"]);
+        Fields: [new("name", Loc.T("manage.name_e_g_slack_token")), new("value", Loc.T("common.value"), FieldKind.Secret, Loc.T("manage.the_current_value_is_not_shown"))],
+        Requests: ["secrets-save"]));
+    public static EntityDef Secrets => wordsSecrets.Value;
 
-    public static readonly EntityDef Knowledge = new(
-        "knowledge", "คลังความรู้", "เอกสารที่ agent ค้นหาคำตอบได้ · ใส่ข้อความ, URL หรือไฟล์ แล้วเลือกโมเดล embedding เพื่อค้นด้วยความหมาย",
+    private static readonly PerLanguage<EntityDef> wordsKnowledge = new(() => new(
+        "knowledge", Loc.T("manage.knowledge"), Loc.T("manage.documents_agents_can_search_for_answers"),
         F("knowledge-list"), "knowledge",
         reply => reply.A("collections"),
         collection => collection.S("name"),
         collection => collection.S("title") is { Length: > 0 } title ? title : collection.S("name"),
-        collection => $"{collection.S("documents")} เอกสาร · {collection.S("chunks")} ชิ้น · embed แล้ว {collection.S("embedded")}{(collection.S("embeddingModel") is { Length: > 0 } model ? $" ({model})" : "")}",
+        collection => Loc.T("manage.document_s_chunk_s_embedded", ("documents", collection.S("documents")), ("chunks", collection.S("chunks")), ("embedded", collection.S("embedded")), ("model", (collection.S("embeddingModel") is { Length: > 0 } model ? $" ({model})" : ""))),
         New: () => J.O(("name", N("")), ("title", N("")), ("description", N("")), ("embeddingModel", null), ("agents", new JsonArray())),
         Save: (collection, _) => F("knowledge-save", ("collection", Pick(collection, "name", "title", "description", "embeddingModel", "agents"))),
         Delete: collection => F("knowledge-delete", ("name", N(collection.S("name")))),
         Fields:
         [
             new("name", "id (a-z)"),
-            new("title", "ชื่อ"),
-            new("description", "คำอธิบาย", FieldKind.Multiline),
-            new("embeddingModel", "โมเดล embedding", Hint: "ว่าง = ค้นด้วยคำอย่างเดียว"),
-            new("agents", "agent ที่ใช้ได้", FieldKind.List, "ว่าง = ทุกตัว", OptionsFrom: "agents"),
+            new("title", Loc.T("common.name")),
+            new("description", Loc.T("common.description"), FieldKind.Multiline),
+            new("embeddingModel", Loc.T("manage.embedding_model"), Hint: Loc.T("manage.empty_keyword_search_only")),
+            new("agents", Loc.T("manage.agents_that_may_use_it"), FieldKind.List, Loc.T("manage.empty_all"), OptionsFrom: "agents"),
         ],
         Requests: ["knowledge-save", "knowledge-delete", "knowledge-add", "knowledge-remove-document", "knowledge-search", "knowledge-embed"],
         Actions:
         [
-            new("เอกสารในคลัง", (collection, _) => F("knowledge-documents", ("collection", N(collection.S("name")))), Reply: "knowledge-documents"),
-            new("เพิ่มข้อความ", (collection, input) => F("knowledge-add", ("collection", N(collection.S("name"))), ("title", input["title"]?.DeepClone()), ("text", input["text"]?.DeepClone())),
-                Ask: [new("title", "ชื่อเอกสาร"), new("text", "เนื้อหา", FieldKind.Multiline)], Reply: "knowledge-added"),
-            new("เพิ่มจาก URL", (collection, input) => F("knowledge-add", ("collection", N(collection.S("name"))), ("url", input["url"]?.DeepClone()), ("title", input["title"]?.DeepClone())),
-                Ask: [new("url", "URL"), new("title", "ชื่อเอกสาร (ไม่บังคับ)")], Reply: "knowledge-added"),
-            new("เพิ่มไฟล์ในโฟลเดอร์ที่อนุญาต", (collection, input) => F("knowledge-add", ("collection", N(collection.S("name"))), ("path", input["path"]?.DeepClone())),
-                Ask: [new("path", "ที่อยู่ไฟล์บนเครื่องที่รัน core")], Reply: "knowledge-added"),
-            new("อัปโหลดไฟล์เข้าคลัง (PDF, ข้อความ, เอกสาร)", (collection, input) => input.Str("attachmentId") is { Length: > 0 } id
+            new(Loc.T("manage.documents_in_this_collection"), (collection, _) => F("knowledge-documents", ("collection", N(collection.S("name")))), Reply: "knowledge-documents"),
+            new(Loc.T("manage.add_text"), (collection, input) => F("knowledge-add", ("collection", N(collection.S("name"))), ("title", input["title"]?.DeepClone()), ("text", input["text"]?.DeepClone())),
+                Ask: [new("title", Loc.T("manage.document_name")), new("text", Loc.T("manage.content"), FieldKind.Multiline)], Reply: "knowledge-added"),
+            new(Loc.T("manage.add_from_url"), (collection, input) => F("knowledge-add", ("collection", N(collection.S("name"))), ("url", input["url"]?.DeepClone()), ("title", input["title"]?.DeepClone())),
+                Ask: [new("url", "URL"), new("title", Loc.T("manage.document_name_optional"))], Reply: "knowledge-added"),
+            new(Loc.T("manage.add_a_file_from_an_allowed"), (collection, input) => F("knowledge-add", ("collection", N(collection.S("name"))), ("path", input["path"]?.DeepClone())),
+                Ask: [new("path", Loc.T("manage.file_path_on_the_computer_running"))], Reply: "knowledge-added"),
+            new(Loc.T("manage.upload_a_file_to_the_collection"), (collection, input) => input.Str("attachmentId") is { Length: > 0 } id
                     ? F("knowledge-add", ("collection", N(collection.S("name"))), ("attachmentId", N(id)), ("title", input["title"]?.DeepClone()))
                     : null,
-                Ask: [new("title", "ชื่อเอกสาร (ไม่บังคับ)")], Reply: "knowledge-added", UploadPath: (_, _) => "/api/upload?name=", UploadFilter: "*"),
-            new("ลบเอกสาร", (collection, input) => F("knowledge-remove-document", ("collection", N(collection.S("name"))), ("id", input["id"]?.DeepClone())),
-                Ask: [new("id", "เลขเอกสาร", FieldKind.Number)], Reply: "knowledge-documents"),
-            new("ค้นหาในคลัง", (collection, input) => F("knowledge-search", ("query", input["query"]?.DeepClone()), ("collection", N(collection.S("name")))),
-                Ask: [new("query", "คำค้น")], Reply: "knowledge-results"),
-            new("สร้าง vector ที่ขาด (embed)", (collection, _) => F("knowledge-embed", ("collection", N(collection.S("name")))), Reply: "knowledge-embedded"),
-        ]);
+                Ask: [new("title", Loc.T("manage.document_name_optional"))], Reply: "knowledge-added", UploadPath: (_, _) => "/api/upload?name=", UploadFilter: "*"),
+            new(Loc.T("manage.delete_a_document"), (collection, input) => F("knowledge-remove-document", ("collection", N(collection.S("name"))), ("id", input["id"]?.DeepClone())),
+                Ask: [new("id", Loc.T("manage.document_number"), FieldKind.Number)], Reply: "knowledge-documents"),
+            new(Loc.T("manage.search_the_collection"), (collection, input) => F("knowledge-search", ("query", input["query"]?.DeepClone()), ("collection", N(collection.S("name")))),
+                Ask: [new("query", Loc.T("manage.search"))], Reply: "knowledge-results"),
+            new(Loc.T("manage.create_missing_vectors_embed"), (collection, _) => F("knowledge-embed", ("collection", N(collection.S("name")))), Reply: "knowledge-embedded"),
+        ]));
+    public static EntityDef Knowledge => wordsKnowledge.Value;
 
-    public static readonly EntityDef Wardrobe = new(
-        "wardrobe", "ตู้เสื้อผ้า", "ชุดของตัวละครที่ agent เปลี่ยนใส่ได้ (รูป, sprite ตามอารมณ์, โมเดล 3D ของชุด)",
+    private static readonly PerLanguage<EntityDef> wordsWardrobe = new(() => new(
+        "wardrobe", Loc.T("manage.wardrobe"), Loc.T("manage.outfits_the_character_can_change_into"),
         F("wardrobe-list"), "wardrobe",
         reply => reply.A("outfits"),
         outfit => outfit.S("id"),
         outfit => outfit.S("name") is { Length: > 0 } name ? name : outfit.S("id"),
-        outfit => J.Join([outfit.S("description"), outfit.S("image").Length > 0 ? "มีรูป" : "", outfit.S("model").Length > 0 ? "มีโมเดล 3D" : ""], " · "),
+        outfit => J.Join([outfit.S("description"), outfit.S("image").Length > 0 ? Loc.T("manage.has_a_picture") : "", outfit.S("model").Length > 0 ? Loc.T("manage.has_a_3d_model") : ""], " · "),
         New: () => J.O(("id", N("")), ("name", N("")), ("description", N(""))),
         Save: (outfit, before) => F("wardrobe-save", ("outfit", Pick(outfit, "id", "name", "description")), ("renameFrom", before is not null ? N(before) : null)),
         Delete: outfit => F("wardrobe-delete", ("id", N(outfit.S("id")))),
-        Fields: [new("id", "id (a-z)"), new("name", "ชื่อชุด"), new("description", "คำอธิบาย (agent ใช้ตัดสินใจ)", FieldKind.Multiline)],
+        Fields: [new("id", "id (a-z)"), new("name", Loc.T("manage.outfit_name")), new("description", Loc.T("manage.description_the_agent_uses_it_to"), FieldKind.Multiline)],
         Requests: ["wardrobe-save", "wardrobe-delete"],
         ReloadOn: [],
         Actions:
         [
-            new("อัปโหลดรูปชุด", (_, _) => null, UploadPath: (outfit, _) => $"/api/wardrobe-image/{Uri.EscapeDataString(outfit.S("id"))}", UploadFilter: "image"),
-            new("ลบรูปชุด", (_, _) => null, DeletePath: outfit => $"/api/wardrobe-image/{Uri.EscapeDataString(outfit.S("id"))}", Confirm: "ลบรูปของชุดนี้?", When: outfit => outfit.S("image").Length > 0),
-            new("อัปโหลดโมเดล 3D ของชุด (.vrm)", (_, _) => null, UploadPath: (outfit, _) => $"/api/wardrobe-model/{Uri.EscapeDataString(outfit.S("id"))}", UploadFilter: ".vrm"),
-            new("ลบโมเดล 3D ของชุด", (_, _) => null, DeletePath: outfit => $"/api/wardrobe-model/{Uri.EscapeDataString(outfit.S("id"))}", Confirm: "ลบโมเดลของชุดนี้?", When: outfit => outfit.S("model").Length > 0),
-        ]);
+            new(Loc.T("manage.upload_an_outfit_picture"), (_, _) => null, UploadPath: (outfit, _) => $"/api/wardrobe-image/{Uri.EscapeDataString(outfit.S("id"))}", UploadFilter: "image"),
+            new(Loc.T("manage.delete_the_outfit_picture"), (_, _) => null, DeletePath: outfit => $"/api/wardrobe-image/{Uri.EscapeDataString(outfit.S("id"))}", Confirm: Loc.T("manage.delete_this_outfits_picture"), When: outfit => outfit.S("image").Length > 0),
+            new(Loc.T("manage.upload_the_outfits_3d_model_vrm"), (_, _) => null, UploadPath: (outfit, _) => $"/api/wardrobe-model/{Uri.EscapeDataString(outfit.S("id"))}", UploadFilter: ".vrm"),
+            new(Loc.T("manage.delete_the_outfits_3d_model"), (_, _) => null, DeletePath: outfit => $"/api/wardrobe-model/{Uri.EscapeDataString(outfit.S("id"))}", Confirm: Loc.T("manage.delete_this_outfits_model"), When: outfit => outfit.S("model").Length > 0),
+        ]));
+    public static EntityDef Wardrobe => wordsWardrobe.Value;
 
-    public static readonly EntityDef Backgrounds = new(
-        "backgrounds", "ฉากหลัง", "ภาพฉากหลังของแชต · keyword ใช้เลือกฉากอัตโนมัติตามสถานการณ์",
+    private static readonly PerLanguage<EntityDef> wordsBackgrounds = new(() => new(
+        "backgrounds", Loc.T("manage.backgrounds"), Loc.T("manage.chat_background_pictures_keywords_pick_a"),
         F("backgrounds-list"), "backgrounds",
         reply => reply.A("items"),
         background => background.S("id"),
         background => background.S("name") is { Length: > 0 } name ? name : background.S("id"),
-        background => J.Join([string.Join(", ", background.Strings("keywords")), background.S("image").Length > 0 ? "มีรูป" : "ยังไม่มีรูป"], " · "),
+        background => J.Join([string.Join(", ", background.Strings("keywords")), background.S("image").Length > 0 ? Loc.T("manage.has_a_picture") : Loc.T("common.no_picture_yet")], " · "),
         New: () => J.O(("id", N("")), ("name", N("")), ("keywords", new JsonArray())),
         Save: (background, before) => F("background-save", ("background", Pick(background, "id", "name", "keywords")), ("renameFrom", before is not null ? N(before) : null)),
         Delete: background => F("background-delete", ("id", N(background.S("id")))),
-        Fields: [new("id", "id (a-z)"), new("name", "ชื่อฉาก"), new("keywords", "keyword (บรรทัดละคำ)", FieldKind.List)],
+        Fields: [new("id", "id (a-z)"), new("name", Loc.T("manage.background_name")), new("keywords", Loc.T("manage.keywords_one_per_line"), FieldKind.List)],
         Requests: ["background-save", "background-delete", "background-select"],
         Actions:
         [
-            new("อัปโหลดรูปฉาก", (_, _) => null, UploadPath: (background, _) => $"/api/background-image/{Uri.EscapeDataString(background.S("id"))}", UploadFilter: "image"),
-            new("ลบรูปฉาก", (_, _) => null, DeletePath: background => $"/api/background-image/{Uri.EscapeDataString(background.S("id"))}", Confirm: "ลบรูปของฉากนี้?", When: background => background.S("image").Length > 0),
-            new("ใช้เป็นฉากของทั้งแอป", (background, _) => F("background-select", ("choice", N(background.S("id"))))),
-            new("ใช้เป็นฉากของ agent", (background, input) => F("background-select", ("agent", input["agent"]?.DeepClone()), ("choice", N(background.S("id")))),
+            new(Loc.T("manage.upload_a_background_picture"), (_, _) => null, UploadPath: (background, _) => $"/api/background-image/{Uri.EscapeDataString(background.S("id"))}", UploadFilter: "image"),
+            new(Loc.T("manage.delete_the_background_picture"), (_, _) => null, DeletePath: background => $"/api/background-image/{Uri.EscapeDataString(background.S("id"))}", Confirm: Loc.T("manage.delete_this_backgrounds_picture"), When: background => background.S("image").Length > 0),
+            new(Loc.T("manage.use_as_the_whole_apps_background"), (background, _) => F("background-select", ("choice", N(background.S("id"))))),
+            new(Loc.T("manage.use_as_an_agents_background"), (background, input) => F("background-select", ("agent", input["agent"]?.DeepClone()), ("choice", N(background.S("id")))),
                 Ask: [new("agent", "agent", FieldKind.Choice, OptionsFrom: "agents")]),
-            new("ให้เลือกฉากอัตโนมัติ (ทั้งแอป)", (_, _) => F("background-select", ("choice", N("auto"))), ForItem: false),
-        ]);
+            new(Loc.T("manage.choose_backgrounds_automatically_whole"), (_, _) => F("background-select", ("choice", N("auto"))), ForItem: false),
+        ]));
+    public static EntityDef Backgrounds => wordsBackgrounds.Value;
 
-    public static readonly EntityDef Packs = new(
-        "packs", "แพ็ก", "ชุดสำเร็จรูป: agent + connector + workflow ติดตั้งทีเดียว · ดูก่อนติดตั้งได้ ไม่เปลี่ยนอะไร",
+    private static readonly PerLanguage<EntityDef> wordsPacks = new(() => new(
+        "packs", Loc.T("manage.packs"), Loc.T("manage.ready_made_sets_agents_connectors"),
         F("packs-list"), "packs",
         // The catalog, with the installed record (when, what is missing) in place of its entry; installed packs not in it after.
         reply => reply.A("catalog").Select(pack => reply.A("installed").FirstOrDefault(installed => installed.S("id") == pack.S("id")) is { ValueKind: JsonValueKind.Object } installed ? installed : pack)
             .Concat(reply.A("installed").Where(installed => !reply.A("catalog").Any(entry => entry.S("id") == installed.S("id")))),
         pack => pack.S("id"),
         pack => pack.S("name"),
-        pack => J.Join([pack.S("installedAt").Length > 0 ? "ติดตั้งแล้ว" : "", pack.S("version"), pack.S("description")], " · "),
-        Fields: [new("id", "id", FieldKind.ReadOnly), new("description", "คำอธิบาย", FieldKind.ReadOnly), new("agents", "agent", FieldKind.ReadOnly), new("connectors", "connector", FieldKind.ReadOnly), new("workflows", "workflow", FieldKind.ReadOnly), new("credentials", "ที่ต้องตั้งค่าเพิ่ม", FieldKind.ReadOnly)],
-        Requests: ["pack-preview", "pack-install", "pack-remove-preview", "pack-remove"],
-        ReloadOn: ["pack-report", "pack-remove-report"],
+        pack => J.Join([pack.S("updateVersion") is { Length: > 0 } newer ? Loc.T("manage.version_available", ("newer", newer)) : "", pack.S("installedAt").Length > 0 ? Loc.T("common.installed") : "", pack.B("remote") ? Loc.T("manage.from_an_external_catalog") : "", pack.S("version"), pack.S("description")], " · "),
+        Fields: [new("id", "id", FieldKind.ReadOnly), new("description", Loc.T("common.description"), FieldKind.ReadOnly), new("version", Loc.T("manage.version"), FieldKind.ReadOnly), new("changelog", Loc.T("manage.changes_in_each_version"), FieldKind.ReadOnly), new("examples", Loc.T("manage.example_requests"), FieldKind.ReadOnly), new("agents", "agent", FieldKind.ReadOnly), new("connectors", "connector", FieldKind.ReadOnly), new("workflows", "workflow", FieldKind.ReadOnly), new("credentials", Loc.T("common.extra_setup_needed"), FieldKind.ReadOnly)],
+        Requests: ["pack-preview", "pack-install", "pack-remove-preview", "pack-remove", "pack-update-preview", "pack-update", "pack-try", "pack-catalog-refresh"],
+        ReloadOn: ["pack-report", "pack-remove-report", "pack-update-report"],
+        ReplyNote: reply => PackCatalogNote(reply.At("remote")),
         Actions:
         [
-            new("ดูก่อนติดตั้ง", (pack, _) => F("pack-preview", ("id", N(pack.S("id")))), Reply: "pack-report"),
-            new("ติดตั้ง", (pack, _) => F("pack-install", ("id", N(pack.S("id")))), Reply: "pack-report", Confirm: "ติดตั้งแพ็กนี้? (workflow ถูกบันทึกแบบปิดไว้ทุกตัว)"),
-            new("ดูก่อนถอน", (pack, _) => F("pack-remove-preview", ("id", N(pack.S("id")))), Reply: "pack-remove-report", When: pack => pack.S("installedAt").Length > 0),
-            new("ถอนการติดตั้ง", (pack, _) => F("pack-remove", ("id", N(pack.S("id")))), Reply: "pack-remove-report", Confirm: "ถอนแพ็กนี้? (ลบเฉพาะของที่แพ็กสร้างและไม่มีใครใช้)", When: pack => pack.S("installedAt").Length > 0),
-            new("ติดตั้งจากไฟล์แพ็ก (JSON)", (_, input) => F("pack-install", ("source", input["source"]?.DeepClone())), Ask: [new("source", "เนื้อหาไฟล์แพ็ก (JSON)", FieldKind.Multiline)], Reply: "pack-report", ForItem: false),
-            new("ตรวจไฟล์แพ็ก (JSON)", (_, input) => F("pack-preview", ("source", input["source"]?.DeepClone())), Ask: [new("source", "เนื้อหาไฟล์แพ็ก (JSON)", FieldKind.Multiline)], Reply: "pack-report", ForItem: false),
-        ]);
+            new(Loc.T("manage.preview_before_installing"), (pack, _) => F("pack-preview", ("id", N(pack.S("id")))), Reply: "pack-report"),
+            new(Loc.T("manage.install"), (pack, _) => F("pack-install", ("id", N(pack.S("id")))), Reply: "pack-report", Confirm: Loc.T("manage.install_this_pack_every_workflow_is")),
+            new(Loc.T("manage.preview_before_removing"), (pack, _) => F("pack-remove-preview", ("id", N(pack.S("id")))), Reply: "pack-remove-report", When: pack => pack.S("installedAt").Length > 0),
+            new(Loc.T("manage.uninstall"), (pack, _) => F("pack-remove", ("id", N(pack.S("id")))), Reply: "pack-remove-report", Confirm: Loc.T("manage.remove_this_pack_only_items_the"), When: pack => pack.S("installedAt").Length > 0),
+            new(Loc.T("manage.install_from_a_pack_file_json"), (_, input) => F("pack-install", ("source", input["source"]?.DeepClone())), Ask: [new("source", Loc.T("manage.pack_file_content_json"), FieldKind.Multiline)], Reply: "pack-report", ForItem: false),
+            new(Loc.T("manage.check_a_pack_file_json"), (_, input) => F("pack-preview", ("source", input["source"]?.DeepClone())), Ask: [new("source", Loc.T("manage.pack_file_content_json"), FieldKind.Multiline)], Reply: "pack-report", ForItem: false),
+            // The report comes first; applying it is a button on that report (it carries the digest of what was shown).
+            new(Loc.T("manage.update_preview_the_changes_first"), (pack, _) => F("pack-update-preview", ("id", N(pack.S("id")))), Reply: "pack-update-report",
+                When: pack => pack.S("updateVersion").Length > 0),
+            new(Loc.T("manage.update_from_a_newer_pack_file"), (_, input) => F("pack-update-preview", ("source", input["source"]?.DeepClone())),
+                Ask: [new("source", Loc.T("manage.newer_pack_file_content_json"), FieldKind.Multiline)], Reply: "pack-update-report", ForItem: false),
+            new(Loc.T("manage.try_this_pack_opens_a_chat"), (pack, input) => F("pack-try", ("id", N(pack.S("id"))), ("example", input["example"]?.DeepClone())),
+                Ask: [new("example", Loc.T("manage.example_number_empty_the_first"), FieldKind.Number)], Reply: "pack-try",
+                When: pack => pack.S("installedAt").Length > 0 && pack.A("examples").Any()),
+            new(Loc.T("manage.reload_the_external_catalog"), (_, _) => F("pack-catalog-refresh"), ForItem: false),
+        ]));
+    public static EntityDef Packs => wordsPacks.Value;
+
+    /// <summary>What to say about the remote catalog: nothing when there is none or all is well and signed.</summary>
+    public static string PackCatalogNote(JsonElement remote)
+    {
+        if (!remote.B("configured")) return "";
+        var host = remote.S("host");
+        if (remote.S("error") is { Length: > 0 } error) return Loc.T("manage.external_catalog", ("host", host), ("error", error));
+        return remote.B("signed") ? Loc.T("manage.external_catalog_signature_valid_serial", ("host", host), ("serial", remote.S("serial"))) : Loc.T("manage.external_catalog_not_signed_set_mimi", ("host", host));
+    }
+
+    /// <summary>The frame that applies a previewed update: the same release, with the digest that was shown.</summary>
+    public static string? ApplyPackUpdate(string previewFrame, JsonElement report)
+    {
+        if (!report.B("ok") || report.S("action") != "preview" || report.S("report.digest") is not { Length: > 0 } digest) return null;
+        var frame = (JsonObject)JsonNode.Parse(previewFrame)!;
+        frame["type"] = "pack-update";
+        frame["digest"] = digest;
+        frame.Remove("reqId");
+        return frame.ToJsonString();
+    }
 
     // ---------- Workflow ----------
 
-    public static readonly EntityDef Workflows = new(
-        "workflows", "Workflow", "งานอัตโนมัติหลายขั้นของ agent: trigger → node ต่อกัน · คลิกเพื่อเปิดผังลากวาง แก้ node ด้วยฟอร์ม และทดสอบทีละ node",
+    private static readonly PerLanguage<EntityDef> wordsWorkflows = new(() => new(
+        "workflows", "Workflow", Loc.T("manage.multi_step_automations_for_agents_a"),
         F("workflows-list"), "workflows",
         reply => reply.A("workflows"),
         flow => $"{flow.S("agent")}/{flow.S("name")}",
         flow => $"{(flow.B("enabled") ? "●" : "○")} {(flow.S("title") is { Length: > 0 } title ? title : flow.S("name"))}",
-        flow => J.Join([flow.S("agent"), $"{flow.A("nodes").Count()} node", flow.B("enabled") ? "เปิดอยู่" : "ปิดอยู่", flow.S("webhook") is { Length: > 0 } hook ? $"webhook {hook}" : "", flow.S("description")], " · "),
+        flow => J.Join([flow.S("agent"), $"{flow.A("nodes").Count()} node", flow.B("enabled") ? Loc.T("manage.on") : Loc.T("manage.off"), flow.S("webhook") is { Length: > 0 } hook ? $"webhook {hook}" : "", flow.S("description")], " · "),
         New: () => J.O(("name", N("")), ("agent", N("")), ("title", N("")), ("description", N("")), ("enabled", false),
             ("trigger", J.O(("type", N("manual")))), ("nodes", new JsonArray())),
         Save: (flow, before) => F("workflow-save", ("workflow", flow.Without("webhook")),
@@ -632,61 +811,63 @@ public static class Catalog
         Delete: flow => F("workflow-delete", ("agent", N(flow.S("agent"))), ("name", N(flow.S("name")))),
         Fields:
         [
-            new("name", "ชื่อไฟล์ (a-z, -)"),
-            new("agent", "เป็นของ agent", FieldKind.Choice, OptionsFrom: "agents"),
-            new("title", "ชื่อที่แสดง"),
-            new("description", "คำอธิบาย", FieldKind.Multiline),
-            new("enabled", "เปิดใช้", FieldKind.Bool),
-            new("trigger", "trigger (JSON)", FieldKind.Json, "เช่น {\"type\":\"schedule\",\"cron\":\"0 9 * * *\"}"),
-            new("nodes", "node ทั้งหมด (JSON)", FieldKind.Json, "[{id, type, title, config, links}]"),
-            new("vars", "ตัวแปร (JSON)", FieldKind.Json),
-            new("errorWorkflow", "workflow ที่รันเมื่อผิดพลาด"),
-            new("notes", "โน้ตบนผัง (JSON)", FieldKind.Json),
+            new("name", Loc.T("manage.file_name_a_z")),
+            new("agent", Loc.T("common.belongs_to_agent"), FieldKind.Choice, OptionsFrom: "agents"),
+            new("title", Loc.T("common.display_name")),
+            new("description", Loc.T("common.description"), FieldKind.Multiline),
+            new("enabled", Loc.T("manage.enabled"), FieldKind.Bool),
+            new("trigger", "trigger (JSON)", FieldKind.Json, Loc.T("manage.e_g")),
+            new("nodes", Loc.T("manage.all_nodes_json"), FieldKind.Json, "[{id, type, title, config, links}]"),
+            new("vars", Loc.T("manage.variables_json"), FieldKind.Json),
+            new("errorWorkflow", Loc.T("common.workflow_to_run_on_error")),
+            new("notes", Loc.T("manage.notes_on_the_graph_json"), FieldKind.Json),
         ],
         Requests: ["workflow-save", "workflow-delete", "workflow-run", "workflow-runs", "workflow-run-get", "workflow-import-n8n", "workflow-import-make", "workflow-import-zapier"],
         Actions:
         [
-            new("ดูผัง (zoom ได้)", (_, _) => null, View: "graph"),
-            new("รันเลย", (flow, input) => F("workflow-run", ("agent", N(flow.S("agent"))), ("name", N(flow.S("name"))), ("input", input["input"] is JsonObject data ? data.DeepClone() : null)),
-                Ask: [new("input", "ข้อมูลเข้า (JSON, ไม่บังคับ)", FieldKind.Json)], Reply: "workflow-result"),
-            new("เปิด / ปิด", (flow, _) => { var copy = flow.Obj().Without("webhook"); copy["enabled"] = !flow.B("enabled"); return F("workflow-save", ("workflow", copy), ("renameFrom", N(flow.S("name")))); }),
-            new("ประวัติการรัน", (flow, _) => F("workflow-runs", ("agent", N(flow.S("agent"))), ("name", N(flow.S("name")))), Reply: "workflow-runs"),
-            new("ดูการรันหนึ่งครั้ง", (_, input) => F("workflow-run-get", ("id", input["id"]?.DeepClone())), Ask: [new("id", "เลขการรัน", FieldKind.Number)], Reply: "workflow-run-record"),
-            new("รันใหม่จาก node หนึ่ง", (flow, input) => F("workflow-run-from", ("agent", N(flow.S("agent"))), ("name", N(flow.S("name"))), ("nodeId", input["nodeId"]?.DeepClone()), ("runId", input["runId"]?.DeepClone())),
-                Ask: [new("nodeId", "id ของ node"), new("runId", "เลขการรันเดิม", FieldKind.Number)], Reply: "workflow-result"),
-            new("นำเข้าจาก n8n / Make / Zapier", (_, input) => F($"workflow-import-{input.Str("source")}", ("agent", input["agent"]?.DeepClone()), ("json", input["json"]?.DeepClone()), ("save", input["save"]?.DeepClone() ?? false)),
+            new(Loc.T("manage.view_the_graph_zoomable"), (_, _) => null, View: "graph"),
+            new(Loc.T("manage.run_now_2"), (flow, input) => F("workflow-run", ("agent", N(flow.S("agent"))), ("name", N(flow.S("name"))), ("input", input["input"] is JsonObject data ? data.DeepClone() : null)),
+                Ask: [new("input", Loc.T("manage.input_json_optional"), FieldKind.Json)], Reply: "workflow-result"),
+            new(Loc.T("manage.turn_on_off"), (flow, _) => { var copy = flow.Obj().Without("webhook"); copy["enabled"] = !flow.B("enabled"); return F("workflow-save", ("workflow", copy), ("renameFrom", N(flow.S("name")))); }),
+            new(Loc.T("common.run_history"), (flow, _) => F("workflow-runs", ("agent", N(flow.S("agent"))), ("name", N(flow.S("name")))), Reply: "workflow-runs"),
+            new(Loc.T("manage.view_one_run"), (_, input) => F("workflow-run-get", ("id", input["id"]?.DeepClone())), Ask: [new("id", Loc.T("manage.run_number"), FieldKind.Number)], Reply: "workflow-run-record"),
+            new(Loc.T("manage.re_run_from_a_node"), (flow, input) => F("workflow-run-from", ("agent", N(flow.S("agent"))), ("name", N(flow.S("name"))), ("nodeId", input["nodeId"]?.DeepClone()), ("runId", input["runId"]?.DeepClone())),
+                Ask: [new("nodeId", Loc.T("manage.node_id")), new("runId", Loc.T("manage.original_run_number"), FieldKind.Number)], Reply: "workflow-result"),
+            new(Loc.T("manage.import_from_n8n_make_zapier"), (_, input) => F($"workflow-import-{input.Str("source")}", ("agent", input["agent"]?.DeepClone()), ("json", input["json"]?.DeepClone()), ("save", input["save"]?.DeepClone() ?? false)),
                 Ask:
                 [
-                    new("source", "จาก", FieldKind.Choice, Options: [("n8n", "n8n"), ("make", "Make"), ("zapier", "Zapier")]),
-                    new("agent", "ให้ agent", FieldKind.Choice, OptionsFrom: "agents"),
-                    new("json", "ไฟล์ export (JSON)", FieldKind.Multiline),
-                    new("save", "บันทึกเลย (แบบปิดไว้) — ไม่ติ๊ก = ดูรายงานก่อน", FieldKind.Bool),
+                    new("source", Loc.T("manage.from"), FieldKind.Choice, Options: [("n8n", "n8n"), ("make", "Make"), ("zapier", "Zapier")]),
+                    new("agent", Loc.T("manage.for_agent"), FieldKind.Choice, OptionsFrom: "agents"),
+                    new("json", Loc.T("manage.export_file_json"), FieldKind.Multiline),
+                    new("save", Loc.T("manage.save_now_switched_off_unticked_see"), FieldKind.Bool),
                 ], Reply: "workflow-import", ForItem: false),
-        ]);
+        ]));
+    public static EntityDef Workflows => wordsWorkflows.Value;
 
     // ---------- Overseer ----------
 
-    public static readonly EntityDef Overseer = new(
-        "overseer", "AI Overseer", "ผู้ช่วยตั้งค่าในตัว: สร้าง agent, เครื่องมือ, skill และ workflow ให้จากการคุย · เลือกโมเดลก่อนใช้",
+    private static readonly PerLanguage<EntityDef> wordsOverseer = new(() => new(
+        "overseer", "AI Overseer", Loc.T("manage.the_built_in_setup_assistant_creates"),
         F("overseer-get"), "overseer",
         reply => reply.At("overseer") is { ValueKind: JsonValueKind.Object } overseer ? [overseer] : [],
         overseer => overseer.S("name"),
         overseer => overseer.S("displayName") is { Length: > 0 } shown ? shown : "AI Overseer",
-        overseer => overseer.B("configured") ? $"พร้อมใช้ · {overseer.S("model")}" : "ยังไม่ได้เลือกโมเดล (หรือผู้ให้บริการยังไม่เชื่อมต่อ)",
+        overseer => overseer.B("configured") ? Loc.T("manage.ready", ("model", overseer.S("model"))) : Loc.T("manage.no_model_chosen_yet_or_its"),
         Save: (overseer, _) => F("overseer-save", ("model", N(overseer.Str("model")))),
-        Fields: [new("model", "โมเดลของ Overseer", FieldKind.Choice, OptionsFrom: "models-only"), new("configured", "พร้อมใช้", FieldKind.ReadOnly), new("providerConnected", "ผู้ให้บริการเชื่อมต่อแล้ว", FieldKind.ReadOnly)],
+        Fields: [new("model", Loc.T("manage.overseer_model"), FieldKind.Choice, OptionsFrom: "models-only"), new("configured", Loc.T("manage.ready_2"), FieldKind.ReadOnly), new("providerConnected", Loc.T("manage.provider_connected"), FieldKind.ReadOnly)],
         Requests: ["overseer-save", "overseer-get"],
-        Single: true);
+        Single: true));
+    public static EntityDef Overseer => wordsOverseer.Value;
 
     // ---------- Settings ----------
 
-    public static readonly EntityDef Providers = new(
-        "providers", "ผู้ให้บริการโมเดล", "เลือกจากรายการหรือใส่ของตัวเอง (ชื่อ + URL + API key) แล้ว Mimi ดึงรายชื่อโมเดลให้",
+    private static readonly PerLanguage<EntityDef> wordsProviders = new(() => new(
+        "providers", Loc.T("manage.model_providers"), Loc.T("manage.pick_from_the_list_or_add"),
         F("settings-get"), "settings",
         reply => reply.A("settings.providers"),
         provider => provider.S("id"),
         provider => provider.S("name") is { Length: > 0 } name ? name : provider.S("id"),
-        provider => J.Join([provider.B("connected") ? "เชื่อมต่อแล้ว ✓" : "ยังไม่มีคีย์", $"{provider.S("models")} โมเดล", provider.S("baseURL"), provider.B("custom") ? "เพิ่มเอง" : ""], " · "),
+        provider => J.Join([provider.B("connected") ? Loc.T("manage.connected") : Loc.T("manage.no_key_yet"), Loc.T("manage.model_s", ("models", provider.S("models"))), provider.S("baseURL"), provider.B("custom") ? Loc.T("manage.added_by_you") : ""], " · "),
         New: () => J.O(("id", N("")), ("name", N("")), ("baseURL", N("")), ("apiKey", N("")), ("modelIds", new JsonArray())),
         Save: (provider, before) => provider.Str("apiKey").Length > 0 || before is null
             ? F("provider-connect", ("id", N(provider.Str("id").ToLowerInvariant())), ("name", provider.Str("name") is { Length: > 0 } name ? N(name) : null),
@@ -697,24 +878,116 @@ public static class Catalog
         Delete: provider => F("provider-remove", ("id", N(provider.S("id")))),
         Fields:
         [
-            new("id", "ผู้ให้บริการ (id)", Hint: "id จากรายการ เช่น openai, anthropic, deepseek, opencode · หรือชื่อใหม่ของตัวเอง", OptionsFrom: "catalog"),
-            new("name", "ชื่อที่แสดง"),
-            new("baseURL", "API base URL", Hint: "จำเป็นเมื่อเพิ่มเอง"),
-            new("apiKey", "API key", FieldKind.Secret, "ว่าง = ใช้คีย์เดิม"),
-            new("modelIds", "รายชื่อโมเดล (บรรทัดละตัว)", FieldKind.List, "สำหรับ endpoint ที่บอกรายชื่อเองไม่ได้"),
+            new("id", Loc.T("manage.provider_id"), Hint: Loc.T("manage.an_id_from_the_list_such"), OptionsFrom: "catalog"),
+            new("name", Loc.T("common.display_name")),
+            new("baseURL", "API base URL", Hint: Loc.T("manage.required_when_you_add_your_own")),
+            new("apiKey", "API key", FieldKind.Secret, Loc.T("manage.empty_keep_the_current_key")),
+            new("modelIds", Loc.T("manage.model_names_one_per_line"), FieldKind.List, Loc.T("manage.for_endpoints_that_cannot_list_their")),
         ],
         Requests: ["provider-connect", "provider-update", "provider-remove", "chatgpt-plan-connect"],
         Actions:
         [
-            new("เชื่อมต่อ ChatGPT แบบรายเดือน", (_, _) => F("chatgpt-plan-connect"), Reply: "provider-auth-url", ForItem: false),
-            new("ใช้ Claude แบบรายเดือน (Claude Code)", (_, _) => F("provider-connect", ("id", N("claude-subscription"))), ForItem: false,
-                Confirm: "ต้องติดตั้ง Claude Code และรัน \"claude auth login\" บนเครื่องที่รัน Mimi ก่อน (เซิร์ฟเวอร์: ตั้ง CLAUDE_CODE_OAUTH_TOKEN) · ใช้โควตาแผนรายเดือนของคุณ"),
-            new("ดึงรายชื่อโมเดลใหม่", (provider, _) => F("provider-connect", ("id", N(provider.S("id"))))),
-        ]);
+            new(Loc.T("manage.connect_a_chatgpt_monthly_plan"), (_, _) => F("chatgpt-plan-connect"), Reply: "provider-auth-url", ForItem: false),
+            new(Loc.T("manage.install_and_connect_a_claude_monthly"), (_, _) => InstallClaude(), ForItem: false, Confirm: ClaudeDisclosure),
+            new(Loc.T("manage.fetch_the_model_list_again"), (provider, _) => F("provider-connect", ("id", N(provider.S("id"))))),
+        ]));
+    public static EntityDef Providers => wordsProviders.Value;
+
+    // ---------- agent CLIs (ACP) and model servers on the core's machine ----------
+
+    /// <summary>The component of the Claude plan in the runtimes list; Mimi does not ship it.</summary>
+    public const string ClaudeComponentId = "claude-plan";
+
+    /// <summary>What the person agrees to before it is downloaded.</summary>
+    public static string ClaudeDisclosure =>
+        Loc.T("manage.anthropics_component_not_open_source");
+
+    /// <summary>One click: install if it is missing, then connect.</summary>
+    public static string InstallClaude() => F("runtime-install", ("id", N(ClaudeComponentId)), ("connect", JsonValue.Create(true)));
+
+    private static bool IsClaudeComponent(JsonElement runtime) => runtime.S("id") == ClaudeComponentId;
+
+    private static string RuntimeState(JsonElement runtime) => J.Join(
+    [
+        runtime.B("busy") ? Loc.T("manage.installing_removing") : runtime.B("connected") ? Loc.T("manage.connected") : runtime.B("installed") ? Loc.T("manage.found_not_connected_yet") : Loc.T("manage.not_installed"),
+        runtime.S("source") switch
+        {
+            "managed" => Loc.T("manage.installed_by_mimi", ("managedVersion", runtime.S("managedVersion"))),
+            "override" => Loc.T("common.using", ("name", runtime.S("pathEnv"))),
+            "system" => Loc.T("manage.installed_on_the_computer"),
+            _ => runtime.B("canInstall") ? Loc.T("manage.can_be_installed_through_mimi", ("pinnedVersion", runtime.S("pinnedVersion"))) : Loc.T("manage.install_it_yourself"),
+        },
+        runtime.B("updateAvailable") ? Loc.T("manage.new_version_available", ("pinnedVersion", runtime.S("pinnedVersion"))) : "",
+        runtime.S("problem"),
+    ], " · ");
+
+    private static readonly PerLanguage<EntityDef> wordsRuntimes = new(() => new(
+        "runtimes", Loc.T("manage.claude_monthly_plan_and_clis_used"),
+        Loc.T("manage.the_claude_component_gemini_cli_codex"),
+        F("runtimes-list"), "runtimes",
+        reply => reply.A("runtimes"),
+        runtime => runtime.S("id"),
+        runtime => runtime.S("name"),
+        RuntimeState,
+        Fields:
+        [
+            new("path", Loc.T("manage.file_in_use"), FieldKind.ReadOnly),
+            new("loginHint", Loc.T("manage.how_to_sign_in"), FieldKind.ReadOnly),
+            new("installHint", Loc.T("manage.install_it_yourself"), FieldKind.ReadOnly),
+            new("pathEnv", Loc.T("manage.variable_that_points_to_your_own"), FieldKind.ReadOnly),
+        ],
+        Requests: ["runtimes-list", "runtime-connect", "runtime-install", "runtime-uninstall"],
+        Actions:
+        [
+            // Also for someone connected before an update took the component out of the app.
+            new(Loc.T("common.install_and_connect_claude"), (_, _) => InstallClaude(),
+                Confirm: ClaudeDisclosure,
+                When: runtime => IsClaudeComponent(runtime) && !(runtime.B("installed") && runtime.B("connected")) && !runtime.B("busy")),
+            new(Loc.T("manage.connect"), (runtime, _) => F("runtime-connect", ("id", N(runtime.S("id")))),
+                When: runtime => !IsClaudeComponent(runtime) && runtime.B("installed") && !runtime.B("connected") && !runtime.B("busy")),
+            new(Loc.T("manage.fetch_the_model_list_again"), (runtime, _) => F("runtime-connect", ("id", N(runtime.S("id")))),
+                When: runtime => !IsClaudeComponent(runtime) && runtime.B("installed") && runtime.B("connected") && !runtime.B("busy")),
+            new(Loc.T("manage.install_through_mimi"), (runtime, _) => F("runtime-install", ("id", N(runtime.S("id")))),
+                Confirm: Loc.T("manage.mimi_will_download_this_cli_developers"),
+                When: runtime => !IsClaudeComponent(runtime) && runtime.B("canInstall") && !runtime.B("installed") && !runtime.B("busy")),
+            new(Loc.T("manage.update_to_the_new_version"), (runtime, _) => F("runtime-install", ("id", N(runtime.S("id")))),
+                Confirm: Loc.T("manage.download_the_new_version_from_npm"),
+                When: runtime => runtime.B("updateAvailable") && !runtime.B("busy")),
+            new(Loc.T("manage.remove_the_one_mimi_installed"), (runtime, _) => F("runtime-uninstall", ("id", N(runtime.S("id")))),
+                Confirm: Loc.T("manage.delete_the_cli_mimi_installed_one"),
+                When: runtime => runtime.S("managedVersion").Length > 0 && !runtime.B("busy")),
+            new(Loc.T("manage.disconnect"), (runtime, _) => F("provider-remove", ("id", N(runtime.S("providerId")))),
+                Confirm: Loc.T("manage.remove_this_clis_models_from_the"),
+                When: runtime => runtime.B("connected")),
+        ],
+        ReloadOn: ["settings"]));
+    public static EntityDef Runtimes => wordsRuntimes.Value;
+
+    private static readonly PerLanguage<EntityDef> wordsLocalServers = new(() => new(
+        "local-servers", Loc.T("manage.local_models_ollama_lm_studio"),
+        Loc.T("manage.detected_automatically_on_the_computer"),
+        F("runtimes-list"), "runtimes",
+        reply => reply.A("local"),
+        server => server.S("id"),
+        server => server.S("name"),
+        server => server.B("running")
+            ? J.Join([Loc.T("manage.active"), Loc.T("manage.model_s", ("models", server.A("models").Count())), server.B("connected") ? Loc.T("manage.connected") : "", server.B("changed") ? Loc.T("manage.model_list_changed") : ""], " · ")
+            : J.Join([server.B("connected") ? Loc.T("manage.connected_but_not_responding_now") : Loc.T("manage.not_found"), server.S("baseURL")], " · "),
+        Fields: [new("baseURL", Loc.T("manage.address_checked"), FieldKind.ReadOnly)],
+        Requests: ["local-connect"],
+        Actions:
+        [
+            new(Loc.T("manage.connect"), (server, _) => F("local-connect", ("id", N(server.S("id")))), When: server => server.B("running") && !server.B("connected")),
+            new(Loc.T("manage.fetch_the_model_list_again"), (server, _) => F("local-connect", ("id", N(server.S("id")))), When: server => server.B("running") && server.B("connected")),
+            new(Loc.T("manage.disconnect"), (server, _) => F("provider-remove", ("id", N(server.S("id")))),
+                Confirm: Loc.T("manage.remove_this_servers_local_models_from"), When: server => server.B("connected")),
+        ],
+        ReloadOn: ["settings"]));
+    public static EntityDef LocalServers => wordsLocalServers.Value;
 
     /// <summary>The "แอปและระบบ" form: what settings-save accepts, read from the settings view.</summary>
-    public static readonly EntityDef General = new(
-        "general", "โมเดลเริ่มต้น พื้นที่ และ session", "ใช้กับ agent ที่ไม่ได้เลือกเอง · เขตเวลา · ขึ้น session ใหม่อัตโนมัติ · โควตา · โฟลเดอร์ที่อนุญาต",
+    private static readonly PerLanguage<EntityDef> wordsGeneral = new(() => new(
+        "general", Loc.T("manage.default_models_space_and_sessions"), Loc.T("manage.used_by_agents_that_choose_nothing"),
         F("settings-get"), "settings",
         reply => reply.At("settings") is { ValueKind: JsonValueKind.Object } settings
             ? [JsonDocument.Parse(J.O(
@@ -726,96 +999,100 @@ public static class Catalog
                     ("chatQuotaMb", settings.At("storage.chat.quotaBytes").ValueKind == JsonValueKind.Number ? settings.At("storage.chat.quotaBytes").GetInt64() / 1048576 : 0))),
                 ("allowedDirs", Arr(settings.Strings("allowedDirs"))),
                 ("projectRoots", Arr(settings.Strings("projectRoots"))),
-                ("used", N($"สื่อในแชต {Mb(settings.At("storage.media.usedBytes"))} · รูป/โมเดลของคุณ {Mb(settings.At("storage.userMedia.usedBytes"))} · ข้อความ {Mb(settings.At("storage.chat.usedBytes"))} · ใช้วันนี้ ${settings.S("spentTodayUsd")}"))
+                ("used", N(Loc.T("manage.chat_media_your_pictures_models_messages", ("chatMedia", Mb(settings.At("storage.media.usedBytes"))), ("userMedia", Mb(settings.At("storage.userMedia.usedBytes"))), ("messages", Mb(settings.At("storage.chat.usedBytes"))), ("spentTodayUsd", settings.S("spentTodayUsd")))))
               ).ToJsonString()).RootElement.Clone()]
             : [],
         _ => "general",
-        _ => "โมเดลเริ่มต้นและระบบ",
+        _ => Loc.T("manage.default_models_and_system"),
         item => item.S("used"),
         Save: (form, _) => F("settings-save", ("defaults", form["defaults"]?.DeepClone()), ("timezone", form["timezone"]?.DeepClone()), ("session", form["session"]?.DeepClone()),
             ("storage", form["storage"]?.DeepClone()), ("allowedDirs", form["allowedDirs"]?.DeepClone()), ("projectRoots", form["projectRoots"]?.DeepClone())),
         Fields:
         [
-            new("used", "ใช้ไปแล้ว", FieldKind.ReadOnly),
-            new("defaults.model", "โมเดลหลักเริ่มต้น", FieldKind.Choice, OptionsFrom: "models"),
-            new("defaults.small_model", "โมเดลเล็กเริ่มต้น", FieldKind.Choice, OptionsFrom: "models"),
-            new("defaults.vision_model", "ตัวอ่านรูปเริ่มต้น", FieldKind.Choice, OptionsFrom: "models"),
-            new("defaults.transcript_model", "ตัวถอดเสียงเริ่มต้น", FieldKind.Choice, OptionsFrom: "models"),
-            new("defaults.image_model", "สร้างรูปภาพ", FieldKind.Choice, OptionsFrom: "models"),
-            new("defaults.speech_model", "สร้างเสียงพูด", FieldKind.Choice, OptionsFrom: "models"),
-            new("defaults.video_model", "สร้างวิดีโอ", FieldKind.Choice, OptionsFrom: "models"),
-            new("timezone", "เขตเวลา (IANA เช่น Asia/Bangkok)"),
-            new("session.idleMinutes", "เงียบกี่นาทีแล้วขึ้น session ใหม่", FieldKind.Number),
-            new("session.maxTokens", "session ยาวเกินกี่ token แล้วขึ้นใหม่ (0 = ไม่จำกัด)", FieldKind.Number),
-            new("storage.mediaQuotaMb", "โควตาสื่อในแชต (MB, 0 = ค่าเริ่มต้น)", FieldKind.Number),
-            new("storage.userMediaQuotaMb", "โควตารูป/โมเดลของคุณ (MB)", FieldKind.Number),
-            new("storage.chatQuotaMb", "โควตาข้อความ (MB)", FieldKind.Number),
-            new("allowedDirs", "โฟลเดอร์ที่ agent เข้าถึงได้ (บนเครื่องที่รัน core)", FieldKind.List),
-            new("projectRoots", "โฟลเดอร์โปรเจกต์ที่รันคำสั่งได้ (ว่าง = ทุกโฟลเดอร์ที่อนุญาต)", FieldKind.List),
+            new("used", Loc.T("manage.used_so_far"), FieldKind.ReadOnly),
+            new("defaults.model", Loc.T("manage.default_main_model"), FieldKind.Choice, OptionsFrom: "models"),
+            new("defaults.small_model", Loc.T("manage.default_small_model"), FieldKind.Choice, OptionsFrom: "models"),
+            new("defaults.vision_model", Loc.T("manage.default_image_reader"), FieldKind.Choice, OptionsFrom: "models"),
+            new("defaults.transcript_model", Loc.T("manage.default_transcriber"), FieldKind.Choice, OptionsFrom: "models"),
+            new("defaults.image_model", Loc.T("manage.image_generation"), FieldKind.Choice, OptionsFrom: "models"),
+            new("defaults.speech_model", Loc.T("manage.speech_generation"), FieldKind.Choice, OptionsFrom: "models"),
+            new("defaults.video_model", Loc.T("manage.video_generation"), FieldKind.Choice, OptionsFrom: "models"),
+            new("timezone", Loc.T("manage.time_zone_iana_e_g_asia")),
+            new("session.idleMinutes", Loc.T("manage.minutes_of_silence_before_a_new"), FieldKind.Number),
+            new("session.maxTokens", Loc.T("manage.start_a_new_session_after_this"), FieldKind.Number),
+            new("storage.mediaQuotaMb", Loc.T("manage.chat_media_quota_mb_0_default"), FieldKind.Number),
+            new("storage.userMediaQuotaMb", Loc.T("manage.quota_for_your_pictures_models_mb"), FieldKind.Number),
+            new("storage.chatQuotaMb", Loc.T("manage.message_quota_mb"), FieldKind.Number),
+            new("allowedDirs", Loc.T("manage.folders_agents_can_reach_on_the"), FieldKind.List),
+            new("projectRoots", Loc.T("manage.project_folders_where_commands_may_run"), FieldKind.List),
         ],
         Requests: ["settings-save"],
-        Single: true);
+        Single: true));
+    public static EntityDef General => wordsGeneral.Value;
 
     private static string Mb(JsonElement bytes) => bytes.ValueKind == JsonValueKind.Number ? $"{bytes.GetInt64() / 1048576.0:0.#} MB" : "?";
 
-    public static readonly EntityDef Preferences = new(
-        "preferences", "งบประมาณ & การแจ้งเตือน", "หยุดเรียกโมเดลเมื่อใช้เกินงบวันนี้ · ช่วงเงียบ: เก็บแจ้งเตือนไว้ใน 🔔 แต่ไม่เด้ง",
+    private static readonly PerLanguage<EntityDef> wordsPreferences = new(() => new(
+        "preferences", Loc.T("manage.budget_notifications"), Loc.T("manage.stop_calling_models_once_todays_budget"),
         F("settings-get"), "settings",
         reply => reply.At("settings.preferences") is { ValueKind: JsonValueKind.Object } preferences ? [preferences] : [],
         _ => "preferences",
-        _ => "งบประมาณ & การแจ้งเตือน",
-        preferences => J.Join([preferences.S("dailyBudgetUsd") is { Length: > 0 } budget ? $"งบ ${budget}/วัน" : "ไม่จำกัดงบ", preferences.S("quietFrom") is { Length: > 0 } from ? $"เงียบ {from}–{preferences.S("quietTo")}" : ""], " · "),
+        _ => Loc.T("manage.budget_notifications"),
+        preferences => J.Join([preferences.S("dailyBudgetUsd") is { Length: > 0 } budget ? Loc.T("manage.budget_day", ("budget", budget)) : Loc.T("manage.no_budget_limit"), preferences.S("quietFrom") is { Length: > 0 } from ? Loc.T("manage.quiet", ("from", from), ("quietTo", preferences.S("quietTo"))) : ""], " · "),
         Save: (preferences, _) => F("preferences-save", ("preferences", preferences)),
         Fields:
         [
-            new("dailyBudgetUsd", "งบต่อวัน (USD, ว่าง = ไม่จำกัด)", FieldKind.Number),
-            new("quietFrom", "ช่วงเงียบ เริ่ม (เช่น 22:00)"),
-            new("quietTo", "ช่วงเงียบ ถึง (เช่น 07:00)"),
-            new("pushKinds", "ชนิดที่ส่งเข้าเครื่อง (reminder, task-result, approval, message, info)", FieldKind.List),
-            new("urgentApprovals", "คำขออนุมัติยังเด้งในช่วงเงียบ", FieldKind.Bool),
-            new("mutedAgents", "ปิดเสียง agent เหล่านี้", FieldKind.List, OptionsFrom: "agents"),
+            new("dailyBudgetUsd", Loc.T("manage.daily_budget_usd_empty_no_limit"), FieldKind.Number),
+            new("quietFrom", Loc.T("manage.quiet_hours_start_e_g_22")),
+            new("quietTo", Loc.T("manage.quiet_hours_end_e_g_07")),
+            new("pushKinds", Loc.T("manage.kinds_pushed_to_devices_reminder_task"), FieldKind.List),
+            new("urgentApprovals", Loc.T("manage.approval_requests_still_pop_up_in"), FieldKind.Bool),
+            new("mutedAgents", Loc.T("manage.mute_these_agents"), FieldKind.List, OptionsFrom: "agents"),
         ],
         Requests: ["preferences-save"],
-        Single: true);
+        Single: true));
+    public static EntityDef Preferences => wordsPreferences.Value;
 
-    public static readonly EntityDef Profile = new(
-        "profile", "โปรไฟล์ของฉัน", "ข้อมูลของคุณที่ agent รู้ (key / ค่า) และใครเห็นได้ (* = ทุกตัว หรือรายชื่อ agent)",
+    private static readonly PerLanguage<EntityDef> wordsProfile = new(() => new(
+        "profile", Loc.T("manage.my_profile"), Loc.T("manage.facts_about_you_that_agents_know"),
         F("profile-get"), "profile",
         reply => reply.At("profile") is { ValueKind: JsonValueKind.Object } profile ? [profile] : [],
         _ => "profile",
-        _ => "โปรไฟล์ของฉัน",
-        profile => $"{profile.A("fields").Count()} ข้อมูล",
+        _ => Loc.T("manage.my_profile"),
+        profile => Loc.T("manage.item_s", ("count", profile.A("fields").Count())),
         Save: (profile, _) => F("profile-save", ("profile", profile)),
         Fields:
         [
-            new("fields", "ข้อมูลของฉัน", FieldKind.Rows, "agent รู้ข้อมูลเหล่านี้ตามที่ตั้งว่าใครเห็น", NewRow: ServerFields.NewProfileField, Children:
+            new("fields", Loc.T("manage.my_information"), FieldKind.Rows, Loc.T("manage.agents_know_these_according_to_who"), NewRow: ServerFields.NewProfileField, Children:
             [
-                new("label", "ชื่อที่เรียก (เช่น ที่อยู่บ้าน)"),
-                new("value", "ค่า", FieldKind.Multiline),
-                new("visibleTo", "ใครเห็น", FieldKind.Audience),
-                new("localOnly", "เก็บในเครื่องนี้เท่านั้น (ไม่เขียนลง profile.json ที่อาจ sync / สำรองไปที่อื่น — เหมาะกับเลขบัญชี เลขบัตร)", FieldKind.Bool),
-                new("key", "key (a-z, 0-9, _ ขึ้นต้นด้วยตัวอักษร)", Hint: "ชื่อที่ agent ใช้อ้าง เช่น home_address"),
+                new("label", Loc.T("manage.what_it_is_called_e_g")),
+                new("value", Loc.T("common.value"), FieldKind.Multiline),
+                new("visibleTo", Loc.T("manage.who_can_see_it"), FieldKind.Audience),
+                new("localOnly", Loc.T("manage.keep_on_this_computer_only_not"), FieldKind.Bool),
+                new("key", Loc.T("manage.key_a_z_0_9_starts"), Hint: Loc.T("manage.the_name_agents_refer_to_e")),
             ]),
         ],
         Requests: ["profile-save"],
-        Single: true);
+        Single: true));
+    public static EntityDef Profile => wordsProfile.Value;
 
-    public static readonly EntityDef Memory = new(
-        "memory", "ความจำ", "สิ่งที่ Mimi จำเกี่ยวกับคุณ — ใช้ร่วมกันทุก agent",
+    private static readonly PerLanguage<EntityDef> wordsMemory = new(() => new(
+        "memory", Loc.T("manage.memory"), Loc.T("manage.what_mimi_remembers_about_you_shared"),
         F("memory-list"), "memory",
         reply => reply.A("entries"),
         entry => entry.S("path"),
         entry => entry.S("path"),
-        entry => J.Join([$"ชั้น {entry.S("layer")}", entry.S("description"), When(entry.S("updatedAt"))], " · "),
+        entry => J.Join([Loc.T("manage.layer", ("layer", entry.S("layer"))), entry.S("description"), When(entry.S("updatedAt"))], " · "),
         New: () => J.O(("path", N("")), ("description", N("")), ("content", N(""))),
         Save: (entry, _) => F("memory-save", ("path", N(entry.Str("path"))), ("description", N(entry.Str("description"))), ("content", N(entry.Str("content")))),
         Delete: entry => F("memory-delete", ("path", N(entry.S("path")))),
-        Fields: [new("path", "ชื่อไฟล์ความจำ (เช่น people/แม่.md)"), new("description", "คำอธิบายสั้น ๆ"), new("content", "เนื้อหา", FieldKind.Multiline), new("layer", "ชั้น", FieldKind.ReadOnly), new("updatedAt", "แก้ล่าสุด", FieldKind.ReadOnly)],
+        Fields: [new("path", Loc.T("manage.memory_file_name_e_g_people")), new("description", Loc.T("manage.short_description")), new("content", Loc.T("manage.content"), FieldKind.Multiline), new("layer", Loc.T("manage.layer_2"), FieldKind.ReadOnly), new("updatedAt", Loc.T("manage.last_edited"), FieldKind.ReadOnly)],
         Requests: ["memory-save", "memory-delete"],
-        ReloadOn: []);
+        ReloadOn: []));
+    public static EntityDef Memory => wordsMemory.Value;
 
-    public static readonly EntityDef Grants = new(
-        "grants", "สิทธิ์ \"อนุญาตตลอด\"", "เครื่องมือที่กด \"อนุญาตเสมอ\" ไว้ แยกตาม agent (* = ทุกตัว) · ถอนได้",
+    private static readonly PerLanguage<EntityDef> wordsGrants = new(() => new(
+        "grants", Loc.T("manage.always_allow_permissions"), Loc.T("manage.tools_you_pressed_always_allow_for"),
         F("settings-get"), "settings",
         reply => reply.At("settings.permissionAgentGrants") is { ValueKind: JsonValueKind.Object } grants
             ? grants.EnumerateObject().SelectMany(agent => agent.Value.ValueKind == JsonValueKind.Array
@@ -824,110 +1101,121 @@ public static class Catalog
             : [],
         grant => $"{grant.S("agent")}:{grant.S("tool")}",
         grant => grant.S("tool"),
-        grant => grant.S("agent") == "*" ? "ทุก agent" : grant.S("agent"),
+        grant => grant.S("agent") == "*" ? Loc.T("manage.every_agent") : grant.S("agent"),
         Delete: grant => F("permission-revoke", ("tool", N(grant.S("tool"))), ("agent", grant.S("agent") == "*" ? null : N(grant.S("agent")))),
-        Fields: [new("agent", "agent", FieldKind.ReadOnly), new("tool", "เครื่องมือ", FieldKind.ReadOnly)],
+        Fields: [new("agent", "agent", FieldKind.ReadOnly), new("tool", Loc.T("common.tool"), FieldKind.ReadOnly)],
         Requests: ["permission-revoke"],
-        ReloadOn: []);
+        ReloadOn: []));
+    public static EntityDef Grants => wordsGrants.Value;
 
-    public static readonly EntityDef Backups = new(
-        "backups", "สำรอง / กู้คืนข้อมูล", "สำรองโฟลเดอร์ข้อมูลของคุณ แล้วดาวน์โหลดเก็บไว้ · กู้คืน: แตกไฟล์ทับโฟลเดอร์ user ของ core",
+    private static readonly PerLanguage<EntityDef> wordsBackups = new(() => new(
+        "backups", Loc.T("manage.backup_restore_data"), Loc.T("manage.back_up_your_data_folder_and"),
         F("backups-list"), "backups",
         reply => reply.A("backups"),
         backup => backup.S("name"),
         backup => backup.S("name"),
         backup => $"{Mb(backup.At("bytes"))} · {When(backup.S("createdAt"))}",
-        Fields: [new("name", "ไฟล์", FieldKind.ReadOnly), new("bytes", "ขนาด (ไบต์)", FieldKind.ReadOnly), new("createdAt", "สร้างเมื่อ", FieldKind.ReadOnly)],
+        Fields: [new("name", Loc.T("common.file"), FieldKind.ReadOnly), new("bytes", Loc.T("manage.size_bytes"), FieldKind.ReadOnly), new("createdAt", Loc.T("common.created"), FieldKind.ReadOnly)],
         Requests: ["backup-create"],
         Actions:
         [
-            new("ดาวน์โหลด", (_, _) => null, DownloadPath: backup => ($"/api/backups/{Uri.EscapeDataString(backup.S("name"))}", backup.S("name"))),
-            new("สำรองตอนนี้", (_, input) => F("backup-create", ("includeSecrets", input["includeSecrets"]?.DeepClone() ?? false)),
-                Ask: [new("includeSecrets", "รวมคีย์ลับด้วย (เก็บไฟล์ให้ดี)", FieldKind.Bool)], ForItem: false),
-            new("ดาวน์โหลดแชตทั้งหมด (CSV)", (_, _) => null, DownloadPath: _ => ("/api/export/chats.csv", "mimi-chats.csv"), ForItem: false),
-        ]);
+            new(Loc.T("manage.download"), (_, _) => null, DownloadPath: backup => ($"/api/backups/{Uri.EscapeDataString(backup.S("name"))}", backup.S("name"))),
+            new(Loc.T("manage.back_up_now"), (_, input) => F("backup-create", ("includeSecrets", input["includeSecrets"]?.DeepClone() ?? false)),
+                Ask: [new("includeSecrets", Loc.T("manage.include_secrets_keep_the_file_safe"), FieldKind.Bool)], ForItem: false),
+            new(Loc.T("manage.download_all_chats_csv"), (_, _) => null, DownloadPath: _ => ("/api/export/chats.csv", "mimi-chats.csv"), ForItem: false),
+        ]));
+    public static EntityDef Backups => wordsBackups.Value;
 
-    public static readonly EntityDef PushDevices = new(
-        "push", "เครื่องที่รับแจ้งเตือน", "เบราว์เซอร์และแอปมือถือที่รับ push ตอนปิดแอป · แอป Windows นี้รับแจ้งเตือนขณะเปิดอยู่ในถาด (WNS ยังไม่มี)",
+    private static readonly PerLanguage<EntityDef> wordsPushDevices = new(() => new(
+        "push", Loc.T("manage.devices_that_receive_notifications"), Loc.T("manage.browsers_and_mobile_apps_that_receive"),
         F("push-devices"), "push-devices",
         reply => reply.A("devices"),
         device => device.S("endpoint"),
-        device => device.S("label") is { Length: > 0 } label ? label : "อุปกรณ์",
-        device => J.Join([device.S("service"), device.S("lastOkAt") is { Length: > 0 } ok ? $"ส่งถึงล่าสุด {When(ok)}" : ""], " · "),
+        device => device.S("label") is { Length: > 0 } label ? label : Loc.T("manage.device"),
+        device => J.Join([device.S("service"), device.S("lastOkAt") is { Length: > 0 } ok ? Loc.T("manage.last_delivered", ("time", When(ok))) : ""], " · "),
         Delete: device => F("push-unsubscribe", ("endpoint", N(device.S("endpoint")))),
-        Fields: [new("label", "ชื่อ", FieldKind.ReadOnly), new("service", "บริการ", FieldKind.ReadOnly), new("endpoint", "endpoint", FieldKind.ReadOnly)],
+        Fields: [new("label", Loc.T("common.name"), FieldKind.ReadOnly), new("service", Loc.T("manage.service"), FieldKind.ReadOnly), new("endpoint", "endpoint", FieldKind.ReadOnly)],
         Requests: ["push-unsubscribe", "push-test"],
-        Actions: [new("ส่งทดสอบ", (_, _) => F("push-test"), ForItem: false)]);
+        Actions: [new(Loc.T("manage.send_a_test"), (_, _) => F("push-test"), ForItem: false)]));
+    public static EntityDef PushDevices => wordsPushDevices.Value;
 
-    public static readonly EntityDef Tunnel = new(
-        "tunnel", "เข้าจากอินเทอร์เน็ต (Cloudflare Tunnel)", "เปิด core บนคอมพิวเตอร์ให้เข้าได้จากข้างนอกผ่าน cloudflared · quick tunnel เปลี่ยนที่อยู่ทุกครั้งที่เริ่ม",
+    private static readonly PerLanguage<EntityDef> wordsTunnel = new(() => new(
+        "tunnel", Loc.T("manage.access_from_the_internet_cloudflare"), Loc.T("manage.opens_the_core_on_this_computer"),
         F("settings-get"), "settings",
         reply => reply.At("settings.tunnel") is { ValueKind: JsonValueKind.Object } tunnel ? [tunnel] : [],
         _ => "tunnel",
-        tunnel => tunnel.S("state") switch { "on" => "เปิดอยู่", "starting" => "กำลังเปิด…", "error" => "เปิดไม่สำเร็จ", "missing" => "ยังไม่ได้ติดตั้ง cloudflared", _ => "ปิดอยู่" },
+        tunnel => tunnel.S("state") switch { "on" => Loc.T("manage.on"), "starting" => Loc.T("manage.turning_on"), "error" => Loc.T("manage.could_not_turn_on"), "missing" => Loc.T("manage.cloudflared_is_not_installed"), _ => Loc.T("manage.off") },
         tunnel => J.Join([tunnel.S("url"), tunnel.S("error"), tunnel.S("hint"), tunnel.S("unavailable")], " · "),
-        Fields: [new("state", "สถานะ", FieldKind.ReadOnly), new("url", "ที่อยู่", FieldKind.ReadOnly), new("mode", "แบบ", FieldKind.ReadOnly), new("error", "ผิดพลาด", FieldKind.ReadOnly), new("hint", "วิธีติดตั้ง", FieldKind.ReadOnly)],
+        Fields: [new("state", Loc.T("common.status"), FieldKind.ReadOnly), new("url", Loc.T("manage.address"), FieldKind.ReadOnly), new("mode", Loc.T("manage.mode"), FieldKind.ReadOnly), new("error", Loc.T("manage.error_2"), FieldKind.ReadOnly), new("hint", Loc.T("manage.how_to_install"), FieldKind.ReadOnly)],
         Requests: ["tunnel-start", "tunnel-stop"],
         Actions:
         [
-            new("เปิด tunnel", (_, _) => F("tunnel-start"), ForItem: false),
-            new("ปิด tunnel", (_, _) => F("tunnel-stop"), ForItem: false),
+            new(Loc.T("manage.turn_the_tunnel_on"), (_, _) => F("tunnel-start"), ForItem: false),
+            new(Loc.T("manage.turn_the_tunnel_off"), (_, _) => F("tunnel-stop"), ForItem: false),
         ],
-        Single: true);
+        Single: true));
+    public static EntityDef Tunnel => wordsTunnel.Value;
 
     /// <summary>The accounts gateway's own account: 2FA and the password (HTTP routes; a single core has none).</summary>
-    public static readonly EntityDef GatewayAccount = new(
-        "account", "บัญชี (เข้าสู่ระบบผ่าน accounts gateway)", "ยืนยันตัวตนสองขั้น (2FA) และเปลี่ยนรหัสผ่าน · ใช้ได้เฉพาะเมื่อเข้าสู่ระบบด้วยชื่อผู้ใช้ + รหัสผ่าน",
+    private static readonly PerLanguage<EntityDef> wordsGatewayAccount = new(() => new(
+        "account", Loc.T("manage.account_signed_in_through_the_accounts"), Loc.T("manage.two_step_verification_2fa_and_password"),
         null, "",
         _ => [JsonDocument.Parse("""{"name":"account"}""").RootElement.Clone()],
         _ => "account",
-        _ => "2FA และรหัสผ่าน",
-        _ => "ใช้ปุ่มด้านบน",
+        _ => Loc.T("manage.2fa_and_password"),
+        _ => Loc.T("manage.use_the_buttons_above"),
         Fields: [],
         Actions:
         [
-            new("ดูสถานะ 2FA", (_, _) => null, GetPath: "/auth/session", ForItem: false),
-            new("เริ่มตั้งค่า 2FA", (_, _) => null, Ask: [new("password", "รหัสผ่าน (เพื่อยืนยันว่าเป็นคุณ)", FieldKind.Secret)], PostPath: "/auth/2fa/setup", ForItem: false),
-            new("ยืนยันและเปิด 2FA", (_, _) => null, Ask: [new("code", "รหัส 6 หลักจากแอปยืนยันตัวตน", Hint: "หลังยืนยันจะแสดงรหัสสำรอง 10 รหัส เก็บไว้ให้ดี")], PostPath: "/auth/2fa/enable", ForItem: false),
-            new("สร้างรหัสสำรองชุดใหม่", (_, _) => null, Ask: [new("password", "รหัสผ่าน", FieldKind.Secret)], PostPath: "/auth/2fa/recovery", ForItem: false),
-            new("ปิด 2FA", (_, _) => null, Ask: [new("password", "รหัสผ่าน", FieldKind.Secret), new("code", "รหัส 6 หลักตอนนี้")], PostPath: "/auth/2fa/disable", ForItem: false, Confirm: "ปิดการยืนยันตัวตนสองขั้น?"),
-            new("เปลี่ยนรหัสผ่าน", (_, _) => null, Ask: [new("current", "รหัสผ่านปัจจุบัน", FieldKind.Secret), new("next", "รหัสผ่านใหม่ (อย่างน้อย 10 ตัวอักษร)", FieldKind.Secret)], PostPath: "/auth/password", ForItem: false),
-        ]);
+            new(Loc.T("manage.view_2fa_status"), (_, _) => null, GetPath: "/auth/session", ForItem: false),
+            new(Loc.T("manage.start_setting_up_2fa"), (_, _) => null, Ask: [new("password", Loc.T("manage.password_to_confirm_it_is_you"), FieldKind.Secret)], PostPath: "/auth/2fa/setup", ForItem: false),
+            new(Loc.T("manage.confirm_and_turn_on_2fa"), (_, _) => null, Ask: [new("code", Loc.T("manage.6_digit_code_from_your_authenticator"), Hint: Loc.T("manage.after_confirming_10_backup_codes_are"))], PostPath: "/auth/2fa/enable", ForItem: false),
+            new(Loc.T("manage.create_new_backup_codes"), (_, _) => null, Ask: [new("password", Loc.T("common.password"), FieldKind.Secret)], PostPath: "/auth/2fa/recovery", ForItem: false),
+            new(Loc.T("manage.turn_off_2fa"), (_, _) => null, Ask: [new("password", Loc.T("common.password"), FieldKind.Secret), new("code", Loc.T("manage.current_6_digit_code"))], PostPath: "/auth/2fa/disable", ForItem: false, Confirm: Loc.T("manage.turn_off_two_step_verification")),
+            new(Loc.T("manage.change_password"), (_, _) => null, Ask: [new("current", Loc.T("manage.current_password"), FieldKind.Secret), new("next", Loc.T("manage.new_password_at_least_10_characters"), FieldKind.Secret)], PostPath: "/auth/password", ForItem: false),
+        ]));
+    public static EntityDef GatewayAccount => wordsGatewayAccount.Value;
 
     // ---------- the pages ----------
 
-    public static readonly IReadOnlyList<PageTab> HubTabs =
+    private static readonly PerLanguage<IReadOnlyList<PageTab>> wordsHubTabs = new(() =>
     [
-        new("models", "กองโมเดล", Presets.Lead, [Presets]),
-        new("skills", "Skill", Skills.Lead, [Skills]),
-        new("nodes", "Node & เครื่องมือ", "ทุกอย่างที่วางใน workflow ได้ และที่ agent เรียกใช้ได้ · บันทึก node ที่ตั้งค่าแล้วเป็น preset เพื่อใช้ซ้ำ", [ToolPresets, CustomTools, McpServers, ImportedConnectors, Tools]),
+        new("models", Loc.T("manage.model_stack"), Presets.Lead, [Presets]),
+        new("skills", "Skill", Skills.Lead, [Skills, McpSkills]),
+        new("channels", Loc.T("manage.chat_channels"), Channels.Lead, [Channels]),
+        new("nodes", Loc.T("manage.nodes_tools"), Loc.T("manage.everything_you_can_place_in_a"), [ToolPresets, CustomTools, McpServers, ImportedConnectors, Tools]),
         new("triggers", "Trigger", Triggers.Lead, [Triggers, TriggerPool]),
-        new("accounts", "บัญชี", "บัญชีที่ Mimi เข้าใช้แทนคุณ: Google, Microsoft, กล่องเมล IMAP/POP3 และ connection ของบริการอื่น", [OAuthAccounts, MailAccounts, Connections, Calendar, ToolKeys]),
-        new("secrets", "คีย์ลับ", Secrets.Lead, [Secrets]),
-        new("knowledge", "คลังความรู้", Knowledge.Lead, [Knowledge]),
-        new("wardrobe", "ตู้เสื้อผ้า", Wardrobe.Lead, [Wardrobe]),
-        new("backgrounds", "ฉากหลัง", Backgrounds.Lead, [Backgrounds]),
-        new("packs", "แพ็ก", Packs.Lead, [Packs]),
-    ];
+        new("accounts", Loc.T("common.accounts"), Loc.T("manage.accounts_mimi_uses_on_your_behalf"), [OAuthAccounts, MailAccounts, Connections, Calendar, ToolKeys]),
+        new("secrets", Loc.T("manage.secrets"), Secrets.Lead, [Secrets]),
+        new("knowledge", Loc.T("manage.knowledge"), Knowledge.Lead, [Knowledge]),
+        new("wardrobe", Loc.T("manage.wardrobe"), Wardrobe.Lead, [Wardrobe]),
+        new("backgrounds", Loc.T("manage.backgrounds"), Backgrounds.Lead, [Backgrounds]),
+        new("packs", Loc.T("manage.packs"), Packs.Lead, [Packs]),
+    ]);
+    public static IReadOnlyList<PageTab> HubTabs => wordsHubTabs.Value;
 
     /// <summary>
     /// The settings as the web's menu of cards (app.js SETTINGS_PAGES), one page each — same names, same words.
     /// The native parts (the account card, the look of the app, this computer) are added to the pages by the app.
     /// </summary>
-    public static readonly IReadOnlyList<PageTab> SettingsTabs =
+    private static readonly PerLanguage<IReadOnlyList<PageTab>> wordsSettingsTabs = new(() =>
     [
-        new("account", "บัญชีและเซิร์ฟเวอร์", "ออกจากระบบ รหัสผ่าน เซิร์ฟเวอร์ที่ใช้ และเริ่มพร้อมเครื่อง", [GatewayAccount]),
-        new("profile", "โปรไฟล์ของฉัน", "ข้อมูลของคุณที่ agent ทุกตัวใช้ร่วมกัน", [Profile]),
-        new("prefs", "งบประมาณและการแจ้งเตือน", "วงเงินใช้จ่าย และเรื่องที่ให้ Mimi แจ้งเตือน", [Preferences, PushDevices]),
-        new("appearance", "หน้าตาและภาษา", "ธีมสว่าง/มืด ตัวละคร เสียง และภาษาของแอป", []),
-        new("memory", "ความจำ", "สิ่งที่ Mimi จำเกี่ยวกับคุณ — ใช้ร่วมกันทุก agent", [Memory]),
-        new("providers", "ผู้ให้บริการโมเดล", "เชื่อมต่อ Claude, ChatGPT, API key และจัดการรายชื่อโมเดล", [Providers]),
-        new("defaults", "โมเดลเริ่มต้นและระบบ", "โมเดลเริ่มต้น session อัตโนมัติ เขตเวลา และโฟลเดอร์ที่อนุญาต", [General, Grants]),
-        new("system", "พื้นที่เก็บข้อมูลและการเชื่อมต่อ", "เครื่องนี้ (แอป Windows) ทันเนล เบราว์เซอร์ และ Workspace", [Tunnel]),
-        new("backup", "สำรอง / กู้คืนข้อมูล", "สำเนาข้อมูลของ Mimi ไว้กู้คืนภายหลัง", [Backups]),
-    ];
+        new("account", Loc.T("manage.account_and_server"), Loc.T("manage.sign_out_password_the_server_in"), [GatewayAccount]),
+        new("profile", Loc.T("manage.my_profile"), Loc.T("manage.facts_about_you_shared_by_every"), [Profile]),
+        new("prefs", Loc.T("manage.budget_and_notifications"), Loc.T("manage.spending_limits_and_what_mimi_notifies"), [Preferences, PushDevices]),
+        new("appearance", Loc.T("manage.appearance_and_language"), Loc.T("manage.light_dark_theme_character_voice_and"), []),
+        new("memory", Loc.T("manage.memory"), Loc.T("manage.what_mimi_remembers_about_you_shared"), [Memory]),
+        new("providers", Loc.T("manage.model_providers"), Loc.T("manage.connect_claude_chatgpt_or_api_keys"), [Providers, LocalServers, Runtimes]),
+        new("defaults", Loc.T("manage.default_models_and_system"), Loc.T("manage.default_models_automatic_sessions_time"), [General, Grants]),
+        new("system", Loc.T("manage.storage_and_connections"), Loc.T("manage.this_computer_the_windows_app_tunnel"), [Tunnel]),
+        new("backup", Loc.T("manage.backup_restore_data"), Loc.T("manage.a_copy_of_mimis_data_to"), [Backups]),
+    ]);
+    public static IReadOnlyList<PageTab> SettingsTabs => wordsSettingsTabs.Value;
 
-    public static readonly PageTab AgentPage = new("agents", "ผู้ช่วย", Agents.Lead, [Agents, AgentPresets]);
-    public static readonly PageTab WorkflowPage = new("workflows", "Workflow", Workflows.Lead, [Workflows]);
-    public static readonly PageTab OverseerPage = new("overseer", "AI Overseer", Overseer.Lead, [Overseer]);
+    private static readonly PerLanguage<PageTab> wordsAgentPage = new(() => new("agents", Loc.T("common.assistants"), Agents.Lead, [Agents, AgentPresets]));
+    public static PageTab AgentPage => wordsAgentPage.Value;
+    private static readonly PerLanguage<PageTab> wordsWorkflowPage = new(() => new("workflows", "Workflow", Workflows.Lead, [Workflows]));
+    public static PageTab WorkflowPage => wordsWorkflowPage.Value;
+    private static readonly PerLanguage<PageTab> wordsOverseerPage = new(() => new("overseer", "AI Overseer", Overseer.Lead, [Overseer]));
+    public static PageTab OverseerPage => wordsOverseerPage.Value;
 }

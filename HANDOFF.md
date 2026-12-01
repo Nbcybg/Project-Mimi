@@ -3,6 +3,105 @@
 > **หมายเหตุ 2026-11-11:** แอป Android native (Kotlin, `android/`) ถูกถอดออกแล้ว Android = Tauri + Rust ดู [`docs/android.md`](docs/android.md)
 > ส่วนที่พูดถึง `android/` ด้านล่างเป็นประวัติ (โค้ดเดิมอยู่ที่ git tag `kotlin-android-final`)
 
+## รอบที่ 14 (2026-12-01) — ต่อรายการ 14 ข้อ: ทำ 10, 4, 5 (ส่วนโปรไฟล์), 12, 8 (บางส่วน) · **ยังไม่ commit / push / deploy**
+
+- **ข้อ 10**: `skills/skill-history.ts` (zip ต่อรุ่นใน `skills/.history/`, สูงสุด 20) · `skills/mcp-skills.ts` (SEP-2640: `skills/list`,
+  `resources/read`; อนุมัติผูก digest + ตัวตนของ server; ไม่ดาวน์โหลดก่อนใช้) · กฎ untrusted/shell บังคับใน `core.ts`
+  (`ownSkillTools`) และ `agent-loop.ts` นับ `use_skill` ในกฎ shell ของ CLI runtime · `skill-try`
+  - สเปกอ่านจากหน้า overview + SEP (ไฟล์ `specification/beta/skills.mdx` เปิดไม่ได้ HTTP 503) · **ยังไม่ได้ลองกับ MCP server จริง**
+- **ข้อ 4**: `packs/{versions,remote-catalog}.ts` · `PackInstaller.update` (ของที่ผู้ใช้แก้ไม่ถูกทับ · อัปเดตจากแหล่งเดิมเท่านั้น ·
+  preview + digest) · `docs/packs.md`
+- **ข้อ 5**: `browser_profile:` ใน agent.md เป็น id สุ่ม · `BrowserProfileExecutor` · PC hello `browserProfiles` ·
+  **การตัดสินใจของผู้ช่วย (เจ้าของยังไม่ได้ยืนยัน):** agent ใหม่ได้โปรไฟล์ของตัวเอง agent เดิมใช้ร่วม (ตามหลักเดียวกับโฟลเดอร์) ·
+  เทสต์ใช้ Edge จริง (แยกคุกกี้ + อยู่หลังเปิดใหม่) · **ยังไม่ได้ทำ: extension ตาม `docs/browser-lending.md`** · Electron built-in
+  browser กับหลายโปรไฟล์ยังไม่ได้ลองจริง · แอป C# ไม่ได้ลบโปรไฟล์ตอนออกจากระบบ (เหมือนเดิม)
+- **ข้อ 12**: `channels/{bridge,slack-socket}.ts` · migration `027` (schema 27) · Telegram ใช้ลูปเดียวกับ workflow trigger
+  (บอทเดียวกัน = workflow ก็ได้ข้อความด้วย) · **ยังไม่ได้ลองกับ Telegram / Slack จริง** · รับเฉพาะข้อความตัวอักษร
+- **ข้อ 8 (บางส่วน)**: `SECURITY.md` (ใช้ GitHub private vulnerability reporting — **เจ้าของต้องเปิดใน repo settings**) ·
+  `PRIVACY.md` ฉบับร่าง · **ยังไม่ได้ทำ:** linter ใน CI (ต้องดาวน์โหลดแพ็กเกจ ต้องขออนุญาต), UI E2E, benchmark, Storybook,
+  status page, analytics แบบ opt-in, หน้า marketing
+- **ข้อ 7 (แอป C#, ทำใน session แยก)**: `Mimi.Core/Strings/{th,en}.json` · RTL ตาม `"@direction"` · ธีมจากไฟล์ JSON
+  (`apps/windows/themes/ocean.json` เป็นตัวอย่าง) · วิธีเพิ่มข้อความอยู่ใน `apps/windows/I18N.md` · **ยังไม่ได้เปิดแอปจริง**
+  (เสี่ยงสุด: `Mimi.App/Controls/Tr.cs` ใส่ข้อความใน XAML ถ้าพลาดแอปอาจพังตอนเปิด) · คำแปลอังกฤษใหม่ยังไม่มีคนตรวจ ·
+  ตรวจซ้ำจาก session หลัก: `Mimi.Core.Tests` 308/308 · build แอป x64 0 error 0 warning
+- พบระหว่างข้อ 7 (ยังไม่แก้): โปรเจกต์ UI test มี `NU1904` — `System.Drawing.Common` 5.0.2 (ดึงมาทางอ้อม) มีช่องโหว่ระดับ critical
+- **ยังไม่เริ่ม**: 2 (iOS ต้องใช้ Mac; push/store ต้องใช้บัญชี), 3 (ต้องตัดสินรูปแบบ hosted/billing ก่อน), 13 (ต้องมีเครื่อง
+  Sunshine), 14 (เครื่องนี้ไม่มี Docker/Nix) · 9 รอไฟล์ export ตัวอย่างของ Grok Bot
+- หน้าจอ C# ใหม่ทั้งหมด compile + unit test เท่านั้น **ยังไม่ได้เปิดดูในแอปจริง** · เว็บ UI ไม่มีหน้าของฟีเจอร์ใหม่
+  (ข้อยกเว้น: session ข้อ 7 รายงานภายหลังว่าเปิดแอปจริงและรัน UI test ผ่าน 5/5 · ดูภาพหน้าจอเฉพาะบางหน้า)
+- **ตรวจรวมหลังทุก session (เย็น 2026-12-01):** `WebLinks.Safe` (ตัวตรวจลิงก์จากเซิร์ฟเวอร์ ใช้ใน `SetupWizard` และ
+  `ManagePage`) · แก้เทสต์ไม่เสถียรใน `workspace-policy.test.ts` (ทำซ้ำได้ก่อนแก้) · typecheck ผ่าน · `npm test` 960/961
+  (รอบแรก 953/956 มี Node หน่วยความจำหมด 1 ครั้ง) · `Mimi.Core.Tests` 333/333 · build แอป x64 0 error 0 warning ·
+  ไม่ได้รัน UI test และไม่ได้เปิดแอปซ้ำหลังแก้
+- **ยังไม่แก้:** `browser-profiles.test.ts` "real browsers" ใช้ราว 63–77 วิ บนเครื่องนี้ตอนนี้ เกินเวลา 60 วิ เมื่อรันทั้งชุด
+  (รันเฉพาะไฟล์ผ่าน 6/6) · เทสต์ทิ้งโฟลเดอร์ temp ค้าง (`mimi-root-*`, `mimi-hooks-*`, `mimi-rules-*`, `mimi-browser-*`)
+  และอาจทิ้ง Edge ค้างเมื่อเทสต์เบราว์เซอร์หมดเวลา
+- **หน้าตาใหม่ของแอป C# (ค่ำ 2026-12-01):** ตามภาพอ้างอิงแอปแชต AI ที่เจ้าของส่ง (รอบแรกตามแนวหน้าเมนู visual novel
+  เจ้าของว่า "ใกล้แล้ว" แต่สีกับปุ่มยังไม่ทันสมัย) · ชุดสีใหม่ + สีของปุ่ม/ช่องกรอก (`ControlTheme`), แสงฟุ้งและลูกแก้วจากโค้ด
+  (`Ornament`), แถบชื่อหน้าต่างโปร่ง, คำทักทายตามเวลา, การ์ดงาน 2×2, เมนูล่างลอย · `Mimi.Core.Tests` 353/353 · build x64 0/0 ·
+  ดูในแอปจริงกับเซิร์ฟเวอร์จำลอง: เชื่อมต่อ, หน้าแรก, แชต, ผู้ช่วย, ตั้งค่า, ตัวช่วยตั้งค่า, ธีมสว่าง/มืด/พีช ·
+  **ยังไม่ได้ดู:** workflow, Workspace, แกลเลอรี, กล่องโต้ตอบ, แชตที่มีตัวละคร/พื้นหลัง, RTL, ลากย้าย/ขยายหน้าต่างจากแถบใหม่,
+  DPI อื่น · ไม่ได้รัน UI test · เจ้าของยังไม่ได้ตอบว่าชอบหรือไม่
+  - ต่อมาเจ้าของอนุญาตให้ดาวน์โหลด **Kanit** (google/fonts, OFL 1.1) · อยู่ที่ `Assets/Fonts/Kanit.ttc` (สี่น้ำหนักรวมด้วย
+    `scripts/font-collection.mjs` ตารางข้อมูลตรงต้นฉบับ) · **ห้ามเปลี่ยนกลับเป็นไฟล์แยก**: ทดลองแล้ว WinUI ใช้แค่ไฟล์ที่ระบุและ
+    ปลอมตัวหนา · `Mimi.Core.Tests` 355/355 · ยังไม่ได้ build ตัวติดตั้ง (จึงยังไม่ได้ยืนยันว่าฟอนต์ติดไปในแพ็ก) ·
+    หน้า Workspace กับกล่องโต้ตอบยังไม่ได้ดูว่าขึ้น Kanit
+  - เจ้าของสั่ง: **หน้าแชตใช้ฟอนต์ระบบ** (`ChatView.xaml` ตั้ง `XamlAutoFontFamily` ที่ตัวหน้า แถวข้อความ และช่องพิมพ์) ·
+    ปุ่มในกล่องข้อความ เมนู และกล่องโต้ตอบยังเป็น Kanit · ดูในแอปจริงแล้วเฉพาะแชตตัวต่อตัว · `Mimi.Core.Tests` 355/355
+
+## รอบที่ 13 (2026-11-30 → 12-01) — รายการช่องว่าง 14 ข้อ (เป้าฝั่งแอป C#): ทำ 1, 6, 11
+
+ผลตรวจล่าสุด (หลังแก้การเรียกโปรแกรมบน Windows): `npm run typecheck` ผ่าน · `npm test` 922/922 · `Mimi.Core.Tests` 224/224 ·
+`dotnet build` (App x64) 0 error 0 warning · **ยังไม่ได้ commit / push / deploy**
+
+- **ข้อ 1 (ACP + adapter registry + managed CLI + ตรวจจับ + picker)**: ใหม่ `providers/runtimes/`
+  (`adapters.ts` 7 CLI + pin เวอร์ชันจาก npm วันที่ 2026-11-30 · `locate.ts` ลำดับ `MIMI_*_PATH` → ที่ Mimi ติดตั้ง → PATH,
+  อ่าน `.cmd` shim แล้วรันโดยไม่ผ่าน shell · `managed.ts` ติดตั้งแบบ staging แล้วสลับ · `acp-client.ts`/`acp-model.ts`
+  = CLI เป็น `LanguageModelV4` · `tool-bridge.ts` + `mcp-stdio-proxy.mjs` เปิดเครื่องมือของ Mimi ให้ CLI บน loopback
+  โทเคนต่อ turn) · สิทธิ์ของเครื่องมือ CLI อยู่ `loop/runtime-permissions.ts` · "per-agent runtime" = runtime เป็น provider
+  จึงเลือกในช่องโมเดลเดิม ไม่เพิ่ม schema ของ agent.md
+- **ข้อ 11**: `local-models.ts` (Ollama + LM Studio) · แอป C#: รายการในหน้าผู้ให้บริการ + การ์ดใน SetupWizard
+- **ข้อ 6 ส่วนคิว**: migration `025-turn-queue.sql` + `chat/turn-queue.ts` · แอป C#: `Chat/TurnQueueBoard.cs` + แถบคิว
+- **บั๊กเดิมที่แก้**: watchdog 120 วิ ตัด turn ของ Claude plan ระหว่างรอผู้ใช้อนุญาต/เครื่องมือรันนาน
+- **ยังไม่ได้ตรวจ**: CLI ตัวจริงทุกตัว (เครื่องนี้ไม่มี และไม่ได้ดาวน์โหลด) · ติดตั้งผ่าน npm จริง (เทสต์ใช้ npm ปลอม) ·
+  Ollama/LM Studio ตัวจริง · หน้าจอ C# ใหม่ยังไม่ได้เปิดดูหรือรัน UI test (compile + unit test เท่านั้น) ·
+  `claude-agent-acp` ไม่มีเอกสารระบุ args (สมมติว่าไม่มี) · เว็บ UI ไม่มีหน้า runtime และแถบคิว
+- **ข้อ 6 ที่เหลือ ทำแล้ว (2026-12-01) ตามคำตอบ 3 ข้อของเจ้าของ**: (1) agent ใหม่แยกอัตโนมัติ + agent เดิมย้ายแบบ
+  opt-in ผ่านหน้าพรีวิว (2) PC agent บังคับแบบ narrow-only (3) shell เป็น policy ต่อ agent และห้ามเรียกว่า sandbox
+  - core: `workspaces/agent-workspaces.ts` (กฎ + `ConfinedExecutor` ชั้นนอกสุด) · `migration.ts` · `file-transfers.ts`
+    (migration `026`) · workflow เรียก tool ตรง จึงมีชั้นของตัวเองใน `core.ts` (`fencedTool`, `scoped`) ·
+    `permissions/gate.ts` เพิ่ม `everyTime`
+  - PC: `pc-agent/src/tools/isolation.ts` (allowlist เครื่องมือ: **เครื่องมือใหม่ถูกปิดจนกว่าจะเพิ่มในลิสต์**) + `share.ts`
+  - แอป C#: `ManagePage.Workspace.cs` + `Hub/WorkspaceText.cs`
+  - โฟลเดอร์อยู่ `<allowed[0]>/mimi-workspaces/` ไม่ใช่ `~/Mimi/Agents` เพราะ userDir มี `agents/` อยู่แล้ว และ Windows
+    ไม่แยกตัวพิมพ์
+  - **เจ้าของตัดสินใจแล้ว (2026-12-01)**: ห้าม fallback เงียบไปโฟลเดอร์รวม — agent ใหม่แยกเสมอ แล้วเติม Shared (อ่านอย่างเดียว)
+    หรือโฟลเดอร์โปรเจกต์ตามงาน · โฟลเดอร์รวมใช้เมื่อผู้ใช้เลือกเองหรือผู้สร้างประกาศไว้เท่านั้น (`newAgentIsPrivate` ที่เดาจาก
+    เครื่องมือถูกลบแล้ว) · เหตุผล: เครื่องมือส่วนใหญ่ไม่ error ในโฟลเดอร์ว่าง จึงต้องบอกขอบเขตเมื่อไม่พบ (`reachNote`)
+  - อ่านอย่างเดียวบังคับด้วย `READ_ONLY_CAPABLE_TOOLS` ใน `isolation.ts` (fail-closed: เครื่องมือนอกลิสต์เห็นเฉพาะโฟลเดอร์ที่เขียนได้)
+  - **เจ้าของตัดสินใจเรื่อง preset แล้ว**: `coder` / `pc-helper` ไม่ใช้โฟลเดอร์รวมและไม่ fallback ไป `ALLOWED_DIRS[0]` · `coder` ต้องเลือก
+    repo ตอนสร้าง · `pc-helper` ต้องเลือกโฟลเดอร์ที่จะจัดการ · `secretary` / `researcher` เริ่มด้วยโฟลเดอร์ว่างได้ → ทำเป็น
+    `requiresFolder` + `workingFolder` (agent.md: `requires_folder`, `working_folder`) · บังคับที่ `saveAgentView` (ครอบ pack ด้วย)
+    และ `agent_save` ของ Overseer · `presetOf` จับแอปรุ่นเก่าจาก system prompt ที่ตรงกัน (แก้ prompt ก่อนสร้างจะจับไม่ได้) ·
+    เขียนเข้า `.git` ไม่ได้ (`gitWriteRefusal`) · C#: `Hub/PresetAgents.cs` · เว็บ: ช่องโฟลเดอร์ในตัวช่วยและหน้าแก้ agent
+  - **เจ้าของสั่งเปิด git อ่านอย่างเดียว (2026-12-01)** ให้ agent ที่แยกโฟลเดอร์และมีโฟลเดอร์ทำงาน: `tools/git-confined.ts`
+    (ชี้ `--git-dir` ตรง ๆ · รัน git ด้วย path เต็ม · ปิดการตั้งค่าที่รันโปรแกรมได้ · ปฏิเสธ repo ที่ include ไฟล์ที่ agent เขียนได้) ·
+    เทสต์ `confined-git.test.ts` มี control ว่า git ปกติรันโปรแกรมที่ฝังไว้จริง และลองถอดตัวกันทีละตัวแล้วเทสต์ล้มครบ 8 แบบ ·
+    **เพิ่มตัวกันใหม่ต้องเพิ่มเทสต์แบบเดียวกัน** · commit และรันเทสต์ยังต้องเปิด shell
+  - **ข้อบกพร่องเดิมเรื่องการเรียกโปรแกรมบน Windows แก้แล้ว** (โปรแกรมที่เรียกด้วยชื่อถูกหยิบจากโฟลเดอร์ทำงานได้) ·
+    `shared/src/exe-search.ts` ตั้ง `NoDefaultCurrentDirectoryInExePath` ตอน import · **ไฟล์ใหม่ที่ใช้ `node:child_process`
+    ต้อง import `@mimi/shared`** (มีเทสต์ `pc-agent/src/exe-search.test.ts` ตรวจ) · คำสั่งที่ผู้ใช้หรือ agent เขียนส่ง env ผ่าน
+    `userCommandEnv()` จึงทำงานเหมือนเดิม · C# และ `desktop/workspace.cjs` ใช้ path เต็ม (`Desktop/Programs.cs`)
+- **ยังไม่เริ่ม**: ข้อ 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14 · ข้อ 9 ต้องมีตัวอย่างไฟล์ export ของ Grok Bot ·
+  ข้อ 8: เจ้าของเลือกแล้ว (2026-12-01) **AGPL-3.0-only + CLA + commercial license** — ทำแล้ว: `LICENSE` · `LICENSING.md` · `CLA.md` 1.0 ·
+  `CONTRIBUTING.md` · `licenses/` (Node.js) · `THIRD-PARTY-NOTICES.md` (`node scripts/third-party-notices.mjs`) ·
+  `server/source-info.ts` (`/health` → `license`, `source` · `MIMI_SOURCE_URL`) · bot CLA `.github/scripts/cla.mjs`
+  (ยังไม่เคยรันบน GitHub จริง) · SECURITY / PRIVACY ยังไม่เริ่ม
+- **ส่วนประกอบ Claude แบบรายเดือนไม่อยู่ใน dependency แล้ว** (`ai-sdk-provider-claude-code` + Claude Agent SDK เป็น proprietary):
+  ติดตั้งตามคำขอผ่าน `ManagedRuntimes` (`claude-plan` ใน `adapters.ts` · `providers/claude-component.ts`) · ปุ่มเดียว =
+  `runtime-install {id:'claude-plan', connect:true}` · เทสต์ `claude-component.test.ts` มีตัวกันไม่ให้แพ็กเกจกลับเข้า lockfile ·
+  ตัว build Windows ใส่ npm ไปกับ `node.exe`
+
 ## รอบที่ 12 (2026-11-29) — งาน 8 ข้อของเจ้าของ: parity ข้อ 1–6 + ตรวจ tools + บั๊กตั้งค่าแอป Windows
 
 ทำบนเครื่อง Windows x64 · ผลตรวจ: `npm run typecheck` ผ่าน · ชุดเทสต์ node เต็ม (`npm test` จาก root) **818/818**

@@ -1,41 +1,42 @@
 <UserControl
     x:Class="Mimi.App.Views.SettingsView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tr="using:Mimi.App.Controls">
     <!-- "This computer": a section of Settings → แอปและระบบ (the tray menu's choices). -->
     <Border Style="{StaticResource MimiCard}">
         <StackPanel Spacing="14">
-            <TextBlock Text="เครื่องนี้ (แอป Windows)" Style="{StaticResource MimiSectionTitle}" />
+            <TextBlock tr:Tr.Text="settings.this_computer_windows_app" Style="{StaticResource MimiSectionTitle}" />
 
             <StackPanel Spacing="6">
-                <TextBlock Text="เครื่องนี้" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" />
-                <ToggleSwitch x:Name="AtLogin" AutomationProperties.AutomationId="AtLogin" Header="เปิด Mimi ตอนเข้าสู่ระบบ Windows" Toggled="OnAtLogin" />
-                <ComboBox x:Name="AutoLock" Header="ออกจากระบบอัตโนมัติ" SelectionChanged="OnAutoLock" MinWidth="200" />
-                <ToggleSwitch x:Name="HideOnBlur" Header="ซ่อนเมื่อคลิกที่อื่น" Toggled="OnHideOnBlur" />
-                <ToggleSwitch x:Name="OnTop" Header="อยู่บนสุดเสมอ" Toggled="OnOnTop" />
+                <TextBlock tr:Tr.Text="settings.this_computer" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" />
+                <ToggleSwitch x:Name="AtLogin" AutomationProperties.AutomationId="AtLogin" tr:Tr.Header="settings.open_mimi_when_i_sign_in" Toggled="OnAtLogin" />
+                <ComboBox x:Name="AutoLock" tr:Tr.Header="common.automatic_sign_out" SelectionChanged="OnAutoLock" MinWidth="200" />
+                <ToggleSwitch x:Name="HideOnBlur" tr:Tr.Header="common.hide_when_clicking_elsewhere" Toggled="OnHideOnBlur" />
+                <ToggleSwitch x:Name="OnTop" tr:Tr.Header="common.always_on_top" Toggled="OnOnTop" />
             </StackPanel>
 
             <StackPanel Spacing="6">
-                <TextBlock Text="ให้ Mimi ใช้เครื่องนี้ (PC agent)" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" />
-                <TextBlock Style="{StaticResource MimiCaption}" Text="agent บนเซิร์ฟเวอร์อ่าน/เขียนไฟล์ในโฟลเดอร์ที่อนุญาต และเปิดเบราว์เซอร์ (Edge/Chrome) บนเครื่องนี้ได้ คำสั่งที่เสี่ยงยังต้องกดอนุญาตในแชต" />
-                <ToggleSwitch x:Name="PcAgent" AutomationProperties.AutomationId="PcAgent" Header="เปิด PC agent" Toggled="OnPcAgent" />
+                <TextBlock tr:Tr.Text="common.let_mimi_use_this_computer_pc" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" />
+                <TextBlock Style="{StaticResource MimiCaption}" tr:Tr.Text="settings.agents_on_the_server_can_read" />
+                <ToggleSwitch x:Name="PcAgent" AutomationProperties.AutomationId="PcAgent" tr:Tr.Header="settings.turn_on_the_pc_agent" Toggled="OnPcAgent" />
                 <TextBlock x:Name="PcStatus" Style="{StaticResource MimiCaption}" />
-                <ToggleSwitch x:Name="PcShell" Header="อนุญาตให้รันคำสั่งบนเครื่องนี้ (shell)" Toggled="OnPcShell" />
-                <TextBlock Text="โฟลเดอร์ที่ Mimi ใช้ได้" Style="{StaticResource MimiCaption}" />
+                <ToggleSwitch x:Name="PcShell" tr:Tr.Header="common.allow_running_commands_on_this_computer" Toggled="OnPcShell" />
+                <TextBlock tr:Tr.Text="settings.folders_mimi_can_use" Style="{StaticResource MimiCaption}" />
                 <ListView x:Name="Folders" SelectionMode="Single" MaxHeight="160" BorderBrush="{StaticResource MimiLineBrush}" BorderThickness="1" CornerRadius="6" />
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Button Content="เพิ่มโฟลเดอร์…" Click="OnAddFolder" />
-                    <Button Content="เอาออก" Click="OnRemoveFolder" />
+                    <Button tr:Tr.Content="settings.add_folder" Click="OnAddFolder" />
+                    <Button tr:Tr.Content="common.remove" Click="OnRemoveFolder" />
                 </StackPanel>
-                <Button Content="เปิดเบราว์เซอร์ของ Mimi" Click="OnOpenAgentBrowser" Style="{StaticResource MimiGhostButton}"
-                        ToolTipService.ToolTip="Edge/Chrome ด้วยโปรไฟล์ของ agent — ล็อกอินเว็บที่ให้ agent ใช้ไว้ที่นี่ (เก็บไว้หลังปิด)" />
+                <Button tr:Tr.Content="common.open_mimis_browser" Click="OnOpenAgentBrowser" Style="{StaticResource MimiGhostButton}"
+                        tr:Tr.Tip="settings.edge_chrome_with_the_agents_profile" />
             </StackPanel>
 
             <StackPanel Spacing="6">
-                <TextBlock Text="แอป" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" />
+                <TextBlock tr:Tr.Text="settings.app" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" />
                 <TextBlock x:Name="Version" Style="{StaticResource MimiCaption}" />
-                <Button x:Name="Update" Content="อัปเดต" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}" Click="OnUpdate" />
-                <Button Content="เปิด Mimi ในเบราว์เซอร์" Click="OnOpenWeb" Style="{StaticResource MimiGhostButton}" />
+                <Button x:Name="Update" tr:Tr.Content="common.update" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}" Click="OnUpdate" />
+                <Button tr:Tr.Content="settings.open_mimi_in_the_browser" Click="OnOpenWeb" Style="{StaticResource MimiGhostButton}" />
             </StackPanel>
         </StackPanel>
     </Border>

@@ -1,9 +1,11 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Mimi.App.Controls;
 using Mimi.App.Services;
 using Mimi.Core;
+using Mimi.Core.Desktop;
 
 namespace Mimi.App.Views;
 
@@ -17,12 +19,12 @@ internal static class SettingsSections
     {
         var where = Ui.Hint("");
         var card = Ui.Card(
-            Ui.Section("บัญชี"),
+            Ui.Section(Loc.T("settings.account")),
             where,
-            Ui.Hint("ออกจากระบบบนเครื่องนี้: ต้องใส่รหัสผ่านใหม่ครั้งหน้า เลิกส่งแจ้งเตือนมาเครื่องนี้ และลบข้อมูลของ Mimi ที่แอปเก็บไว้ในเครื่องนี้"),
+            Ui.Hint(Loc.T("settings.signing_out_on_this_computer_you")),
             Ui.Row(8,
-                Ui.Button("ออกจากระบบ", () => _ = app.SignOut("logout"), id: "SignOut"),
-                Ui.Button("เปลี่ยนเซิร์ฟเวอร์…", () => _ = app.SignOut("server", then: "connect"), "ghost")));
+                Ui.Button(Loc.T("common.sign_out"), () => _ = app.SignOut("logout"), id: "SignOut"),
+                Ui.Button(Loc.T("common.change_server"), () => _ = app.SignOut("server", then: "connect"), "ghost")));
         card.Loaded += (_, _) => where.Text = app.Session.Server is null ? "" :
             $"{app.Session.Server}{(app.Session.Username.Length > 0 ? $" · {app.Session.Username}" : " · core (token)")}";
         return card;
@@ -35,14 +37,14 @@ internal static class SettingsSections
     private static FrameworkElement Language(App app)
     {
         return Ui.Card(
-            Ui.Section(Loc.T("ภาษา")),
-            Ui.Hint("ภาษาของหน้าจอและปุ่มในแอปเท่านั้น — agent ดูจากข้อความที่คุยและ system prompt เอง ไม่ได้ใช้ค่านี้เลือกภาษา"),
+            Ui.Section(Loc.T("settings.language")),
+            Ui.Hint(Loc.T("settings.the_language_of_the_apps_screens")),
             Ui.Seg<string>(Loc.Languages.Select(language => (language.Code, language.Name)).ToList(), Loc.Language, code =>
             {
                 Loc.Set(code);
                 app.Session.SetUi("mimi.lang", code);
             }, "language"),
-            Ui.Hint("มีผลกับข้อความที่แปลแล้วในหน้าที่เปิดใหม่ — เปิดแอปใหม่เพื่อให้ครบทุกหน้า"));
+            Ui.Hint(Loc.T("settings.applies_to_translated_text_on_pages")));
     }
 
     public static FrameworkElement Appearance(App app)
@@ -54,33 +56,34 @@ internal static class SettingsSections
             var panel = new StackPanel { Spacing = 14 };
             panel.Children.Add(Language(app));
             panel.Children.Add(Ui.Card(
-                Ui.Section("ธีมของแอป"),
-                Ui.Hint("สีของทั้งแอป: เมนู แชต หน้าตั้งค่า และปุ่มต่าง ๆ · แต่ละห้องแชตตั้งธีมแยกได้ที่ \"ข้อมูล → หน้าตา\""),
-                ThemeCards(app, Theme.Current == "light" && app.ChatThemeOverride is null ? "light" : config.Theme),
-                Ui.Hint("ธีมนี้แชร์ให้ทุกเครื่องที่เข้าบัญชีเดียวกัน — ธีมเฉพาะห้องแชตยังอยู่ที่เครื่องนั้น")));
+                Ui.Section(Loc.T("settings.app_theme")),
+                Ui.Hint(Loc.T("settings.colours_of_the_whole_app_menus")),
+                ThemeCards(app, Theme.Custom is not null ? "" : Theme.Current == "light" && app.ChatThemeOverride is null ? "light" : config.Theme),
+                Ui.Hint(Loc.T("settings.this_theme_is_shared_by_every"))));
+            panel.Children.Add(ThemeFiles(app, Paint));
             panel.Children.Add(Ui.Card(
-                Ui.Section("ขนาดข้อความในแชต"),
-                Ui.Hint("ค่าเริ่มต้นของทุกแชต (แต่ละแชตตั้งของตัวเองได้)"),
-                Ui.Seg<int>([(0, "เล็ก"), (1, "ปกติ"), (2, "ใหญ่")], config.TextSize, size =>
+                Ui.Section(Loc.T("settings.chat_text_size")),
+                Ui.Hint(Loc.T("settings.the_default_for_every_chat_each")),
+                Ui.Seg<int>([(0, Loc.T("common.small")), (1, Loc.T("common.normal")), (2, Loc.T("common.large"))], config.TextSize, size =>
                 {
                     config.TextSize = size;
                     app.SaveConfig();
                     app.LookChanged();
                 }, "textsize")));
             panel.Children.Add(Ui.Card(
-                Ui.Section("ตัวละครในแชต"),
-                Ui.Hint("รูปตัวละคร (2D หรือโมเดล 3D VRM) หลังแชตตัวต่อตัว เปลี่ยนตามอีโมจิในคำตอบ · ปิดเพื่ออ่านแชตได้มากขึ้น"),
-                Ui.Seg<bool>([(true, "แสดง"), (false, "ซ่อน")], config.Character, on =>
+                Ui.Section(Loc.T("settings.character_in_chat")),
+                Ui.Hint(Loc.T("settings.a_character_picture_2d_or_a")),
+                Ui.Seg<bool>([(true, Loc.T("common.show")), (false, Loc.T("common.hide"))], config.Character, on =>
                 {
                     config.Character = on;
                     app.SaveConfig();
                     app.LookChanged();
                 }, "character")));
             panel.Children.Add(Ui.Card(
-                Ui.Section(Loc.T("เสียง")),
-                SharedToggle(app, "mimi.autoSpeak", "อ่านคำตอบออกเสียงอัตโนมัติ", false),
-                SharedToggle(app, "mimi.chatSound", "เสียงเมื่อส่ง/ได้รับข้อความ", true),
-                SharedToggle(app, "mimi.notifySound", "เสียงของการแจ้งเตือน", true)));
+                Ui.Section(Loc.T("settings.sound")),
+                SharedToggle(app, "mimi.autoSpeak", Loc.T("settings.read_replies_aloud_automatically"), false),
+                SharedToggle(app, "mimi.chatSound", Loc.T("settings.sounds_when_messages_are_sent_or"), true),
+                SharedToggle(app, "mimi.notifySound", Loc.T("settings.notification_sound"), true)));
             holder.Content = panel;
         }
         Paint();
@@ -92,6 +95,58 @@ internal static class SettingsSections
         return holder;
     }
 
+    /// <summary>The themes read from files: a button for each that works, the reason for each that does not.</summary>
+    private static Border ThemeFiles(App app, Action repaint)
+    {
+        var folder = app.Themes();
+        var list = new StackPanel { Spacing = 6 };
+        foreach (var theme in folder.Themes)
+        {
+            var chosen = app.Config.Palette == theme.Id;
+            var button = new ToggleButton
+            {
+                Content = $"{theme.Name} · {Loc.T(theme.Base == "light" ? "settings.theme_based_on_light" : "settings.theme_based_on_dark")}",
+                IsChecked = chosen,
+                Style = Ui.Style("MimiPill"),
+            };
+            button.Click += (_, _) =>
+            {
+                app.SetPalette(theme);
+                repaint();
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, $"themefile-{theme.Id}");
+            list.Children.Add(button);
+        }
+        if (folder.Themes.Count == 0) list.Children.Add(Ui.Hint(Loc.T("settings.theme_files_none"), "Faint"));
+        if (app.Config.Palette.Length > 0 && folder.Themes.All(theme => theme.Id != app.Config.Palette))
+        {
+            list.Children.Add(Ui.Hint(Loc.T("settings.theme_missing", ("id", app.Config.Palette)), "Warn"));
+        }
+        foreach (var refused in folder.Rejected)
+        {
+            list.Children.Add(Ui.Hint(Loc.T("settings.theme_rejected", ("file", refused.File), ("reason", refused.Reason)), "Warn"));
+        }
+        var problem = Ui.Hint("", "Bad");
+        var buttons = Ui.Row(6,
+            Ui.Button(Loc.T("settings.theme_open_folder"), () =>
+            {
+                try
+                {
+                    app.OpenThemesFolder();
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                {
+                    problem.Text = Loc.T("settings.theme_folder_failed", ("message", error.Message));
+                }
+            }, "ghost", "themes-folder"),
+            Ui.Button(Loc.T("settings.theme_reload"), () =>
+            {
+                app.ReloadThemes();
+                repaint();
+            }, "ghost", "themes-reload"));
+        return Ui.Card(Ui.Section(Loc.T("settings.theme_files")), Ui.Hint(Loc.T("settings.theme_files_hint")), list, buttons, problem);
+    }
+
     /// <summary>The web's two theme cards: a swatch, the name and what it is for.</summary>
     private static FrameworkElement ThemeCards(App app, string current)
     {
@@ -101,8 +156,8 @@ internal static class SettingsSections
         // The web's cards (app.css .themecard): a 135° gradient with "Aa" on it, the name, what it is like.
         var choices = new[]
         {
-            ("light", "สว่าง", "ชมพูอ่อน กระดาษอุ่น อ่านสบาย", ("#fffafc", "#f8ebf0", "#cb6b8a"), "#3d2533"),
-            ("dark", "มืด", "พลัมเข้ม โรส ตัดกับตัวละคร", ("#171215", "#33202e", "#e08aa7"), "#ffffff"),
+            ("light", Loc.T("common.light"), Loc.T("settings.bright_white_with_soft_colour"), ("#ffffff", "#d6e6ff", "#2459e8"), "#11131c"),
+            ("dark", Loc.T("common.dark"), Loc.T("settings.deep_navy_and_vivid_blue"), ("#070b1c", "#1f3270", "#2563eb"), "#ffffff"),
         };
         for (var i = 0; i < choices.Length; i++)
         {
@@ -158,9 +213,15 @@ internal static class SettingsSections
         return grid;
     }
 
-    /// <summary>Credits, as the web's settings page lists them.</summary>
-    public static FrameworkElement Credits()
+    /// <summary>Credits, as the web's settings page lists them; <paramref name="server"/> is the connected server's /health.</summary>
+    public static FrameworkElement Credits(Mimi.Core.Protocol.Health? server = null)
     {
+        var license = new StackPanel { Spacing = 2 };
+        license.Children.Add(Ui.Hint(Loc.T("settings.2026_noobcyborg_studio_agpl_3_0")));
+        if (server?.SourceLink is { } source)
+        {
+            license.Children.Add(new HyperlinkButton { Content = Loc.T("settings.source_of_the_server_in_use", ("version", server.Version)), NavigateUri = source, Padding = new Thickness(0), FontSize = 12 });
+        }
         var link = new HyperlinkButton
         {
             Content = "github.com/Nbcybg/Project-Mimi",
@@ -169,25 +230,41 @@ internal static class SettingsSections
             FontSize = 12,
         };
         return Ui.Card(
-            Ui.Section("Credits"),
-            Ui.Hint("Mimi ใช้โมเดล รูป เสียง และเครื่องมือของคนอื่น — ขอบคุณทุกคนที่แบ่งปัน"),
-            Ui.Row(6, new TextBlock { Text = "Coding", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "DeepSeek · Claude · MiMo", FontSize = 12, Foreground = Theme.Brush("Muted") }),
-            Ui.Row(6, new TextBlock { Text = "Sound", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "ElevenLabs", FontSize = 12, Foreground = Theme.Brush("Muted") }),
-            Ui.Row(6, new TextBlock { Text = "Image", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "Anima · Krea 2", FontSize = 12, Foreground = Theme.Brush("Muted") }),
-            Ui.Row(6, new TextBlock { Text = "Built with", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "Node.js · TypeScript · .NET 10 · WinUI 3 / Windows App SDK · SQLite · Three.js + VRM · Vercel AI SDK · Zod", FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap, MaxWidth = 260 }),
-            Ui.Row(6, new TextBlock { Text = "Project", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, link));
+            Ui.Section(Loc.T("common.credits")),
+            Ui.Hint(Loc.T("settings.mimi_uses_other_peoples_models_pictures")),
+            Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_coding"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "DeepSeek · Claude · MiMo", FontSize = 12, Foreground = Theme.Brush("Muted") }),
+            Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_sound"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "ElevenLabs", FontSize = 12, Foreground = Theme.Brush("Muted") }),
+            Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_image"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "Anima · Krea 2", FontSize = 12, Foreground = Theme.Brush("Muted") }),
+            Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_built_with"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "Node.js · TypeScript · .NET 10 · WinUI 3 / Windows App SDK · SQLite · Three.js + VRM · Vercel AI SDK · Zod", FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap, MaxWidth = 260 }),
+            Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_project"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, link),
+            license);
     }
 
     /// <summary>Credits in a window of their own (the web's creditsDialog), from the button at the head of Settings.</summary>
     public static async Task ShowCredits(App app)
     {
+        if (app.DialogRoot is null) return;
+        Mimi.Core.Protocol.Health? server = null;
+        if (app.Session.Server is { Length: > 0 } address)
+        {
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                server = await app.Session.Api.Health(address, limit.Token);
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or Mimi.Core.Net.MimiHttpException or UriFormatException)
+            {
+                // Offline: the credits still open, without the link to the running source.
+            }
+        }
         if (app.DialogRoot is not { } root) return;
         var dialog = new ContentDialog
         {
+            FlowDirection = LayoutDirection.Flow,
             XamlRoot = root,
             RequestedTheme = Theme.Element,
-            Content = new ScrollViewer { Content = Credits(), MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-            CloseButtonText = Loc.T("ปิด"),
+            Content = new ScrollViewer { Content = Credits(server), MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            CloseButtonText = Loc.T("common.close"),
         };
         await dialog.ShowAsync();
     }
@@ -197,9 +274,9 @@ internal static class SettingsSections
     /// the settings only point there, as the web's do.
     /// </summary>
     public static FrameworkElement HubShortcut(App app) => Ui.Card(
-        Ui.Section("บัญชีและคีย์บริการภายนอก"),
-        Ui.Hint("Gmail, Outlook, ปฏิทิน, คีย์ค้นหา และคีย์พยากรณ์อากาศ ตั้งที่เดียวที่ Hub → บัญชี (ใช้ได้หลายบัญชีพร้อมกัน)"),
-        Ui.Button("ไปที่ Hub → บัญชี", () => app.ShowHub("accounts"), "ghost", "goto-hub-accounts"));
+        Ui.Section(Loc.T("settings.accounts_and_outside_service_keys")),
+        Ui.Hint(Loc.T("settings.gmail_outlook_calendars_search_keys_and")),
+        Ui.Button(Loc.T("settings.go_to_hub_accounts"), () => app.ShowHub("accounts"), "ghost", "goto-hub-accounts"));
 
     /// <summary>A switch for a screen setting shared by the account's devices (ui-set, "1"/"0").</summary>
     private static ToggleSwitch SharedToggle(App app, string key, string label, bool fallback)

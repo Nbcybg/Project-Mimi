@@ -6,6 +6,7 @@ import path from 'node:path';
 import type {
   AgentEvent,
   AgentView,
+  PackUpdateView,
   AttachmentView,
   LiveTurnView,
   ModelChoice,
@@ -26,7 +27,11 @@ import type {
 } from '@mimi/shared';
 import { API_VERSION, CLOSE_CLIENT_TOO_OLD, MIN_CLIENT_API, NODE_TYPES, AGENT_PERMISSION_MODES, type AgentPermissionMode, type PcConsentOutcome, type PcConsentView, type PermissionScope } from '@mimi/shared';
 import { WebSocket, WebSocketServer } from 'ws';
-import { deleteAgent, saveAgent, withoutRetiredTools } from '../agents/loader.ts';
+import { type AgentDefinition, deleteAgent, newBrowserProfileId, saveAgent, type ShellPolicy, shellPolicyOf, withoutRetiredTools } from '../agents/loader.ts';
+import { checkGrant, copyPathTool, fileInfoTool } from '@mimi/pc-agent';
+import type { FolderGrant } from '@mimi/shared';
+import { type Access, applyMigration, CHOOSE_SHARED, type MigrationDeps, previewMigration, privateBlock } from '../workspaces/migration.ts';
+import { settingsRefusal } from '../workspaces/agent-workspaces.ts';
 import { classifyError } from '../errors.ts';
 import { ensureOverseer, OVERSEER_NAME, overseerView as toOverseerView } from '../overseer/overseer.ts';
 import { readSkillArchive, saveSkillArchive, skillArchive } from '../skills/skill-archive.ts';
@@ -43,6 +48,7 @@ import { validateWorkflowNode, validateWorkflowView, type WorkflowValidationCont
 import { AuthLimiter, clientAddress } from './auth-limiter.ts';
 import { allowedOrigins, applyCors, originAllowed } from './cors.ts';
 import { APP_VERSION, servePublicAssets } from './public-assets.ts';
+import { sourceInfo } from './source-info.ts';
 import { createBackup, listBackups } from '../backup/backup.ts';
 import { AppSettings, MODEL_KEYS } from '../app/app-settings.ts';
 import { presetSecretKey } from '../app/secrets.ts';
@@ -59,13 +65,11 @@ import { HostedCallbacks, publicBaseUrl } from '../oauth/callback.ts';
 import { serveCalendarPush } from '../calendar/push.ts';
 import { serveAssetLinks } from './assetlinks.ts';
 import { CHATGPT_PLAN_ID, CHATGPT_PLAN_NPM } from '../providers/chatgpt-plan.ts';
-import {
-  checkClaudeLogin,
-  CLAUDE_SUBSCRIPTION_ID,
-  CLAUDE_SUBSCRIPTION_MODELS,
-  CLAUDE_SUBSCRIPTION_NPM,
-} from '../providers/claude-subscription.ts';
+import { CLAUDE_SUBSCRIPTION_ID } from '../providers/claude-subscription.ts';
 import { type DiscoveredModel, discoverModels } from '../providers/discovery.ts';
+import { adapterByProvider } from '../providers/runtimes/adapters.ts';
+import { queuedView, TurnQueueStore } from '../chat/turn-queue.ts';
+import type { ProviderDef } from '../providers/settings.ts';
 import {
   CUSTOM_PROVIDER_NPM,
   formatModelRef,
@@ -80,10 +84,14 @@ import { createChatApi } from './chat-api.ts';
 import { handleHttpApi, readJson, type WebhookReply } from './http-api.ts';
 import { type PendingConsent, PcHub } from './pc-hub.ts';
 import { WsBroker } from './ws-broker.ts';
-import { agentPresets } from '../agents/presets.ts';
+import { agentPresets, presetOf } from '../agents/presets.ts';
 import { QuickTunnel } from '../app/tunnel.ts';
 import { PACK_CATALOG } from '../packs/catalog.ts';
-import { type MimiPack, fetchPackText, PackInstaller, parsePackList } from '../packs/packs.ts';
+import { type MimiPack, fetchPackText, PackInstaller, type PackOrigin, parsePack } from '../packs/packs.ts';
+import { ChannelBridge } from '../channels/bridge.ts';
+import { sendSlack, SlackHub } from '../channels/slack-socket.ts';
+import { DEFAULT_TOKEN_SECRET, sendTelegram } from '../workflows/telegram.ts';
+import { loadRemoteCatalog } from '../packs/remote-catalog.ts';
 import { handleMcpMessage } from '../mcp/server.ts';
 
 export interface MimiServer {
@@ -124,38 +132,35 @@ function decisionsIn(event: AgentEvent): Array<Extract<AgentEvent, { type: 'perm
   return event.type === 'agent-activity' ? decisionsIn(event.event) : [];
 }
 
+/** A shell policy sent by a client; anything else means "as the agent has it". */
+const shellChoice = (value: unknown): ShellPolicy | undefined => (value === 'off' || value === 'ask' || value === 'normal' ? value : undefined);
+
+/** Folder grants sent by a client: read only unless it says write. */
+const folderChoice = (value: unknown): FolderGrant[] =>
+  (Array.isArray(value) ? value : []).flatMap((entry) => {
+    const grant = entry as { path?: unknown; access?: unknown };
+    const named = String(grant?.path ?? '').trim();
+    return named ? [{ path: named, access: grant.access === 'write' ? ('write' as const) : ('read' as const) }] : [];
+  });
+
+/** The access chosen on a preview; a field left out means "as the agent has it". */
+const accessChoice = (message: { shell?: unknown; sharedFolderRead?: unknown; folders?: unknown }): Access => ({
+  ...(shellChoice(message.shell) ? { shell: shellChoice(message.shell) } : {}),
+  ...(typeof message.sharedFolderRead === 'boolean' ? { sharedRead: message.sharedFolderRead } : {}),
+  ...(message.folders === undefined ? {} : { folders: folderChoice(message.folders) }),
+});
+
 /**
  * HTTP + WebSocket front end of the core. UI clients and the PC agent connect to
  * `/ws` and authenticate with the shared token in their first frame; the built-in
  * web client is served at `/`.
  */
-async function loadRemotePacks(env: NodeJS.ProcessEnv): Promise<MimiPack[]> {
-  const url = env.MIMI_PACK_CATALOG_URL?.trim();
-  if (!url) return [];
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:') throw new Error('MIMI_PACK_CATALOG_URL must use https');
-    const response = await fetch(parsed, { signal: controller.signal, headers: { accept: 'application/json' } });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const text = await response.text();
-    if (Buffer.byteLength(text, 'utf8') > 4 * 1024 * 1024) throw new Error('the catalog is larger than 4 MB');
-    const result = parsePackList(JSON.parse(text), PACK_CATALOG.map((pack) => pack.id));
-    for (const error of result.errors) console.warn(`remote pack catalog: ${error}`);
-    return result.packs;
-  } catch (error) {
-    console.warn(`remote pack catalog skipped: ${(error as Error).message}`);
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export async function startServer(
   config: CoreConfig & { token: string },
   coreOptions: CoreOptions = {},
 ): Promise<MimiServer> {
+  // Read first: a wrong MIMI_SOURCE_URL stops the start before anything is open.
+  const runningSource = sourceInfo();
   const clients = new Set<WebSocket>();
   const broadcast = (message: ServerMessage) => {
     const frame = JSON.stringify(message);
@@ -259,10 +264,22 @@ export async function startServer(
     ...(saved ? { saved } : {}),
   });
 
+  /** Tools in an agent's list that its folder or shell settings turn off. */
+  const offTools = (name: string): Array<{ name: string; reason: string }> => {
+    const agent = core.agents.get(name);
+    const settings = { private: agent.workspace === 'private', shell: shellPolicyOf(agent), ...(agent.workingFolder ? { workingFolder: agent.workingFolder } : {}) };
+    const listed = [...new Set(agent.tools.flatMap((entry) => core.tools.mcp?.expand(entry) ?? [entry]))];
+    return listed.flatMap((entry) => {
+      const tool = core.tools.get(entry);
+      const reason = tool && settingsRefusal(settings, tool);
+      return reason ? [{ name: entry, reason }] : [];
+    });
+  };
+
   const agentsMessage = (saved?: string): ServerMessage => ({
     type: 'agents',
     agents: core.agents.names().map((name) => {
-      const { displayName, description, intro, systemPrompt, models, tools, lazyTools, permissions, permissionMode, skills, canMessage, budgets, character, idleMotion } =
+      const { displayName, description, intro, systemPrompt, models, tools, lazyTools, permissions, permissionMode, overseerPowers, workspace, browserProfile, shellPolicy, workingFolder, requiresFolder, sharedFolder, folders, skills, canMessage, budgets, character, idleMotion } =
         core.agents.get(name);
       return {
         name,
@@ -275,6 +292,17 @@ export async function startServer(
         ...(lazyTools ? { lazyTools: true } : {}),
         permissions,
         permissionMode: permissionMode ?? 'ask',
+        // Always said, so a switch in an editor shows what is really on (and can turn it off).
+        overseerPowers: Boolean(overseerPowers),
+        privateWorkspace: workspace === 'private',
+        browserProfile: browserProfile ? ('own' as const) : ('shared' as const),
+        shellPolicy: shellPolicy ?? 'default',
+        sharedFolderRead: sharedFolder === 'read',
+        folders: folders ?? [],
+        workingFolder: workingFolder ?? '',
+        ...(requiresFolder ? { requiresFolder } : {}),
+        // Said, not silent: what is in the list and will not run, so it can be put right.
+        offTools: offTools(name),
         skills,
         canMessage,
         budgets,
@@ -335,6 +363,99 @@ export async function startServer(
 
   const triggersMessage = (): ServerMessage => ({ type: 'triggers', triggers: core.triggers.list().map(toTriggerInfo) });
 
+  const impactDeps = {
+    tool: (name: string) => core.tools.get(name),
+    expand: (name: string) => core.tools.mcp?.expand(name),
+    models: core.models,
+  };
+  /** What the preview of a move to a private folder reads and does. */
+  const migrationDeps: MigrationDeps = {
+    ...impactDeps,
+    agent: (name) => {
+      if (name === OVERSEER_NAME || !core.agents.names().includes(name)) throw new Error(`Agent "${name}" does not exist.`);
+      return core.agents.get(name);
+    },
+    save: (agent) => void saveAgent(config.agentsDir, agent),
+    history: (agent, limit) =>
+      (core.db.prepare("SELECT content FROM messages WHERE role = 'assistant' AND agent = ? ORDER BY id DESC LIMIT ?").all(agent, limit) as Array<{ content: string }>).map((row) => row.content),
+    workflows: (agent) => core.workflows.list().filter((workflow) => workflow.agent === agent),
+    now: () => {
+      const folders = pc.online ? pc.allowedDirs : config.allowedDirs;
+      return { base: folders[0] ?? config.allowedDirs[0]!, folders: [...folders], onPc: pc.online };
+    },
+    probe: async (agent, relative) => {
+      try {
+        const about = await core.deps.executor.execute(fileInfoTool, { path: relative }, { traceId: 'workspace-preview', thread: 'workspace', agent, allowedDirs: config.allowedDirs });
+        return /^type: folder$/m.test(about) ? 'folder' : 'file';
+      } catch {
+        return 'missing';
+      }
+    },
+    copy: async (agent, from, to) => {
+      await core.deps.executor.execute(copyPathTool, { from, to }, { traceId: `workspace-migrate-${agent}`, thread: 'workspace', agent, allowedDirs: config.allowedDirs });
+    },
+    prepare: (agent) => void core.workspaces.folders(agent),
+    grantProblems: (grants) => grantProblems(grants),
+  };
+
+  /**
+   * Why folders cannot be granted, found while they are being chosen. On this machine each is
+   * checked for real; a connected PC checks its own again at every call, so here only the shape
+   * is checked against the folders it reports.
+   */
+  function grantProblems(grants: FolderGrant[]): string[] {
+    if (grants.length === 0) return [];
+    if (pc.online) {
+      return grants.flatMap((grant) => {
+        const paths = grant.path.includes('\\') ? path.win32 : path.posix;
+        const within = pc.allowedDirs.some((dir) => {
+          const relative = paths.relative(dir, grant.path);
+          return paths.isAbsolute(grant.path) && relative !== '..' && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative);
+        });
+        return within ? [] : [`"${grant.path}": it is not inside the folders the connected PC allows`];
+      });
+    }
+    const base = config.allowedDirs[0]!;
+    fs.mkdirSync(base, { recursive: true });
+    const guarded = [config.agentsDir, config.dataDir, config.skillsDir, config.workflowsDir, config.toolsDir, config.nodesDir, config.providersDir, config.triggersDir];
+    return grants.flatMap((grant) => {
+      const checked = checkGrant(base, grant, config.allowedDirs);
+      if ('problem' in checked) return [checked.problem];
+      const holds = guarded.some((entry) => [path.relative(checked.folder, entry), path.relative(entry, checked.folder)].some((relative) => !relative.startsWith('..') && !path.isAbsolute(relative)));
+      return holds ? [`"${grant.path}": it holds Mimi's own files`] : [];
+    });
+  }
+
+  /** The folder a definition needs, and the one it names. A new agent copied from a preset gets the preset's rule. */
+  const folderNeed = (view: AgentView, current: AgentDefinition | undefined): { requiresFolder?: 'repo' | 'folder'; workingFolder?: string } => {
+    const asked = view.requiresFolder === 'repo' || view.requiresFolder === 'folder' ? view.requiresFolder : undefined;
+    const requiresFolder = current ? (current.requiresFolder ?? asked) : (presetOf(String(view.systemPrompt ?? ''))?.requiresFolder ?? asked);
+    const workingFolder = view.workingFolder === undefined ? current?.workingFolder : String(view.workingFolder).trim() || undefined;
+    return { ...(requiresFolder ? { requiresFolder } : {}), ...(workingFolder ? { workingFolder } : {}) };
+  };
+  const notARepo = (folder: string) => `"${folder}" ไม่ใช่ git repo (ไม่มี .git) — เลือกโฟลเดอร์รากของ repo`;
+  /** With a PC connected the repository is on it: the PC is asked, inside its own allowed folders. */
+  /** null: nothing to ask, so the save runs at once and messages keep their order. */
+  const checkRepoOnPc = (view: AgentView, renameFrom?: string): Promise<void> | null => {
+    if (!pc.online) return null;
+    const existing = renameFrom ?? String(view.name ?? '').trim().toLowerCase();
+    const current = core.agents.names().includes(existing) ? core.agents.get(existing) : undefined;
+    const { requiresFolder, workingFolder } = folderNeed(view, current);
+    // A folder already saved was checked when it was chosen.
+    if (requiresFolder !== 'repo' || !workingFolder || workingFolder === current?.workingFolder) return null;
+    // A folder that cannot be given at all is refused by the save, with that reason.
+    if (grantProblems([{ path: workingFolder, access: 'write' }]).length > 0) return null;
+    const slash = workingFolder.includes('\\') ? '\\' : '/';
+    const marker = `${workingFolder.replace(/[\\/]+$/, '')}${slash}.git`;
+    const context = { traceId: 'workspace-check', thread: 'workspace', agent: 'workspace-check', allowedDirs: config.allowedDirs };
+    return Promise.resolve(core.deps.executor.execute(fileInfoTool, { path: marker }, context)).then(
+      () => undefined,
+      (error: Error) => {
+        throw new Error(`${notARepo(workingFolder)} (${error.message})`);
+      },
+    );
+  };
+
   /** Creates or replaces an agent file from the editor. Everything is validated before it is written. */
   const saveAgentView = (view: AgentView, renameFrom?: string) => {
     const name = String(view.name ?? '').trim().toLowerCase();
@@ -357,9 +478,11 @@ export async function startServer(
     const canMessage = (view.canMessage ?? []).map(String).filter((peer) => peer !== name);
     const known = core.agents.names();
     for (const peer of canMessage) {
-      if (!known.includes(peer)) throw new Error(`Agent "${peer}" does not exist.`);
+      if (!core.agents.has(peer)) throw new Error(`Agent "${peer}" does not exist.`);
     }
     if (renameFrom !== name && known.includes(name)) throw new Error(`An agent named "${name}" already exists.`);
+    // A file that cannot be loaded says why here; renaming from it would only leave a copy behind.
+    if (renameFrom && !known.includes(renameFrom) && core.agents.has(renameFrom)) core.agents.get(renameFrom);
     if (core.wardrobe.has(name)) throw new Error(`"${name}" is already the id of an outfit; {{${name}}} cannot mean both.`);
 
     const character = view.character === 'vrm' ? 'vrm' : 'sprite';
@@ -395,7 +518,24 @@ export async function startServer(
         throw new Error(`Overseer powers include run_shell, so "${untrusted.name}" (third-party content) cannot be added to this agent. Use browser_open for web pages.`);
       }
     }
-    saveAgent(config.agentsDir, {
+    const shellPolicy: ShellPolicy | undefined =
+      view.shellPolicy === undefined ? current?.shellPolicy : view.shellPolicy === 'off' || view.shellPolicy === 'ask' || view.shellPolicy === 'normal' ? view.shellPolicy : undefined;
+    if (current && current.workspace !== 'private' && view.privateWorkspace === true) {
+      throw new Error('An agent that already works in the shared folders moves only through the preview (its relative paths change): use "workspace-preview", then "workspace-migrate".');
+    }
+    const { requiresFolder, workingFolder } = folderNeed(view, current);
+    if (requiresFolder && !workingFolder) {
+      throw new Error(
+        `"${name}" ต้องเลือก${requiresFolder === 'repo' ? ' git repo ที่จะทำงาน' : 'โฟลเดอร์ที่จะให้จัดการ'}ตอนสร้าง (workingFolder) — Mimi ไม่สร้างเป็นโฟลเดอร์ว่าง และไม่ใช้โฟลเดอร์ที่อนุญาตแรกหรือโฟลเดอร์รวมแทนให้`,
+      );
+    }
+    if (workingFolder) {
+      const problems = grantProblems([{ path: workingFolder, access: 'write' }]);
+      if (problems.length > 0) throw new Error(`The working folder of "${name}" cannot be used: ${problems.join('; ')}`);
+      // With a PC connected, the repository is there: it is asked before this runs (see 'agent-save').
+      if (requiresFolder === 'repo' && !pc.online && !fs.existsSync(path.join(workingFolder, '.git'))) throw new Error(notARepo(workingFolder));
+    }
+    const definition: AgentDefinition = {
       name,
       displayName: String(view.displayName ?? '').trim(),
       description: String(view.description ?? '').trim(),
@@ -407,6 +547,11 @@ export async function startServer(
       permissions,
       ...(permissionMode !== 'ask' ? { permissionMode } : {}),
       ...(overseerPowers ? { overseerPowers: true } : {}),
+      ...(shellPolicy ? { shellPolicy } : {}),
+      ...(workingFolder ? { workingFolder } : {}),
+      ...(requiresFolder ? { requiresFolder } : {}),
+      ...((view.sharedFolderRead ?? current?.sharedFolder === 'read') ? { sharedFolder: 'read' as const } : {}),
+      folders: view.folders === undefined ? current?.folders : folderChoice(view.folders),
       skills,
       canMessage,
       character,
@@ -415,7 +560,23 @@ export async function startServer(
         maxRounds: Number(view.budgets?.maxRounds) || 12,
         maxTokens: Number(view.budgets?.maxTokens) || 200_000,
       },
-    });
+    };
+    // A new agent gets a folder of its own unless it was said otherwise. Nothing here decides
+    // on the user's behalf that it should use all allowed folders: when it cannot be private,
+    // creating it fails and says why. An existing one keeps what it has.
+    const privateWorkspace = current ? (view.privateWorkspace === undefined ? current.workspace === 'private' : view.privateWorkspace === true) : view.privateWorkspace !== false;
+    if (privateWorkspace) {
+      const blocked = privateBlock(definition, impactDeps);
+      if (blocked) throw new Error(`${blocked}. ${CHOOSE_SHARED}`);
+      const problems = grantProblems(definition.folders ?? []);
+      if (problems.length > 0) throw new Error(`These folders cannot be given to "${name}": ${problems.join('; ')}`);
+    }
+    // The same rule for the browser: a new agent gets its own, an existing one keeps what it has
+    // (its logins are there) until it is switched here.
+    const wanted = view.browserProfile ?? (current ? (current.browserProfile ? 'own' : 'shared') : 'own');
+    const browserProfile = wanted === 'own' ? (current?.browserProfile ?? newBrowserProfileId()) : undefined;
+    saveAgent(config.agentsDir, { ...definition, ...(privateWorkspace ? { workspace: 'private' as const } : {}), ...(browserProfile ? { browserProfile } : {}) });
+    if (current?.browserProfile && current.browserProfile !== browserProfile) void core.forgetBrowserProfile(current.browserProfile);
     if (renameFrom && renameFrom !== name && known.includes(renameFrom)) {
       // Peers that could message the old name keep that right under the new one.
       for (const other of known) {
@@ -440,6 +601,27 @@ export async function startServer(
       core.memos.rename(renameFrom, name);
       // Forever and session approvals follow the agent, so a rename never loses them.
       core.deps.gate.renameAgent(renameFrom, name);
+      // Its own folder (on this machine) and the record of what it shared.
+      core.workspaces.rename(renameFrom, name);
+      core.fileTransfers.renameAgent(renameFrom, name);
+    }
+    // Created with tools its settings turn off: told at once, not discovered later.
+    const off = current ? [] : offTools(name);
+    if (off.length > 0) {
+      core.notify({
+        kind: 'info',
+        title: `${definition.displayName || name}: บางเครื่องมือปิดอยู่`,
+        body: `ปิดเพราะการตั้งค่าโฟลเดอร์/shell: ${off.map((tool) => tool.name).join(', ')} — เพิ่มโฟลเดอร์ หรือเปลี่ยนการตั้งค่าได้ที่หน้า agent`,
+        agent: name,
+      });
+    }
+    // Made now, so the folder is there to be seen and to be filled.
+    if (privateWorkspace) {
+      try {
+        core.workspaces.folders(name);
+      } catch (error) {
+        console.warn(`workspace of ${name}: ${(error as Error).message}`);
+      }
     }
     return name;
   };
@@ -456,7 +638,12 @@ export async function startServer(
   const validateWorkflow = (view: WorkflowView) => validateWorkflowView(view, workflowRules);
 
   /** Packs: catalog and installed records (user/packs), installed through the same checks as the editors. */
-  const remotePacks = await loadRemotePacks(process.env);
+  const readCatalog = async () => {
+    const loaded = await loadRemoteCatalog(process.env, { stateFile: path.join(config.dataDir, 'pack-catalog.json'), reserved: PACK_CATALOG.map((pack) => pack.id) });
+    if (loaded.status.error) console.warn(`remote pack catalog: ${loaded.status.error}`);
+    return loaded;
+  };
+  let remoteCatalog = await readCatalog();
   const packs = new PackInstaller(
     {
       dir: path.join(config.userDir, 'packs'),
@@ -468,7 +655,9 @@ export async function startServer(
         saveAgentView(view);
       },
       deleteAgent: (name) => {
+        const ownBrowser = core.agents.names().includes(name) ? core.agents.get(name).browserProfile : undefined;
         if (!deleteAgent(config.agentsDir, name)) return false;
+        if (ownBrowser) void core.forgetBrowserProfile(ownBrowser);
         core.chats.forgetAgent(name);
         core.status.forget(name);
         core.memos.forget(name);
@@ -489,6 +678,17 @@ export async function startServer(
       saveWorkflow: (view) => {
         validateWorkflow(view);
         core.syncWorkflowSchedule(core.workflows.save(view));
+      },
+      workflow: (agent, name) => core.workflows.list(agent).find((entry) => entry.name === name),
+      agentFields: (name) => {
+        if (!core.agents.names().includes(name)) return undefined;
+        const agent = core.agents.get(name);
+        return { displayName: agent.displayName ?? agent.name, description: agent.description, systemPrompt: agent.systemPrompt, tools: agent.tools };
+      },
+      updateAgent: (name, fields) => {
+        // The same check as the editor; models, skills, budgets and folders stay as they are.
+        core.deps.tools.select(fields.tools);
+        saveAgent(config.agentsDir, { ...core.agents.get(name), ...fields });
       },
       deleteWorkflow: (agent, name) => {
         const id = `${agent}/${name}`;
@@ -524,9 +724,9 @@ export async function startServer(
       },
     },
     PACK_CATALOG,
-    remotePacks,
+    remoteCatalog.packs,
   );
-  const packsMessage = (): ServerMessage => ({ type: 'packs', catalog: packs.catalogViews(), installed: packs.installed() });
+  const packsMessage = (): ServerMessage => ({ type: 'packs', catalog: packs.catalogViews(), installed: packs.installed(), remote: remoteCatalog.status });
 
   // On a server (MIMI_PUBLIC_URL or Railway's domain) OAuth providers send the browser back to
   // this core's own /oauth/callback; on a computer the sign-in uses a temporary local port.
@@ -689,14 +889,22 @@ export async function startServer(
       await connectChatGptPlan();
       return;
     }
+    if (adapterByProvider(id)) {
+      // "Fetch models again" for an agent CLI: it is asked, not an HTTP endpoint.
+      await connectRuntime(id);
+      return;
+    }
+    // Ollama / LM Studio without an address or a key: use the one found on this machine. One the
+    // user pointed at another address keeps it (that goes the ordinary way below).
+    if ((id === 'ollama' || id === 'lmstudio') && !request.baseURL?.trim() && !request.apiKey?.trim() && !(request.models ?? []).length) {
+      const address = core.providers.get(id)?.def.api ?? appSettings.providers[id]?.def.api ?? core.settings.provider[id]?.api;
+      if (!address || address === core.runtimes.localBaseURL(id)) {
+        await connectLocalServer(id);
+        return;
+      }
+    }
     if (id === CLAUDE_SUBSCRIPTION_ID) {
-      // Uses the Claude Code login on this machine: no key and no URL to store.
-      await checkClaudeLogin();
-      core.providers.save(id, {
-        def: { name: 'Claude (plan)', npm: CLAUDE_SUBSCRIPTION_NPM, models: CLAUDE_SUBSCRIPTION_MODELS },
-        models: Object.keys(CLAUDE_SUBSCRIPTION_MODELS),
-      });
-      core.registry.reset();
+      await connectRuntime(id);
       return;
     }
     let known: ResolvedProvider | null = null;
@@ -740,6 +948,27 @@ export async function startServer(
     appSettings.removeProvider(id);
     core.registry.reset();
   };
+
+  /** Agent CLIs and local model servers, as the settings screen shows them. */
+  const runtimesMessage = async (saved = false): Promise<ServerMessage> => {
+    const stored = core.providers.list();
+    return {
+      type: 'runtimes',
+      runtimes: core.runtimes.views((id) => stored[id] !== undefined),
+      local: core.runtimes.localViews(await core.runtimes.detectLocal(), (id) => stored[id]?.models),
+      ...(saved ? { saved: true } : {}),
+    };
+  };
+  const announceRuntimes = (saved = false) =>
+    runtimesMessage(saved).then(broadcast, (error: Error) => console.warn(`runtimes: ${error.message}`));
+
+  const saveRuntimeProvider = (provider: { id: string; def: ProviderDef; models: string[] }) => {
+    core.providers.save(provider.id, { def: provider.def, models: provider.models });
+    appSettings.removeProvider(provider.id);
+    core.registry.reset();
+  };
+  const connectRuntime = async (id: string) => saveRuntimeProvider(await core.runtimes.connect(id));
+  const connectLocalServer = async (id: string) => saveRuntimeProvider(await core.runtimes.localProvider(id));
 
   /** After a ChatGPT sign-in: remember the provider with the models the account may use. */
   const connectChatGptPlan = async () => {
@@ -907,9 +1136,14 @@ export async function startServer(
   const busy = () => activeByChat.size > 0;
   const busyChatIds = () => [...activeByChat.keys()].filter((chatId) => chatId >= 0);
 
-  const queueTurn = (chatId: number, job: (signal: AbortSignal) => Promise<void>, tellClients = true) => {
+  /** Set when the server is closing: nothing new starts, and the queue's rows are left as they are. */
+  let closing = false;
+
+  const queueTurn = (chatId: number, job: (signal: AbortSignal) => Promise<void>, tellClients = true, idle: () => boolean = () => false) => {
     const tail = queues.get(chatId) ?? Promise.resolve();
     const next = tail.then(async () => {
+      // A queue job whose message was paused or dropped meanwhile does nothing, quietly.
+      if (closing || idle()) return;
       await new Promise<void>((resolve) => {
         if (running < MAX_CONCURRENT_TURNS) {
           running++;
@@ -1135,6 +1369,37 @@ export async function startServer(
     };
   };
 
+  // Chat messages wait in the database, so a restart keeps them. What was left over does not
+  // start by itself: the user resumes or drops it.
+  const turnQueue = new TurnQueueStore(core.db);
+  const leftOver = turnQueue.recover();
+  const queueMessage = (): ServerMessage => ({ type: 'queue', items: turnQueue.list().map(queuedView) });
+  const announceQueue = () => broadcast(queueMessage());
+  /** One job takes the chat's oldest waiting message, whichever that is by the time it starts. */
+  const drainChat = (chatId: number) =>
+    queueTurn(
+      chatId,
+      async (signal) => {
+        const item = closing ? undefined : turnQueue.claimNext(chatId);
+        if (!item) return;
+        announceQueue();
+        try {
+          await chatApi.runQueued(item, signal, (messageId) => {
+            turnQueue.setMessage(item.id, messageId);
+            announceQueue();
+          });
+        } finally {
+          // Cut off by the shutdown: the row stays "running" and the next start calls it interrupted.
+          if (!closing) {
+            turnQueue.remove(item.id);
+            announceQueue();
+          }
+        }
+      },
+      true,
+      () => !turnQueue.hasWaiting(chatId),
+    );
+
   const chatApi = createChatApi({
     core,
     config,
@@ -1153,8 +1418,95 @@ export async function startServer(
     },
     settingsChanged: () => broadcast({ type: 'settings', settings: settingsView(), saved: true }),
     agentsChanged: () => broadcast(agentsMessage()),
-    enqueue: (chatId, job) => queueTurn(chatId, job),
+    submitTurn: (chatId, turn) => {
+      turnQueue.add(chatId, turn);
+      announceQueue();
+      drainChat(chatId);
+    },
+    isQueued: (clientId) => turnQueue.hasClient(clientId),
+    channelWaiting: (link, tool) => channels.waitingForPermission(link, tool),
+    channelFinished: (link, replies, error) => channels.turnFinished(link, replies, error),
+    dropQueue: (chatId) => {
+      const had = turnQueue.removeChat(chatId);
+      activeByChat.get(chatId)?.abort();
+      if (had > 0) announceQueue();
+    },
   });
+  // Telegram and Slack as places to talk to a chat.
+  const channelsMessage = (): ServerMessage => ({ type: 'channels', links: channels.views() });
+  const channels: ChannelBridge = new ChannelBridge({
+    db: core.db,
+    chatExists: (chatId) => Boolean(core.chats.getChat(chatId)),
+    chatTitle: (chatId) => {
+      const chat = core.chats.getChat(chatId);
+      if (!chat) return `#${chatId}`;
+      return chat.title || chat.agents.map((name) => (core.agents.names().includes(name) ? core.agents.get(name).displayName || name : name)).join(', ');
+    },
+    submit: (chatId, text, link) => {
+      // As a message typed in the app: a workflow with a chat trigger may take it.
+      const triggered = core.chatTriggers(chatId, text, []);
+      if (triggered.consumed) {
+        core.postUserMessage(chatId, text, []);
+        core.listeners.chatChanged?.(chatId);
+        triggered.run();
+        channels.turnFinished(link, [{ agent: 'workflow', text: 'workflow รับข้อความนี้แล้ว' }]);
+        return;
+      }
+      turnQueue.add(chatId, { text, attachments: [], channel: link });
+      announceQueue();
+      drainChat(chatId);
+    },
+    send: async (link, externalChat, text) => {
+      const token = core.secrets.get(link.tokenSecret);
+      if (!token) throw new Error(`there is no secret "${link.tokenSecret}"`);
+      if (link.kind === 'telegram') await sendTelegram(token, externalChat, text, { apiBase: coreOptions.telegram?.apiBase });
+      else await sendSlack({ apiBase: coreOptions.slack?.apiBase }, token, externalChat, text);
+    },
+    changed: () => {
+      core.syncTelegram();
+      slack.sync(channels.listening('slack'));
+      broadcast(channelsMessage());
+    },
+    report: (message) => broadcast({ type: 'notification', notification: { kind: 'info', title: 'ช่องแชต', body: message } }),
+  });
+  const slack: SlackHub = new SlackHub({
+    ...coreOptions.slack,
+    secret: (name) => core.secrets.get(name),
+    receive: (message) => {
+      void channels.receive(message).catch((error: Error) => console.error(`slack message: ${error.message}`));
+    },
+    status: (secret, error) => {
+      channels.setError(secret, error);
+      broadcast(channelsMessage());
+    },
+  });
+  core.listeners.telegramChannels = () =>
+    channels.listening('telegram').map(({ tokenSecret }) => ({
+      id: `channel/${tokenSecret}`,
+      tokenSecret,
+      chatIds: [],
+      match: 'any',
+      pattern: '',
+      run: async () => {},
+      raw: (message) => {
+        void channels
+          .receive({
+            kind: 'telegram',
+            tokenSecret,
+            externalChat: String(message.chat.id),
+            externalUser: String(message.from?.id ?? ''),
+            direct: message.chat.type === 'private',
+            text: message.text ?? message.caption ?? '',
+            hasFile: [message.photo, message.document, message.voice, message.audio, message.video, message.video_note, message.sticker].some(Boolean),
+            userLabel: message.from?.username ? `@${message.from.username}` : (message.from?.first_name ?? ''),
+            sentAt: new Date(message.date * 1000),
+          })
+          .catch((error: Error) => console.error(`telegram message: ${error.message}`));
+      },
+    }));
+  core.syncTelegram();
+  slack.sync(channels.listening('slack'));
+
   // Workflow messages and approval requests land in a chat outside a turn: clients reload it.
   core.listeners.chatChanged = (chatId) => {
     const [session] = core.chats.sessions(chatId, 1);
@@ -1188,6 +1540,7 @@ export async function startServer(
   };
   core.listeners.skillsChanged = () => {
     broadcast(chatApi.skillsMessage());
+    broadcast(chatApi.mcpSkillsMessage());
     broadcast(agentsMessage());
   };
 
@@ -1678,6 +2031,8 @@ export async function startServer(
             (error: Error) => reply({ type: 'error', message: error.message }),
           );
         } else broadcast(agentsMessage());
+        // Turning a server off or pointing it elsewhere changes which of its skills work.
+        core.listeners.skillsChanged?.();
         break;
       }
       case 'mcp-refresh': {
@@ -1695,7 +2050,7 @@ export async function startServer(
       case 'mcp-delete': {
         core.tools.mcp?.remove(String(message.name));
         broadcast(toolsMessage());
-        broadcast(agentsMessage());
+        core.listeners.skillsChanged?.();
         break;
       }
       case 'tool-preset-delete': {
@@ -1820,7 +2175,7 @@ export async function startServer(
         const time = (value: unknown) => (typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value) ? value : undefined);
         const budget = Number(input.dailyBudgetUsd);
         const kinds = Array.isArray(input.pushKinds) ? input.pushKinds.filter((kind) => ['reminder', 'task-result', 'approval', 'info', 'message'].includes(kind)) : undefined;
-        const known = new Set(core.agents.names());
+        const known = new Set(core.agents.allNames());
         const mutedAgents = Array.isArray(input.mutedAgents)
           ? [...new Set(input.mutedAgents.map(String).filter((name) => known.has(name)))]
           : undefined;
@@ -1894,7 +2249,7 @@ export async function startServer(
         reply({ type: 'profile', profile: core.profile.get() });
         break;
       case 'profile-save':
-        broadcast({ type: 'profile', profile: core.profile.save(message.profile, core.agents.names()), saved: true });
+        broadcast({ type: 'profile', profile: core.profile.save(message.profile, core.agents.allNames()), saved: true });
         break;
       case 'gallery-list': {
         const agent = String(message.agent);
@@ -2048,6 +2403,91 @@ export async function startServer(
         broadcast({ type: 'workflows', workflows: core.workflows.list(), pool: core.triggerPool.list(), nodeTypes: nodeTypesView(), customNodes: core.customNodes.names() });
         break;
       }
+      case 'workspace-preview':
+        previewMigration(migrationDeps, String(message.name), accessChoice(message)).then(
+          (preview) => reply({ type: 'workspace-preview', preview }),
+          (error: Error) => reply({ type: 'error', message: error.message, requestType: message.type }),
+        );
+        break;
+      case 'workspace-migrate':
+        applyMigration(migrationDeps, String(message.name), (Array.isArray(message.copy) ? message.copy : []).map(String), accessChoice(message)).then(
+          (result) => {
+            reply({ type: 'workspace-migrated', result });
+            if (result.switched) broadcast(agentsMessage(result.agent));
+          },
+          (error: Error) => reply({ type: 'error', message: error.message, requestType: message.type }),
+        );
+        break;
+      case 'queue-list':
+        reply(queueMessage());
+        break;
+      case 'queue-pause':
+        if (turnQueue.pause(Number(message.chatId)) > 0) announceQueue();
+        break;
+      case 'queue-resume': {
+        const chatId = Number(message.chatId);
+        const resumed = turnQueue.resume(chatId, message.id === undefined ? undefined : Number(message.id));
+        if (resumed === 0) {
+          reply(queueMessage()); // someone else got there first: show how it is now
+          break;
+        }
+        announceQueue();
+        for (let index = 0; index < resumed; index++) drainChat(chatId);
+        break;
+      }
+      case 'queue-cancel': {
+        const item = turnQueue.get(Number(message.id));
+        if (item?.status === 'running') {
+          activeByChat.get(item.chatId)?.abort(); // the job removes its row as it ends
+        } else if (item) {
+          turnQueue.remove(item.id);
+          announceQueue();
+        } else {
+          reply(queueMessage());
+        }
+        break;
+      }
+      case 'runtimes-list':
+        runtimesMessage().then(reply, (error: Error) => reply({ type: 'error', message: error.message, requestType: message.type }));
+        break;
+      case 'runtime-install':
+      case 'runtime-uninstall': {
+        const adapter = core.runtimes.adapter(String(message.id));
+        // "Install and connect" in one click: nothing is downloaded when it is already here.
+        const connect = message.type === 'runtime-install' && message.connect === true;
+        const work =
+          message.type !== 'runtime-install'
+            ? core.runtimes.managed.uninstall(adapter)
+            : connect && core.runtimes.ready(adapter)
+              ? Promise.resolve()
+              : core.runtimes.managed.install(adapter);
+        // The list goes out at once (it shows "busy") and again when npm is done.
+        void announceRuntimes();
+        (connect
+          ? work.then(async () => {
+              await connectRuntime(adapter.id);
+              broadcast({ type: 'settings', settings: settingsView(), saved: true });
+            })
+          : work
+        ).then(
+          () => void announceRuntimes(true),
+          (error: Error) => {
+            reply({ type: 'error', message: `${adapter.name}: ${error.message}`, requestType: message.type });
+            void announceRuntimes();
+          },
+        );
+        break;
+      }
+      case 'runtime-connect':
+      case 'local-connect':
+        (message.type === 'local-connect' ? connectLocalServer(String(message.id)) : connectRuntime(String(message.id))).then(
+          () => {
+            broadcast({ type: 'settings', settings: settingsView(), saved: true });
+            void announceRuntimes(true);
+          },
+          (error: Error) => reply({ type: 'error', message: error.message, requestType: message.type }),
+        );
+        break;
       case 'packs-list':
         reply(packsMessage());
         break;
@@ -2097,6 +2537,87 @@ export async function startServer(
         })();
         break;
       }
+      case 'channels-list':
+        reply(channelsMessage());
+        break;
+      case 'channel-create':
+      case 'channel-code': {
+        let created: { id: number; code: string; expiresAt: string };
+        if (message.type === 'channel-code') created = channels.newCode(Number(message.id));
+        else {
+          const kind = message.kind;
+          const agent = message.agent ? String(message.agent) : '';
+          if (agent && !core.agents.names().includes(agent)) throw new Error(`Unknown agent "${agent}".`);
+          const chatId = agent ? core.chats.directChat(agent).id : Number(message.chatId);
+          created = channels.create({
+            kind,
+            chatId,
+            tokenSecret: String(message.tokenSecret || (kind === 'slack' ? 'SLACK_BOT_TOKEN' : DEFAULT_TOKEN_SECRET)),
+            ...(kind === 'slack' ? { appSecret: String(message.appSecret || 'SLACK_APP_TOKEN') } : {}),
+          });
+          broadcast(chatApi.chatsMessage());
+        }
+        const kind = channels.views().find((view) => view.id === created.id)!.kind;
+        reply({ type: 'channel-pairing', ...created, kind, command: `${kind === 'slack' ? 'pair' : '/pair'} ${created.code}` });
+        break;
+      }
+      case 'channel-update':
+        channels.setEnabled(Number(message.id), message.enabled === true);
+        break;
+      case 'channel-delete':
+        channels.remove(Number(message.id));
+        break;
+      case 'pack-catalog-refresh':
+        void readCatalog().then(
+          (loaded) => {
+            remoteCatalog = loaded;
+            packs.setRemote(loaded.packs);
+            broadcast(packsMessage());
+          },
+          (error: Error) => reply({ type: 'error', message: error.message, requestType: message.type }),
+        );
+        break;
+      case 'pack-update-preview':
+      case 'pack-update': {
+        const apply = message.type === 'pack-update';
+        const reqId = Number(message.reqId) || 0;
+        const answer = (ok: boolean, errors: string[], report?: PackUpdateView) =>
+          reply({ type: 'pack-update-report', reqId, action: apply ? 'update' : 'preview', ok, ...(report ? { report } : {}), errors });
+        void (async () => {
+          const downloaded =
+            typeof message.url === 'string'
+              ? await fetchPackText(message.url, typeof message.sha256 === 'string' ? message.sha256 : undefined)
+              : undefined;
+          const source = typeof message.source === 'string' ? message.source : downloaded;
+          const id = String(message.id ?? '');
+          const origin = source === undefined ? packs.originOf(id) : 'file';
+          if (!origin) throw new Error(`the catalog has no pack "${id}"; give the new release as a file or a link`);
+          const next = source === undefined ? packs.resolve({ id }).pack : parsePack(source);
+          const result = packs.update(next, origin, apply ? { expect: String(message.digest ?? '') } : undefined);
+          answer(result.errors.length === 0, result.errors, result.report);
+          if (result.updated) {
+            broadcast(agentsMessage());
+            broadcast({ type: 'settings', settings: settingsView() });
+            broadcast(toolsMessage());
+            broadcast(connectionsMessage());
+            broadcast({ type: 'workflows', workflows: core.workflows.list(), pool: core.triggerPool.list(), nodeTypes: nodeTypesView(), customNodes: core.customNodes.names() });
+            broadcast(packsMessage());
+          }
+        })().catch((error: Error) => answer(false, [error.message]));
+        break;
+      }
+      case 'pack-try': {
+        const id = String(message.id ?? '');
+        const pack = packs.installed().find((entry) => entry.id === id);
+        if (!pack) throw new Error('Install the pack first, then try it.');
+        const example = pack.examples?.[Number(message.example || 1) - 1];
+        if (!example) throw new Error(pack.examples?.length ? `This pack has examples 1 to ${pack.examples.length}.` : 'This pack has no example.');
+        if (!core.agents.names().includes(example.agent)) throw new Error(`The example is for agent "${example.agent}", which does not exist here.`);
+        const chat = core.chats.directChat(example.agent);
+        broadcast(chatApi.chatsMessage());
+        reply({ type: 'pack-try', id, agent: example.agent, chatId: chat.id, text: example.prompt });
+        break;
+      }
       case 'pack-remove-preview':
       case 'pack-remove': {
         const apply = message.type === 'pack-remove';
@@ -2124,15 +2645,22 @@ export async function startServer(
         reply({ type: 'agent-presets', presets: agentPresets((name) => Boolean(core.tools.get(name))) });
         break;
       case 'agent-save': {
-        const saved = saveAgentView(message.agent, message.renameFrom);
-        broadcast(agentsMessage(saved));
-        broadcast({ type: 'settings', settings: settingsView() });
+        const save = () => {
+          const saved = saveAgentView(message.agent, message.renameFrom);
+          broadcast(agentsMessage(saved));
+          broadcast({ type: 'settings', settings: settingsView() });
+        };
+        const checking = checkRepoOnPc(message.agent, message.renameFrom);
+        if (checking) checking.then(save).catch((error: Error) => reply({ type: 'error', message: error.message, requestType: message.type }));
+        else save();
         break;
       }
-      case 'agent-delete':
+      case 'agent-delete': {
         if (String(message.name) === OVERSEER_NAME) throw new Error('AI Overseer cannot be deleted.');
+        const ownBrowser = core.agents.names().includes(String(message.name)) ? core.agents.get(String(message.name)).browserProfile : undefined;
         if (deleteAgent(config.agentsDir, String(message.name))) {
           const gone = String(message.name);
+          if (ownBrowser) void core.forgetBrowserProfile(ownBrowser);
           core.chats.forgetAgent(gone);
           core.status.forget(gone);
           core.memos.forget(gone);
@@ -2153,6 +2681,7 @@ export async function startServer(
         broadcast(agentsMessage());
         broadcast({ type: 'settings', settings: settingsView() });
         break;
+      }
       case 'memory-list':
         reply({ type: 'memory', entries: memoryView() });
         break;
@@ -2510,7 +3039,7 @@ export async function startServer(
     } else if (request.method === 'GET' && url.pathname === '/health') {
       // Open to anyone (launcher, Docker/Railway health checks): nothing about use or the PC.
       response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      response.end(JSON.stringify({ ok: true, version: APP_VERSION, api: API_VERSION, minClientApi: MIN_CLIENT_API }));
+      response.end(JSON.stringify({ ok: true, version: APP_VERSION, api: API_VERSION, minClientApi: MIN_CLIENT_API, ...runningSource }));
     } else {
       response.writeHead(404).end();
     }
@@ -2574,25 +3103,32 @@ export async function startServer(
         } else {
           role = 'client';
           clients.add(socket);
-          const welcome: ServerMessage = {
-            type: 'welcome',
-            agents: core.agents.list(),
-            defaultAgent: core.defaultAgentName() ?? '',
-            pcOnline: pc.online,
-            pcConsents: pc.pendingConsents().map(consentView),
-            busy: busy(),
-            busyChat: busyChatIds()[0] ?? null,
-            busyChats: busyChatIds(),
-            pendingPermissions: broker.pending().map((request) => {
-              const chatId = requestChats.get(request.id);
-              return chatId === undefined ? request : { ...request, chatId };
-            }),
-            ui: appSettings.ui,
-            version: APP_VERSION,
-            api: API_VERSION,
-            minClientApi: MIN_CLIENT_API,
-          };
-          socket.send(JSON.stringify(welcome));
+          // Nothing above this handler catches: a throw here would end the whole server.
+          try {
+            const welcome: ServerMessage = {
+              type: 'welcome',
+              agents: core.agents.list(),
+              defaultAgent: core.defaultAgentName() ?? '',
+              pcOnline: pc.online,
+              pcConsents: pc.pendingConsents().map(consentView),
+              busy: busy(),
+              busyChat: busyChatIds()[0] ?? null,
+              busyChats: busyChatIds(),
+              pendingPermissions: broker.pending().map((request) => {
+                const chatId = requestChats.get(request.id);
+                return chatId === undefined ? request : { ...request, chatId };
+              }),
+              ui: appSettings.ui,
+              version: APP_VERSION,
+              api: API_VERSION,
+              minClientApi: MIN_CLIENT_API,
+            };
+            socket.send(JSON.stringify(welcome));
+            if (turnQueue.list().some((item) => item.status !== 'waiting' && item.status !== 'running')) socket.send(JSON.stringify(queueMessage()));
+          } catch (error) {
+            console.error(`welcome: ${(error as Error).message}`);
+            socket.close(1011, 'the server could not answer; see its log');
+          }
         }
         return;
       }
@@ -2658,12 +3194,22 @@ export async function startServer(
   // Calendar push subscriptions plus the 15-minute delta poll that covers dropped pushes.
   core.calendarSync.start(Math.max(5, config.calendarSyncMinutes) * 60_000);
 
+  const stopped = leftOver.held + leftOver.interrupted;
+  if (stopped > 0) {
+    core.notify({
+      kind: 'info',
+      title: 'มีข้อความค้างในคิว',
+      body: `${stopped} ข้อความค้างจากก่อนเซิร์ฟเวอร์ปิด${leftOver.interrupted > 0 ? ` (${leftOver.interrupted} ถูกขัดจังหวะกลางคัน)` : ''} — เปิดแชตเพื่อกดทำต่อหรือยกเลิก`,
+    });
+  }
+
   const mimi: MimiServer = {
     core,
     pc,
     port: (server.address() as AddressInfo).port,
     someoneLooking: () => [...presence.values()].some((seen) => seen.visible),
     async close() {
+      closing = true;
       tunnel.stop();
       clearInterval(heartbeat);
       clearInterval(backupTimer);
@@ -2672,6 +3218,7 @@ export async function startServer(
       for (const socket of wss.clients) socket.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await slack.close();
       await Promise.allSettled([...queues.values()]);
       await core.close();
     },

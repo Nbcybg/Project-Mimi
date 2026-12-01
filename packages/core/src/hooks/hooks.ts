@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import '@mimi/shared'; // turns off the lookup of programs in the current folder (Windows)
 import fs from 'node:fs';
 import { z } from 'zod';
 

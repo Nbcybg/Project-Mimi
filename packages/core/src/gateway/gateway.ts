@@ -7,6 +7,7 @@ import { AuthLimiter, clientAddress } from '../server/auth-limiter.ts';
 import { serveAssetLinks } from '../server/assetlinks.ts';
 import { allowedOrigins, applyCors, originAllowed } from '../server/cors.ts';
 import { APP_VERSION, servePublicAssets } from '../server/public-assets.ts';
+import { sourceInfo } from '../server/source-info.ts';
 import { NativePushSender, nativePushConfig } from '../notify/native-push.ts';
 import type { NativePushTransport } from '../notify/notifications.ts';
 import type { RelayRequest } from '../notify/push-relay.ts';
@@ -249,6 +250,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   };
 
   const corsOrigins = options.allowedOrigins ?? allowedOrigins();
+  const runningSource = sourceInfo();
   const handle = async (request: http.IncomingMessage, response: http.ServerResponse) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const method = request.method ?? 'GET';
@@ -261,7 +263,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       return;
     }
     if (method === 'GET' && url.pathname === '/health') {
-      sendJson(response, 200, { ok: true, version: APP_VERSION, api: API_VERSION, minClientApi: MIN_CLIENT_API, accounts: true });
+      sendJson(response, 200, { ok: true, version: APP_VERSION, api: API_VERSION, minClientApi: MIN_CLIENT_API, accounts: true, ...runningSource });
       return;
     }
 

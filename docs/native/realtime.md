@@ -193,6 +193,55 @@ Chat (ChatView)             id, kind: direct|group, agents[], title, preview, un
 (id จาก `POST /api/upload`); `chatId` ที่ไม่มีจริง = `error` code `E-CONFIG`
 ถ้า workflow ที่มี chat trigger รับข้อความไป agent จะไม่ตอบ (ได้แค่ `chat-message` ของผู้ใช้ ไม่มี `busy`)
 
+### 4.6 คิวที่เก็บในฐานข้อมูล (schema 25)
+
+ทุก `chat-send` ที่ต้องให้ agent ตอบเป็นหนึ่งแถวในคิว (FIFO ต่อแชต) แถวถูกลบเมื่อ turn จบ
+
+```json
+{"type":"queue-list"}
+{"type":"queue-pause","chatId":1}              // พักที่ยังรออยู่ · ตัวที่กำลังตอบทำต่อ · ข้อความใหม่ของแชตนี้ต่อท้ายแบบพัก
+{"type":"queue-resume","chatId":1}             // ทำต่อทุกแถวที่หยุด ตามลำดับเดิม ("id": ทำต่อแถวเดียว)
+{"type":"queue-cancel","id":7}                 // ทิ้ง · ถ้ากำลังตอบ = หยุด
+// เซิร์ฟเวอร์: ส่ง "ทั้งคิว" ทุกครั้งที่เปลี่ยน และหลัง welcome ถ้ามีแถวที่หยุดค้างอยู่
+{"type":"queue","items":[{"id":7,"chatId":1,"status":"held","text":"…","attachments":0,"sent":false,"clientId":"c-2","createdAt":"…"}]}
+```
+
+`status`: `waiting` · `running` · `paused` (ผู้ใช้พัก) · `held` (รออยู่ตอนเซิร์ฟเวอร์ปิด) · `interrupted` (กำลังตอบตอนเซิร์ฟเวอร์ปิด)
+`sent: true` = ข้อความผู้ใช้อยู่ในแชตแล้ว การ resume จะส่งซ้ำ แอปควรถามก่อน · แถวที่หายไปโดยที่ `sent` ยังเป็น false และ
+สถานะล่าสุดไม่ใช่ `running` = ถูกทิ้ง แอปควรเอา bubble "กำลังส่ง" ออก · `chat-send` ที่ `clientId` ยังอยู่ในคิว = `chat-ack` `duplicate: true`
+
+### 4.8 โฟลเดอร์ต่อ agent และ shell policy (schema 26)
+
+`AgentView` มี `privateWorkspace`, `shellPolicy: "default"|"off"|"ask"|"normal"`, `overseerPowers`, `sharedFolderRead`,
+`folders: [{path, access: "read"|"write"}]` และ `offTools: [{name, reason}]` (เซิร์ฟเวอร์ส่งเท่านั้น) — ส่งมาเสมอ
+ตอน `agent-save`: ไม่ใส่ฟิลด์ = คงเดิม · ปิดต้องส่ง `false` · agent **ใหม่**ที่ไม่ใส่ `privateWorkspace` = **แยกโฟลเดอร์เสมอ**
+(แยกไม่ได้ = `error` บอกให้ผู้ใช้เลือกเอง ไม่เปลี่ยนเป็นโฟลเดอร์รวมให้) · `workspace-preview` / `workspace-migrate` รับ `sharedFolderRead`, `folders` ด้วย ·
+agent เดิมที่ใช้โฟลเดอร์รวม ส่ง `privateWorkspace: true` จะถูกปฏิเสธ ต้องใช้:
+
+```json
+{"type":"workspace-preview","name":"mimi"}                         // "shell": "off"|"ask"|"normal" ถ้าผู้ใช้เลือก
+// ← {"type":"workspace-preview","preview":WorkspacePreviewView}
+{"type":"workspace-migrate","name":"mimi","copy":["reports/q4.txt"]} // เฉพาะ path ที่อยู่ใน preview.files
+// ← {"type":"workspace-migrated","result":{"switched":true,"copied":[…],"kept":[…],"failed":[]}}
+```
+
+PC protocol: `hello.workspaces: true` · `tool-exec.workspace` = ชื่อ agent · `workspaceShell` = policy อนุญาตคำสั่ง ·
+`workspaceSharedRead`, `workspaceFolders` = สิ่งที่เติมให้ (PC ตรวจกับ `ALLOWED_DIRS` ของตัวเอง ไม่ผ่านอันเดียว = ปฏิเสธคำสั่ง) ·
+core ไม่ส่งงานที่มี `workspace` ให้ PC agent ที่ไม่ได้ประกาศ `workspaces`
+
+**โฟลเดอร์ทำงาน**: `AgentPresetView.requiresFolder: "repo"|"folder"` = แบบที่ต้องเลือกโฟลเดอร์ตอนสร้าง · `AgentView.workingFolder`
+(`""` = ไม่มี · ไม่ใส่ตอน save = คงเดิม) และ `requiresFolder` · `agent-save` ของ agent ที่ต้องมีโฟลเดอร์แต่ไม่มี (หรือเป็น `repo`
+ที่ไม่มี `.git`) ได้ `error` · แอปต้องส่ง `requiresFolder` + `workingFolder` ตอนคัดลอกแบบ (ถ้าไม่ส่ง เซิร์ฟเวอร์จับจาก `systemPrompt`
+ที่ตรงกับแบบ) · เมื่อ PC ต่ออยู่ การตรวจ `.git` ถาม PC จึงตอบช้ากว่า save ปกติ · PC protocol: `tool-exec.workingFolder`
+(ส่งได้ทั้งมีและไม่มี `workspace` · PC ตรวจกับ `ALLOWED_DIRS` ของตัวเอง) และไม่ส่งให้ PC ที่ไม่ประกาศ `workspaces` ·
+`git_status` / `git_diff` / `git_log` ของงานที่มี `workspace` รันได้เมื่อมี `workingFolder` เท่านั้น (`tools/git-confined.ts`)
+
+### 4.7 runtime ภายนอก (CLI / โมเดลในเครื่อง)
+
+`runtimes-list` → `runtimes {runtimes: RuntimeView[], local: LocalServerView[]}` · `runtime-connect {id}` · `runtime-install {id}`
+(ดาวน์โหลดและรันโค้ดของบุคคลที่สาม แอปต้องให้ผู้ใช้ยืนยัน) · `runtime-uninstall {id}` · `local-connect {id}` ·
+ยกเลิกการเชื่อมต่อใช้ `provider-remove {id: providerId}` · ชนิดข้อมูลอยู่ใน `packages/shared/src/protocol.ts`
+
 ## 5. ขออนุญาตใช้เครื่องมือ (permission)
 
 ```json

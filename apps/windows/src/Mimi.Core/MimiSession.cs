@@ -99,12 +99,12 @@ public sealed class MimiSession : IDisposable
         if (finished != done.Task)
         {
             ui.Post(() => asks.Remove(entry));
-            throw new TimeoutException("เซิร์ฟเวอร์ไม่ตอบ");
+            throw new TimeoutException(Loc.T("session.the_server_did_not_respond"));
         }
         var answer = done.Task.Result;
         if (answer.TryGetProperty("type", out var kind) && kind.GetString() == "error" && reply != "error")
         {
-            throw new InvalidOperationException(answer.TryGetProperty("message", out var message) ? message.GetString() : "ผิดพลาด");
+            throw new InvalidOperationException(answer.TryGetProperty("message", out var message) ? message.GetString() : Loc.T("common.failed"));
         }
         return answer;
     }
@@ -172,7 +172,7 @@ public sealed class MimiSession : IDisposable
     {
         if (chat.Title.Length > 0) return chat.Title;
         var names = chat.AgentNames.Select(AgentName).ToList();
-        return names.Count > 0 ? string.Join(", ", names) : $"แชต #{chat.Id}";
+        return names.Count > 0 ? string.Join(", ", names) : Loc.T("session.chat", ("id", chat.Id));
     }
 
     private void OnState(SocketState next)

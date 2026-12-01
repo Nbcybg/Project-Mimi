@@ -103,7 +103,7 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
             if (!health.Ok) throw new MimiHttpException(HttpStatusCode.BadGateway, "not Mimi");
             if (health.MinClientApi > ClientApi.Version)
             {
-                Error = $"เซิร์ฟเวอร์นี้ (Mimi {health.Version}) ต้องใช้แอปที่ใหม่กว่านี้ กรุณาอัปเดตแอป";
+                Error = Loc.T("connect.this_server_mimi_needs_a_newer", ("version", health.Version));
                 return;
             }
             Server = address;
@@ -114,7 +114,7 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
         }
         catch (Exception problem) when (problem is HttpRequestException or MimiHttpException or TaskCanceledException or System.Text.Json.JsonException or UriFormatException)
         {
-            Error = "ติดต่อเซิร์ฟเวอร์นี้ไม่ได้ หรือไม่ใช่เซิร์ฟเวอร์ Mimi";
+            Error = Loc.T("connect.could_not_reach_this_server_or");
         }
         finally
         {
@@ -153,13 +153,13 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
         var value = Token.Trim();
         if (value.Length == 0)
         {
-            Error = "ใส่รหัสผ่านของ Mimi (MIMI_TOKEN ของเครื่องที่รัน core)";
+            Error = Loc.T("connect.enter_your_mimi_password_the_mimi");
             return;
         }
         // A header cannot carry it, and the likely cause is a keyboard still set to Thai: say that, not "no server".
         if (value.Any(character => character > 127))
         {
-            Error = "รหัสผ่านมีตัวอักษรที่ไม่ใช่ภาษาอังกฤษ — ตรวจแป้นพิมพ์ (อาจยังเป็นภาษาไทยอยู่) แล้วใส่ใหม่";
+            Error = Loc.T("connect.the_password_contains_non_english");
             return;
         }
         // A core has no login endpoint: a call that needs the token tells right from wrong (auth 2).
@@ -171,12 +171,12 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
         }
         catch (MimiHttpException problem) when (problem.Status == HttpStatusCode.Unauthorized)
         {
-            Error = "รหัสผ่านไม่ถูกต้อง (หรือผิดหลายครั้งเกินไป รอ 15 นาทีแล้วลองใหม่)";
+            Error = Loc.T("connect.wrong_password_or_too_many_wrong");
             return;
         }
         catch (Exception problem) when (problem is HttpRequestException or MimiHttpException or TaskCanceledException)
         {
-            Error = $"ติดต่อเซิร์ฟเวอร์ไม่ได้: {problem.Message}";
+            Error = Loc.T("connect.could_not_reach_the_server", ("message", problem.Message));
             return;
         }
         Token = "";
@@ -188,7 +188,7 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
         var name = Username.Trim();
         if (name.Length == 0 || Password.Length == 0)
         {
-            Error = "ใส่ชื่อผู้ใช้และรหัสผ่าน";
+            Error = Loc.T("connect.enter_the_user_name_and_password");
             return;
         }
         var login = new MimiApi(api.Http, () => Server, () => null);
@@ -204,21 +204,21 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
         catch (MimiHttpException problem) when (problem.TwoFactor)
         {
             NeedsCode = true;
-            Error = NeedsCode && Code.Length > 0 ? problem.Message : "ใส่รหัส 6 หลักจากแอป authenticator (หรือรหัสกู้คืน)";
+            Error = NeedsCode && Code.Length > 0 ? problem.Message : Loc.T("connect.enter_the_6_digit_code_from");
         }
         catch (MimiHttpException problem)
         {
             Error = problem.Status switch
             {
-                HttpStatusCode.Unauthorized => "ชื่อผู้ใช้ รหัสผ่าน หรือรหัสไม่ถูกต้อง",
-                HttpStatusCode.TooManyRequests => "ลองผิดหลายครั้งเกินไป รอสักพักแล้วลองใหม่",
-                HttpStatusCode.ServiceUnavailable => "เซิร์ฟเวอร์ไม่ว่าง ลองใหม่อีกครั้ง",
+                HttpStatusCode.Unauthorized => Loc.T("connect.wrong_user_name_password_or_code"),
+                HttpStatusCode.TooManyRequests => Loc.T("connect.too_many_wrong_tries_wait_a"),
+                HttpStatusCode.ServiceUnavailable => Loc.T("connect.the_server_is_busy_try_again"),
                 _ => problem.Message,
             };
         }
         catch (Exception problem) when (problem is HttpRequestException or TaskCanceledException)
         {
-            Error = $"ติดต่อเซิร์ฟเวอร์ไม่ได้: {problem.Message}";
+            Error = Loc.T("connect.could_not_reach_the_server", ("message", problem.Message));
         }
     }
 
@@ -241,7 +241,7 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
         }
         catch (InvalidOperationException problem)
         {
-            Error = $"เปิดเซิร์ฟเวอร์ในเครื่องนี้ไม่ได้: {problem.Message}";
+            Error = Loc.T("common.could_not_start_the_server_on", ("message", problem.Message));
             return;
         }
         finally
@@ -252,7 +252,7 @@ public sealed partial class ConnectViewModel(MimiApi api) : ObservableObject
         await Check();
         if (Step != ConnectStep.Token)
         {
-            if (Error.Length == 0) Error = "เซิร์ฟเวอร์ในเครื่องนี้เป็นแบบหลายบัญชี — เข้าสู่ระบบด้วยชื่อผู้ใช้";
+            if (Error.Length == 0) Error = Loc.T("connect.the_server_on_this_computer_has");
             return;
         }
         Token = ready.Token;

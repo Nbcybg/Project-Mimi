@@ -11,6 +11,12 @@ export interface MeshContext {
   hop: number;
 }
 
+/** A folder a private agent was given besides its own (a project folder). */
+export interface FolderGrant {
+  path: string;
+  access: 'read' | 'write';
+}
+
 export interface ToolContext {
   traceId: string;
   thread: string;
@@ -24,6 +30,21 @@ export interface ToolContext {
    * (any folder in `allowedDirs`); otherwise `cwd` must lie inside one of them as well.
    */
   projectRoots?: string[];
+  /** Set when this call is confined to an agent's own folder: the agent it is. The PC agent confines it on its side too. */
+  workspace?: string;
+  /** The shared folder of a confined call. */
+  sharedDir?: string;
+  /** A confined agent whose shell policy allows commands (which the folders do not hold). */
+  workspaceShell?: boolean;
+  /** Browser tools: the id of the agent's own browser profile; left out, the shared one. */
+  browserProfile?: string;
+  /** Folders a confined call may read and never write. Only tools known not to write see them in `allowedDirs`. */
+  readOnlyDirs?: string[];
+  /** What was granted to the confined agent, for the machine that runs the call to check against its own folders. */
+  workspaceSharedRead?: boolean;
+  workspaceFolders?: FolderGrant[];
+  /** The folder the agent's relative paths start from (its repository, the folder it manages), checked where the call runs. */
+  workingFolder?: string;
   signal?: AbortSignal;
   mesh?: MeshContext;
   /** The stored assistant message that made this call; files the tool sends are shown under it. */
@@ -35,6 +56,8 @@ export interface ToolContext {
 }
 
 export interface ToolDefinition<Input = unknown> extends ToolSpec {
+  /** For a preset: the tool it is made of (rules about what a tool can reach follow this name). */
+  presetOf?: string;
   inputSchema: z.ZodType<Input>;
   /** One line shown in permission prompts. */
   summarize(input: Input): string;

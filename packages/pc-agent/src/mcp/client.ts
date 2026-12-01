@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import '@mimi/shared'; // turns off the lookup of programs in the current folder (Windows)
 
 /**
  * A small Model Context Protocol client (JSON-RPC 2.0), written against the spec
@@ -63,11 +64,13 @@ export class StdioLink implements McpLink {
 
   constructor(command: string, args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv }) {
     // Windows: through cmd.exe, so `npx` / `uvx` (.cmd shims) start like in a terminal.
+    // cmd looks in its folder first for a bare name, so this child gets the setting that stops
+    // that (the shims' own `node` is covered too). A script in that folder is named `.\name.cmd`.
     this.child =
       process.platform === 'win32'
         ? spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${[command, ...args].map(quoteWin).join(' ')}"`], {
             cwd: options.cwd,
-            env: options.env,
+            env: { ...options.env, NoDefaultCurrentDirectoryInExePath: '1' },
             windowsVerbatimArguments: true,
             windowsHide: true,
           })
@@ -389,6 +392,8 @@ export class McpClient {
   private nextId = 1;
   private closedWith?: Error;
   serverInfo?: { name?: string; version?: string };
+  /** What the server said it can do, from `initialize`. */
+  capabilities: { resources?: unknown; extensions?: Record<string, unknown> } = {};
   /** Called once when the connection is gone (server exited, closed). */
   onClose?: (error: Error) => void;
 
@@ -406,8 +411,9 @@ export class McpClient {
         'initialize',
         { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'mimi', version: '0.1.0' } },
         { timeoutMs },
-      )) as { protocolVersion?: string; serverInfo?: { name?: string; version?: string } };
+      )) as { protocolVersion?: string; serverInfo?: { name?: string; version?: string }; capabilities?: McpClient['capabilities'] };
       client.serverInfo = result.serverInfo;
+      client.capabilities = result.capabilities ?? {};
       link.protocolVersion = result.protocolVersion ?? MCP_PROTOCOL_VERSION;
       await client.notify('notifications/initialized');
       return client;

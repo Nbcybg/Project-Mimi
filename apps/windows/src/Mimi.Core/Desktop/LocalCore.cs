@@ -77,7 +77,12 @@ public sealed class LocalCore : IDisposable
             if (starting is not null) return starting.Task;
             done = starting = new TaskCompletionSource<LocalCoreReady>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
-        var start = new ProcessStartInfo(launch.Node)
+        if (Programs.Resolve(launch.Node) is not { } node)
+        {
+            Fail(done, Loc.T("core.could_not_start_node_was_not", ("node", launch.Node)));
+            return done.Task;
+        }
+        var start = new ProcessStartInfo(node)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -103,7 +108,7 @@ public sealed class LocalCore : IDisposable
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            Fail(done, $"เปิด node ไม่ได้: {error.Message}");
+            Fail(done, Loc.T("core.could_not_start_node", ("message", error.Message)));
             return done.Task;
         }
         lock (gate) process = child;
@@ -138,7 +143,7 @@ public sealed class LocalCore : IDisposable
                 starting = null;
             }
             // A host that handed over to a Mimi already running ends at once with 0: that is not a failure.
-            if (!done.Task.IsCompleted) Fail(done, lastError.Length > 0 ? lastError : $"core หยุดไปก่อนพร้อม (รหัส {code})");
+            if (!done.Task.IsCompleted) Fail(done, lastError.Length > 0 ? lastError : Loc.T("core.the_core_stopped_before_it_was", ("code", code)));
             else if (!asked && done.Task.IsCompletedSuccessfully && !done.Task.Result.External) Ended?.Invoke(code);
             child.Dispose();
         };
@@ -147,7 +152,7 @@ public sealed class LocalCore : IDisposable
         _ = Task.Delay(timeout ?? TimeSpan.FromSeconds(60)).ContinueWith(_ =>
         {
             if (done.Task.IsCompleted) return;
-            Fail(done, "core ไม่ตอบภายในเวลาที่กำหนด");
+            Fail(done, Loc.T("core.the_core_did_not_respond_in"));
             _ = Stop();
         }, TaskScheduler.Default);
         return done.Task;

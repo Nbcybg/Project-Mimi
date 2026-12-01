@@ -24,13 +24,13 @@ namespace Mimi.App.Views;
 /// </summary>
 internal sealed partial class SetupWizard : UserControl
 {
-    private static readonly string[] Steps = ["เริ่มใช้งาน", "งานแรก", "ลองเลย"];
+    private static string[] Steps => [Loc.T("setup.get_started"), Loc.T("setup.first_job"), Loc.T("setup.try_it")];
 
     /// <summary>คู่มือบน GitHub ที่ปุ่ม "ดูวิธี" ของทาง Claude เปิดให้ (docs/user-guide.md).</summary>
     private const string GuideUrl = "https://github.com/Nbcybg/Project-Mimi/blob/main/docs/user-guide.md";
 
     /// <summary>ประโยคไทยแทน error ดิบของทางผู้ให้บริการ (งาน 2): บอกสิ่งที่ตรวจเองได้ ไม่โชว์ JSON หรือคำของเซิร์ฟเวอร์.</summary>
-    private const string ConnectHint = "เชื่อมต่อไม่ได้ — ตรวจว่า API key ถูกต้องและเครื่องนี้ออกอินเทอร์เน็ตได้";
+    private static string ConnectHint => Loc.T("setup.could_not_connect_check_that_the");
 
     private readonly App app;
     private readonly MimiSession session;
@@ -39,14 +39,21 @@ internal sealed partial class SetupWizard : UserControl
     private readonly ContentControl body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly Button back;
     private readonly Button next;
-    private readonly TextBlock note = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    // Selectable: an error can carry a command to paste into a terminal.
+    private readonly TextBlock note = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private JsonElement settings;
     private List<JsonElement> presets = [];
     private List<JsonElement> agents = [];
+    // Ollama / LM Studio ที่เซิร์ฟเวอร์ตรวจเจอ: เสนอให้ใช้ได้ในคลิกเดียว (เซิร์ฟเวอร์รุ่นเก่าไม่ตอบ = ไม่มีการ์ด)
+    private List<JsonElement> localServers = [];
     private int step;
     private string jobKey = "reply";
     private string created = "";
     private string createdShown = "";
+    // โฟลเดอร์ที่ผู้ใช้เลือกให้งานไฟล์ (เติมเป็นโฟลเดอร์โปรเจกต์ของ agent ที่สร้าง)
+    private string jobFolder = "";
+    // งานที่ผู้ช่วยซึ่งเพิ่งสร้าง (created) เตรียมไว้ให้
+    private string createdJob = "";
     private string? authUrl;
     // รอผลการเชื่อมต่อผู้ให้บริการอยู่: error ของ provider-connect เป็น asynchronous (ไม่มี requestType
     // จากเซิร์ฟเวอร์) ใช้ธงนี้แปลงเป็นประโยคไทยแทนการโชว์ข้อความดิบ (งาน 2)
@@ -61,11 +68,11 @@ internal sealed partial class SetupWizard : UserControl
         this.session = session;
         this.lookups = lookups;
         AutomationProperties.SetAutomationId(this, "SetupWizard");
-        back = Ui.Button("ย้อนกลับ", () => Go(step - 1), "ghost", "SetupBack");
-        next = Ui.Button("ถัดไป", () => Go(step + 1), "pri", "SetupNext");
-        var close = Ui.Button("ข้าม / ปิด", Finish, "ghost", "SetupClose", "ปิดตัวช่วย (เปิดใหม่ได้ที่เมนู ☰ → ตัวช่วยตั้งค่า)");
+        back = Ui.Button(Loc.T("common.back"), () => Go(step - 1), "ghost", "SetupBack");
+        next = Ui.Button(Loc.T("common.next"), () => Go(step + 1), "pri", "SetupNext");
+        var close = Ui.Button(Loc.T("setup.skip_close"), Finish, "ghost", "SetupClose", Loc.T("setup.close_the_assistant_reopen_from_setup"));
         var head = new StackPanel { Spacing = 8, Padding = new Thickness(16, 14, 16, 8) };
-        head.Children.Add(Ui.Title("ตั้งค่าเริ่มต้น Mimi", 18));
+        head.Children.Add(Ui.Title(Loc.T("setup.set_up_mimi"), 18));
         head.Children.Add(new ScrollViewer { Content = chips, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled });
         var foot = new Grid { Padding = new Thickness(16, 8, 16, 12), ColumnSpacing = 6, BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 1, 0, 0) };
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -77,7 +84,8 @@ internal sealed partial class SetupWizard : UserControl
         Grid.SetColumn(next, 3);
         foot.Children.Add(back);
         foot.Children.Add(next);
-        var root = new Grid { Background = Theme.Brush("Bg") };
+        // No background of its own: the window's weave shows behind the wizard.
+        var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -98,14 +106,17 @@ internal sealed partial class SetupWizard : UserControl
     /// <summary>ปิดแล้ว (ทำเสร็จหรือข้าม): หน้าแชตเปิดต่อ</summary>
     public event Action? Closed;
 
-    public void Open(int at = 0)
+    public void Open(int at = 0, string? job = null)
     {
         step = at;
+        if (job is not null) jobKey = job;
         created = "";
         createdShown = "";
+        jobFolder = "";
         session.Send(ClientFrames.Simple("settings-get"));
         session.Send(ClientFrames.Simple("agent-presets"));
         session.Send(ClientFrames.Simple("agents-list"));
+        session.Send(ClientFrames.Simple("runtimes-list"));
         Paint();
     }
 
@@ -117,6 +128,12 @@ internal sealed partial class SetupWizard : UserControl
                 settings = json.At("settings").Clone();
                 connecting = false; // a settings broadcast means the connection took
                 break;
+            case "runtimes":
+                var found = json.A("local").Select(server => server.Clone()).ToList();
+                // วาดใหม่เฉพาะเมื่อเปลี่ยนจริง: ไม่ลบสิ่งที่กำลังพิมพ์อยู่ในช่อง API key
+                if (found.Select(server => server.GetRawText()).SequenceEqual(localServers.Select(server => server.GetRawText()))) return;
+                localServers = found;
+                break;
             case "agent-presets":
                 presets = json.A("presets").Select(preset => preset.Clone()).ToList();
                 break;
@@ -125,7 +142,13 @@ internal sealed partial class SetupWizard : UserControl
                 break;
             case "provider-auth-url":
                 authUrl = json.S("url");
-                if (authUrl.Length > 0) Process.Start(new ProcessStartInfo(authUrl) { UseShellExecute = true });
+                if (authUrl.Length == 0) break;
+                if (Mimi.Core.Desktop.WebLinks.Safe(authUrl) is not { } signIn)
+                {
+                    Note(Loc.T("setup.refused_sign_in_link"), "Bad");
+                    return;
+                }
+                Process.Start(new ProcessStartInfo(signIn) { UseShellExecute = true });
                 break;
             case "error" when Visibility == Visibility.Visible:
                 // The core's provider-connect failure is asynchronous and carries no requestType: the flag says whose error this is.
@@ -163,7 +186,7 @@ internal sealed partial class SetupWizard : UserControl
                 // งาน 1: สร้างไม่สำเร็จก็ไปขั้นถัดไปได้อยู่ — บอกสาเหตุแล้วปล่อยให้เดินต่อ
                 created = "";
                 var why = json.S("message");
-                return $"สร้างผู้ช่วยไม่สำเร็จ{(why.Length > 0 ? $" ({why})" : "")} — ยังไปขั้นถัดไปได้ แล้วลองใหม่ได้ที่หน้า \"ผู้ช่วย\"";
+                return Loc.T("setup.could_not_create_the_assistant_you", ("reason", (why.Length > 0 ? $" ({why})" : "")));
             default:
                 return json.S("message");
         }
@@ -180,7 +203,7 @@ internal sealed partial class SetupWizard : UserControl
         if (to < 0 || to >= Steps.Length) return;
         if (to > step && !Ready(step))
         {
-            Note("เชื่อมต่อผู้ให้บริการและเลือกโมเดลหลักก่อน", "Warn");
+            Note(Loc.T("setup.connect_a_provider_and_choose_the"), "Warn");
             return;
         }
         step = to;
@@ -246,7 +269,7 @@ internal sealed partial class SetupWizard : UserControl
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
             Padding = new Thickness(12, 10, 12, 10),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(18),
             Background = Theme.Brush("Panel"),
             BorderBrush = Theme.Brush("Line"),
         };
@@ -256,12 +279,12 @@ internal sealed partial class SetupWizard : UserControl
 
     private void ProviderStep(StackPanel panel)
     {
-        panel.Children.Add(Ui.Hint("เลือกวิธีให้ Mimi คุยกับโมเดล — ใช้แผนรายเดือนที่จ่ายอยู่ก็ได้ ไม่ต้องมี API key · คีย์ (ถ้าใช้) เก็บในเครื่องที่รัน Mimi เท่านั้น"));
+        panel.Children.Add(Ui.Hint(Loc.T("setup.choose_how_mimi_talks_to_a")));
         var connected = Connected.ToList();
         if (connected.Count > 0)
         {
-            panel.Children.Add(Ui.Pill($"เชื่อมต่อแล้ว: {string.Join(", ", connected.Select(provider => provider.S("name") is { Length: > 0 } name ? name : provider.S("id")))}", "Ok"));
-            var model = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "เลือกโมเดลหลักสำหรับแชต" };
+            panel.Children.Add(Ui.Pill(Loc.T("setup.connected", ("list", string.Join(", ", connected.Select(provider => provider.S("name") is { Length: > 0 } name ? name : provider.S("id"))))), "Ok"));
+            var model = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = Loc.T("setup.choose_the_main_model_for_chat") };
             AutomationProperties.SetAutomationId(model, "SetupModel");
             foreach (var (value, label) in lookups.Get("models-only")) model.Items.Add(new ComboBoxItem { Content = label, Tag = value });
             model.SelectedItem = model.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == settings.S("defaults.model"));
@@ -269,60 +292,76 @@ internal sealed partial class SetupWizard : UserControl
             {
                 if (model.SelectedItem is ComboBoxItem item) session.Send(ClientFrames.Json("settings-save", new JsonObject { ["defaults"] = new JsonObject { ["model"] = (string)item.Tag } }));
             };
-            panel.Children.Add(Ui.Field("โมเดลหลัก (ใช้กับงานที่ไม่ได้เลือกโมเดลเอง)", model, settings.S("defaults.model").Length == 0 ? "เลือกโมเดลหลักก่อนไปขั้นต่อไป" : null));
+            panel.Children.Add(Ui.Field(Loc.T("setup.main_model_used_when_nothing_else"), model, settings.S("defaults.model").Length == 0 ? Loc.T("setup.choose_a_main_model_before_the") : null));
         }
         else
         {
             // ขั้น 0 บอกชัดว่ายังขาดอะไร แทนการรอให้กด "ถัดไป" แล้วเจอคำเตือน (งาน ease of use ของ step 0)
-            panel.Children.Add(Ui.Pill(settings.ValueKind == JsonValueKind.Object ? "ยังไม่ได้เชื่อมต่อผู้ให้บริการโมเดล — เลือกทางด้านล่าง" : "กำลังโหลดการตั้งค่า…", "Todo"));
+            panel.Children.Add(Ui.Pill(settings.ValueKind == JsonValueKind.Object ? Loc.T("setup.no_model_provider_connected_yet_choose") : Loc.T("setup.loading_settings"), "Todo"));
+        }
+        // โมเดลที่รันอยู่ในเครื่องแล้ว: ทางที่สั้นที่สุด จึงขึ้นก่อน
+        foreach (var server in localServers.Where(server => server.B("running") && !server.B("connected") && server.A("models").Any()))
+        {
+            var id = server.S("id");
+            var name = server.S("name");
+            panel.Children.Add(ChoiceCard(Loc.T("setup.found_on_this_computer", ("name", name)), Loc.T("setup.model_s_usable_without_an_api", ("count", server.A("models").Count())),
+                Ui.Button(Loc.T("common.using", ("name", name)), () =>
+                {
+                    session.Send(ClientFrames.Json("local-connect", new JsonObject { ["id"] = id }));
+                    Note(Loc.T("setup.connecting", ("name", name)), "Muted");
+                    Later();
+                }, "pri", $"SetupLocal_{id}")));
         }
         // สองแผนรายเดือนขึ้นก่อน (งาน 2): ทางที่ไม่ต้องแปะคีย์เป็นสิ่งแรกที่เห็น
-        panel.Children.Add(ChoiceCard("ใช้ ChatGPT ที่จ่ายอยู่", "เปิดหน้าล็อกอินของ OpenAI ในเบราว์เซอร์ แล้วกลับมาที่นี่",
-            Ui.Button("เชื่อมต่อ ChatGPT", () =>
+        panel.Children.Add(ChoiceCard(Loc.T("setup.use_your_chatgpt_subscription"), Loc.T("setup.opens_openais_sign_in_page_in"),
+            Ui.Button(Loc.T("setup.connect_chatgpt"), () =>
             {
                 connecting = true;
                 session.Send(ClientFrames.Simple("chatgpt-plan-connect"));
-                Note("เปิดหน้าล็อกอินในเบราว์เซอร์… ล็อกอินเสร็จแล้วกลับมาที่นี่", "Muted");
+                Note(Loc.T("setup.opening_the_sign_in_page_in"), "Muted");
                 // ทาง Claude ถาม settings ซ้ำรอบหนึ่งแล้ว ทางนี้ก็ต้องถามด้วย เผื่อ broadcast ตอนเชื่อมต่อสำเร็จมาไม่ถึง
                 Later();
             }, "", "SetupChatgptPlan")));
-        panel.Children.Add(ChoiceCard("ใช้ Claude ที่จ่ายอยู่", "ต้องติดตั้ง Claude Code และล็อกอินในเครื่องนี้ก่อน — ดูวิธีในคู่มือ",
+        // The disclosure stands on the card: pressing the button is the yes to the download.
+        panel.Children.Add(ChoiceCard(Loc.T("setup.use_your_claude_subscription"),
+            Loc.T("setup.uses_anthropics_component_not_open"),
             Ui.Row(6,
-                Ui.Button("เชื่อมต่อ Claude", () =>
+                Ui.Button(Loc.T("common.install_and_connect_claude"), () =>
                 {
-                    connecting = true;
-                    session.Send(ClientFrames.Json("provider-connect", new JsonObject { ["id"] = "claude-subscription" }));
-                    Note("กำลังเชื่อมต่อ…", "Muted");
+                    // Not the "connecting" flag: a failure here must show the server's own words (the sign-in command).
+                    connecting = false;
+                    session.Send(Catalog.InstallClaude());
+                    Note(Loc.T("setup.installing_and_connecting_the_first"), "Muted");
                     Later();
                 }, "", "SetupClaudePlan"),
-                new HyperlinkButton { Content = "ดูวิธี", FontSize = 12, Padding = new Thickness(4, 0, 0, 0), NavigateUri = new Uri(GuideUrl) })));
+                new HyperlinkButton { Content = Loc.T("setup.how_to"), FontSize = 12, Padding = new Thickness(4, 0, 0, 0), NavigateUri = new Uri(GuideUrl) })));
         // ทาง API key พับไว้ (งาน 2): ไม่ยุ่งสายตาคนแรกเริ่ม แต่เดินทางเดิมได้ครบ
-        var provider = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "เช่น anthropic, openai, deepseek" };
-        AutomationProperties.SetName(provider, "ผู้ให้บริการ");
+        var provider = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = Loc.T("setup.e_g_anthropic_openai_deepseek") };
+        AutomationProperties.SetName(provider, Loc.T("setup.provider"));
         AutomationProperties.SetAutomationId(provider, "SetupProviderBox");
         foreach (var (value, label) in lookups.Get("catalog")) provider.Items.Add(new ComboBoxItem { Content = label, Tag = value });
         var key = new PasswordBox { PlaceholderText = "API key" };
         AutomationProperties.SetName(key, "API key");
         AutomationProperties.SetAutomationId(key, "SetupApiKeyBox");
         var keyForm = new StackPanel { Spacing = 10, Padding = new Thickness(2, 6, 2, 2) };
-        keyForm.Children.Add(Ui.Hint("anthropic, openai, deepseek, google หรือผู้ให้บริการอื่นที่มี API key ก็ใช้ได้"));
-        keyForm.Children.Add(Ui.Field("ผู้ให้บริการ", provider));
+        keyForm.Children.Add(Ui.Hint(Loc.T("setup.anthropic_openai_deepseek_google_or_any")));
+        keyForm.Children.Add(Ui.Field(Loc.T("setup.provider"), provider));
         keyForm.Children.Add(Ui.Field("API key", key));
-        keyForm.Children.Add(Ui.Button("เชื่อมต่อและดึงโมเดล", () =>
+        keyForm.Children.Add(Ui.Button(Loc.T("setup.connect_and_fetch_models"), () =>
         {
             var id = (provider.SelectedItem as ComboBoxItem)?.Tag as string ?? provider.Text.Trim().ToLowerInvariant();
             if (id.Length == 0)
             {
-                Note("เลือกหรือพิมพ์ชื่อผู้ให้บริการก่อน", "Warn");
+                Note(Loc.T("setup.choose_or_type_a_provider_name"), "Warn");
                 return;
             }
             connecting = true;
             session.Send(ClientFrames.Json("provider-connect", new JsonObject { ["id"] = id, ["apiKey"] = key.Password.Length > 0 ? key.Password : null }));
             key.Password = "";
-            Note($"กำลังเชื่อมต่อ {id} และดึงรายชื่อโมเดล…", "Muted");
+            Note(Loc.T("setup.connecting_and_fetching_its_model_list", ("id", id)), "Muted");
             Later();
         }, "pri", "SetupConnect"));
-        var fold = new Expander { Header = "ใช้ผู้ให้บริการอื่น (API key)", IsExpanded = apiKeyOpen, Content = keyForm, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var fold = new Expander { Header = Loc.T("setup.use_another_provider_api_key"), IsExpanded = apiKeyOpen, Content = keyForm, HorizontalAlignment = HorizontalAlignment.Stretch };
         fold.Expanding += (_, _) => apiKeyOpen = true;
         fold.Collapsed += (_, _) => apiKeyOpen = false;
         AutomationProperties.SetAutomationId(fold, "SetupApiKey");
@@ -340,13 +379,14 @@ internal sealed partial class SetupWizard : UserControl
 
     private void JobStep(StackPanel panel)
     {
-        if (created.Length > 0) panel.Children.Add(Ui.Pill($"สร้าง \"{createdShown}\" แล้ว ✓", "Ok"));
-        else if (agents.Count > 0) panel.Children.Add(Ui.Pill($"มีผู้ช่วยอยู่แล้ว: {string.Join(", ", agents.Select(agent => agent.S("displayName") is { Length: > 0 } shown ? shown : agent.S("name")))} — ใช้ตัวที่มีอยู่ได้เลย", "Ok"));
-        panel.Children.Add(Ui.Hint("เลือกงานแรกที่อยากให้ช่วย แล้วกด \"ถัดไป\" — ยังไม่อยากเลือกก็กด \"ข้าม / ปิด\" แล้วเริ่มจากหน้าแชตได้"));
+        if (created.Length > 0) panel.Children.Add(Ui.Pill(Loc.T("setup.created", ("createdShown", createdShown)), "Ok"));
+        else if (WaitsForFolder(jobKey)) panel.Children.Add(Ui.Pill(Loc.T("setup.the_chosen_job_needs_an_assistant"), "Todo"));
+        else if (agents.Count > 0) panel.Children.Add(Ui.Pill(Loc.T("setup.you_already_have_assistants_you_can", ("list", string.Join(", ", agents.Select(agent => agent.S("displayName") is { Length: > 0 } shown ? shown : agent.S("name"))))), "Ok"));
+        panel.Children.Add(Ui.Hint(Loc.T("setup.pick_the_first_job_you_want")));
         var taken = agents.Select(agent => agent.S("name")).Append("overseer").ToHashSet();
         foreach (var entry in FirstJobs.All)
         {
-            var card = ChoiceCard(entry.Title, entry.Description, Ui.Hint($"ต้องใช้: {entry.Needs}", "Faint"));
+            var card = ChoiceCard(entry.Title, entry.Description, Ui.Hint(Loc.T("setup.needs", ("needs", entry.Needs)), "Faint"));
             var on = entry.Key == jobKey;
             card.Background = Theme.Brush(on ? "AccentSoft" : "Panel");
             card.BorderBrush = Theme.Brush(on ? "Accent" : "Line");
@@ -360,9 +400,13 @@ internal sealed partial class SetupWizard : UserControl
         }
         var job = FirstJobs.Of(jobKey) ?? FirstJobs.All[0];
         // มีผู้ช่วยอยู่แล้ว = ใช้ตัวที่มี ไม่สร้างซ้ำ (งาน 1); ยังไม่มี = เตรียมจากแบบตั้งต้นของงานที่เลือก
-        if (agents.Count > 0 || created.Length > 0 || presets.Count == 0)
+        // งานที่ต้องมีโฟลเดอร์นับเฉพาะผู้ช่วยที่ทำงานนั้นได้ ไม่ใช่ผู้ช่วยตัวไหนก็ได้
+        var prepared = PresetOfJob(job.Key) is { } wanted && PresetAgents.Needs(wanted).Length > 0
+            ? PresetAgents.ForFolderWork(wanted, agents) is not null || (created.Length > 0 && createdJob == job.Key)
+            : agents.Count > 0 || created.Length > 0;
+        if (prepared || presets.Count == 0)
         {
-            if (presets.Count == 0 && agents.Count == 0 && created.Length == 0) panel.Children.Add(Ui.Hint("กำลังโหลดแบบผู้ช่วยตั้งต้น…", "Faint"));
+            if (presets.Count == 0 && agents.Count == 0 && created.Length == 0) panel.Children.Add(Ui.Hint(Loc.T("setup.loading_starter_assistants"), "Faint"));
             panel.Children.Add(Advanced());
             return;
         }
@@ -371,33 +415,59 @@ internal sealed partial class SetupWizard : UserControl
         var shown = new TextBox { Text = chosen.S("displayName") };
         AutomationProperties.SetAutomationId(shown, "SetupDisplayName");
         var slugLine = Ui.Hint("");
-        void RefreshSlug() => slugLine.Text = $"ชื่อภายใน: {AgentSlug.Unique(AgentSlug.Slug(shown.Text.Trim(), chosen.S("name")), taken)}";
+        void RefreshSlug() => slugLine.Text = Loc.T("common.internal_name", ("name", AgentSlug.Unique(AgentSlug.Slug(shown.Text.Trim(), chosen.S("name")), taken)));
         shown.TextChanged += (_, _) => RefreshSlug();
         RefreshSlug();
-        panel.Children.Add(Ui.Field("ชื่อที่แสดง", shown, "ตั้งเป็นภาษาไทยหรือภาษาอะไรก็ได้ — ชื่อภายในสร้างให้เอง"));
+        panel.Children.Add(Ui.Field(Loc.T("common.display_name"), shown, Loc.T("setup.any_language_works_including_thai_the")));
         panel.Children.Add(slugLine);
-        panel.Children.Add(Ui.Button($"เตรียมผู้ช่วยสำหรับงาน \"{job.Title}\"", () =>
+        var needs = PresetAgents.Needs(chosen);
+        if (needs.Length > 0)
         {
+            panel.Children.Add(Ui.Pill(jobFolder.Length > 0 ? Loc.T("setup.working_folder", ("jobFolder", jobFolder)) : Loc.T("setup.no_working_folder_chosen_yet"), jobFolder.Length > 0 ? "Ok" : "Todo"));
+            panel.Children.Add(Ui.Button(needs == "repo" ? Loc.T("setup.choose_a_git_repo") : Loc.T("setup.choose_the_folder_to_organize"), PickJobFolder, "", "SetupJobFolder"));
+            panel.Children.Add(Ui.Hint(Loc.T("setup.this_assistant_starts_in_the_chosen")));
+        }
+        panel.Children.Add(Ui.Button(Loc.T("setup.prepare_an_assistant_for", ("title", job.Title)), () =>
+        {
+            if (needs.Length > 0)
+            {
+                if (jobFolder.Length == 0)
+                {
+                    Note(Loc.T("setup.choose_the_folder_to_organize_first"), "Warn");
+                    return;
+                }
+                var allowed = settings.Strings("allowedDirs").ToList();
+                var (problem, dirs) = WorkspaceText.FolderForAgent(jobFolder, allowed);
+                if (problem is not null)
+                {
+                    Note(problem, "Warn");
+                    return;
+                }
+                // ส่งก่อน agent-save: เซิร์ฟเวอร์ตรวจว่าโฟลเดอร์ของ agent อยู่ในรายการที่อนุญาตแล้ว
+                if (dirs.Count != allowed.Count) SaveDirs(dirs);
+            }
             createdShown = shown.Text.Trim() is { Length: > 0 } typed ? typed : chosen.S("displayName");
             created = AgentSlug.Unique(AgentSlug.Slug(createdShown, chosen.S("name")), taken);
+            createdJob = job.Key;
             session.Send(ClientFrames.Json("agent-save", new JsonObject
             {
-                ["agent"] = new JsonObject
-                {
-                    ["name"] = created,
-                    ["displayName"] = createdShown,
-                    ["description"] = chosen.S("description"),
-                    ["systemPrompt"] = chosen.S("systemPrompt"),
-                    ["models"] = new JsonObject(),
-                    ["tools"] = new JsonArray(chosen.Strings("tools").Select(tool => (JsonNode)tool).ToArray()),
-                    ["canMessage"] = new JsonArray(),
-                    ["budgets"] = new JsonObject { ["maxRounds"] = 12, ["maxTokens"] = 200000 },
-                },
+                ["agent"] = PresetAgents.View(chosen, created, createdShown, workingFolder: needs.Length > 0 ? jobFolder : ""),
             }));
-            Note($"กำลังสร้าง \"{createdShown}\"… (ไปขั้นถัดไปได้เลย)", "Muted");
+            Note(Loc.T("setup.creating_you_can_go_to_the", ("createdShown", createdShown)), "Muted");
         }, "pri", "SetupCreateAgent"));
         panel.Children.Add(Advanced());
     }
+
+    private JsonElement? PresetOfJob(string key)
+    {
+        var job = FirstJobs.Of(key) ?? FirstJobs.All[0];
+        var found = presets.FirstOrDefault(preset => preset.S("id") == job.PresetId);
+        return found.ValueKind == JsonValueKind.Object ? found : null;
+    }
+
+    /// <summary>งานนี้ต้องมีโฟลเดอร์ และยังไม่มีผู้ช่วยตัวไหนทำได้</summary>
+    private bool WaitsForFolder(string key) =>
+        PresetOfJob(key) is { } preset && PresetAgents.Needs(preset).Length > 0 && PresetAgents.ForFolderWork(preset, agents) is null;
 
     /// <summary>
     /// ขั้นสูงของขั้น "งานแรก" (งาน 3): โฟลเดอร์ที่อนุญาตเป็นชิป (เพิ่มด้วยตัวเลือกโฟลเดอร์ของ Windows ไม่ต้องพิมพ์ path)
@@ -407,12 +477,12 @@ internal sealed partial class SetupWizard : UserControl
     {
         var body = new StackPanel { Spacing = 10, Padding = new Thickness(2, 6, 2, 2) };
         var online = session.PcOnline;
-        body.Children.Add(Ui.Pill(online ? "PC agent เชื่อมต่ออยู่ ✓" : $"PC agent ยังไม่ได้เชื่อมต่อ ({app.PcStatus})", online ? "Ok" : "Warn"));
-        body.Children.Add(Ui.Section("โฟลเดอร์ที่อนุญาต"));
-        body.Children.Add(Ui.Hint("โฟลเดอร์ที่ผู้ช่วยอ่าน/แก้ไฟล์ได้ (บนเครื่องที่รัน Mimi) — ใส่เท่าที่จำเป็น"));
+        body.Children.Add(Ui.Pill(online ? Loc.T("setup.pc_agent_connected") : Loc.T("setup.pc_agent_not_connected_yet", ("pcStatus", app.PcStatus)), online ? "Ok" : "Warn"));
+        body.Children.Add(Ui.Section(Loc.T("setup.allowed_folders")));
+        body.Children.Add(Ui.Hint(Loc.T("setup.folders_assistants_can_read_and_edit")));
         var chips = new StackPanel { Spacing = 4 };
         var dirs = settings.Strings("allowedDirs").ToList();
-        if (dirs.Count == 0) chips.Children.Add(Ui.Hint("ยังไม่มี — กด \"เพิ่มโฟลเดอร์\" (มีไว้เพื่องานไฟล์ ไม่มีก็ทำงานอื่นได้)", "Faint"));
+        if (dirs.Count == 0) chips.Children.Add(Ui.Hint(Loc.T("setup.none_yet_press_add_folder_only"), "Faint"));
         for (var i = 0; i < dirs.Count; i++)
         {
             var dir = dirs[i];
@@ -421,7 +491,7 @@ internal sealed partial class SetupWizard : UserControl
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(new TextBlock { Text = dir, FontSize = 12, Foreground = Theme.Brush("Ink2"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, IsTextSelectionEnabled = true });
             var remove = new Button { Content = "×", FontSize = 12, MinHeight = 0, Padding = new Thickness(6, 0, 6, 2) };
-            ToolTipService.SetToolTip(remove, "เอาโฟลเดอร์นี้ออก");
+            ToolTipService.SetToolTip(remove, Loc.T("setup.remove_this_folder"));
             AutomationProperties.SetAutomationId(remove, $"SetupRemoveFolder-{i}");
             remove.Click += (_, _) => SaveDirs(dirs.Where(entry => !string.Equals(entry, dir, StringComparison.OrdinalIgnoreCase)));
             Grid.SetColumn(remove, 1);
@@ -431,14 +501,14 @@ internal sealed partial class SetupWizard : UserControl
                 Background = Theme.Brush("Panel"),
                 BorderBrush = Theme.Brush("Line"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
+                CornerRadius = new CornerRadius(16),
                 Padding = new Thickness(9, 2, 2, 2),
                 Child = row,
             });
         }
-        chips.Children.Add(Ui.Button("เพิ่มโฟลเดอร์", PickFolder, "", "SetupAddFolder"));
+        chips.Children.Add(Ui.Button(Loc.T("setup.add_folder"), PickFolder, "", "SetupAddFolder"));
         body.Children.Add(chips);
-        var toggle = new ToggleSwitch { Header = "ให้ Mimi ใช้เครื่องนี้ (PC agent)", IsOn = app.Config.PcAgent.Enabled };
+        var toggle = new ToggleSwitch { Header = Loc.T("common.let_mimi_use_this_computer_pc"), IsOn = app.Config.PcAgent.Enabled };
         toggle.Toggled += async (_, _) =>
         {
             await app.SetPcAgent(toggle.IsOn);
@@ -446,8 +516,8 @@ internal sealed partial class SetupWizard : UserControl
             Paint();
         };
         body.Children.Add(toggle);
-        body.Children.Add(Ui.Hint("ให้เฉพาะโฟลเดอร์ที่คุณต้องการให้ Mimi แตะ และ Mimi จะถามก่อนทุกครั้งที่แก้ไฟล์", "Faint"));
-        var expander = new Expander { Header = "ขั้นสูง (ไม่บังคับ)", IsExpanded = advancedOpen, Content = body, HorizontalAlignment = HorizontalAlignment.Stretch };
+        body.Children.Add(Ui.Hint(Loc.T("setup.give_only_the_folders_you_want"), "Faint"));
+        var expander = new Expander { Header = Loc.T("setup.advanced_optional"), IsExpanded = advancedOpen, Content = body, HorizontalAlignment = HorizontalAlignment.Stretch };
         expander.Expanding += (_, _) => advancedOpen = true;
         expander.Collapsed += (_, _) => advancedOpen = false;
         AutomationProperties.SetAutomationId(expander, "SetupAdvanced");
@@ -467,11 +537,29 @@ internal sealed partial class SetupWizard : UserControl
             var dirs = settings.Strings("allowedDirs").ToList();
             if (!dirs.Contains(folder.Path, StringComparer.OrdinalIgnoreCase)) dirs.Add(folder.Path);
             SaveDirs(dirs);
-            Note("บันทึกโฟลเดอร์แล้ว", "Ok");
+            Note(Loc.T("setup.folders_saved"), "Ok");
         }
         catch (Exception error)
         {
-            Note($"เปิดตัวเลือกโฟลเดอร์ไม่ได้: {error.Message}", "Bad");
+            Note(Loc.T("setup.could_not_open_the_folder_picker", ("message", error.Message)), "Bad");
+        }
+    }
+
+    private async void PickJobFolder()
+    {
+        try
+        {
+            var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, app.WindowHandle);
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+            jobFolder = folder.Path;
+            Paint();
+        }
+        catch (Exception error)
+        {
+            Note(Loc.T("setup.could_not_open_the_folder_picker", ("message", error.Message)), "Bad");
         }
     }
 
@@ -487,28 +575,31 @@ internal sealed partial class SetupWizard : UserControl
     {
         if (!Ready(0))
         {
-            panel.Children.Add(Ui.Pill("ยังไม่พร้อม: เชื่อมต่อผู้ให้บริการก่อน", "Warn"));
-            panel.Children.Add(Ui.Button("กลับไปขั้น \"เริ่มใช้งาน\"", () => Go(0), "", "SetupBackToProvider"));
-            panel.Children.Add(Ui.Hint("เชื่อมต่อและเลือกโมเดลหลักที่ขั้นแรก แล้วกลับมาที่นี่"));
+            panel.Children.Add(Ui.Pill(Loc.T("setup.not_ready_yet_connect_a_provider"), "Warn"));
+            panel.Children.Add(Ui.Button(Loc.T("setup.back_to_get_started"), () => Go(0), "", "SetupBackToProvider"));
+            panel.Children.Add(Ui.Hint(Loc.T("setup.connect_and_choose_the_main_model")));
             return;
         }
         var job = FirstJobs.Of(jobKey) ?? FirstJobs.All[0];
-        if (agents.Count == 0)
+        if (agents.Count == 0 || (WaitsForFolder(job.Key) && !(created.Length > 0 && createdJob == job.Key)))
         {
-            panel.Children.Add(Ui.Hint("ยังไม่มีผู้ช่วยให้คุยด้วย — ย้อนกลับไปขั้น \"งานแรก\" เพื่อเตรียม หรือกด \"ข้าม / ปิด\" แล้วเริ่มจากหน้าแชต", "Warn"));
-            panel.Children.Add(Ui.Button("กลับไปขั้น \"งานแรก\"", () => Go(1), "", "SetupBackToJobs"));
-            panel.Children.Add(Ui.Hint($"งานที่เลือกไว้: {job.Title} — {job.Description}", "Faint"));
+            panel.Children.Add(Ui.Hint(Loc.T("setup.no_assistant_to_talk_to_yet"), "Warn"));
+            panel.Children.Add(Ui.Button(Loc.T("setup.back_to_first_job"), () => Go(1), "", "SetupBackToJobs"));
+            panel.Children.Add(Ui.Hint(Loc.T("setup.chosen_job", ("title", job.Title), ("description", job.Description)), "Faint"));
             return;
         }
         var pick = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var agent in agents) pick.Items.Add(new ComboBoxItem { Content = agent.S("displayName") is { Length: > 0 } shown ? shown : agent.S("name"), Tag = agent.S("name") });
-        pick.SelectedItem = pick.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == created) ?? pick.Items[0];
+        var suited = createdJob == job.Key && created.Length > 0 ? created
+            : PresetOfJob(job.Key) is { } wanted && PresetAgents.Needs(wanted).Length > 0 ? PresetAgents.ForFolderWork(wanted, agents)
+            : created;
+        pick.SelectedItem = pick.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == suited) ?? pick.Items[0];
         var text = new TextBox { Text = job.DraftText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80 };
-        AutomationProperties.SetName(text, "ข้อความที่จะอยู่ในช่องพิมพ์");
-        panel.Children.Add(Ui.Hint("ข้อความจะอยู่ในช่องพิมพ์ให้ตรวจก่อน — Mimi ไม่ส่งแทนคุณ กดส่งเองเมื่อพร้อม"));
-        panel.Children.Add(Ui.Field("คุยกับ", pick));
-        panel.Children.Add(Ui.Field("ข้อความเริ่มต้นของงาน", text));
-        panel.Children.Add(Ui.Button("เปิดแชตพร้อมข้อความนี้", () =>
+        AutomationProperties.SetName(text, Loc.T("setup.text_that_will_be_in_the"));
+        panel.Children.Add(Ui.Hint(Loc.T("setup.the_text_goes_into_the_message")));
+        panel.Children.Add(Ui.Field(Loc.T("setup.talk_to"), pick));
+        panel.Children.Add(Ui.Field(Loc.T("setup.the_jobs_opening_message"), text));
+        panel.Children.Add(Ui.Button(Loc.T("setup.open_a_chat_with_this_message"), () =>
         {
             session.SetUi("mimi.setupDone", "1");
             app.StartJobChat((string)((ComboBoxItem)pick.SelectedItem!).Tag, text.Text.Trim() is { Length: > 0 } typed ? typed : job.DraftText);

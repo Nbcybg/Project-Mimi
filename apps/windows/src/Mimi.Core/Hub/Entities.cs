@@ -77,7 +77,7 @@ public static class ServerFields
         return field.S("type") switch
         {
             // A preset's secret is a {{secret.NAME}} reference, typed and shown like text.
-            "secret" when keepSecrets => new FieldSpec(path, label, FieldKind.Text, hint ?? "ใส่ {{secret.ชื่อ}} แทนตัวคีย์ (คีย์จริงเก็บใน Hub → คีย์ลับ)", OmitEmpty: omitEmpty, Placeholder: placeholder ?? "{{secret.ชื่อ}}"),
+            "secret" when keepSecrets => new FieldSpec(path, label, FieldKind.Text, hint ?? Loc.T("entity.enter_instead_of_the_key_the"), OmitEmpty: omitEmpty, Placeholder: placeholder ?? Loc.T("entity.text")),
             "secret" => new FieldSpec(path, label, FieldKind.Secret, hint, OmitEmpty: true, Placeholder: placeholder),
             "number" => new FieldSpec(path, label, FieldKind.Number, hint, Placeholder: placeholder),
             "boolean" => new FieldSpec(path, label, FieldKind.Bool, hint),
@@ -94,7 +94,7 @@ public static class ServerFields
     {
         var tool = lookups.Items("tools").FirstOrDefault(entry => entry.S("name") == preset.Str("tool"));
         var settings = tool.ValueKind == JsonValueKind.Object ? tool.A("settings").ToList() : [];
-        if (settings.Count == 0) return [new FieldSpec("settings", "ค่าที่ตั้ง (ชื่อ → ค่า)", FieldKind.KeyValue, "ค่าลับ (secret) ใส่ {{secret.ชื่อ}} แทนตัวคีย์")];
+        if (settings.Count == 0) return [new FieldSpec("settings", Loc.T("entity.settings_name_value"), FieldKind.KeyValue, Loc.T("entity.for_secret_values_enter_instead_of"))];
         return settings.Select(field => From(field, "settings", keepSecrets: true)).ToList();
     }
 
@@ -104,19 +104,19 @@ public static class ServerFields
         var connector = lookups.Items("connectors").FirstOrDefault(entry => entry.S("key") == connection.Str("connector"));
         if (connector.ValueKind != JsonValueKind.Object)
         {
-            return [new FieldSpec("fields", "ค่าที่ต้องใช้ (ชื่อช่อง → ค่า)", FieldKind.KeyValue, "เลือก connector ก่อน · ค่าเก่าไม่แสดง ใส่ใหม่เมื่อจะเปลี่ยน")];
+            return [new FieldSpec("fields", Loc.T("entity.required_values_field_name_value"), FieldKind.KeyValue, Loc.T("entity.choose_a_connector_first_old_values"))];
         }
         var list = connector.A("auth.fields").Select(field => From(field, "fields", omitEmpty: true)).ToList();
         if (connector.S("auth.kind") == "oauth2")
         {
-            list.Add(new FieldSpec("oauth", "OAuth2", FieldKind.Group, "ค่าเริ่มต้นมาจาก connector · แก้ได้ เช่น เปลี่ยน /common/ เป็น tenant ขององค์กร", Children:
+            list.Add(new FieldSpec("oauth", "OAuth2", FieldKind.Group, Loc.T("entity.defaults_come_from_the_connector_you"), Children:
             [
                 new("authorizeUrl", "Authorization URL", Placeholder: connector.S("auth.authorizeUrl") is { Length: > 0 } authorize ? authorize : "https://…/authorize", OmitEmpty: true),
                 new("tokenUrl", "Access Token URL", Placeholder: connector.S("auth.tokenUrl") is { Length: > 0 } token ? token : "https://…/token", OmitEmpty: true),
-                new("scopes", "Scopes", FieldKind.List, string.Join(" ", connector.Strings("auth.scopes")) is { Length: > 0 } scopes ? $"ค่าเริ่มต้น: {scopes}" : null),
+                new("scopes", "Scopes", FieldKind.List, string.Join(" ", connector.Strings("auth.scopes")) is { Length: > 0 } scopes ? Loc.T("entity.default", ("scopes", scopes)) : null),
             ]));
         }
-        if (list.Count == 0) list.Add(new FieldSpec("", "บริการนี้ไม่ต้องใช้ค่าลับ", FieldKind.ReadOnly));
+        if (list.Count == 0) list.Add(new FieldSpec("", Loc.T("entity.this_service_needs_no_secrets"), FieldKind.ReadOnly));
         return list;
     }
 
@@ -187,7 +187,9 @@ public sealed record EntityDef(
     /// <summary>A single object (settings, profile): no list, the one item opens as a form.</summary>
     bool Single = false,
     /// <summary>Other frame types that mean "ask for the list again".</summary>
-    IReadOnlyList<string>? ReloadOn = null);
+    IReadOnlyList<string>? ReloadOn = null,
+    /// <summary>Something the whole reply says about the list (where it came from, what is wrong with it).</summary>
+    Func<JsonElement, string>? ReplyNote = null);
 
 public sealed record EntityRow(string Id, string Title, string Subtitle, JsonElement Item);
 
@@ -231,7 +233,8 @@ public sealed partial class EntityList : ObservableObject
         if (type == Def.Reply)
         {
             Show(json);
-            if (json.TryGetProperty("saved", out var saved) && saved.ValueKind is JsonValueKind.True or JsonValueKind.String) Note = "บันทึกแล้ว";
+            if (json.TryGetProperty("saved", out var saved) && saved.ValueKind is JsonValueKind.True or JsonValueKind.String) Note = Loc.T("common.saved");
+            if (Def.ReplyNote?.Invoke(json) is { Length: > 0 } about) Note = about;
         }
         else if (Def.ReloadOn?.Contains(type) == true)
         {
@@ -239,7 +242,7 @@ public sealed partial class EntityList : ObservableObject
         }
         else if (type == "error" && json.TryGetProperty("requestType", out var about) && about.GetString() is { } request && (Def.Requests?.Contains(request) == true))
         {
-            Error = json.TryGetProperty("message", out var message) ? message.GetString() ?? "" : "ผิดพลาด";
+            Error = json.TryGetProperty("message", out var message) ? message.GetString() ?? "" : Loc.T("common.failed");
         }
     }
 
@@ -253,7 +256,7 @@ public sealed partial class EntityList : ObservableObject
         }
         catch (Exception problem) when (problem is InvalidOperationException or KeyNotFoundException or FormatException)
         {
-            Error = $"อ่านข้อมูลไม่ได้: {problem.Message}";
+            Error = Loc.T("entity.could_not_read_the_data", ("message", problem.Message));
         }
         Rows.Clear();
         foreach (var row in rows) Rows.Add(row);

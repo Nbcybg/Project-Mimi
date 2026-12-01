@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Mimi.App.Services;
 using Mimi.Core.Hub;
+using Mimi.Core;
 
 namespace Mimi.App.Controls;
 
@@ -18,18 +19,20 @@ internal static class ResultView
     private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Field names the server uses, in the words of the web page.</summary>
-    private static readonly Dictionary<string, string> Labels = new()
+    private static readonly Dictionary<string, TextKey> Labels = new()
     {
-        ["ok"] = "สำเร็จ", ["error"] = "ข้อผิดพลาด", ["errors"] = "ข้อผิดพลาด", ["warnings"] = "คำเตือน", ["message"] = "ข้อความ",
-        ["name"] = "ชื่อ", ["title"] = "ชื่อที่แสดง", ["id"] = "id", ["status"] = "สถานะ", ["result"] = "ผล", ["count"] = "จำนวน",
-        ["agents"] = "agent", ["connectors"] = "connector", ["workflows"] = "workflow", ["credentials"] = "ที่ต้องตั้งค่าเพิ่ม",
-        ["createdAt"] = "สร้างเมื่อ", ["startedAt"] = "เริ่ม", ["finishedAt"] = "จบ", ["durationMs"] = "ใช้เวลา (ms)",
-        ["items"] = "รายการ", ["hits"] = "ผลที่พบ", ["score"] = "คะแนน", ["text"] = "ข้อความ", ["source"] = "ที่มา",
-        ["accounts"] = "บัญชี", ["connected"] = "เชื่อมต่อแล้ว", ["lastCheckedAt"] = "ตรวจล่าสุด", ["saved"] = "บันทึกแล้ว",
-        ["trigger"] = "trigger", ["agent"] = "agent", ["action"] = "การกระทำ", ["why"] = "เหตุผล", ["label"] = "ชื่อ",
+        ["ok"] = Loc.Key("result.succeeded"), ["error"] = Loc.Key("common.error"), ["errors"] = Loc.Key("common.error"), ["warnings"] = Loc.Key("result.warnings"), ["message"] = Loc.Key("result.message"),
+        ["name"] = Loc.Key("common.name"), ["title"] = Loc.Key("common.display_name"), ["status"] = Loc.Key("common.status"), ["result"] = Loc.Key("result.result"), ["count"] = Loc.Key("result.count"),
+        ["credentials"] = Loc.Key("common.extra_setup_needed"),
+        ["createdAt"] = Loc.Key("common.created"), ["startedAt"] = Loc.Key("result.started"), ["finishedAt"] = Loc.Key("result.finished"), ["durationMs"] = Loc.Key("result.duration_ms"),
+        ["items"] = Loc.Key("result.items"), ["hits"] = Loc.Key("result.matches"), ["score"] = Loc.Key("result.score"), ["text"] = Loc.Key("result.message"), ["source"] = Loc.Key("result.source"),
+        ["accounts"] = Loc.Key("common.accounts"), ["connected"] = Loc.Key("common.connected"), ["lastCheckedAt"] = Loc.Key("result.last_checked"), ["saved"] = Loc.Key("common.saved"),
+        ["action"] = Loc.Key("result.action"), ["why"] = Loc.Key("result.reason"), ["label"] = Loc.Key("common.name"),
     };
 
-    private static string Label(string key) => Labels.TryGetValue(key, out var label) ? label : key;
+    // A field without a word of its own shows its name; the three lists show the thing they list.
+    private static string Label(string key) => Labels.TryGetValue(key, out var label) ? Loc.T(label)
+        : key is "agents" or "connectors" or "workflows" ? key[..^1] : key;
 
     /// <summary>The view of a reply of <paramref name="type"/> (the frame type, or "" for an HTTP answer).</summary>
     public static FrameworkElement Build(string type, JsonElement reply)
@@ -41,6 +44,15 @@ internal static class ResultView
             {
                 case "pack-report" or "pack-remove-report":
                     PackReport(panel, reply);
+                    break;
+                case "channel-pairing":
+                    ChannelPairing(panel, reply);
+                    break;
+                case "pack-update-report":
+                    PackUpdate(panel, reply);
+                    break;
+                case "skill-history":
+                    SkillHistory(panel, reply);
                     break;
                 case "workflow-result":
                     RunResult(panel, reply.At("result"));
@@ -58,7 +70,7 @@ internal static class ResultView
         }
         catch (Exception error) when (error is InvalidOperationException or KeyNotFoundException)
         {
-            panel.Children.Add(Ui.Hint($"แสดงผลไม่ได้: {error.Message}", "Bad"));
+            panel.Children.Add(Ui.Hint(Loc.T("result.could_not_show_the_result", ("message", error.Message)), "Bad"));
         }
         panel.Children.Add(Raw(reply));
         return panel;
@@ -80,35 +92,101 @@ internal static class ResultView
         text.MaxLines = 400;
         return new Expander
         {
-            Header = "ดู JSON",
+            Header = Loc.T("result.view_json"),
             Content = text,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
     }
 
+    // ---------- chat channels ----------
+
+    private static void ChannelPairing(StackPanel panel, JsonElement reply)
+    {
+        var bot = reply.S("kind") == "slack" ? Loc.T("result.your_slack_app") : Loc.T("result.your_telegram_bot");
+        panel.Children.Add(Ui.Hint(Loc.T("result.send_this_message_to_in_a", ("bot", bot))));
+        var command = Ui.Mono(reply.S("command"), 22);
+        command.IsTextSelectionEnabled = true;
+        panel.Children.Add(command);
+        panel.Children.Add(Ui.Hint(Loc.T("result.valid_until_do_not_send_it", ("time", Time(reply.S("expiresAt")))), "Warn"));
+    }
+
+    // ---------- skills ----------
+
+    private static void SkillHistory(StackPanel panel, JsonElement reply)
+    {
+        var revisions = reply.A("revisions").ToList();
+        panel.Children.Add(Ui.Title(reply.S("name"), 16));
+        if (revisions.Count == 0) panel.Children.Add(Ui.Hint(Loc.T("result.no_history_yet"), "Faint"));
+        foreach (var revision in revisions)
+        {
+            var head = Ui.Row(8, new TextBlock { Text = Loc.T("result.version", ("number", revision.S("number"))), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                Ui.Hint(Loc.T("result.file_s", ("time", Time(revision.S("at"))), ("files", revision.S("files")))));
+            if (revision.B("current")) head.Children.Add(Ui.Pill(Loc.T("result.in_use"), "Ok"));
+            panel.Children.Add(new Expander
+            {
+                Header = head,
+                Content = Ui.Mono(revision.S("body"), 12),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            });
+        }
+    }
+
     // ---------- packs ----------
+
+    private static void PackUpdate(StackPanel panel, JsonElement reply)
+    {
+        var report = reply.At("report");
+        var ok = reply.B("ok");
+        var applied = reply.S("action") == "update";
+        if (report.ValueKind == JsonValueKind.Object)
+        {
+            panel.Children.Add(Ui.Title($"{report.S("name")}  {report.S("from")} → {report.S("to")}", 16));
+        }
+        panel.Children.Add(Ui.Row(8, Ui.Pill(ok ? Loc.T("result.succeeded") : Loc.T("result.failed"), ok ? "Ok" : "Bad"), Ui.Hint(applied ? Loc.T("result.updated") : Loc.T("result.update_preview_nothing_changed_yet"))));
+        foreach (var error in reply.A("errors")) panel.Children.Add(Line("✗", error.GetString() ?? "", "Bad"));
+        var changes = report.A("changelog").ToList();
+        if (changes.Count > 0)
+        {
+            panel.Children.Add(Ui.Section(Loc.T("result.changes_according_to_the_pack_author")));
+            foreach (var entry in changes) panel.Children.Add(Line("•", $"{entry.S("version")}: {entry.S("notes")}"));
+        }
+        var items = report.A("items").ToList();
+        if (items.Count > 0) panel.Children.Add(Ui.Section(Loc.T("result.what_happens_to_the_items_on", ("count", items.Count))));
+        foreach (var item in items)
+        {
+            var action = item.S("action") switch { "add" => Loc.T("result.add"), "replace" => Loc.T("result.replace"), "remove" => Loc.T("common.delete"), "keep" => Loc.T("result.keep_the_current_one"), var other => other };
+            var card = Card($"{item.S("kind")} {item.S("name")}", action, J.Join([item.S("detail"), item.B("usesAllFolders") ? Loc.T("result.can_work_in_every_allowed_folder") : ""], " · "));
+            panel.Children.Add(card);
+            if (item.S("systemPrompt") is { Length: > 0 } prompt)
+            {
+                panel.Children.Add(new Expander { Header = Loc.T("result.new_instructions_of", ("name", item.S("name"))), Content = Ui.Mono(prompt, 12), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
+            }
+        }
+        if (items.Count == 0 && ok) panel.Children.Add(Ui.Hint(Loc.T("result.the_new_version_changes_no_agent")));
+    }
 
     private static void PackReport(StackPanel panel, JsonElement reply)
     {
         var report = reply.At("report");
         var action = reply.S("action") switch
         {
-            "preview" => "ดูก่อนติดตั้ง (ยังไม่เปลี่ยนอะไร)",
-            "install" => "ติดตั้งแล้ว",
-            "remove-preview" => "ดูก่อนถอน (ยังไม่ลบอะไร)",
-            "remove" => "ถอนการติดตั้งแล้ว",
+            "preview" => Loc.T("result.install_preview_nothing_changed_yet"),
+            "install" => Loc.T("common.installed"),
+            "remove-preview" => Loc.T("result.removal_preview_nothing_deleted_yet"),
+            "remove" => Loc.T("result.uninstalled"),
             var other => other,
         };
         var ok = reply.B("ok");
         panel.Children.Add(Ui.Title(report.S("name") is { Length: > 0 } name ? name : report.S("id"), 16));
-        panel.Children.Add(Ui.Row(8, Ui.Pill(ok ? "สำเร็จ" : "ไม่สำเร็จ", ok ? "Ok" : "Bad"), Ui.Hint(action), Ui.Hint(report.S("id"), "Faint")));
+        panel.Children.Add(Ui.Row(8, Ui.Pill(ok ? Loc.T("result.succeeded") : Loc.T("result.failed"), ok ? "Ok" : "Bad"), Ui.Hint(action), Ui.Hint(report.S("id"), "Faint")));
         foreach (var error in reply.A("errors").Concat(report.A("errors"))) panel.Children.Add(Line("✗", error.ValueKind == JsonValueKind.String ? error.GetString()! : error.S("message"), "Bad"));
 
         Section(panel, "Agent", report.A("agents"), agent => Card(
             $"{(agent.S("displayName") is { Length: > 0 } shown ? shown : agent.S("name"))}",
             Act(agent.S("action")),
-            J.Join([agent.A("tools").Any() ? $"เครื่องมือ {agent.A("tools").Count()} อย่าง" : "", agent.A("risky").Any() ? $"เสี่ยง: {string.Join(", ", agent.Strings("risky"))}" : ""], " · ")));
+            J.Join([agent.A("tools").Any() ? Loc.T("result.tool_s", ("count", agent.A("tools").Count())) : "", agent.A("risky").Any() ? Loc.T("result.risky", ("list", string.Join(", ", agent.Strings("risky")))) : ""], " · ")));
         Section(panel, "Connector", report.A("connectors"), connector => Card(
             connector.S("label") is { Length: > 0 } label ? label : connector.S("key"), Act(connector.S("action")),
             connector.S("operations") is { Length: > 0 } ops ? $"{ops} operation" : ""));
@@ -116,7 +194,7 @@ internal static class ResultView
             flow.S("title") is { Length: > 0 } title ? title : flow.S("name"), Act(flow.S("action")),
             J.Join([$"{flow.S("agent")}/{flow.S("name")}", flow.S("trigger").Length > 0 ? $"trigger: {flow.S("trigger")}" : ""], " · ")));
         // Removal reports: what goes and what stays.
-        foreach (var (key, title) in new[] { ("removed", "จะลบ / ลบแล้ว"), ("kept", "เก็บไว้"), ("missing", "ไม่พบแล้ว") })
+        foreach (var (key, title) in new[] { ("removed", Loc.T("result.to_be_removed_removed")), ("kept", Loc.T("result.kept")), ("missing", Loc.T("result.no_longer_found")) })
         {
             if (report.At(key).ValueKind == JsonValueKind.Object)
             {
@@ -131,7 +209,7 @@ internal static class ResultView
         var credentials = report.A("credentials").ToList();
         if (credentials.Count > 0)
         {
-            panel.Children.Add(Ui.Section("ที่ต้องตั้งค่าเพิ่ม"));
+            panel.Children.Add(Ui.Section(Loc.T("common.extra_setup_needed")));
             foreach (var credential in credentials)
             {
                 var ready = credential.B("ok");
@@ -142,19 +220,19 @@ internal static class ResultView
         var warnings = report.A("warnings").Concat(reply.A("warnings")).ToList();
         if (warnings.Count > 0)
         {
-            panel.Children.Add(Ui.Section("คำเตือน"));
+            panel.Children.Add(Ui.Section(Loc.T("result.warnings")));
             foreach (var warning in warnings) panel.Children.Add(Line("⚠", warning.ValueKind == JsonValueKind.String ? warning.GetString()! : warning.GetRawText(), "Warn"));
         }
     }
 
     private static string Act(string action) => action switch
     {
-        "reuse" => "ใช้ของเดิม",
-        "create" or "import" or "install" => "สร้างใหม่",
-        "update" => "อัปเดต",
-        "skip" => "ข้าม",
-        "remove" => "ลบ",
-        "keep" => "เก็บไว้",
+        "reuse" => Loc.T("result.use_the_existing_one"),
+        "create" or "import" or "install" => Loc.T("result.create_new"),
+        "update" => Loc.T("common.update"),
+        "skip" => Loc.T("result.skip"),
+        "remove" => Loc.T("common.delete"),
+        "keep" => Loc.T("result.kept"),
         _ => action,
     };
 
@@ -202,16 +280,16 @@ internal static class ResultView
     private static void RunResult(StackPanel panel, JsonElement result)
     {
         var ok = result.B("ok");
-        panel.Children.Add(Ui.Row(8, Ui.Pill(ok ? "สำเร็จ" : result.At("suspended").ValueKind == JsonValueKind.Object ? "รออยู่" : "ผิดพลาด", ok ? "Ok" : "Bad"),
-            Ui.Hint(result.S("runId").Length > 0 ? $"การรัน #{result.S("runId")}" : "")));
+        panel.Children.Add(Ui.Row(8, Ui.Pill(ok ? Loc.T("result.succeeded") : result.At("suspended").ValueKind == JsonValueKind.Object ? Loc.T("result.waiting") : Loc.T("common.failed"), ok ? "Ok" : "Bad"),
+            Ui.Hint(result.S("runId").Length > 0 ? Loc.T("result.run", ("runId", result.S("runId"))) : "")));
         if (result.S("result").Length > 0) panel.Children.Add(Ui.Title(result.S("result"), 14));
         if (result.At("suspended") is { ValueKind: JsonValueKind.Object } suspended)
         {
-            panel.Children.Add(Ui.Hint($"หยุดรอที่ node {suspended.S("nodeId")} ({(suspended.S("kind") == "approval" ? "รออนุมัติในแชต" : $"รอเวลา {suspended.S("resumeAt")}")})", "Warn"));
+            panel.Children.Add(Ui.Hint(Loc.T("result.waiting_at_node", ("nodeId", suspended.S("nodeId")), ("reason", (suspended.S("kind") == "approval" ? Loc.T("result.waiting_for_approval_in_chat") : Loc.T("result.waiting_until", ("resumeAt", suspended.S("resumeAt")))))), "Warn"));
         }
         var nodes = result.A("nodes").ToList();
         if (nodes.Count == 0) return;
-        panel.Children.Add(Ui.Section($"node ({nodes.Count})"));
+        panel.Children.Add(Ui.Section(Loc.T("result.node_count", ("count", nodes.Count))));
         foreach (var node in nodes)
         {
             var nodeOk = node.At("error").ValueKind is JsonValueKind.Undefined or JsonValueKind.Null && node.S("status") is not "error";
@@ -227,9 +305,9 @@ internal static class ResultView
             };
             var body = new StackPanel { Spacing = 6 };
             if (node.S("error").Length > 0) body.Children.Add(Ui.Hint(node.S("error"), "Bad"));
-            if (node.S("note").Length > 0) body.Children.Add(Ui.Hint(node.S("note") == "pinned" ? "📌 ใช้ข้อมูลที่ pin ไว้" : "ปิดอยู่ (ส่งผ่าน)"));
-            body.Children.Add(Items("ข้อมูลเข้า", node.A("input")));
-            body.Children.Add(Items("ข้อมูลออก", node.A("output")));
+            if (node.S("note").Length > 0) body.Children.Add(Ui.Hint(node.S("note") == "pinned" ? Loc.T("result.using_pinned_data") : Loc.T("result.off_passed_through")));
+            body.Children.Add(Items(Loc.T("result.input"), node.A("input")));
+            body.Children.Add(Items(Loc.T("result.output"), node.A("output")));
             expander.Content = body;
             panel.Children.Add(expander);
         }
@@ -238,13 +316,13 @@ internal static class ResultView
     private static void NodeResult(StackPanel panel, JsonElement result)
     {
         var ok = result.B("ok");
-        panel.Children.Add(Ui.Row(8, Ui.Pill(ok ? "ok" : "error", ok ? "Ok" : "Bad"), Ui.Hint($"ข้อมูลเข้า {result.A("input").Count()} รายการ")));
+        panel.Children.Add(Ui.Row(8, Ui.Pill(ok ? "ok" : "error", ok ? "Ok" : "Bad"), Ui.Hint(Loc.T("result.input_item_s", ("count", result.A("input").Count())))));
         if (result.S("error").Length > 0) panel.Children.Add(Ui.Hint(result.S("error"), "Bad"));
         if (result.At("outputs").ValueKind == JsonValueKind.Object)
         {
             foreach (var output in result.At("outputs").EnumerateObject())
             {
-                panel.Children.Add(Items($"ทางออก \"{output.Name}\"", output.Value.ValueKind == JsonValueKind.Array ? output.Value.EnumerateArray() : []));
+                panel.Children.Add(Items(Loc.T("result.output_2", ("name", output.Name)), output.Value.ValueKind == JsonValueKind.Array ? output.Value.EnumerateArray() : []));
             }
         }
     }
@@ -255,32 +333,32 @@ internal static class ResultView
         var list = items.ToList();
         var stack = new StackPanel { Spacing = 4 };
         stack.Children.Add(Ui.Section($"{title} ({list.Count})"));
-        if (list.Count == 0) stack.Children.Add(Ui.Hint("— ไม่มี —", "Faint"));
+        if (list.Count == 0) stack.Children.Add(Ui.Hint(Loc.T("result.none"), "Faint"));
         foreach (var (item, index) in list.Take(20).Select((item, index) => (item, index)))
         {
             var json = item.At("json").ValueKind == JsonValueKind.Undefined ? item : item.At("json");
             stack.Children.Add(Ui.Row(6, Ui.Hint($"#{index + 1}", "Faint")));
             stack.Children.Add(Value(json, 1));
         }
-        if (list.Count > 20) stack.Children.Add(Ui.Hint($"… อีก {list.Count - 20} รายการ", "Faint"));
+        if (list.Count > 20) stack.Children.Add(Ui.Hint(Loc.T("result.more_item_s", ("count", list.Count - 20)), "Faint"));
         return stack;
     }
 
     private static void Runs(StackPanel panel, JsonElement reply)
     {
         var runs = reply.A("runs").ToList();
-        panel.Children.Add(Ui.Hint($"{reply.S("workflow")} · {runs.Count} ครั้งล่าสุด"));
+        panel.Children.Add(Ui.Hint(Loc.T("result.latest_run_s", ("workflow", reply.S("workflow")), ("count", runs.Count))));
         foreach (var run in runs)
         {
             var status = run.S("status");
-            panel.Children.Add(Card($"#{run.S("id")} · {Time(run.S("startedAt"))}", status switch { "ok" => "สำเร็จ", "error" => "ผิดพลาด", "waiting" => "รอ", _ => status },
+            panel.Children.Add(Card($"#{run.S("id")} · {Time(run.S("startedAt"))}", status switch { "ok" => Loc.T("result.succeeded"), "error" => Loc.T("common.failed"), "waiting" => Loc.T("result.waiting_2"), _ => status },
                 J.Join([run.S("trigger"), run.S("result"), run.S("error"), run.S("durationMs").Length > 0 ? $"{run.S("durationMs")} ms" : ""], " · ")));
         }
-        if (runs.Count == 0) panel.Children.Add(Ui.Hint("ยังไม่เคยรัน", "Faint"));
+        if (runs.Count == 0) panel.Children.Add(Ui.Hint(Loc.T("result.never_run"), "Faint"));
     }
 
     private static string Time(string iso) =>
-        DateTimeOffset.TryParse(iso, out var when) ? when.ToLocalTime().ToString("d MMM HH:mm:ss", new System.Globalization.CultureInfo("th-TH")) : iso;
+        DateTimeOffset.TryParse(iso, out var when) ? when.ToLocalTime().ToString("d MMM HH:mm:ss", Loc.Culture) : iso;
 
     // ---------- anything else ----------
 
@@ -315,20 +393,20 @@ internal static class ResultView
             {
                 var stack = new StackPanel { Spacing = 5 };
                 var items = value.EnumerateArray().ToList();
-                if (items.Count == 0) return Ui.Hint("— ไม่มี —", "Faint");
+                if (items.Count == 0) return Ui.Hint(Loc.T("result.none"), "Faint");
                 foreach (var item in items.Take(50))
                 {
                     stack.Children.Add(item.ValueKind == JsonValueKind.Object
                         ? new Border { Child = Value(item, depth + 1), Background = Theme.Brush("Raised"), CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 6, 8, 6) }
                         : Line("•", Scalar(item)));
                 }
-                if (items.Count > 50) stack.Children.Add(Ui.Hint($"… อีก {items.Count - 50} รายการ", "Faint"));
+                if (items.Count > 50) stack.Children.Add(Ui.Hint(Loc.T("result.more_item_s", ("count", items.Count - 50)), "Faint"));
                 return stack;
             }
             case JsonValueKind.True:
-                return Ui.Pill("ใช่", "Ok");
+                return Ui.Pill(Loc.T("result.yes"), "Ok");
             case JsonValueKind.False:
-                return Ui.Pill("ไม่", "Muted");
+                return Ui.Pill(Loc.T("result.no"), "Muted");
             default:
                 return new TextBlock { Text = Scalar(value), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Theme.Brush("Ink"), FontSize = 13 };
         }

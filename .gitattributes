@@ -4,3 +4,6 @@
 *.lnk binary
 *.mp3 binary
 *.wav binary
+*.ttc binary
+*.ttf binary
+*.webp binary

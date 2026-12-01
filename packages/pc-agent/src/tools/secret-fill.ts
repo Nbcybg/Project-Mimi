@@ -20,9 +20,9 @@ export const browserFillSecretTool = defineTool({
     submit: z.boolean().optional().describe('Press Enter after filling'),
   }),
   summarize: (input) => `Fill ${input.ref} from the vault`,
-  execute: (input) =>
-    browserSession().run(async () => {
-      const browser = browserSession();
+  execute: (input, context) =>
+    browserSession(context.browserProfile).run(async () => {
+      const browser = browserSession(context.browserProfile);
       const result = await browser.typeSecret(input.ref, input.value, { clear: input.clear, submit: input.submit });
       const snapshot = formatSnapshot(await browser.snapshot());
       // A page may echo the value in visible text (e.g. a confirmation line): never hand it back.

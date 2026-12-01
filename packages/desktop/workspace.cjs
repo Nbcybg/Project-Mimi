@@ -9,6 +9,11 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
+// By full path: for a bare name Windows (and node-pty, which does its own lookup) may take a
+// program from the current folder, and the terminal's folder is one agents write.
+const SYSTEM32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+const POWERSHELL = path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+
 const MAX_FILE = 1_500_000;
 const MAX_ENTRIES = 2000;
 const PAGE = path.join(__dirname, 'workspace.html');
@@ -122,7 +127,7 @@ function stopTerminal() {
   try {
     // A command the shell started (a dev server, ping -t) may have left the console, so the
     // whole tree goes, or it would keep running after "Restart".
-    if (process.platform === 'win32' && proc.pid) spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
+    if (process.platform === 'win32' && proc.pid) spawn(path.join(SYSTEM32, 'taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {});
     else if (kind === 'pipe') proc.kill('SIGTERM');
   } catch {
     // already gone
@@ -161,7 +166,7 @@ function startTerminal(cwd, cols, rows) {
   delete env.ELECTRON_RUN_AS_NODE;
   const pty = loadPty();
   if (pty) {
-    const shellPath = process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/zsh';
+    const shellPath = process.platform === 'win32' ? POWERSHELL : process.env.SHELL || '/bin/zsh';
     const args = process.platform === 'win32' ? ['-NoLogo'] : ['-l'];
     let proc;
     try {
@@ -193,7 +198,7 @@ function startTerminal(cwd, cols, rows) {
     return { cwd: workdir, pty: true };
   }
 
-  const shellPath = process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/bash';
+  const shellPath = process.platform === 'win32' ? POWERSHELL : process.env.SHELL || '/bin/bash';
   const args = process.platform === 'win32' ? ['-NoLogo', '-NoProfile', '-Command', '-'] : [];
   const child = spawn(shellPath, args, { cwd: workdir, env, windowsHide: true });
   const current = { kind: 'pipe', proc: child };

@@ -235,6 +235,54 @@ export interface SkillView {
   body: string;
   /** Ships with the app; editing it creates a user copy. */
   builtin?: boolean;
+  /** Example requests, offered by "try this skill". Frontmatter `examples`. */
+  examples?: string[];
+  /** The version the skill's own header states (`version` or `metadata.version`), if any. */
+  version?: string;
+  /** The newest kept revision of the folder; a skill never changed in Mimi has none. */
+  revision?: number;
+  /** The skill comes from an MCP server; it is read from there and cannot be edited here. */
+  mcpServer?: string;
+  /** Your copy of a built-in skill, and the app now ships a different built-in text. */
+  builtinUpdate?: boolean;
+}
+
+/** One kept revision of a skill folder. */
+export interface SkillRevisionView {
+  number: number;
+  at: string;
+  files: number;
+  current: boolean;
+  /** The instructions of that revision. */
+  body: string;
+}
+
+/** A skill an MCP server offers (`io.modelcontextprotocol/skills`). */
+export interface McpSkillView {
+  /** `<server> <uri>`: unique across servers. */
+  id: string;
+  server: string;
+  serverTitle: string;
+  uri: string;
+  name: string;
+  description: string;
+  /**
+   * `available`: listed, not approved. `approved`: in use. `changed`: approved once, different
+   * now, off until approved again. `blocked`: cannot be approved. `unavailable`: approved, and
+   * the server cannot offer it now.
+   */
+  state: 'available' | 'approved' | 'changed' | 'blocked' | 'unavailable';
+  problem?: string;
+  changes?: { added: string[]; removed: string[]; modified: string[] };
+  files: Array<{ path: string; size: number }>;
+  fileCount: number;
+  totalBytes: number;
+  /** Sent back with the approval, so only what was shown is approved. */
+  manifest: string;
+  /** What the skill's header asks for. Mimi grants none of it. */
+  requestedTools: string[];
+  /** The server's text counts as third-party content: its skills stay away from the shell. */
+  untrusted: boolean;
 }
 
 /** An entry of the model pool: a model plus sampling settings, referred to by name. */
@@ -411,18 +459,69 @@ export interface PackSummaryView {
   installedAt?: string;
   /** Installed packs only: what is still missing. */
   credentials?: PackCredentialView[];
+  /** What each release changed, newest first. */
+  changelog?: Array<{ version: string; notes: string }>;
+  /** Requests to try the pack with. */
+  examples?: Array<{ agent: string; prompt: string }>;
+  /** Installed packs only: the catalog has this newer release from the same place. */
+  updateVersion?: string;
+}
+
+/** What moving an installed pack to a newer release does. `keep` items are left as they are. */
+export interface PackUpdateView {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+  changelog: Array<{ version: string; notes: string }>;
+  items: Array<{ kind: 'agent' | 'connector' | 'workflow'; name: string; action: 'add' | 'replace' | 'remove' | 'keep'; detail?: string; systemPrompt?: string; usesAllFolders?: boolean }>;
+  /** Sent back to apply: only the release that was previewed is applied. */
+  digest: string;
+}
+
+/** The remote pack catalog as it was last read. */
+export interface PackCatalogStatus {
+  configured: boolean;
+  /** The index carried a valid signature of `MIMI_PACK_CATALOG_KEY`. */
+  signed: boolean;
+  host?: string;
+  serial?: number;
+  checkedAt?: string;
+  /** Why the catalog, or some of its packs, is not used. */
+  error?: string;
 }
 
 /** What installing a pack does (preview) or did (install). */
 export interface PackReportView {
   id: string;
   name: string;
-  agents: Array<{ name: string; displayName: string; action: 'create' | 'reuse'; tools: string[]; risky: string[]; systemPrompt: string }>;
+  /** `usesAllFolders`: the pack declares this agent works in all allowed folders, not a folder of its own. */
+  agents: Array<{ name: string; displayName: string; action: 'create' | 'reuse'; tools: string[]; risky: string[]; systemPrompt: string; usesAllFolders?: boolean }>;
   connectors: Array<{ key: string; label: string; action: 'import' | 'reuse' | 'native'; operations: number }>;
   /** Workflows are saved switched off; `name` is the final name (renamed when taken). */
   workflows: Array<{ name: string; agent: string; title: string; trigger: string }>;
   credentials: PackCredentialView[];
   warnings: string[];
+}
+
+export type ChannelKind = 'telegram' | 'slack';
+
+/** An outside messenger joined to a chat. */
+export interface ChannelLinkView {
+  id: number;
+  kind: ChannelKind;
+  chatId: number;
+  chatTitle: string;
+  /** Vault name of the bot token. */
+  tokenSecret: string;
+  /** Slack: vault name of the app-level token. */
+  appSecret?: string;
+  /** `pairing`: the code is open. `expired`: it ran out or was used up. `linked`: in use. */
+  state: 'pairing' | 'expired' | 'linked' | 'off';
+  /** Who claimed it. */
+  externalLabel?: string;
+  /** Why the bot cannot be read right now. */
+  error?: string;
 }
 
 /** What removing a pack would remove or did remove. Only items the pack created are touched. */
@@ -443,6 +542,8 @@ export interface PackRemoveView {
 
 /** A starter agent the first-run wizard offers; saved as an ordinary agent. */
 export interface AgentPresetView {
+  /** The agent works on files the user names: a git repository, or a folder to manage, chosen at creation. */
+  requiresFolder?: 'repo' | 'folder';
   id: string;
   /** Suggested agent id (lower case); the wizard may change it. */
   name: string;
@@ -474,6 +575,30 @@ export interface AgentView {
   permissionMode?: AgentPermissionMode;
   /** The AI Overseer's own powers (authoring + machine tools, any agent's workflows). Off unless chosen. */
   overseerPowers?: boolean;
+  /**
+   * The agent's file tools work only in its own folder and what it is given below. Saving: left
+   * out = unchanged; a NEW agent is private unless this says `false` (it never uses all allowed
+   * folders on the server's own guess). An existing shared agent is switched on only with
+   * `workspace-migrate`, after its preview.
+   */
+  privateWorkspace?: boolean;
+  /** `own`: a browser profile of this agent's alone. `shared`: the one other agents use too. Left out on save: as it is (a new agent gets its own). */
+  browserProfile?: 'own' | 'shared';
+  /** With a private folder: may read the shared folder. Left out = unchanged. */
+  sharedFolderRead?: boolean;
+  /** With a private folder: project folders it was given. Left out = unchanged. */
+  folders?: FolderGrant[];
+  /**
+   * The folder this agent works in: relative paths start there and it may read and write it
+   * (private or not). Left out = unchanged, "" = none.
+   */
+  workingFolder?: string;
+  /** What it was made to work on: it cannot be saved or run without a working folder of this kind. */
+  requiresFolder?: 'repo' | 'folder';
+  /** Sent by the server only: tools in the list that the folder or shell settings turn off. */
+  offTools?: Array<{ name: string; reason: string }>;
+  /** Commands: `default` = not chosen (off with a private folder, else normal). Left out = unchanged. */
+  shellPolicy?: 'default' | 'off' | 'ask' | 'normal';
   /** Agents this one may message. */
   canMessage: string[];
   budgets: { maxRounds: number; maxTokens: number };
@@ -539,6 +664,7 @@ export interface ToolPoolView {
   connections?: ConnectorConnectionView[];
 }
 
+import type { FolderGrant } from './tool-definition.ts';
 import type { KnowledgeCollectionView, KnowledgeDocumentView, KnowledgeHit, UserProfileView, WardrobeOutfitView, BackgroundView, BackgroundSettingsView, GalleryItemView } from './knowledge.ts';
 
 /** The importer's account of a migration (n8n, Make or Zapier). */
@@ -688,6 +814,99 @@ export interface SettingsView {
   tunnel?: TunnelView;
 }
 
+/** What giving an existing agent its own folder would change, before it is done. */
+export interface WorkspacePreviewView {
+  agent: string;
+  alreadyPrivate: boolean;
+  /** The shell policy the preview was worked out for. */
+  shell: 'off' | 'ask' | 'normal';
+  /** True when the files are on the connected PC. */
+  onPc: boolean;
+  workingFolderNow: string;
+  workingFolderAfter: string;
+  sharedFolder: string;
+  /** Folders its file tools can reach now and will not. */
+  lostFolders: string[];
+  lostTools: Array<{ name: string; reason: string }>;
+  /** Reasons it cannot be switched at all. */
+  blockers: string[];
+  /** The access the preview was worked out with. */
+  sharedFolderRead: boolean;
+  folders: FolderGrant[];
+  /** Files it used, in the old working folder: the ones that can be copied across. */
+  files: string[];
+  /** Paths it used outside the old working folder: it will not reach them. */
+  outside: string[];
+  /**
+   * File paths in its workflows. `moves`: will point into the new folder; `works`: inside a
+   * folder it is given; `breaks`: unreachable; `check`: made at run time.
+   */
+  workflows: Array<{ workflow: string; node: string; path: string; effect: 'moves' | 'works' | 'breaks' | 'check' }>;
+}
+
+export interface WorkspaceMigrationResult {
+  agent: string;
+  /** False when a copy failed: the agent is then left as it was. */
+  switched: boolean;
+  copied: string[];
+  /** Already in the new folder, left as they were. */
+  kept: string[];
+  failed: Array<{ path: string; error: string }>;
+}
+
+/** `held` and `interrupted` were left over when the core stopped; they wait for the user. */
+export type QueuedTurnStatus = 'waiting' | 'running' | 'paused' | 'held' | 'interrupted';
+
+/** A chat message that has not finished its turn. */
+export interface QueuedTurnView {
+  id: number;
+  chatId: number;
+  status: QueuedTurnStatus;
+  text: string;
+  attachments: number;
+  /** The message already shows in the chat: resuming sends it a second time. */
+  sent: boolean;
+  clientId?: string;
+  createdAt: string;
+}
+
+/** An agent CLI that can run models for Mimi (Agent Client Protocol), as the settings screen sees it. */
+export interface RuntimeView {
+  id: string;
+  /** The provider id its models are referred to by (`<providerId>/<model>`). */
+  providerId: string;
+  name: string;
+  installed: boolean;
+  /** `override` = a MIMI_*_PATH, `managed` = installed by Mimi, `system` = found on PATH. */
+  source?: 'override' | 'managed' | 'system';
+  path?: string;
+  managedVersion?: string;
+  /** The version Mimi installs. */
+  pinnedVersion?: string;
+  canInstall: boolean;
+  updateAvailable: boolean;
+  /** An install or removal is running. */
+  busy: boolean;
+  /** Saved as a provider, so agents can pick its models. */
+  connected: boolean;
+  pathEnv: string;
+  loginHint: string;
+  installHint: string;
+  problem?: string;
+}
+
+/** A model server on the core's machine (Ollama, LM Studio). */
+export interface LocalServerView {
+  id: string;
+  name: string;
+  baseURL: string;
+  running: boolean;
+  models: string[];
+  connected: boolean;
+  /** Connected, and the server now has a different set of models. */
+  changed: boolean;
+}
+
 /**
  * Connects a provider the way opencode's `/connect` does: pick one from the catalog or
  * name your own and give its URL, hand over the API key, and the core lists the
@@ -793,10 +1012,46 @@ export type ClientMessage =
   | { type: 'tunnel-stop' }
   /** The pack catalog and the installed packs; answered with `packs`. */
   | { type: 'packs-list' }
+  /** What giving this agent its own folder would change; answered with `workspace-preview`. */
+  | { type: 'workspace-preview'; name: string; shell?: 'off' | 'ask' | 'normal'; sharedFolderRead?: boolean; folders?: FolderGrant[] }
+  /** Copies the chosen files (from the preview's list) and switches the agent; answered with `workspace-migrated`. */
+  | { type: 'workspace-migrate'; name: string; copy: string[]; shell?: 'off' | 'ask' | 'normal'; sharedFolderRead?: boolean; folders?: FolderGrant[] }
+  /** Chat turns not finished yet, in every chat; answered with `queue`. */
+  | { type: 'queue-list' }
+  /** Holds the chat's waiting messages (the running turn goes on). */
+  | { type: 'queue-pause'; chatId: number }
+  /** Starts stopped messages again in the order they were sent: one (`id`) or all of the chat's. */
+  | { type: 'queue-resume'; chatId: number; id?: number }
+  /** Drops a message from the queue; a running one is stopped. */
+  | { type: 'queue-cancel'; id: number }
+  /** Agent CLIs and local model servers on the core's machine; answered with `runtimes`. */
+  | { type: 'runtimes-list' }
+  /** Installs (or updates to) the pinned version of a CLI. It downloads and runs third-party code. */
+  /** `connect`: install only if needed, then connect (one click). */
+  | { type: 'runtime-install'; id: string; connect?: boolean }
+  | { type: 'runtime-uninstall'; id: string }
+  /** Starts the CLI once and, when it answers, saves it as a provider (`provider-remove` disconnects). */
+  | { type: 'runtime-connect'; id: string }
+  /** Saves a running Ollama or LM Studio as a provider with the models it has now. */
+  | { type: 'local-connect'; id: string }
   /** Checks (preview) or installs a catalog pack (`id`) or a pack file (`source`, JSON); answered with `pack-report`. */
   | { type: 'pack-preview' | 'pack-install'; reqId?: number; id?: string; source?: string; url?: string; sha256?: string }
   /** Lists what removing an installed pack would delete, or removes it; answered with `pack-remove-report`. */
   | { type: 'pack-remove-preview' | 'pack-remove'; reqId?: number; id: string }
+  /** Moves an installed pack to a newer release: from the catalog (`id` only), a file (`source`) or a link (`url`). `digest` from the preview is required to apply. Answered with `pack-update-report`. */
+  | { type: 'pack-update-preview' | 'pack-update'; reqId?: number; id?: string; source?: string; url?: string; sha256?: string; digest?: string }
+  /** Reads the remote catalog again. Answered with `packs`. */
+  | { type: 'pack-catalog-refresh' }
+  /** The chat channels; answered with `channels`. */
+  | { type: 'channels-list' }
+  /** Joins Telegram or Slack to a chat (`chatId`, or the direct chat of `agent`); answered with `channel-pairing`. */
+  | { type: 'channel-create'; kind: ChannelKind; chatId?: number; agent?: string; tokenSecret?: string; appSecret?: string }
+  /** A new code; whoever was linked is not any more. Answered with `channel-pairing`. */
+  | { type: 'channel-code'; id: number }
+  | { type: 'channel-update'; id: number; enabled: boolean }
+  | { type: 'channel-delete'; id: number }
+  /** Opens the chat of an example's agent with the request ready to send; answered with `pack-try`. */
+  | { type: 'pack-try'; id: string; example?: number }
   /** Starter agents for the first-run wizard; answered with `agent-presets`. */
   | { type: 'agent-presets' }
   /** The built-in AI Overseer; created on first use. */
@@ -835,6 +1090,15 @@ export type ClientMessage =
   | { type: 'skills-list' }
   | { type: 'skill-save'; skill: SkillView; renameFrom?: string }
   | { type: 'skill-delete'; name: string }
+  | { type: 'skill-history'; name: string }
+  | { type: 'skill-restore'; name: string; revision: number }
+  /** Replaces your copy of a built-in skill with the one the app ships now (`keep`: stay on yours). */
+  | { type: 'skill-builtin-update'; name: string; keep?: boolean }
+  /** Opens the agent's chat with an example request ready to send; adds the skill to the agent when it lacks it. */
+  | { type: 'skill-try'; name: string; agent: string; example?: string }
+  | { type: 'mcp-skills-list' }
+  | { type: 'mcp-skill-approve'; server: string; uri: string; manifest: string }
+  | { type: 'mcp-skill-revoke'; server: string; uri: string }
   | { type: 'tools-list' }
   /** Adds or replaces a custom tool in the pool. `renameFrom` is the old name when it changed. */
   | { type: 'tool-save'; tool: CustomToolSpec; renameFrom?: string }
@@ -985,6 +1249,10 @@ export type PcMessage =
       tools: string[];
       /** True when this machine asks locally before every non-read PC action. */
       consent?: boolean;
+      /** True when this machine confines a private agent to its own folders. Older agents do not. */
+      workspaces?: boolean;
+      /** The agent can give an agent a browser profile of its own. */
+      browserProfiles?: boolean;
     }
   | { type: 'tool-result'; id: string; ok: boolean; output: string }
   /**
@@ -1044,6 +1312,11 @@ export type ServerMessage =
   | { type: 'pc-consent'; request: PcConsentView }
   | { type: 'pc-consent-done'; id: string; outcome: PcConsentOutcome }
   | { type: 'settings'; settings: SettingsView; saved?: boolean }
+  | { type: 'runtimes'; runtimes: RuntimeView[]; local: LocalServerView[]; saved?: boolean }
+  /** Sent whenever the queue changes, and to a client that connects while something is stopped in it. */
+  | { type: 'queue'; items: QueuedTurnView[] }
+  | { type: 'workspace-preview'; preview: WorkspacePreviewView }
+  | { type: 'workspace-migrated'; result: WorkspaceMigrationResult }
   | { type: 'google-auth-url'; url: string }
   | { type: 'microsoft-auth-url'; url: string }
   /** The OAuth account hub list. */
@@ -1059,7 +1332,12 @@ export type ServerMessage =
   /** Result of testing one operation with stored credentials; never includes the credential. */
   | { type: 'connector-test-result'; ok: boolean; message: string }
   | { type: 'agent-presets'; presets: AgentPresetView[] }
-  | { type: 'packs'; catalog: PackSummaryView[]; installed: PackSummaryView[] }
+  | { type: 'packs'; catalog: PackSummaryView[]; installed: PackSummaryView[]; remote?: PackCatalogStatus }
+  | { type: 'pack-update-report'; reqId?: number; action: 'preview' | 'update'; ok: boolean; report?: PackUpdateView; errors: string[] }
+  | { type: 'pack-try'; id: string; agent: string; chatId: number; text: string }
+  | { type: 'channels'; links: ChannelLinkView[] }
+  /** The one-time code, shown once: it is stored only as a hash. */
+  | { type: 'channel-pairing'; id: number; kind: ChannelKind; code: string; command: string; expiresAt: string }
   /** `errors` says why a pack was refused (preview) or which parts failed (install). */
   | { type: 'pack-report'; reqId?: number; action: 'preview' | 'install'; ok: boolean; report?: PackReportView; errors: string[] }
   /** What removing an installed pack would remove (preview) or did remove. */
@@ -1128,6 +1406,10 @@ export type ServerMessage =
   | { type: 'rewound'; chatId: number; sessionId: number; text: string; restored?: string[]; skipped?: string[] }
   | { type: 'search-results'; query: string; hits: SearchHit[] }
   | { type: 'skills'; skills: SkillView[]; saved?: string }
+  | { type: 'skill-history'; name: string; revisions: SkillRevisionView[] }
+  /** Answer to `skill-try`: `text` belongs in the message box of chat `chatId`; the user sends it. */
+  | { type: 'skill-try'; name: string; agent: string; chatId: number; text: string; added: boolean }
+  | { type: 'mcp-skills'; skills: McpSkillView[] }
   /** The tool pool, its presets and the custom tool definitions. */
   | ({ type: 'tools' } & ToolPoolView & { saved?: string })
   | { type: 'workflow-expr-preview'; reqId: number; ok: boolean; value?: string; error?: string }
@@ -1300,4 +1582,22 @@ export type PcRequest = {
    * with its own folder allowlist, so a request can narrow but never widen what runs.
    */
   projectRoots?: string[];
+  /** Confine this call to this agent's own folder and the shared one (the PC works out the paths). */
+  workspace?: string;
+  /** With `workspace`: the agent's shell policy allows commands. */
+  workspaceShell?: boolean;
+  /** Browser tools: the agent's own browser profile; left out, the shared one. */
+  browserProfile?: string;
+  /** With `workspace`: the agent may read the shared folder. */
+  workspaceSharedRead?: boolean;
+  /**
+   * With `workspace`: project folders granted to the agent. The PC checks each is inside its own
+   * ALLOWED_DIRS and refuses the call when one is not: a request never widens what it allows.
+   */
+  workspaceFolders?: FolderGrant[];
+  /**
+   * The folder relative paths start from, with or without `workspace`. The PC checks it is
+   * inside its own ALLOWED_DIRS and refuses the call when it is not.
+   */
+  workingFolder?: string;
 };

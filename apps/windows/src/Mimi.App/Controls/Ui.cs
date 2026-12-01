@@ -36,6 +36,7 @@ internal static class Ui
     public static TextBlock Mono(string text, double size = 12) => new()
     {
         Text = text,
+        FlowDirection = FlowDirection.LeftToRight,
         FontFamily = new FontFamily("Cascadia Mono, Consolas"),
         FontSize = size,
         Foreground = Theme.Brush("Ink2"),
@@ -91,6 +92,8 @@ internal static class Ui
         var grid = new Grid { ColumnSpacing = 3, RowSpacing = 3 };
         var perRow = columns > 0 ? columns : options.Count;
         for (var c = 0; c < perRow; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // Without a row of its own for each line, every line is drawn on top of the first.
+        for (var r = 0; r * perRow < options.Count; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var buttons = new List<ToggleButton>();
         // The chosen segment stays chosen: clicking it again must not unchoose it (a one-of-several control always has one).
         ToggleButton? selected = null;
@@ -101,9 +104,9 @@ internal static class Ui
             {
                 Content = label,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(18),
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(6, 5, 6, 5),
+                Padding = new Thickness(6, 7, 6, 7),
                 FontSize = 13,
                 IsChecked = Equals(value, current),
             };
@@ -128,11 +131,9 @@ internal static class Ui
         return new Border
         {
             Child = grid,
-            Padding = new Thickness(3),
-            CornerRadius = new CornerRadius(10),
-            BorderBrush = Theme.Brush("Line"),
-            BorderThickness = new Thickness(1),
-            Background = Theme.Brush("Bg"),
+            Padding = new Thickness(4),
+            CornerRadius = new CornerRadius(22),
+            Background = Theme.Brush("Raised"),
         };
     }
 
@@ -163,10 +164,13 @@ internal static class Ui
         };
         return new Border
         {
-            Child = new TextBlock { Text = text, FontSize = 11, Foreground = Theme.Brush(ink) },
+            Child = new TextBlock { Text = text, FontSize = 11, Foreground = Theme.Brush(ink), TextWrapping = TextWrapping.Wrap },
             Background = tint is null ? null : Theme.Brush(tint),
-            CornerRadius = new CornerRadius(999),
+            // A fixed radius: still round on one line, and not an oval when the words take two.
+            CornerRadius = new CornerRadius(11),
             Padding = new Thickness(9, 2, 9, 2),
+            // As wide as its words, also in a column that would stretch it.
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
         };
     }

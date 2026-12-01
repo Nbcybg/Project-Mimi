@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { defineTool } from '@mimi/shared';
 import { z } from 'zod';
-import { PathNotAllowedError, missingPathError, resolveAllowedPath } from './path-guard.ts';
+import { PathNotAllowedError, isAllowedRoot, missingPathError, resolveAllowedPath } from './path-guard.ts';
 
 const SKIPPED_FOLDERS = new Set(['node_modules', '.git', '.mimi-trash', '.mimi-organize']);
 const MAX_SEARCH_FILE = 1024 * 1024;
@@ -141,6 +141,8 @@ export const findFilesTool = defineTool({
         }
         if (!pattern.test(entry.name)) continue;
         if (needle) {
+          // Only a real file is read: a link could point anywhere on the machine.
+          if (!entry.isFile()) continue;
           try {
             const stat = await fs.stat(full);
             if (stat.size > MAX_SEARCH_FILE) continue;
@@ -199,7 +201,7 @@ export const movePathTool = defineTool({
   async execute(input, context) {
     const from = resolveAllowedPath(input.from, context.allowedDirs);
     const to = resolveAllowedPath(input.to, context.allowedDirs);
-    if (context.allowedDirs.some((dir) => path.resolve(dir).toLowerCase() === from.toLowerCase())) throw new Error('An allowed folder itself cannot be moved.');
+    if (isAllowedRoot(from, context.allowedDirs)) throw new Error('An allowed folder itself cannot be moved.');
     if (!(await exists(from))) throw new Error(`"${input.from}" does not exist.`);
     if ((await exists(to)) && !input.overwrite) throw new Error(`"${input.to}" already exists. Pass overwrite: true to replace it.`);
     await fs.mkdir(path.dirname(to), { recursive: true });
@@ -226,7 +228,8 @@ export const copyPathTool = defineTool({
   }),
   summarize: (input) => `Copy ${input.from} -> ${input.to}`,
   async execute(input, context) {
-    const from = resolveAllowedPath(input.from, context.allowedDirs);
+    // The source is only read, so it may come from a folder that is read only.
+    const from = resolveAllowedPath(input.from, [...context.allowedDirs, ...(context.readOnlyDirs ?? [])], context.allowedDirs[0]);
     const to = resolveAllowedPath(input.to, context.allowedDirs);
     if (!(await exists(from))) throw new Error(`"${input.from}" does not exist.`);
     if ((await exists(to)) && !input.overwrite) throw new Error(`"${input.to}" already exists. Pass overwrite: true to replace it.`);
@@ -319,7 +322,7 @@ export const deletePathTool = defineTool({
   summarize: (input) => `Delete ${input.path}${input.permanent ? ' PERMANENTLY' : ''}`,
   async execute(input, context) {
     const target = resolveAllowedPath(input.path, context.allowedDirs);
-    if (context.allowedDirs.some((dir) => path.resolve(dir).toLowerCase() === target.toLowerCase())) throw new Error('An allowed folder itself cannot be deleted.');
+    if (isAllowedRoot(target, context.allowedDirs)) throw new Error('An allowed folder itself cannot be deleted.');
     if (!(await exists(target))) throw new Error(`"${input.path}" does not exist.`);
     if (input.permanent) {
       await fs.rm(target, { recursive: true, force: true });

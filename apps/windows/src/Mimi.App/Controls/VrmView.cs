@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using Mimi.Core.Net;
+using Mimi.Core;
 
 namespace Mimi.App.Controls;
 
@@ -16,7 +17,7 @@ internal sealed partial class VrmView : Grid
 {
     private const string AppHost = "app.mimi";
     private const string ModelHost = "model.mimi";
-    private readonly WebView2 web = new() { DefaultBackgroundColor = Microsoft.UI.Colors.Transparent, IsHitTestVisible = false };
+    private readonly WebView2 web = new() { FlowDirection = FlowDirection.LeftToRight, DefaultBackgroundColor = Microsoft.UI.Colors.Transparent, IsHitTestVisible = false };
     private readonly Func<MimiApi> api;
     private readonly string folder;
     private Task? starting;
@@ -132,7 +133,14 @@ internal sealed partial class VrmView : Grid
                 entries.Add(new JsonObject { ["name"] = name, ["url"] = $"https://{ModelHost}/{file}" });
             }
             if (key != motionsKey) return;
-            motions = new JsonObject { ["type"] = "motions", ["list"] = entries, ["idle"] = idle };
+            // The page has no catalog of its own: why a motion cannot play is said in the app's words.
+            var words = new JsonObject
+            {
+                ["noAnimation"] = Loc.T("vrm.fbx_has_no_animation"),
+                ["notMixamo"] = Loc.T("vrm.fbx_is_not_mixamo"),
+                ["retargetFailed"] = Loc.T("vrm.retarget_failed"),
+            };
+            motions = new JsonObject { ["type"] = "motions", ["list"] = entries, ["idle"] = idle, ["words"] = words };
             Post((JsonObject)motions.DeepClone());
         }
         catch (Exception)

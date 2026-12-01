@@ -36,7 +36,7 @@ public sealed partial class SearchViewModel : ObservableObject
     private string query = "";
 
     [ObservableProperty]
-    private string status = "พิมพ์คำที่ต้องการหา (คำไทยไม่ต้องเว้นวรรค)";
+    private string status = Loc.T("search.type_what_you_want_to_find");
 
     /// <summary>The screen opens this chat at this session and message.</summary>
     public event Action<long, long, long>? OpenRequested;
@@ -48,13 +48,13 @@ public sealed partial class SearchViewModel : ObservableObject
         {
             asked = "";
             Results.Clear();
-            Status = "พิมพ์คำที่ต้องการหา (คำไทยไม่ต้องเว้นวรรค)";
+            Status = Loc.T("search.type_what_you_want_to_find");
             return;
         }
         if (text == asked && answered) return; // asked again while no answer came: it may have been lost
         asked = text;
         answered = false;
-        Status = "กำลังค้นหา…";
+        Status = Loc.T("search.searching");
         session.Send(ClientFrames.Search(text));
     }
 
@@ -67,12 +67,12 @@ public sealed partial class SearchViewModel : ObservableObject
         foreach (var hit in results.Hits)
         {
             var chat = session.Chats.FirstOrDefault(entry => entry.Id == hit.ChatId);
-            var who = hit.Role == "user" ? Loc.T("คุณ") : session.AgentName(hit.Agent);
-            var title = chat is not null ? session.ChatTitle(chat) : hit.ChatTitle.Length > 0 ? hit.ChatTitle : Loc.T("แชต");
+            var who = hit.Role == "user" ? Loc.T("common.you") : session.AgentName(hit.Agent);
+            var title = chat is not null ? session.ChatTitle(chat) : hit.ChatTitle.Length > 0 ? hit.ChatTitle : Loc.T("common.chat");
             Results.Add(new SearchRow(hit.ChatId, hit.SessionId, hit.MessageId, title == who ? title : $"{title} · {who}",
                 MessageFormat.Highlight(hit.Snippet.Replace("**", ""), results.Query), ChatListViewModel.When(hit.CreatedAt, now)));
         }
-        Status = results.Hits.Count == 0 ? $"ไม่พบ \"{results.Query}\"" : $"พบ {results.Hits.Count} ข้อความ";
+        Status = results.Hits.Count == 0 ? Loc.T("search.nothing_found_for", ("query", results.Query)) : Loc.T("search.found_message_s", ("count", results.Hits.Count));
     }
 
     public void Open(SearchRow row) => OpenRequested?.Invoke(row.ChatId, row.SessionId, row.MessageId);

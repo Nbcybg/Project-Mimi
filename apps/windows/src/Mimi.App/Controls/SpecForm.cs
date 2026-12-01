@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Mimi.App.Services;
 using Mimi.Core.Hub;
 using Windows.System;
+using Mimi.Core;
 
 namespace Mimi.App.Controls;
 
@@ -46,7 +47,7 @@ internal sealed partial class SpecForm : StackPanel
         this.help = help ?? new SpecFormHelp();
         Spacing = 10;
         foreach (var field in fields) Children.Add(Field(field));
-        if (Children.Count == 0) Children.Add(Ui.Hint("node นี้ไม่มีค่าที่ต้องตั้ง", "Faint"));
+        if (Children.Count == 0) Children.Add(Ui.Hint(Loc.T("form.this_node_has_nothing_to_configure"), "Faint"));
     }
 
     /// <summary>JSON fields that do not parse; saving should wait.</summary>
@@ -110,7 +111,7 @@ internal sealed partial class SpecForm : StackPanel
         if (key == "conditions" && !field.B("connectorInput")) control = Conditions(key);
         else if (field.B("connectorInput") && field.At("optionsFrom").ValueKind == JsonValueKind.Object) control = FromService(field, home, key, label);
         else if (field.A("options").Any()) control = Choice(home, key, OptionsOf(field), label);
-        else if (type == "account") control = Choice(home, key, [("", "— บัญชีเริ่มต้น —"), .. lookups.Accounts(field.S("service") is { Length: > 0 } service ? service : null)], label);
+        else if (type == "account") control = Choice(home, key, [("", Loc.T("form.default_account")), .. lookups.Accounts(field.S("service") is { Length: > 0 } service ? service : null)], label);
         else if (key is "agent" && type is "string") control = Choice(home, key, lookups.Get("agents"), label);
         else if (key is "model" && type is "string") control = Choice(home, key, lookups.Get("models"), label);
         else
@@ -157,7 +158,11 @@ internal sealed partial class SpecForm : StackPanel
             MinHeight = multiline ? 80 : 0,
             MaxHeight = multiline ? 260 : double.PositiveInfinity,
         };
-        if (expression) box.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+        if (expression)
+        {
+            box.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+            box.FlowDirection = FlowDirection.LeftToRight;
+        }
         AutomationProperties.SetName(box, label);
         box.TextChanged += (_, _) => Set(home, key, box.Text.Length == 0 ? null : JsonValue.Create(box.Text));
         return help.Preview is null && help.Paths is null ? box : Assisted(box, label);
@@ -174,9 +179,9 @@ internal sealed partial class SpecForm : StackPanel
     {
         var stack = new StackPanel { Spacing = 3 };
         var suggestions = new ListView { Visibility = Visibility.Collapsed, MaxHeight = 220, SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true, Background = Theme.Brush("Raised"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) };
-        AutomationProperties.SetName(suggestions, $"คำแนะนำของ {label}");
+        AutomationProperties.SetName(suggestions, Loc.T("form.suggestions_for", ("label", label)));
         var preview = new TextBlock { FontSize = 11.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, IsTextSelectionEnabled = true };
-        AutomationProperties.SetName(preview, $"ผลของ {label}");
+        AutomationProperties.SetName(preview, Loc.T("form.result_of", ("label", label)));
         List<WorkflowAssist.PathItem> items = [];
         CancellationTokenSource? pending = null;
 
@@ -225,7 +230,7 @@ internal sealed partial class SpecForm : StackPanel
                 await Task.Delay(350, mine.Token);
                 var (ok, text) = await help.Preview(box.Text);
                 if (mine.IsCancellationRequested) return;
-                preview.Text = ok ? $"= {(text.Length == 0 ? "(ว่าง)" : text)}" : $"⚠ {text}";
+                preview.Text = ok ? $"= {(text.Length == 0 ? Loc.T("form.empty") : text)}" : $"⚠ {text}";
                 preview.Foreground = Theme.Brush(ok ? "Ok" : "Bad");
                 preview.Visibility = Visibility.Visible;
             }
@@ -292,9 +297,9 @@ internal sealed partial class SpecForm : StackPanel
     /// <summary>"{ } เลือกข้อมูล": every path (the input, earlier nodes, variables, built-ins) with a search box.</summary>
     private FrameworkElement Picker(TextBox box, string label)
     {
-        var open = new Button { Content = "{ } เลือกข้อมูล", FontSize = 11.5, Padding = new Thickness(8, 2, 8, 3), CornerRadius = new CornerRadius(6) };
-        AutomationProperties.SetName(open, $"เลือกข้อมูลใส่ {label}");
-        var search = new TextBox { PlaceholderText = "ค้นหา field…", IsSpellCheckEnabled = false };
+        var open = new Button { Content = Loc.T("form.pick_data"), FontSize = 11.5, Padding = new Thickness(8, 2, 8, 3), CornerRadius = new CornerRadius(6) };
+        AutomationProperties.SetName(open, Loc.T("form.pick_data_to_put_into", ("label", label)));
+        var search = new TextBox { PlaceholderText = Loc.T("form.search_fields"), IsSpellCheckEnabled = false };
         var list = new StackPanel { Spacing = 1 };
         var flyout = new Flyout
         {
@@ -326,7 +331,7 @@ internal sealed partial class SpecForm : StackPanel
                     list.Children.Add(row);
                 }
             }
-            if (list.Children.Count == 0) list.Children.Add(Ui.Hint("ไม่มี field ที่ตรงกับคำค้น", "Faint"));
+            if (list.Children.Count == 0) list.Children.Add(Ui.Hint(Loc.T("form.no_field_matches_the_search"), "Faint"));
         }
         search.TextChanged += (_, _) => Draw();
         flyout.Opening += (_, _) =>
@@ -364,7 +369,7 @@ internal sealed partial class SpecForm : StackPanel
     private ComboBox Choice(JsonObject home, string key, IReadOnlyList<(string Value, string Label)> options, string label)
     {
         var current = Current(home, key);
-        var box = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "(ว่าง)" };
+        var box = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = Loc.T("form.empty") };
         AutomationProperties.SetName(box, label);
         Fill(box, options, current);
         box.SelectionChanged += (_, _) =>
@@ -392,7 +397,7 @@ internal sealed partial class SpecForm : StackPanel
     private static void Fill(ComboBox box, IReadOnlyList<(string Value, string Label)> options, string current)
     {
         var list = options.ToList();
-        if (!list.Any(option => option.Value.Length == 0)) list.Insert(0, ("", "(ว่าง)"));
+        if (!list.Any(option => option.Value.Length == 0)) list.Insert(0, ("", Loc.T("form.empty")));
         if (current.Length > 0 && !list.Any(option => option.Value == current)) list.Add((current, current));
         box.Items.Clear();
         foreach (var (value, text) in list) box.Items.Add(new ComboBoxItem { Content = text, Tag = value });
@@ -406,11 +411,11 @@ internal sealed partial class SpecForm : StackPanel
         var missing = field.At("optionsFrom").Strings("dependsOn").Where(other => home[other] is null || Current(home, other).Length == 0).ToList();
         if (missing.Count > 0)
         {
-            box.PlaceholderText = $"เลือก {string.Join(", ", missing)} ก่อน หรือพิมพ์ค่าเอง";
+            box.PlaceholderText = Loc.T("form.choose_first_or_type_your_own", ("list", string.Join(", ", missing)));
             return box;
         }
         if (help.ConnectorOptions is null) return box;
-        box.PlaceholderText = "กำลังโหลดตัวเลือก… (พิมพ์ค่าเองได้)";
+        box.PlaceholderText = Loc.T("form.loading_options_you_can_type_a");
         _ = Load();
         return box;
 
@@ -419,11 +424,11 @@ internal sealed partial class SpecForm : StackPanel
             var options = await help.ConnectorOptions(field, config);
             if (options is null)
             {
-                box.PlaceholderText = "โหลดตัวเลือกไม่ได้ — พิมพ์ค่าเอง";
+                box.PlaceholderText = Loc.T("form.could_not_load_the_options_type");
                 return;
             }
             Fill(box, options, Current(home, key));
-            box.PlaceholderText = field.S("placeholder") is { Length: > 0 } placeholder ? placeholder : "พิมพ์ค่า หรือเลือกจากรายการ";
+            box.PlaceholderText = field.S("placeholder") is { Length: > 0 } placeholder ? placeholder : Loc.T("form.type_a_value_or_pick_from");
         }
     }
 
@@ -432,6 +437,7 @@ internal sealed partial class SpecForm : StackPanel
         var box = new TextBox
         {
             PlaceholderText = placeholder,
+            FlowDirection = FlowDirection.LeftToRight,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             FontFamily = new FontFamily("Cascadia Mono, Consolas"),
@@ -459,7 +465,7 @@ internal sealed partial class SpecForm : StackPanel
             catch (JsonException error)
             {
                 problems.Add(key);
-                problem.Text = $"JSON ไม่ถูกต้อง: {error.Message}";
+                problem.Text = Loc.T("common.invalid_json", ("message", error.Message));
             }
         };
         var panel = new StackPanel();
@@ -495,8 +501,8 @@ internal sealed partial class SpecForm : StackPanel
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var left = new TextBox { Text = condition.Str("left"), PlaceholderText = "{{ $json.text }}", FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsSpellCheckEnabled = false };
-                AutomationProperties.SetName(left, $"เงื่อนไข {index + 1} ซ้าย");
+                var left = new TextBox { Text = condition.Str("left"), PlaceholderText = "{{ $json.text }}", FlowDirection = FlowDirection.LeftToRight, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsSpellCheckEnabled = false };
+                AutomationProperties.SetName(left, Loc.T("form.condition_left", ("number", index + 1)));
                 left.TextChanged += (_, _) =>
                 {
                     condition["left"] = left.Text;
@@ -510,15 +516,15 @@ internal sealed partial class SpecForm : StackPanel
                     condition["operator"] = op.SelectedItem as string ?? "contains";
                     Edited?.Invoke();
                 };
-                var right = new TextBox { Text = condition.Str("right"), PlaceholderText = "ค่า", FontSize = 12, IsSpellCheckEnabled = false };
-                AutomationProperties.SetName(right, $"เงื่อนไข {index + 1} ขวา");
+                var right = new TextBox { Text = condition.Str("right"), PlaceholderText = Loc.T("common.value"), FontSize = 12, IsSpellCheckEnabled = false };
+                AutomationProperties.SetName(right, Loc.T("form.condition_right", ("number", index + 1)));
                 right.TextChanged += (_, _) =>
                 {
                     condition["right"] = right.Text;
                     Edited?.Invoke();
                 };
                 var remove = new Button { Content = "✕", Padding = new Thickness(8, 4, 8, 4) };
-                AutomationProperties.SetName(remove, $"ลบเงื่อนไข {index + 1}");
+                AutomationProperties.SetName(remove, Loc.T("form.delete_condition", ("number", index + 1)));
                 remove.Click += (_, _) =>
                 {
                     List().RemoveAt(index);
@@ -534,7 +540,7 @@ internal sealed partial class SpecForm : StackPanel
                 grid.Children.Add(remove);
                 rows.Children.Add(grid);
             }
-            rows.Children.Add(Ui.Button("+ เงื่อนไข", () =>
+            rows.Children.Add(Ui.Button(Loc.T("form.condition"), () =>
             {
                 List().Add(new JsonObject { ["left"] = "", ["operator"] = "contains", ["right"] = "" });
                 Edited?.Invoke();

@@ -1,4 +1,5 @@
 using NAudio.Wave;
+using Mimi.Core;
 
 namespace Mimi.App.Audio;
 
@@ -21,7 +22,7 @@ internal sealed class VoiceRecorder : IDisposable
     public void Start()
     {
         if (input is not null) return;
-        if (WaveInEvent.DeviceCount == 0) throw new InvalidOperationException("ไม่พบไมโครโฟน");
+        if (WaveInEvent.DeviceCount == 0) throw new InvalidOperationException(Loc.T("chat.no_microphone_found"));
         buffer = new MemoryStream();
         var format = new WaveFormat(16000, 16, 1);
         writer = new WaveFileWriter(new IgnoreDispose(buffer), format);

@@ -46,6 +46,8 @@ let action = null;
 let current = '';
 /** The motions the app handed over ({ name, url }), the clips retargeted for the model on screen, and what plays. */
 let motionList = [];
+// Why a motion cannot play, in the app's language (sent with the motions).
+let words = {};
 const clips = new Map();
 let idleName = null;
 let playing = null;
@@ -100,9 +102,9 @@ const MIXAMO_RIG = {
 /** The FBX's clip (a Mixamo skeleton) made to play on the VRM's humanoid rig. */
 function retarget(asset, model) {
   const clip = THREE.AnimationClip.findByName(asset.animations, 'mixamo.com') || asset.animations[0];
-  if (!clip) throw new Error('ไฟล์ FBX นี้ไม่มี animation');
+  if (!clip) throw new Error(words.noAnimation);
   const hips = asset.getObjectByName('mixamorigHips');
-  if (!hips) throw new Error('FBX นี้ไม่ใช่ rig ของ Mixamo');
+  if (!hips) throw new Error(words.notMixamo);
   const hipsScale = model.humanoid.normalizedRestPose.hips.position[1] / hips.position.y;
   const restInverse = new THREE.Quaternion();
   const parentRest = new THREE.Quaternion();
@@ -129,7 +131,7 @@ function retarget(asset, model) {
       tracks.push(new THREE.VectorKeyframeTrack(`${bone.name}.${property}`, track.times, values));
     }
   }
-  if (tracks.length === 0) throw new Error('Retarget ไม่สำเร็จ — ตัวละครนี้ยังไม่ได้ auto-rig แบบ Mixamo');
+  if (tracks.length === 0) throw new Error(words.retargetFailed);
   return new THREE.AnimationClip('vrm-' + clip.name, clip.duration, tracks);
 }
 
@@ -372,6 +374,7 @@ window.chrome?.webview?.addEventListener('message', (event) => {
     }
     for (const name of [...clips.keys()]) if (!names.has(name)) clips.delete(name);
     motionList = list;
+    words = message.words || {};
     const idleBefore = idleName;
     idleName = message.idle || null;
     if (playing && (!clips.has(playing) || playing === idleBefore && idleBefore !== idleName)) play(null, false);

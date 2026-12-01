@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { defineTool } from '@mimi/shared';
+import { defineTool, userCommandEnv } from '@mimi/shared';
 import { z } from 'zod';
 import { shellInvocation } from '../process.ts';
 import { resolveAllowedPath } from './path-guard.ts';
@@ -56,7 +56,7 @@ export async function startBackground(command: string, options: { cwd: string; e
   const { file, args } = shellInvocation(command);
   const child = spawn(file, args, {
     cwd: options.cwd,
-    env: options.env ?? process.env,
+    env: userCommandEnv(options.env),
     detached: process.platform !== 'win32',
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],

@@ -34,7 +34,7 @@ public sealed partial class ChatView
     private Border? stageFade;
     private readonly Dictionary<string, TextBox> statusBoxes = [];
 
-    private static readonly (string Key, string Label)[] StatusKeys = [("location", "ที่อยู่"), ("outfit", "ชุด"), ("current_task", "กำลังทำ"), ("mood", "อารมณ์")];
+    private static readonly (string Key, TextKey Label)[] StatusKeys = [("location", Loc.Key("chat.location")), ("outfit", Loc.Key("chat.outfit")), ("current_task", Loc.Key("chat.doing")), ("mood", Loc.Key("chat.mood"))];
 
     internal void Attach(App owner, StageData data, string cache)
     {
@@ -148,10 +148,10 @@ public sealed partial class ChatView
         ComposerArea.Padding = on ? new Thickness(10, 0, 10, 12) : new Thickness(10, 4, 10, 8);
         // The web's mobile composer: two glass circles, a glass input pill and send, not one box around all.
         ComposerBox.Background = on ? null : Theme.Brush("Panel");
-        ComposerBox.BorderBrush = Theme.Brush("LineStrong");
+        ComposerBox.BorderBrush = Theme.Brush("Line");
         ComposerBox.BorderThickness = new Thickness(on ? 0 : 1);
-        ComposerBox.Padding = on ? new Thickness(0) : new Thickness(6, 4, 6, 6);
-        ComposerBox.CornerRadius = new CornerRadius(on ? 0 : 14);
+        ComposerBox.Padding = on ? new Thickness(0) : new Thickness(8, 7, 8, 7);
+        ComposerBox.CornerRadius = new CornerRadius(on ? 0 : 28);
         Composer.Background = on ? Theme.Brush("SoloInput") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         Composer.CornerRadius = new CornerRadius(on ? 24 : 0);
         Composer.Padding = on ? new Thickness(20, 13, 58, 13) : new Thickness(8, 6, 8, 6);
@@ -165,9 +165,9 @@ public sealed partial class ChatView
         EmojiButton.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         foreach (var button in new Control[] { AttachButton, MicButton })
         {
-            button.Width = on ? 48 : double.NaN;
-            button.Height = on ? 48 : double.NaN;
-            button.CornerRadius = new CornerRadius(on ? 24 : 8);
+            button.Width = on ? 48 : 38;
+            button.Height = on ? 48 : 38;
+            button.CornerRadius = new CornerRadius(on ? 24 : 19);
             button.BorderThickness = new Thickness(on ? 1 : 0);
             button.Background = on ? Theme.Brush("GlassButton") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             button.BorderBrush = on ? Theme.Brush("GlassButtonLine") : null;
@@ -176,10 +176,10 @@ public sealed partial class ChatView
         MicButton.Foreground = Theme.Brush(on ? "GlassInk" : "Ink");
         foreach (var button in new Control[] { SendButton, StopButton })
         {
-            button.Width = on ? 40 : double.NaN;
-            button.Height = on ? 40 : double.NaN;
-            button.CornerRadius = new CornerRadius(on ? 20 : 10);
-            button.Padding = on ? new Thickness(0) : new Thickness(9, 7, 9, 7);
+            button.Width = 40;
+            button.Height = 40;
+            button.CornerRadius = new CornerRadius(20);
+            button.Padding = new Thickness(0);
         }
         if (stageView is not null) stageView.Solo = on;
         if (stageFade is not null)
@@ -286,7 +286,7 @@ public sealed partial class ChatView
     private void PaintChatBrushes()
     {
         Set("MimiChatTxBrush", solo ? "SoloTx" : "Panel");
-        Set("MimiChatTxLineBrush", solo ? "SoloTxLine" : "Line");
+        Set("MimiChatTxLineBrush", solo ? "SoloTxLine" : "LineSoft");
         Set("MimiChatUserBrush", solo ? "SoloUser" : "User");
         Set("MimiChatUserLineBrush", solo ? "SoloUser" : "UserLine");
         Set("MimiChatInkBrush", "Ink");
@@ -372,12 +372,12 @@ public sealed partial class ChatView
         if (app is null || ViewModel.ChatId == 0) return;
         var body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var tab = "status";
-        var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var flyout = new Flyout { Placement = Controls.LayoutDirection.TrailingEdge };
         void Paint()
         {
             // The panel fits the window: two tiles of 140px plus their spacing never overflow the frame.
             var panel = new StackPanel { Spacing = 14, Width = Math.Min(330, Math.Max(272, ActualWidth - 24)) };
-            panel.Children.Add(Ui.Seg<string>([("status", "สถานะ / Session"), ("look", "หน้าตา"), ("info", "ข้อมูล / ตั้งค่า")], tab, next =>
+            panel.Children.Add(Ui.Seg<string>([("status", Loc.T("chat.status_session")), ("look", Loc.T("chat.look")), ("info", Loc.T("chat.info_settings"))], tab, next =>
             {
                 tab = next;
                 Paint();
@@ -432,12 +432,12 @@ public sealed partial class ChatView
         var chat = ViewModel.Chat;
         if (chat is null) return;
         panel.Children.Add(Ui.Row(6,
-            Ui.Button("ค้นหาในแชต", () => App.Instance?.ShowSearch(), "ghost", "rail-search"),
-            Ui.Button(Loc.T("+ session ใหม่"), () => ViewModel.NewSession(), "ghost", "rail-new-session")));
+            Ui.Button(Loc.T("chat.search_this_chat"), () => App.Instance?.ShowSearch(), "ghost", "rail-search"),
+            Ui.Button(Loc.T("chat.new_session"), () => ViewModel.NewSession(), "ghost", "rail-new-session")));
 
-        panel.Children.Add(Ui.Section("Session"));
+        panel.Children.Add(Ui.Section(Loc.T("chat.session_section")));
         var choices = ViewModel.SessionChoices;
-        if (choices.Count == 0) panel.Children.Add(Ui.Hint("ยังไม่มี session — ส่งข้อความแรกแล้วระบบจะเริ่มให้"));
+        if (choices.Count == 0) panel.Children.Add(Ui.Hint(Loc.T("chat.no_session_yet_send_the_first")));
         else
         {
             var sessions = new StackPanel { Spacing = 3 };
@@ -460,7 +460,7 @@ public sealed partial class ChatView
             panel.Children.Add(sessions);
         }
 
-        panel.Children.Add(Ui.Section("Context / token"));
+        panel.Children.Add(Ui.Section(Loc.T("chat.context_tokens")));
         var context = ViewModel.Timeline.Context;
         if (context is { WindowTokens: > 0 })
         {
@@ -468,16 +468,16 @@ public sealed partial class ChatView
             panel.Children.Add(meter);
             panel.Children.Add(Ui.Mono(ViewModel.ContextLabel));
             var detail = new StackPanel { Spacing = 2 };
-            detail.Children.Add(Ui.Hint($"ใช้ {context.UsedTokens:N0} / {context.WindowTokens:N0} token"));
-            if (context.CacheHitPct is { } cache) detail.Children.Add(Ui.Hint($"cache hit {cache:0.#}%"));
-            detail.Children.Add(Ui.Hint($"ค่าใช้จ่าย session นี้ ${context.CostUsd:0.####}"));
-            if (context.MaxTokens > 0) detail.Children.Add(Ui.Hint($"บทสนทนา {context.ConversationTokens:N0} / {context.MaxTokens:N0} token"));
+            detail.Children.Add(Ui.Hint(Loc.T("chat.tokens_used", ("usedTokens", $"{context.UsedTokens:N0}"), ("windowTokens", $"{context.WindowTokens:N0}"))));
+            if (context.CacheHitPct is { } cache) detail.Children.Add(Ui.Hint(Loc.T("chat.cache_hit", ("percent", $"{cache:0.#}"))));
+            detail.Children.Add(Ui.Hint(Loc.T("chat.this_sessions_cost", ("costUsd", $"{context.CostUsd:0.####}"))));
+            if (context.MaxTokens > 0) detail.Children.Add(Ui.Hint(Loc.T("chat.conversation_tokens", ("conversationTokens", $"{context.ConversationTokens:N0}"), ("maxTokens", $"{context.MaxTokens:N0}"))));
             panel.Children.Add(detail);
         }
-        else panel.Children.Add(Ui.Hint("ยังไม่มีข้อมูล context ของ session นี้"));
+        else panel.Children.Add(Ui.Hint(Loc.T("chat.no_context_information_for_this_session")));
 
         if (DirectAgent() is not { } name || stage?.Agent(name) is not { } agent) return;
-        panel.Children.Add(Ui.Section("สถานะตอนนี้"));
+        panel.Children.Add(Ui.Section(Loc.T("chat.current_status")));
         var grid = new Grid { ColumnSpacing = 10, RowSpacing = 6 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -491,8 +491,8 @@ public sealed partial class ChatView
             Grid.SetRow(caption, rowIndex);
             grid.Children.Add(caption);
             var value = agent.S($"status.{key}");
-            var box = new TextBox { Text = value, PlaceholderText = "ยังไม่ระบุ", FontSize = 13 };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, label);
+            var box = new TextBox { Text = value, PlaceholderText = Loc.T("chat.not_set"), FontSize = 13 };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, Loc.T(label));
             box.LostFocus += (_, _) =>
             {
                 if (box.Text != value)
@@ -510,10 +510,10 @@ public sealed partial class ChatView
             rowIndex++;
         }
         panel.Children.Add(grid);
-        panel.Children.Add(Ui.Hint("แก้ได้ (ปกติ agent อัปเดตเองระหว่างคุย)"));
+        panel.Children.Add(Ui.Hint(Loc.T("chat.editable_the_agent_normally_updates_it")));
         if (agent.S("status.situation").Length > 0)
         {
-            panel.Children.Add(Ui.Button("เอาภาพสถานการณ์ออกจากแชต", () =>
+            panel.Children.Add(Ui.Button(Loc.T("chat.remove_the_scene_picture_from_the"), () =>
                 app!.Session.Send(ClientFrames.Json("status-set", new JsonObject { ["agent"] = name, ["key"] = "situation", ["value"] = "" })), "ghost"));
         }
     }
@@ -539,7 +539,7 @@ public sealed partial class ChatView
         title.TextAlignment = TextAlignment.Center;
         title.HorizontalAlignment = HorizontalAlignment.Stretch;
         panel.Children.Add(title);
-        var kind = Ui.Hint(chat.Kind == "direct" ? "แชตตัวต่อตัว" : $"แชตกลุ่ม · สมาชิก {string.Join(", ", (chat.Agents ?? []).Select(app.Session.AgentName))}");
+        var kind = Ui.Hint(chat.Kind == "direct" ? Loc.T("chat.one_to_one_chat") : Loc.T("chat.group_chat_members", ("list", string.Join(", ", (chat.Agents ?? []).Select(app.Session.AgentName)))));
         kind.TextAlignment = TextAlignment.Center;
         kind.HorizontalAlignment = HorizontalAlignment.Stretch;
         panel.Children.Add(kind);
@@ -555,14 +555,14 @@ public sealed partial class ChatView
             {
                 card.Children.Add(new TextBlock { Text = agent.S("description"), FontSize = 12.5, Foreground = Theme.Brush("Muted"), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap });
             }
-            var edit = Ui.Button("แก้ไข agent", () => App.Instance?.ShowManage(Page.Agents), "ghost", "rail-edit-agent");
+            var edit = Ui.Button(Loc.T("chat.edit_agent"), () => App.Instance?.ShowManage(Page.Agents), "ghost", "rail-edit-agent");
             edit.HorizontalAlignment = HorizontalAlignment.Center;
             card.Children.Add(edit);
             panel.Children.Add(card);
         }
         else if (chat.Kind == "group")
         {
-            var members = Ui.Section("สมาชิก");
+            var members = Ui.Section(Loc.T("chat.members"));
             members.TextAlignment = TextAlignment.Center;
             members.HorizontalAlignment = HorizontalAlignment.Stretch;
             panel.Children.Add(members);
@@ -574,16 +574,16 @@ public sealed partial class ChatView
                 row.Children.Add(new TextBlock { Text = app.Session.AgentName(member), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.Brush("Ink2") });
                 panel.Children.Add(row);
             }
-            var editGroup = Ui.Button("แก้ไขกลุ่ม", () => _ = EditChat(), "ghost");
+            var editGroup = Ui.Button(Loc.T("chat.edit_group"), () => _ = EditChat(), "ghost");
             editGroup.HorizontalAlignment = HorizontalAlignment.Center;
             panel.Children.Add(editGroup);
         }
 
-        var display = Ui.Section("การแสดงผล");
+        var display = Ui.Section(Loc.T("chat.display"));
         display.TextAlignment = TextAlignment.Center;
         display.HorizontalAlignment = HorizontalAlignment.Stretch;
         panel.Children.Add(display);
-        var prompt = new ToggleSwitch { Header = "แสดง prompt / เครื่องมือ", IsOn = app.Config.ShowPrompt, OnContent = "เปิด", OffContent = "ปิด", HorizontalAlignment = HorizontalAlignment.Center };
+        var prompt = new ToggleSwitch { Header = Loc.T("chat.show_prompt_tools"), IsOn = app.Config.ShowPrompt, OnContent = Loc.T("common.on"), OffContent = Loc.T("common.off"), HorizontalAlignment = HorizontalAlignment.Center };
         prompt.Toggled += (_, _) =>
         {
             app.Config.ShowPrompt = prompt.IsOn;
@@ -592,14 +592,14 @@ public sealed partial class ChatView
             RefreshRows();
         };
         panel.Children.Add(prompt);
-        var promptHint = Ui.Hint("ปิดเพื่อซ่อนบรรทัดเครื่องมือและ helper ในแชต");
+        var promptHint = Ui.Hint(Loc.T("chat.turn_off_to_hide_tool_and"));
         promptHint.TextAlignment = TextAlignment.Center;
         promptHint.HorizontalAlignment = HorizontalAlignment.Stretch;
         panel.Children.Add(promptHint);
-        var csv = Ui.Button("ดาวน์โหลดแชตเป็น CSV", () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv"), "ghost");
+        var csv = Ui.Button(Loc.T("chat.download_chat_as_csv"), () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv"), "ghost");
         csv.HorizontalAlignment = HorizontalAlignment.Center;
         panel.Children.Add(csv);
-        var delete = Ui.Button("ลบแชต", () => _ = DeleteChat(), "ghost");
+        var delete = Ui.Button(Loc.T("chat.delete_chat"), () => _ = DeleteChat(), "ghost");
         delete.HorizontalAlignment = HorizontalAlignment.Center;
         panel.Children.Add(delete);
     }
@@ -615,31 +615,31 @@ public sealed partial class ChatView
             app!.LookChanged();
             repaint();
         }
-        panel.Children.Add(Ui.Hint("หน้าตาของแชตนี้ถูกจำแยกจากแชตอื่น — ค่าที่ไม่ได้ตั้งเองจะใช้ค่าเดิมของแอป"));
-        panel.Children.Add(Ui.Section("ขนาดข้อความ"));
-        panel.Children.Add(Ui.Seg<int>([(0, "เล็ก"), (1, "ปกติ"), (2, "ใหญ่")], look.TextSize ?? app!.Config.TextSize, size =>
+        panel.Children.Add(Ui.Hint(Loc.T("chat.this_chats_look_is_remembered_separately")));
+        panel.Children.Add(Ui.Section(Loc.T("chat.text_size")));
+        panel.Children.Add(Ui.Seg<int>([(0, Loc.T("common.small")), (1, Loc.T("common.normal")), (2, Loc.T("common.large"))], look.TextSize ?? app!.Config.TextSize, size =>
         {
             EditLook().TextSize = size;
             Changed();
         }, "chat-size"));
-        panel.Children.Add(Ui.Section("ธีมของแชตนี้"));
-        panel.Children.Add(Ui.Seg<string>([("", "ตามแอป"), ("light", "สว่าง"), ("dark", "มืด")], look.Theme ?? "", theme =>
+        panel.Children.Add(Ui.Section(Loc.T("chat.this_chats_theme")));
+        panel.Children.Add(Ui.Seg<string>([("", Loc.T("chat.follow_the_app")), ("light", Loc.T("common.light")), ("dark", Loc.T("common.dark"))], look.Theme ?? "", theme =>
         {
             EditLook().Theme = theme.Length == 0 ? null : theme;
             Changed();
         }, "chat-theme"));
         if (DirectAgent() is not null)
         {
-            panel.Children.Add(Ui.Section(Loc.T("ตัวละคร")));
-            panel.Children.Add(Ui.Seg<bool>([(true, "แสดง"), (false, "ซ่อน")], CharacterOn, on =>
+            panel.Children.Add(Ui.Section(Loc.T("chat.character")));
+            panel.Children.Add(Ui.Seg<bool>([(true, Loc.T("common.show")), (false, Loc.T("common.hide"))], CharacterOn, on =>
             {
                 EditLook().Character = on;
                 Changed();
             }, "chat-character"));
             if (CharacterOn)
             {
-                panel.Children.Add(Ui.Section("แชตบนตัวละคร"));
-                panel.Children.Add(Ui.Seg<int>([(0, "ไม่แสดง"), (1, "2 ข้อความล่าสุด"), (2, Loc.T("ทั้งหมด"))], look.Bubbles ?? 2, level =>
+                panel.Children.Add(Ui.Section(Loc.T("chat.chat_over_the_character")));
+                panel.Children.Add(Ui.Seg<int>([(0, Loc.T("chat.hidden")), (1, Loc.T("chat.2_latest_messages")), (2, Loc.T("chat.all"))], look.Bubbles ?? 2, level =>
                 {
                     EditLook().Bubbles = level;
                     Changed();
@@ -647,13 +647,13 @@ public sealed partial class ChatView
                 // The web's ranges: size/zoom 0.1–10× and slide ±300%; the 3D camera also turns ±180° and tilts ±89°.
                 if (stageView?.ThreeD == true)
                 {
-                    panel.Children.Add(Ui.Section(Loc.T("ตำแหน่งตัวละคร (3D)")));
-                    panel.Children.Add(Slider(Loc.T("หมุน"), look.CameraYaw, -180, 180, value => EditLook().CameraYaw = value, "chat-yaw", "°"));
-                    panel.Children.Add(Slider(Loc.T("ก้ม / เงย"), look.CameraPitch, -89, 89, value => EditLook().CameraPitch = value, "chat-pitch", "°"));
-                    panel.Children.Add(Slider(Loc.T("ซูม"), look.CameraZoom * 100, 10, 1000, value => EditLook().CameraZoom = value / 100, "chat-zoom", "×"));
-                    panel.Children.Add(Slider(Loc.T("ซ้าย - ขวา"), look.CameraX, -300, 300, value => EditLook().CameraX = value, "chat-x"));
-                    panel.Children.Add(Slider(Loc.T("ลง - ขึ้น"), look.CameraY, -300, 300, value => EditLook().CameraY = value, "chat-y"));
-                    panel.Children.Add(Ui.Button(Loc.T("รีเซ็ตตำแหน่ง"), () =>
+                    panel.Children.Add(Ui.Section(Loc.T("chat.character_position_3d")));
+                    panel.Children.Add(Slider(Loc.T("chat.turn"), look.CameraYaw, -180, 180, value => EditLook().CameraYaw = value, "chat-yaw", "°"));
+                    panel.Children.Add(Slider(Loc.T("chat.tilt"), look.CameraPitch, -89, 89, value => EditLook().CameraPitch = value, "chat-pitch", "°"));
+                    panel.Children.Add(Slider(Loc.T("chat.zoom"), look.CameraZoom * 100, 10, 1000, value => EditLook().CameraZoom = value / 100, "chat-zoom", "×"));
+                    panel.Children.Add(Slider(Loc.T("chat.left_right"), look.CameraX, -300, 300, value => EditLook().CameraX = value, "chat-x"));
+                    panel.Children.Add(Slider(Loc.T("chat.down_up"), look.CameraY, -300, 300, value => EditLook().CameraY = value, "chat-y"));
+                    panel.Children.Add(Ui.Button(Loc.T("chat.reset_position"), () =>
                     {
                         var edited = EditLook();
                         edited.CameraYaw = 0;
@@ -666,11 +666,11 @@ public sealed partial class ChatView
                 }
                 else
                 {
-                    panel.Children.Add(Ui.Section(Loc.T("ตำแหน่งตัวละคร (2D)")));
-                    panel.Children.Add(Slider(Loc.T("ขยาย"), look.Zoom * 100, 10, 1000, value => EditLook().Zoom = value / 100, "chat-zoom", "×"));
-                    panel.Children.Add(Slider(Loc.T("ซ้าย - ขวา"), look.X, -300, 300, value => EditLook().X = value, "chat-x"));
-                    panel.Children.Add(Slider(Loc.T("ลง - ขึ้น"), look.Y, -300, 300, value => EditLook().Y = value, "chat-y"));
-                    panel.Children.Add(Ui.Button(Loc.T("รีเซ็ตตำแหน่ง"), () =>
+                    panel.Children.Add(Ui.Section(Loc.T("chat.character_position_2d")));
+                    panel.Children.Add(Slider(Loc.T("chat.size"), look.Zoom * 100, 10, 1000, value => EditLook().Zoom = value / 100, "chat-zoom", "×"));
+                    panel.Children.Add(Slider(Loc.T("chat.left_right"), look.X, -300, 300, value => EditLook().X = value, "chat-x"));
+                    panel.Children.Add(Slider(Loc.T("chat.down_up"), look.Y, -300, 300, value => EditLook().Y = value, "chat-y"));
+                    panel.Children.Add(Ui.Button(Loc.T("chat.reset_position"), () =>
                     {
                         var edited = EditLook();
                         edited.Zoom = 1;
@@ -684,7 +684,7 @@ public sealed partial class ChatView
         BackgroundPanel(panel, Changed);
         if (!look.IsEmpty)
         {
-            panel.Children.Add(Ui.Button("ใช้ค่าเดิมของแอป (ล้างค่าของแชตนี้)", () =>
+            panel.Children.Add(Ui.Button(Loc.T("chat.use_the_apps_values_clear_this"), () =>
             {
                 app!.Config.ForgetLook(ViewModel.ChatId);
                 Changed();
@@ -740,10 +740,10 @@ public sealed partial class ChatView
     {
         var look = Look;
         var current = look.Background?.Str("type") is { Length: > 0 } type ? type : "default";
-        panel.Children.Add(Ui.Section("ฉากหลังของแชตนี้"));
-        panel.Children.Add(Ui.Hint("เลือกพื้นหลังของแชตนี้ — รูปที่อัปโหลดและสีจะแสดงด้านหลังตัวละคร"));
+        panel.Children.Add(Ui.Section(Loc.T("chat.this_chats_background")));
+        panel.Children.Add(Ui.Hint(Loc.T("chat.choose_this_chats_background_uploads_and")));
         panel.Children.Add(BackgroundPreview(look.Background, current));
-        var kinds = new List<(string, string)> { ("default", "ตามแอป"), ("none", "ไม่ใช้"), ("solid", "สีเดียว"), ("gradient", "ไล่สี"), ("preset", "รูปในแอป"), ("upload", "อัปโหลด") };
+        var kinds = new List<(string, string)> { ("default", Loc.T("chat.follow_the_app")), ("none", Loc.T("chat.none")), ("solid", Loc.T("chat.solid_colour")), ("gradient", Loc.T("chat.gradient")), ("preset", Loc.T("chat.app_pictures")), ("upload", Loc.T("chat.upload_2")) };
         // Thai labels never fit three to a row of a 330 px panel: two per row (the web's .seg.bgtabs) keeps every choice readable.
         panel.Children.Add(Ui.Seg<string>(kinds, current, kind =>
         {
@@ -798,13 +798,13 @@ public sealed partial class ChatView
         preview.Child = caption;
         if (background is null || current == "default")
         {
-            caption.Text = "ตามแอป (ยังไม่มีฉากหลังของแชตนี้)";
+            caption.Text = Loc.T("chat.follow_the_app_this_chat_has");
             return preview;
         }
         switch (current)
         {
             case "none":
-                caption.Text = "ไม่มีฉากหลัง";
+                caption.Text = Loc.T("chat.no_background");
                 break;
             case "solid":
                 preview.Background = new SolidColorBrush(Theme.Parse(background.Str("color")) ?? Microsoft.UI.Colors.Black);
@@ -821,7 +821,7 @@ public sealed partial class ChatView
                     preview.Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(StageData.PresetFile(preset))), Stretch = Stretch.UniformToFill };
                     caption.Text = "";
                 }
-                else caption.Text = "ยังไม่มีรูปฉากนี้";
+                else caption.Text = Loc.T("chat.this_background_has_no_picture_yet");
                 break;
             case "upload":
                 var scene = stage?.Scenes.FirstOrDefault(item => item.S("id") == background.Str("upload") && item.S("image").Length > 0);
@@ -830,7 +830,7 @@ public sealed partial class ChatView
                     _ = SetPreviewImage(preview, $"/api/background-image/{Uri.EscapeDataString(chosen.S("id"))}?v={Uri.EscapeDataString(chosen.S("image"))}");
                     caption.Text = "";
                 }
-                else caption.Text = "ยังไม่มีรูปที่อัปโหลด";
+                else caption.Text = Loc.T("chat.no_uploaded_picture_yet");
                 break;
         }
         return preview;
@@ -865,7 +865,7 @@ public sealed partial class ChatView
         switch (current)
         {
             case "solid":
-                panel.Children.Add(Ui.Field("สีพื้นหลัง", Swatch(background.Str("color"), value =>
+                panel.Children.Add(Ui.Field(Loc.T("chat.background_colour"), Swatch(background.Str("color"), value =>
                 {
                     EditBackground("solid")["color"] = value;
                     changed();
@@ -905,17 +905,17 @@ public sealed partial class ChatView
         };
         var row = new Grid { ColumnSpacing = 8 };
         for (var column = 0; column < 3; column++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var from = Ui.Field("สีเริ่ม", Swatch(background.Str("from"), color =>
+        var from = Ui.Field(Loc.T("chat.start_colour"), Swatch(background.Str("from"), color =>
         {
             EditBackground("gradient")["from"] = color;
             changed();
         }));
-        var to = Ui.Field("สีจบ", Swatch(background.Str("to"), color =>
+        var to = Ui.Field(Loc.T("chat.end_colour"), Swatch(background.Str("to"), color =>
         {
             EditBackground("gradient")["to"] = color;
             changed();
         }));
-        var degreesField = Ui.Field("องศา", box);
+        var degreesField = Ui.Field(Loc.T("chat.angle"), box);
         Grid.SetColumn(to, 1);
         Grid.SetColumn(degreesField, 2);
         row.Children.Add(from);
@@ -1045,11 +1045,11 @@ public sealed partial class ChatView
     {
         var current = background.Str("upload");
         var scenes = stage?.Scenes.Where(scene => scene.S("image").Length > 0).ToList() ?? [];
-        panel.Children.Add(Ui.Button("อัปโหลดรูปจากเครื่อง…", () => _ = UploadBackground(changed), id: "chat-bg-upload"));
-        panel.Children.Add(Ui.Hint("PNG, JPEG, WebP หรือ GIF ไม่เกิน 12 MB"));
+        panel.Children.Add(Ui.Button(Loc.T("chat.upload_a_picture_from_this_computer"), () => _ = UploadBackground(changed), id: "chat-bg-upload"));
+        panel.Children.Add(Ui.Hint(Loc.T("chat.png_jpeg_webp_or_gif_12")));
         if (scenes.Count == 0)
         {
-            panel.Children.Add(Ui.Hint("ยังไม่มีรูปที่อัปโหลดในแชตนี้"));
+            panel.Children.Add(Ui.Hint(Loc.T("chat.no_uploaded_picture_in_this_chat")));
             return;
         }
         var tiles = new List<FrameworkElement>();

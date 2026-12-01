@@ -6,6 +6,8 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Mimi.Core.ViewModels;
 using Windows.Storage;
 using Windows.Storage.Streams;
+using Mimi.Core;
+using Mimi.App.Controls;
 
 namespace Mimi.App.Views;
 
@@ -31,7 +33,7 @@ public sealed partial class ChatView
             var properties = await file.GetBasicPropertiesAsync();
             if (properties.Size > MaxAttachmentBytes)
             {
-                ViewModel.Error = $"{file.Name} ใหญ่เกิน 25 MB";
+                ViewModel.Error = Loc.T("chat.is_larger_than_25_mb", ("name", file.Name));
                 continue;
             }
             var mime = string.IsNullOrEmpty(file.ContentType) ? "application/octet-stream" : file.ContentType;
@@ -72,18 +74,19 @@ public sealed partial class ChatView
                 // a picture Windows cannot draw (HEIC without the extension): the name still shows
             }
             var keep = new CheckBox { Content = picture.Name, IsChecked = true };
-            var caption = new TextBox { PlaceholderText = "คำบรรยาย (ไม่บังคับ)", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxLength = 1000 };
-            AutomationProperties.SetName(caption, $"คำบรรยายของ {picture.Name}");
+            var caption = new TextBox { PlaceholderText = Loc.T("chat.caption_optional"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxLength = 1000 };
+            AutomationProperties.SetName(caption, Loc.T("chat.caption_for", ("name", picture.Name)));
             rows.Add((picture, keep, caption));
             list.Children.Add(new StackPanel { Spacing = 4, Children = { preview, keep, caption } });
         }
         var dialog = new ContentDialog
         {
+            FlowDirection = LayoutDirection.Flow,
             XamlRoot = XamlRoot,
-            Title = pictures.Count == 1 ? "ส่งรูป" : $"ส่งรูป {pictures.Count} รูป",
+            Title = pictures.Count == 1 ? Loc.T("chat.send_a_picture") : Loc.T("chat.send_pictures", ("count", pictures.Count)),
             Content = new ScrollViewer { Content = list, MaxHeight = 520 },
-            PrimaryButtonText = "แนบ",
-            CloseButtonText = "ยกเลิก",
+            PrimaryButtonText = Loc.T("chat.attach"),
+            CloseButtonText = Loc.T("common.cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
         if (pictures.Count == 1) dialog.Opened += (_, _) => rows[0].Caption.Focus(FocusState.Programmatic);

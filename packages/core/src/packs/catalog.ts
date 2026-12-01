@@ -60,6 +60,7 @@ export const PACK_CATALOG: MimiPack[] = [
   {
     format: PACK_FORMAT,
     id: 'morning-brief',
+    examples: [{ agent: 'mimi', prompt: 'สรุปอากาศกรุงเทพฯ วันนี้ให้หน่อย' }],
     name: 'สรุปเช้า (อากาศ)',
     description: 'ทุกเช้า 07:00 ดึงพยากรณ์อากาศของกรุงเทพฯ จาก Open-Meteo (ไม่ต้องใช้คีย์) ให้เลขาสรุปสั้น ๆ แล้วแจ้งเตือนในแชต · แก้พิกัดได้ใน node "พยากรณ์อากาศ"',
     version: '1.0.0',
@@ -97,6 +98,7 @@ export const PACK_CATALOG: MimiPack[] = [
   {
     format: PACK_FORMAT,
     id: 'fx-watch',
+    examples: [{ agent: 'mimi', prompt: 'ตอนนี้ 1 ดอลลาร์สหรัฐเป็นกี่บาท' }],
     name: 'ติดตามค่าเงิน USD/THB',
     description: 'วันทำการ 09:00 ดึงอัตราแลกเปลี่ยนอ้างอิงจาก Frankfurter (ธนาคารกลางยุโรป, ไม่ต้องใช้คีย์) แล้วแจ้งเตือนในแชต · เปลี่ยนสกุลเงินได้ใน node "อัตราล่าสุด"',
     version: '1.0.0',
@@ -133,6 +135,7 @@ export const PACK_CATALOG: MimiPack[] = [
   {
     format: PACK_FORMAT,
     id: 'mail-digest',
+    examples: [{ agent: 'mimi', prompt: 'สรุปอีเมลที่ยังไม่อ่านวันนี้ให้หน่อย' }],
     name: 'สรุปอีเมลตอนเย็น (Gmail)',
     description: 'ทุกวัน 18:00 ค้นอีเมลที่ยังไม่อ่านใน 24 ชั่วโมงจาก Gmail ให้เลขาสรุปเรื่องที่ต้องทำ แล้วแจ้งเตือนในแชต · ต้องเชื่อมบัญชี Google ก่อน',
     version: '1.0.0',

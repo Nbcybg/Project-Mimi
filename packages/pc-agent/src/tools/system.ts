@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { defineTool } from '@mimi/shared';
+import { defineTool, userCommandEnv } from '@mimi/shared';
 import { z } from 'zod';
 import { resolveAllowedPath } from './path-guard.ts';
 
@@ -79,7 +79,7 @@ export function powerInvocation(action: PowerAction, delaySeconds: number, platf
 /** Starts a command and waits briefly for it to fail; one that succeeds (or keeps running) is "sent". */
 function launch({ file, args }: Invocation, env?: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { env: env ?? process.env, windowsHide: true, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(file, args, { env: userCommandEnv(env), windowsHide: true, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (chunk) => (stderr += String(chunk)));
     child.on('error', reject);

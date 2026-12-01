@@ -104,7 +104,8 @@ export function toolFamily(tool: string): string {
  * must approve each one. Kept here so the permission gate sees it even when it only
  * knows the tool name.
  */
-const ALWAYS_ASK_TOOLS = new Set(['browser_fill_secret']);
+// `cli_switch_mode`: a CLI agent changing mode can turn its own permission questions off.
+const ALWAYS_ASK_TOOLS = new Set(['browser_fill_secret', 'cli_switch_mode']);
 const MONEY_TOOLS = /_(refund_payment|create_payment_link|create_payout|transfer|send_payment)$/;
 
 export function isAlwaysAskTool(tool: string): boolean {

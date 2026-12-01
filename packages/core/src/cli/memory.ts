@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { userCommandEnv } from '@mimi/shared';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +24,7 @@ function editInEditor(name: string, initial: string): string {
   fs.writeFileSync(file, initial, 'utf8');
   const editor = process.env.EDITOR ?? (process.platform === 'win32' ? 'notepad' : 'vi');
   // One command string, so $EDITOR may carry its own arguments ("code --wait").
-  const result = spawnSync(`${editor} "${file}"`, { stdio: 'inherit', shell: true });
+  const result = spawnSync(`${editor} "${file}"`, { stdio: 'inherit', shell: true, env: userCommandEnv() });
   if (result.error) throw new Error(`Could not start editor "${editor}": ${result.error.message}`);
   const edited = fs.readFileSync(file, 'utf8');
   fs.rmSync(dir, { recursive: true, force: true });

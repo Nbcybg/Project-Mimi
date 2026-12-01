@@ -232,6 +232,7 @@ export class ToolPool implements ToolSource {
     return {
       ...base,
       name: preset.name,
+      presetOf: base.presetOf ?? base.name,
       description,
       execute: (input, context) => base.execute(input, context, values),
     };

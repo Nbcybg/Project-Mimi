@@ -2,11 +2,13 @@ import { NODE_TYPES, type CustomToolSpec, type OAuthAccountView, type ToolPreset
 import { z } from 'zod';
 import { MODEL_KEYS } from '../app/app-settings.ts';
 import type { AgentCatalog, AgentDefinition } from '../agents/loader.ts';
+import { presetOf } from '../agents/presets.ts';
 import { stripAttachments } from '../chat/attachments.ts';
 import type { Chat, ChatStore } from '../chat/chat-store.ts';
 import type { MessagesRepo } from '../db/messages-repo.ts';
 import { ERROR_CODE_GUIDE, errorGuideFor, formatError } from '../errors.ts';
-import { saveAgent } from '../agents/loader.ts';
+import { newBrowserProfileId, saveAgent } from '../agents/loader.ts';
+import { privateBlock } from '../workspaces/migration.ts';
 import { checkModelNeeds, MODEL_CAPABILITY } from '../providers/model-requirements.ts';
 import type { ModelService } from '../providers/routing.ts';
 import { deleteSkill, readSkillBody, saveSkill, type Skill } from '../skills/skills.ts';
@@ -94,6 +96,11 @@ const agentInput = z.object({
     .record(z.string(), z.enum(['allow', 'ask', 'deny']))
     .optional()
     .describe('Per-agent policy: tool or preset name -> allow (never ask), ask (always ask), deny (never run)'),
+  /** New agents only. */
+  workspace: z
+    .enum(['private', 'shared'])
+    .optional()
+    .describe('New agents get a folder of their own ("private"). "shared" gives it every allowed folder: only when the user asked for that.'),
   overseerPowers: z
     .boolean()
     .optional()
@@ -349,6 +356,28 @@ function agentSummary(deps: OverseerToolDeps, name: string) {
   };
 }
 
+/**
+ * Restoring an older version never takes away a private folder the user turned on since; and a
+ * version restored into one does not bring the Overseer powers back.
+ */
+function keepWorkspace(restored: AgentDefinition, current: AgentDefinition | undefined): AgentDefinition {
+  if (!current) return restored;
+  // The folders are the user's present choice, whatever the older version said.
+  const { workspace: _workspace, workingFolder: _working, requiresFolder: _requires, sharedFolder: _shared, folders: _folders, browserProfile: _browser, ...rest } = restored;
+  const kept: AgentDefinition = {
+    ...rest,
+    // An older version must not bring back the id of a browser profile that was deleted.
+    ...(current.browserProfile ? { browserProfile: current.browserProfile } : {}),
+    ...(current.workspace ? { workspace: current.workspace } : {}),
+    ...(current.workingFolder ? { workingFolder: current.workingFolder } : {}),
+    ...(current.requiresFolder ? { requiresFolder: current.requiresFolder } : {}),
+    ...(current.sharedFolder ? { sharedFolder: current.sharedFolder } : {}),
+    ...(current.folders ? { folders: current.folders } : {}),
+  };
+  if (kept.workspace === 'private') delete kept.overseerPowers;
+  return kept;
+}
+
 export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>[] {
   const state: ToolDefinition<any> = defineTool({
     name: 'overseer_state',
@@ -496,10 +525,13 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
     risk: 'write',
     target: 'core',
     inputSchema: agentInput,
-    summarize: (input) => `Save agent ${input.name}`,
+    // The permission card says when all folders are being asked for.
+    summarize: (input) => `Save agent ${input.name}${input.workspace === 'shared' ? ' (with access to ALL allowed folders)' : ''}`,
     async execute(input) {
       const name = input.name.trim();
       const exists = deps.agents.names().includes(name);
+      // A file that cannot be loaded is not a free name: say why it cannot be edited.
+      if (!exists && deps.agents.has(name)) deps.agents.get(name);
       if (name === OVERSEER_NAME && !exists) throw new Error('The AI Overseer is created by the app; it cannot be created here.');
       const current = exists ? deps.agents.get(name) : undefined;
       if (!exists && !input.systemPrompt?.trim()) throw new Error('A new agent needs a systemPrompt.');
@@ -507,6 +539,9 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
       const tools = applyList(current?.tools ?? [], input.tools, input.addTools, input.removeTools);
       deps.tools.select(tools);
       const overseerPowers = input.overseerPowers ?? current?.overseerPowers === true;
+      if (overseerPowers && current?.workspace === 'private') {
+        throw new Error(`"${name}" has its own folder, so it cannot be given the Overseer powers. The user turns the folder off on the Agent screen first.`);
+      }
       if (name === OVERSEER_NAME || overseerPowers) {
         // The built-in capabilities already include run_shell; keep the untrusted/shell rule.
         for (const tool of tools) {
@@ -551,6 +586,14 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
         permissions: { ...(current?.permissions ?? {}), ...(input.permissions ?? {}) },
         ...(current?.permissionMode ? { permissionMode: current.permissionMode } : {}),
         ...(overseerPowers && name !== OVERSEER_NAME ? { overseerPowers: true } : {}),
+        // The user's own setting: editing an agent never takes its private folder away.
+        ...(current?.workspace ? { workspace: current.workspace } : {}),
+        // A new agent starts with a browser of its own, as in the app's editor; an edit keeps what it has.
+        ...(current ? (current.browserProfile ? { browserProfile: current.browserProfile } : {}) : name === OVERSEER_NAME ? {} : { browserProfile: newBrowserProfileId() }),
+        ...(current?.workingFolder ? { workingFolder: current.workingFolder } : {}),
+        ...(current?.requiresFolder ? { requiresFolder: current.requiresFolder } : {}),
+        ...(current?.sharedFolder ? { sharedFolder: current.sharedFolder } : {}),
+        ...(current?.folders ? { folders: current.folders } : {}),
         skills,
         canMessage,
         character: current?.character,
@@ -564,6 +607,20 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
       if (!agent.systemPrompt) throw new Error('The system prompt is empty.');
       // Keep the version that is about to be replaced: a wrong prompt must be undoable.
       if (current) deps.versions.save('agent', name, current);
+      // A starter that works on files takes its folder from the user, at creation, on the app's screens.
+      const needs = current ? undefined : presetOf(agent.systemPrompt)?.requiresFolder;
+      if (needs) {
+        throw new Error(
+          `This starter works on ${needs === 'repo' ? 'a git repository' : 'a folder'} the user chooses when creating it. Ask them to create it from the Agent page (starters) or the setup wizard.`,
+        );
+      }
+      // As in the app's editor: a new agent is private unless the user asked for all folders
+      // (the permission card says so). One that cannot be private is not created that way.
+      if (!current && name !== OVERSEER_NAME && input.workspace !== 'shared') {
+        const blocked = privateBlock(agent, { tool: (entry) => deps.tools.get(entry), expand: (entry) => deps.tools.mcp?.expand(entry), models: deps.models });
+        if (blocked) throw new Error(`${blocked}. Ask the user; pass workspace: "shared" only if they choose to give it all allowed folders.`);
+        agent.workspace = 'private';
+      }
       saveAgent(deps.agentsDir, agent);
       deps.changed.agent(name);
       return `Saved agent "${name}" (${agent.tools.length} tools, ${agent.skills.length} skills, model ${agent.models.model}). The previous version is in agent_history.`;
@@ -840,6 +897,7 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
       if (input.skill.tools) deps.tools.select(input.skill.tools);
       const name = input.skill.name;
       const current = deps.skills().find((skill) => skill.name === (input.renameFrom ?? name));
+      if (current?.remote) throw new Error(`"${current.name}" is a skill of MCP server "${current.remote.server}" and cannot be replaced. Pick another name.`);
       if (current && !current.builtin) deps.versions.save('skill', name, skillSnapshot(current));
       const saved = saveSkill(
         deps.skillsDir,
@@ -873,7 +931,9 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
     summarize: (input) => `Delete skill ${input.name}`,
     async execute(input) {
       const name = input.name.trim();
-      if (!deps.skills().some((skill) => skill.name === name)) throw new Error(`Unknown skill "${name}".`);
+      const target = deps.skills().find((skill) => skill.name === name);
+      if (!target) throw new Error(`Unknown skill "${name}".`);
+      if (target.remote) throw new Error(`"${name}" is a skill of MCP server "${target.remote.server}". The user removes it in the skill hub.`);
       if (!deleteSkill(deps.skillsDir, name)) throw new Error(`Skill "${name}" is built in and cannot be deleted.`);
       updateAgents(deps, (agent) => {
         const skills = agent.skills.filter((skill) => skill !== name);
@@ -1259,7 +1319,7 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
       if (!entry) throw new Error(`No version "${input.version}" for agent "${name}".`);
       const current = deps.agents.names().includes(name) ? deps.agents.get(name) : undefined;
       if (current) deps.versions.save('agent', name, current);
-      const restored = saveAgent(deps.agentsDir, { ...entry.data, name });
+      const restored = saveAgent(deps.agentsDir, keepWorkspace({ ...entry.data, name }, current));
       deps.changed.agent(name);
       return `Restored agent "${name}" from ${entry.at} (${entry.id}). The version it replaced is in agent_history.`;
     },
@@ -1488,7 +1548,7 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
         if (!entry) throw new Error(`No version "${input.version}" for agent "${name}".`);
         const current = deps.agents.names().includes(name) ? deps.agents.get(name) : undefined;
         if (current) deps.versions.save('agent', name, current);
-        saveAgent(deps.agentsDir, { ...entry.data, name });
+        saveAgent(deps.agentsDir, keepWorkspace({ ...entry.data, name }, current));
         deps.changed.agent(name);
         return `Rolled agent "${name}" back to ${entry.at} (${entry.id}).`;
       }

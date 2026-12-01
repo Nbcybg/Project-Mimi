@@ -42,10 +42,10 @@ internal sealed class StageData
     public event Action? Changed;
 
     /// <summary>The preset scenes of the web app (backgrounds/*.webp), shipped beside Mimi.exe.</summary>
-    public static readonly IReadOnlyList<(string Id, string Label)> Presets =
+    public static IReadOnlyList<(string Id, string Label)> Presets =>
     [
-        ("floral", "ลายดอกไม้"), ("mint", "มินต์"), ("blush", "ชมพู"), ("sky", "ฟ้า"), ("grid", "ตาราง"), ("starlight", "แสงดาว"),
-        ("dawn", "รุ่งอรุณ"), ("ember", "เมฆแดงเข้ม"), ("crimson", "เมฆชาด"), ("waves", "คลื่นทะเล"), ("confetti", "คอนเฟตติ"),
+        ("floral", Loc.T("scene.floral")), ("mint", Loc.T("scene.mint")), ("blush", Loc.T("scene.blush")), ("sky", Loc.T("scene.sky")), ("grid", Loc.T("scene.grid")), ("starlight", Loc.T("scene.starlight")),
+        ("dawn", Loc.T("scene.dawn")), ("ember", Loc.T("scene.dark_red_clouds")), ("crimson", Loc.T("scene.crimson_clouds")), ("waves", Loc.T("scene.sea_waves")), ("confetti", Loc.T("scene.confetti")),
     ];
 
     public static string PresetFile(string id) => System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "backgrounds", $"{id}.webp");
@@ -216,5 +216,5 @@ internal sealed class StageData
     public static string EmojiOf(string key) =>
         string.Concat(key.Split('-').Select(hex => char.ConvertFromUtf32(int.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture))));
 
-    public static string Describe(BackdropTarget? target) => target is null ? "ไม่มี" : new StringBuilder(target.Key.Split(':')[0]).ToString();
+    public static string Describe(BackdropTarget? target) => target is null ? Loc.T("scene.none") : new StringBuilder(target.Key.Split(':')[0]).ToString();
 }

@@ -9,25 +9,25 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- The web app's dark palette (packages/core/src/server/web/app.css :root), as on Android (core/ui Theme.kt). -->
-            <Color x:Key="MimiBg">#FF171215</Color>
-            <Color x:Key="MimiPanel">#FF20191E</Color>
-            <Color x:Key="MimiRaised">#FF2A2027</Color>
-            <Color x:Key="MimiLine">#FF40303A</Color>
-            <Color x:Key="MimiInk">#FFF2E7EC</Color>
-            <Color x:Key="MimiInk2">#FFD2BEC8</Color>
-            <Color x:Key="MimiMuted">#FFAC95A0</Color>
-            <Color x:Key="MimiFaint">#FF9A8390</Color>
-            <Color x:Key="MimiAccent">#FFE08AA7</Color>
-            <Color x:Key="MimiAccentInk">#FF2A121B</Color>
-            <Color x:Key="MimiAccentText">#FFF2AEC3</Color>
+            <!-- The built-in dark theme until Services/Theme.cs applies the chosen one (ThemePalette has the colours). -->
+            <Color x:Key="MimiBg">#FF070B1C</Color>
+            <Color x:Key="MimiPanel">#FF121833</Color>
+            <Color x:Key="MimiRaised">#FF1A2146</Color>
+            <Color x:Key="MimiLine">#FF262F59</Color>
+            <Color x:Key="MimiInk">#FFF3F6FF</Color>
+            <Color x:Key="MimiInk2">#FFD0D8F2</Color>
+            <Color x:Key="MimiMuted">#FFA3AED3</Color>
+            <Color x:Key="MimiFaint">#FF939EC4</Color>
+            <Color x:Key="MimiAccent">#FF2563EB</Color>
+            <Color x:Key="MimiAccentInk">#FFFFFFFF</Color>
+            <Color x:Key="MimiAccentText">#FF9DBBFF</Color>
             <Color x:Key="MimiOk">#FF7FCF9F</Color>
             <Color x:Key="MimiWarn">#FFE1B96C</Color>
             <Color x:Key="MimiBad">#FFF08995</Color>
             <Color x:Key="MimiInfo">#FF8DB8E8</Color>
-            <Color x:Key="MimiUserBg">#FF3B2733</Color>
-            <Color x:Key="MimiUserLine">#FF563746</Color>
-            <Color x:Key="MimiCode">#FF120E11</Color>
+            <Color x:Key="MimiUserBg">#FF1F3270</Color>
+            <Color x:Key="MimiUserLine">#FF1F3270</Color>
+            <Color x:Key="MimiCode">#FF0C1128</Color>
             <Color x:Key="MimiAct">#FFD6B98C</Color>
 
             <SolidColorBrush x:Key="MimiBgBrush" Color="{StaticResource MimiBg}" />
@@ -55,10 +55,12 @@
             <SolidColorBrush x:Key="MimiCodeBrush" Color="{StaticResource MimiCode}" />
             <SolidColorBrush x:Key="MimiActBrush" Color="{StaticResource MimiAct}" />
             <!-- Recoloured in place by Services/Theme.cs when the theme changes. -->
-            <SolidColorBrush x:Key="MimiHoverBrush" Color="#FF33262F" />
-            <SolidColorBrush x:Key="MimiLineSoftBrush" Color="#FF2E242C" />
-            <SolidColorBrush x:Key="MimiLineStrongBrush" Color="#FF4B3844" />
-            <SolidColorBrush x:Key="MimiAccentSoftBrush" Color="#24E08AA7" />
+            <SolidColorBrush x:Key="MimiHoverBrush" Color="#FF232C59" />
+            <SolidColorBrush x:Key="MimiLineSoftBrush" Color="#FF1D2548" />
+            <SolidColorBrush x:Key="MimiLineStrongBrush" Color="#FF3B4780" />
+            <SolidColorBrush x:Key="MimiAccentSoftBrush" Color="#333B74FF" />
+            <SolidColorBrush x:Key="MimiStrongBrush" Color="#FFF3F6FF" />
+            <SolidColorBrush x:Key="MimiStrongInkBrush" Color="#FF0B1024" />
             <SolidColorBrush x:Key="MimiVioletBrush" Color="#FFC3A6F2" />
             <SolidColorBrush x:Key="MimiGlassBrush" Color="#D6141115" />
             <SolidColorBrush x:Key="MimiGlassUserBrush" Color="#F03B2733" />
@@ -89,65 +91,79 @@
                 <Setter Property="FontSize" Value="18" />
             </Style>
 
-            <!-- Fluent's accent in Mimi's pink: buttons, toggles, sliders, focus. -->
-            <Color x:Key="SystemAccentColor">#FFE08AA7</Color>
-            <Color x:Key="SystemAccentColorLight1">#FFE89BB4</Color>
-            <Color x:Key="SystemAccentColorLight2">#FFF2AEC3</Color>
-            <Color x:Key="SystemAccentColorLight3">#FFF7C6D5</Color>
-            <Color x:Key="SystemAccentColorDark1">#FFC9718F</Color>
-            <Color x:Key="SystemAccentColorDark2">#FFA85A75</Color>
-            <Color x:Key="SystemAccentColorDark3">#FF83445B</Color>
+            <!-- Kanit (Assets/Fonts, SIL Open Font License). Windows' own controls, their menus and dialogs take it
+                 from the second key; plain text inherits it from the ContentControl around each window's content.
+                 No implicit TextBlock style: it would also reach the text inside icon buttons. -->
+            <FontFamily x:Key="MimiFont">ms-appx:///Assets/Fonts/Kanit.ttc#Kanit</FontFamily>
+            <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/Kanit.ttc#Kanit</FontFamily>
+
+            <!-- Rounder than Fluent's: its text boxes, lists and menus follow these. -->
+            <CornerRadius x:Key="ControlCornerRadius">16</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">22</CornerRadius>
+
+            <!-- Fluent's accent in Mimi's blue: buttons, toggles, sliders, focus. -->
+            <Color x:Key="SystemAccentColor">#FF2F6BFF</Color>
+            <Color x:Key="SystemAccentColorLight1">#FF5A8BFF</Color>
+            <Color x:Key="SystemAccentColorLight2">#FF9DBBFF</Color>
+            <Color x:Key="SystemAccentColorLight3">#FFC6D7FF</Color>
+            <Color x:Key="SystemAccentColorDark1">#FF2459E8</Color>
+            <Color x:Key="SystemAccentColorDark2">#FF1D4ED8</Color>
+            <Color x:Key="SystemAccentColorDark3">#FF173EA8</Color>
 
             <Style x:Key="MimiHeaderButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Padding" Value="8,6" />
-                <Setter Property="MinWidth" Value="36" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MinWidth" Value="38" />
+                <Setter Property="Width" Value="38" />
+                <Setter Property="Height" Value="38" />
+                <Setter Property="CornerRadius" Value="19" />
                 <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
                 <Setter Property="FontSize" Value="15" />
             </Style>
 
-            <!-- The web's buttons: .btn (outlined), .btn.pri (pink), .btn.ghost, and .seg pills. -->
+            <!-- The web's buttons: .btn (outlined), .btn.pri (filled), .btn.ghost, and .seg pills. -->
             <Style x:Key="MimiButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-                <Setter Property="Background" Value="{StaticResource MimiRaisedBrush}" />
+                <Setter Property="Background" Value="{StaticResource MimiPanelBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource MimiLineBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource MimiInkBrush}" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="11,5" />
+                <Setter Property="CornerRadius" Value="18" />
+                <Setter Property="Padding" Value="16,7" />
                 <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
             </Style>
             <Style x:Key="MimiPrimaryButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="12,5" />
+                <Setter Property="CornerRadius" Value="18" />
+                <Setter Property="Padding" Value="18,7" />
                 <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="BorderThickness" Value="0" />
             </Style>
             <Style x:Key="MimiGhostButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderBrush" Value="{StaticResource MimiLineBrush}" />
+                <Setter Property="Background" Value="{StaticResource MimiRaisedBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Foreground" Value="{StaticResource MimiInk2Brush}" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="10,4" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="14,6" />
                 <Setter Property="FontSize" Value="12.5" />
             </Style>
             <Style x:Key="MimiPill" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
-                <Setter Property="CornerRadius" Value="14" />
-                <Setter Property="Padding" Value="12,4" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="14,5" />
                 <Setter Property="FontSize" Value="12.5" />
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderBrush" Value="{StaticResource MimiLineBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
             </Style>
             <Style x:Key="MimiCard" TargetType="Border">
                 <Setter Property="Background" Value="{StaticResource MimiPanelBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource MimiLineBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource MimiLineSoftBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="12" />
-                <Setter Property="Padding" Value="14,12" />
+                <Setter Property="CornerRadius" Value="24" />
+                <Setter Property="Padding" Value="18,16" />
             </Style>
             <Style x:Key="MimiSectionTitle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="11" />
-                <Setter Property="CharacterSpacing" Value="60" />
-                <Setter Property="Foreground" Value="{StaticResource MimiFaintBrush}" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{StaticResource MimiInkBrush}" />
                 <Setter Property="Margin" Value="0,0,0,4" />
             </Style>
 

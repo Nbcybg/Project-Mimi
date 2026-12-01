@@ -202,7 +202,8 @@ public sealed partial class SignInChatMusicTests : IDisposable
             row.AsButton().Invoke();
             Type(DialogField(window, "ใช้เมื่อไร (agent อ่านบรรทัดนี้เพื่อเลือก)"), "แก้แล้ว");
             DialogButton(window, "บันทึก");
-            Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Any(text => text.Properties.Name.ValueOrDefault == "แก้แล้ว") ? window : null, "the edited description", 30);
+            // The row's second line ends with the description; an edited skill also says how many versions it has.
+            Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Any(text => (text.Properties.Name.ValueOrDefault ?? "").EndsWith("แก้แล้ว", StringComparison.Ordinal)) ? window : null, "the edited description", 30);
             window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.Button)))!.AsButton().Invoke();
             DialogButton(window, "ลบรายการนี้…");
             DialogButton(window, "ตกลง");

@@ -10,6 +10,10 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.14" />
   </ItemGroup>
+  <!-- One catalog per language (I18N.md); every file here is a language the app offers. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Strings\*.json" LogicalName="Mimi.Core.Strings.%(Filename).json" WithCulture="false" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Mimi.Core.Tests" />
   </ItemGroup>

@@ -1,0 +1,30 @@
+{
+  "name": "Sunset (peach)",
+  "base": "light",
+  "colors": {
+    "Bg": "#FAF6F4",
+    "Raised": "#F7EFEC",
+    "Hover": "#F2E5E0",
+    "Line": "#EFE3DE",
+    "LineSoft": "#F4EBE7",
+    "LineStrong": "#E0CCC4",
+    "Ink": "#191312",
+    "Ink2": "#463936",
+    "Muted": "#6B5A55",
+    "Faint": "#76655F",
+    "Accent": "#B8431F",
+    "AccentInk": "#FFFFFF",
+    "AccentText": "#A63A19",
+    "AccentSoft": "#1AB8431F",
+    "User": "#FFE3D6",
+    "UserLine": "#FFE3D6",
+    "Code": "#F6EDEA",
+    "Glow1": "#40FFD9C7",
+    "Glow2": "#66FFB59A",
+    "Glow3": "#99FF8F66",
+    "SoloUser": "#B8431F",
+    "SoloTime": "#76655F",
+    "SoloUserTime": "#76655F",
+    "SoloFade": "#FAF6F4"
+  }
+}

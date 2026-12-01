@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
-import { defineTool } from '@mimi/shared';
+import { defineTool, type ToolContext } from '@mimi/shared';
 import { z } from 'zod';
 import { runProcess, sanitizedEnv } from '../process.ts';
+import { confinedRepo } from './git-confined.ts';
 import { resolveAllowedPath } from './path-guard.ts';
 
 const MAX_DIFF_CHARS = 200_000;
@@ -58,6 +59,19 @@ async function repoRoot(requested: string | undefined, allowedDirs: string[], si
   return { root, cwd };
 }
 
+/**
+ * The repository a read tool works on. An agent with its own folder gets the confined one:
+ * the repository of its working folder, with nothing in its settings able to start a program.
+ */
+async function readable(requested: string | undefined, context: ToolContext) {
+  if (context.workspace !== undefined) {
+    const repo = await confinedRepo(requested, context);
+    return { run: repo.run, note: repo.note, extra: { status: ['--ignore-submodules=all'], diff: ['--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], log: ['--no-show-signature', '--no-ext-diff', '--no-textconv'] } };
+  }
+  const { root } = await repoRoot(requested, context.allowedDirs, context.signal);
+  return { run: (args: string[]) => git(root, args, context.signal), note: '', extra: { status: [], diff: [], log: [] } };
+}
+
 export const gitStatusTool = defineTool({
   name: 'git_status',
   description: 'Show a git repository\'s branch and changed files (porcelain status). The folder must be inside the allowed folders.',
@@ -68,10 +82,10 @@ export const gitStatusTool = defineTool({
   }),
   summarize: (input) => `git status in ${input.path ?? '.'}`,
   async execute(input, context) {
-    const { root } = await repoRoot(input.path, context.allowedDirs, context.signal);
-    const result = await git(root, ['status', '--porcelain=v1', '--branch'], context.signal);
+    const repo = await readable(input.path, context);
+    const result = await repo.run(['status', '--porcelain=v1', '--branch', ...repo.extra.status]);
     if (result.code !== 0) throw new Error(result.output || `git status exited with ${result.code}`);
-    return result.output || 'working tree clean';
+    return (result.output || 'working tree clean') + repo.note;
   },
 });
 
@@ -88,13 +102,14 @@ export const gitDiffTool = defineTool({
   }),
   summarize: (input) => `git diff${input.staged ? ' --staged' : ''} in ${input.path ?? '.'}${input.file ? ` (${input.file})` : ''}`,
   async execute(input, context) {
-    const { root } = await repoRoot(input.path, context.allowedDirs, context.signal);
-    const args = ['diff', '--no-color', ...(input.staged ? ['--cached'] : []), '--'];
+    const repo = await readable(input.path, context);
+    const args = ['diff', '--no-color', ...repo.extra.diff, ...(input.staged ? ['--cached'] : []), '--'];
     if (input.file?.trim()) args.push(input.file.trim());
-    const result = await git(root, args, context.signal);
+    const result = await repo.run(args);
     if (result.code !== 0) throw new Error(result.output || `git diff exited with ${result.code}`);
     const limit = input.max_chars ?? 80_000;
-    return result.output ? result.output.slice(0, limit) + (result.output.length > limit ? `\n[truncated: ${result.output.length - limit} more characters]` : '') : '(no changes)';
+    const shown = result.output ? result.output.slice(0, limit) + (result.output.length > limit ? `\n[truncated: ${result.output.length - limit} more characters]` : '') : '(no changes)';
+    return shown + repo.note;
   },
 });
 
@@ -110,10 +125,10 @@ export const gitLogTool = defineTool({
   }),
   summarize: (input) => `git log in ${input.path ?? '.'}${input.file ? ` (${input.file})` : ''}`,
   async execute(input, context) {
-    const { root } = await repoRoot(input.path, context.allowedDirs, context.signal);
-    const args = ['log', `-${input.limit ?? 20}`, '--oneline', '--decorate'];
+    const repo = await readable(input.path, context);
+    const args = ['log', `-${input.limit ?? 20}`, '--oneline', '--decorate', ...repo.extra.log];
     if (input.file?.trim()) args.push('--', input.file.trim());
-    const result = await git(root, args, context.signal);
+    const result = await repo.run(args);
     if (result.code !== 0) throw new Error(result.output || `git log exited with ${result.code}`);
     return result.output || '(no commits yet)';
   },

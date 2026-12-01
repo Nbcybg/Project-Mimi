@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Mimi.App.Controls;
 using Mimi.Core.Hub;
+using Mimi.Core;
 
 namespace Mimi.App.Views;
 
@@ -20,14 +21,14 @@ public sealed partial class ManagePage
         var body = new StackPanel { Spacing = 10, Padding = new Thickness(2, 6, 2, 2) };
         // ช่องของ Catalog.Presets.Fields ที่ย้ายมารวมกับ temperature (ฟอร์มย่อยบน item เดิม แก้แล้วเก็บที่เดิม)
         body.Children.Add(new JsonForm(preset, Catalog.PresetAdvancedFields, lookups));
-        body.Children.Add(Ui.Section("ค่าการสุ่ม"));
-        body.Children.Add(Ui.Hint("temperature / top_p / top_k — ว่างไว้ = ใช้ค่าเริ่มต้นของโมเดล"));
-        body.Children.Add(Knob(preset, "temperature", "temperature", 0, 2, 0.05, 1, "ต่ำ = ตรงไปตรงมา, สูง = คิดสร้างสรรค์", "0.00"));
-        body.Children.Add(Knob(preset, "topP", "top_p", 0, 1, 0.01, 1, "เลือกคำจากความน่าจะเป็นสะสม", "0.00"));
-        body.Children.Add(Knob(preset, "topK", "top_k", 1, 1000, 1, 0, "เลือกจาก K คำแรกที่ใกล้ที่สุด", "0"));
+        body.Children.Add(Ui.Section(Loc.T("page.sampling")));
+        body.Children.Add(Ui.Hint(Loc.T("page.temperature_top_p_top_k_empty")));
+        body.Children.Add(Knob(preset, "temperature", "temperature", 0, 2, 0.05, 1, Loc.T("page.low_direct_high_creative"), "0.00"));
+        body.Children.Add(Knob(preset, "topP", "top_p", 0, 1, 0.01, 1, Loc.T("page.picks_words_by_cumulative_probability"), "0.00"));
+        body.Children.Add(Knob(preset, "topK", "top_k", 1, 1000, 1, 0, Loc.T("page.picks_from_the_k_closest_words"), "0"));
         var expander = new Expander
         {
-            Header = "ขั้นสูง (temperature / top_p / top_k)",
+            Header = Loc.T("page.advanced_temperature_top_p_top_k"),
             IsExpanded = false,
             Content = body,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -41,7 +42,7 @@ public sealed partial class ManagePage
         var current = preset[key] is JsonValue value && value.TryGetValue<double>(out var number) ? number : fallback;
         var shown = new TextBlock
         {
-            Text = preset[key] is null ? "(ค่าเริ่มต้น)" : current.ToString(format),
+            Text = preset[key] is null ? Loc.T("page.default") : current.ToString(format),
             FontSize = 11,
             Foreground = Brush("MimiMutedBrush"),
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -49,14 +50,14 @@ public sealed partial class ManagePage
         };
         var slider = new Slider { Minimum = min, Maximum = max, StepFrequency = step, Value = current };
         var resetting = false;
-        var clear = new Button { Content = "ล้าง", FontSize = 11, MinHeight = 0, Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(6, 0, 0, 0) };
+        var clear = new Button { Content = Loc.T("common.clear"), FontSize = 11, MinHeight = 0, Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(6, 0, 0, 0) };
         clear.Click += (_, _) =>
         {
             resetting = true;
             slider.Value = fallback;
             resetting = false;
             preset.Remove(key);
-            shown.Text = "(ค่าเริ่มต้น)";
+            shown.Text = Loc.T("page.default");
         };
         slider.ValueChanged += (_, args) =>
         {

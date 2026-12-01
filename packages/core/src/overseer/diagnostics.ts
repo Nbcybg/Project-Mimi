@@ -99,7 +99,9 @@ export function validateConfig(deps: DiagnosticsDeps): DiagnosticReport {
   const addWarning = (code: string, where: string, message: string) => warnings.push({ code, where, message });
 
   const agentNames = deps.agents.names();
-  const knownAgents = new Set(agentNames);
+  // A peer whose file is broken is not missing; the file is reported below.
+  const knownAgents = new Set(deps.agents.allNames());
+  for (const problem of deps.agents.problems()) addError('CFG-AGENT-FILE', `agent "${problem.name}"`, problem.message);
   const skills = deps.skills();
   const knownSkills = new Set(skills.map((skill) => skill.name));
   const toolNames = deps.tools.names();

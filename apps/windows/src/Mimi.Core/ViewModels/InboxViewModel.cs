@@ -7,7 +7,7 @@ namespace Mimi.Core.ViewModels;
 
 public sealed record InboxRow(long Id, string Icon, string Title, string Body, string When, bool Unread, long? ChatId)
 {
-    public override string ToString() => $"{(Unread ? $"{Loc.T("ยังไม่อ่าน")}: " : "")}{Title} — {Body} {When}";
+    public override string ToString() => $"{(Unread ? $"{Loc.T("common.unread")}: " : "")}{Title} — {Body} {When}";
 }
 
 /// <summary>
@@ -49,7 +49,7 @@ public sealed partial class InboxViewModel : ObservableObject
 
     public bool HasUnread => Unread > 0;
     public string Badge => Unread > 99 ? "99+" : Unread.ToString();
-    public string Heading => Unread > 0 ? $"การแจ้งเตือน ({Unread} ใหม่)" : "การแจ้งเตือน";
+    public string Heading => Unread > 0 ? Loc.T("common.notifications_new", ("unread", Unread)) : Loc.T("common.notifications");
     public bool Empty => Rows.Count == 0;
 
     /// <summary>The screen opens this chat.</summary>

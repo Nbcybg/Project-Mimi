@@ -202,7 +202,7 @@ public class RemainingFixesTests
         try
         {
             var config = AppConfig.Read(file, Path.GetTempPath());
-            Assert.Equal(("", "dark", "", "webview2"), (config.Server, config.Theme, config.WorkspaceRoot, config.WorkspaceBrowser));
+            Assert.Equal(("", "light", "", "webview2"), (config.Server, config.Theme, config.WorkspaceRoot, config.WorkspaceBrowser));
         }
         finally
         {

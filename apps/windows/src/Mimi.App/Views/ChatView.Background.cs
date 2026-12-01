@@ -8,6 +8,7 @@ using Mimi.Core.Desktop;
 using Mimi.Core.Hub;
 using Mimi.Core.Protocol;
 using Windows.Storage.Pickers;
+using Mimi.Core;
 
 namespace Mimi.App.Views;
 
@@ -43,7 +44,7 @@ public sealed partial class ChatView
         var properties = await file.GetBasicPropertiesAsync();
         if (properties.Size > MaxBackgroundBytes)
         {
-            ViewModel.Error = "รูปใหญ่เกินไป (ไม่เกิน 12 MB)";
+            ViewModel.Error = Loc.T("chat.the_picture_is_too_large_12");
             return;
         }
         var chatId = ViewModel.ChatId;
@@ -62,15 +63,15 @@ public sealed partial class ChatView
         }
         catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException or Mimi.Core.Net.MimiHttpException)
         {
-            ViewModel.Error = $"อัปโหลดไม่สำเร็จ: {error.Message}";
+            ViewModel.Error = Loc.T("common.upload_failed", ("message", error.Message));
         }
     }
 
     /// <summary>"ตั้งเวลาสลับฉากหลัง": the spans in order, the first that holds the time wins.</summary>
     private void RulesPanel(StackPanel panel, Action changed)
     {
-        panel.Children.Add(Ui.Section("ตั้งเวลาสลับฉากหลัง"));
-        panel.Children.Add(Ui.Hint("เช่น 06:00–18:00 ใช้ห้องทำงาน, 18:00–06:00 ใช้กลางคืน · ถ้าซ้อนกัน รายการแรกที่ตรงเวลาจะถูกใช้"));
+        panel.Children.Add(Ui.Section(Loc.T("chat.schedule_background_changes")));
+        panel.Children.Add(Ui.Hint(Loc.T("chat.e_g_06_00_18_00")));
         var rules = Look.BackgroundRules ?? [];
         void Save(JsonArray next)
         {
@@ -78,7 +79,7 @@ public sealed partial class ChatView
             app!.LookChanged();
             RefreshStage();
         }
-        if (rules.Count == 0) panel.Children.Add(Ui.Hint("ยังไม่มีช่วงเวลา — ใช้พื้นหลังหลักตลอด", "Faint"));
+        if (rules.Count == 0) panel.Children.Add(Ui.Hint(Loc.T("chat.no_time_slots_yet_the_main"), "Faint"));
         var index = 0;
         foreach (var rule in rules.OfType<JsonObject>().ToList())
         {
@@ -96,7 +97,7 @@ public sealed partial class ChatView
                 changed();
             }));
         }
-        panel.Children.Add(Ui.Button("+ เพิ่มช่วงเวลา", () =>
+        panel.Children.Add(Ui.Button(Loc.T("chat.add_a_time_slot"), () =>
         {
             var next = (JsonArray)rules.DeepClone();
             next.Add(BackgroundRules.New());
@@ -127,11 +128,11 @@ public sealed partial class ChatView
         }
         var choice = new ComboBox { MinWidth = 150 };
         void Add(string value, string label) => choice.Items.Add(new ComboBoxItem { Content = label, Tag = value });
-        Add("default", "ตามพื้นหลังหลัก");
-        Add("solid", "สีเดียว (ค่าหลัก)");
-        Add("gradient", "ไล่เฉด (ค่าหลัก)");
-        foreach (var (id, label) in StageData.Presets) Add($"preset:{id}", $"รูป: {label}");
-        foreach (var scene in stage!.Scenes.Where(scene => scene.S("image").Length > 0)) Add($"upload:{scene.S("id")}", $"อัปโหลด: {(scene.S("name") is { Length: > 0 } name ? name : scene.S("id"))}");
+        Add("default", Loc.T("chat.follow_the_main_background"));
+        Add("solid", Loc.T("chat.solid_colour_main_value"));
+        Add("gradient", Loc.T("chat.gradient_main_value"));
+        foreach (var (id, label) in StageData.Presets) Add($"preset:{id}", Loc.T("chat.picture", ("label", label)));
+        foreach (var scene in stage!.Scenes.Where(scene => scene.S("image").Length > 0)) Add($"upload:{scene.S("id")}", Loc.T("chat.upload", ("name", (scene.S("name") is { Length: > 0 } name ? name : scene.S("id")))));
         var kind = rule.Str("type");
         var current = kind switch { "preset" => $"preset:{rule.Str("preset")}", "upload" => $"upload:{rule.Str("upload")}", _ => kind };
         choice.SelectedItem = choice.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == current) ?? choice.Items[0];
@@ -145,7 +146,7 @@ public sealed partial class ChatView
             if (type is "preset" or "upload") rule[type] = value[(split + 1)..];
             saved();
         };
-        var remove = Ui.Button("✕", removed, "ghost", tip: "ลบช่วงเวลานี้");
+        var remove = Ui.Button("✕", removed, "ghost", tip: Loc.T("chat.delete_this_time_slot"));
         // The clocks and the ✕ on one row, the choice full-width under them: the panel is 330px,
         // and one row of all of it overflows the edge and clips the combo (the web wraps the same way).
         var times = Ui.Row(6, Clock("from"), new TextBlock { Text = "–", VerticalAlignment = VerticalAlignment.Center }, Clock("to"), remove);

@@ -99,6 +99,6 @@ export function createToolRegistry(services: ToolServices): ToolRegistry {
     createSkillFileTool(services.skills),
     ...(services.skillAuthor ? createSkillAuthorTools(services.skillAuthor) : []),
     ...(services.knowledge ? createKnowledgeTools(services.knowledge) : []),
-    ...(services.profile ? createProfileTools(services.profile, () => services.agents.names()) : []),
+    ...(services.profile ? createProfileTools(services.profile, () => services.agents.allNames()) : []),
   );
 }

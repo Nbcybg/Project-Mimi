@@ -35,19 +35,19 @@ internal sealed partial class Workspace : Window
     private readonly Action save;
     private readonly TextBlock rootText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TreeView tree = new() { SelectionMode = TreeViewSelectionMode.None, CanDragItems = false, CanReorderItems = false };
-    private readonly TextBox filter = new() { PlaceholderText = "กรองชื่อไฟล์…", FontSize = 12, MinWidth = 90 };
-    private readonly TextBlock fileName = new() { Text = "ไฟล์ที่เปิดจะแสดงที่นี่", FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBox editor = new() { AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsSpellCheckEnabled = false, Visibility = Visibility.Collapsed };
+    private readonly TextBox filter = new() { PlaceholderText = Loc.T("workspace.filter_file_names"), FontSize = 12, MinWidth = 90 };
+    private readonly TextBlock fileName = new() { Text = Loc.T("workspace.the_opened_file_appears_here"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBox editor = new() { FlowDirection = FlowDirection.LeftToRight, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsSpellCheckEnabled = false, Visibility = Visibility.Collapsed };
     private readonly TextBlock saved = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-    private readonly WebView2 browser = new();
-    private readonly TextBox url = new() { PlaceholderText = "พิมพ์ URL หรือคำค้น", IsSpellCheckEnabled = false };
+    private readonly WebView2 browser = new() { FlowDirection = FlowDirection.LeftToRight };
+    private readonly TextBox url = new() { FlowDirection = FlowDirection.LeftToRight, PlaceholderText = Loc.T("workspace.type_a_url_or_search_words"), IsSpellCheckEnabled = false };
     /// <summary>The browser pane's two faces: the embedded WebView2, and the placeholder shown when a real browser window (Firefox/Edge/Chrome) is the engine.</summary>
     private readonly Grid browserView = new();
     private readonly TextBlock externalStatus = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
     private System.Diagnostics.Process? externalBrowser;
     private Control[] navigationButtons = [];
     private readonly Func<string>? browserProfile;
-    private readonly WebView2 terminal = new();
+    private readonly WebView2 terminal = new() { FlowDirection = FlowDirection.LeftToRight };
     private readonly TextBlock termStatus = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid annotate = new() { Visibility = Visibility.Collapsed };
     private readonly Image shot = new() { Stretch = Stretch.Uniform };
@@ -88,7 +88,7 @@ internal sealed partial class Workspace : Window
             Child = new TextBlock { Text = "M", Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         }, new TextBlock { Text = "Mimi Workspace", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         top.Children.Add(brand);
-        var choose = Ui.Button("เลือกโฟลเดอร์", () => _ = ChooseRoot(), "ghost", "WorkspaceRoot");
+        var choose = Ui.Button(Loc.T("workspace.choose_folder"), () => _ = ChooseRoot(), "ghost", "WorkspaceRoot");
         Grid.SetColumn(choose, 1);
         Grid.SetColumn(rootText, 2);
         rootText.Foreground = Theme.Brush("Muted");
@@ -116,7 +116,16 @@ internal sealed partial class Workspace : Window
         page.Children.Add(layout);
         page.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden; // or "Ctrl+S" floats over the whole window
         page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.S, () => _ = SaveFile()));
-        Content = page;
+        // The ContentControl is only for the font: plain text inherits it from here (App.xaml, MimiFont).
+        Content = new ContentControl
+        {
+            Content = page,
+            FontFamily = (FontFamily)Application.Current.Resources["MimiFont"],
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            IsTabStop = false,
+        };
+        LayoutDirection.Follow(this, page);
         Closed += (_, _) =>
         {
             shell?.Dispose();
@@ -167,7 +176,7 @@ internal sealed partial class Workspace : Window
 
     private Border FilesPane()
     {
-        var refresh = Ui.Button("↻", ShowRoot, "ghost", tip: "โหลดใหม่");
+        var refresh = Ui.Button("↻", ShowRoot, "ghost", tip: Loc.T("common.reload"));
         filter.TextChanged += (_, _) => ShowRoot();
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -187,7 +196,7 @@ internal sealed partial class Workspace : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(fileName);
-        var actions = Ui.Row(4, saved, Ui.Button("บันทึก", () => _ = SaveFile(), "pri", "WorkspaceSave", "บันทึก (Ctrl+S)"), Ui.Button("×", CloseFile, "ghost", tip: "ปิดไฟล์"));
+        var actions = Ui.Row(4, saved, Ui.Button(Loc.T("common.save"), () => _ = SaveFile(), "pri", "WorkspaceSave", Loc.T("workspace.save_ctrl_s")), Ui.Button("×", CloseFile, "ghost", tip: Loc.T("workspace.close_file")));
         Grid.SetColumn(actions, 1);
         head.Children.Add(actions);
         var preview = new Grid();
@@ -196,10 +205,10 @@ internal sealed partial class Workspace : Window
         ScrollViewer.SetHorizontalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
         ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
         editor.BorderThickness = new Thickness(0);
-        AutomationProperties.SetName(editor, "เนื้อหาไฟล์");
+        AutomationProperties.SetName(editor, Loc.T("workspace.file_content"));
         editor.TextChanged += (_, _) =>
         {
-            saved.Text = "แก้แล้ว";
+            saved.Text = Loc.T("workspace.edited");
             saved.Foreground = Theme.Brush("Warn");
         };
         Grid.SetRow(editor, 1);
@@ -222,7 +231,7 @@ internal sealed partial class Workspace : Window
         var top = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(root));
         if (!string.Equals(full, top, StringComparison.OrdinalIgnoreCase) && !full.StartsWith(top + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
-            throw new UnauthorizedAccessException("ไฟล์นี้อยู่นอกโฟลเดอร์ของ Workspace");
+            throw new UnauthorizedAccessException(Loc.T("workspace.this_file_is_outside_the_workspace"));
         }
         return full;
     }
@@ -257,7 +266,7 @@ internal sealed partial class Workspace : Window
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            node.Children.Add(new TreeViewNode { Content = new Entry($"อ่านไม่ได้: {error.Message}", entry.Path, false, 0) });
+            node.Children.Add(new TreeViewNode { Content = new Entry(Loc.T("workspace.cannot_read", ("message", error.Message)), entry.Path, false, 0) });
         }
     }
 
@@ -284,9 +293,9 @@ internal sealed partial class Workspace : Window
         try
         {
             var file = new FileInfo(Inside(path));
-            if (file.Length > MaxFile) throw new IOException($"ไฟล์ใหญ่เกินจะเปิดที่นี่ ({file.Length / 1024} KB)");
+            if (file.Length > MaxFile) throw new IOException(Loc.T("workspace.the_file_is_too_large_to", ("size", file.Length / 1024)));
             var bytes = await File.ReadAllBytesAsync(file.FullName);
-            if (bytes.AsSpan(0, Math.Min(8000, bytes.Length)).Contains((byte)0)) throw new IOException("ดูเหมือนเป็นไฟล์ไบนารี");
+            if (bytes.AsSpan(0, Math.Min(8000, bytes.Length)).Contains((byte)0)) throw new IOException(Loc.T("workspace.this_looks_like_a_binary_file"));
             openFile = file.FullName;
             fileName.Text = System.IO.Path.GetRelativePath(root, file.FullName);
             var content = System.Text.Encoding.UTF8.GetString(bytes);
@@ -297,7 +306,7 @@ internal sealed partial class Workspace : Window
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            fileName.Text = $"เปิดไม่ได้: {error.Message}";
+            fileName.Text = Loc.T("workspace.could_not_open", ("message", error.Message));
         }
     }
 
@@ -309,12 +318,12 @@ internal sealed partial class Workspace : Window
             // The editor ends lines with \r; the file keeps the line ends it had.
             var text = editor.Text.Replace("\r\n", "\n").Replace('\r', '\n');
             await File.WriteAllTextAsync(Inside(openFile), crlf ? text.Replace("\n", "\r\n") : text);
-            saved.Text = "บันทึกแล้ว";
+            saved.Text = Loc.T("common.saved");
             saved.Foreground = Theme.Brush("Ok");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            saved.Text = $"บันทึกไม่ได้: {error.Message}";
+            saved.Text = Loc.T("common.could_not_save", ("refused", error.Message));
             saved.Foreground = Theme.Brush("Bad");
         }
     }
@@ -324,7 +333,7 @@ internal sealed partial class Workspace : Window
         openFile = null;
         editor.Text = "";
         editor.Visibility = Visibility.Collapsed;
-        fileName.Text = "ไฟล์ที่เปิดจะแสดงที่นี่";
+        fileName.Text = Loc.T("workspace.the_opened_file_appears_here");
         saved.Text = "";
     }
 
@@ -336,12 +345,12 @@ internal sealed partial class Workspace : Window
         foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) bar.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         var items = new UIElement[]
         {
-            Ui.Button("←", () => { if (browser.CanGoBack) browser.GoBack(); }, "ghost", tip: "ย้อนกลับ"),
-            Ui.Button("→", () => { if (browser.CanGoForward) browser.GoForward(); }, "ghost", tip: "ถัดไป"),
-            Ui.Button("⟳", () => browser.Reload(), "ghost", tip: "โหลดใหม่"),
-            Ui.Button("✎", () => _ = Annotate(), "ghost", "WorkspaceAnnotate", "วาด / ทำเครื่องหมายบนหน้าเว็บ"),
+            Ui.Button("←", () => { if (browser.CanGoBack) browser.GoBack(); }, "ghost", tip: Loc.T("common.back")),
+            Ui.Button("→", () => { if (browser.CanGoForward) browser.GoForward(); }, "ghost", tip: Loc.T("workspace.forward")),
+            Ui.Button("⟳", () => browser.Reload(), "ghost", tip: Loc.T("common.reload")),
+            Ui.Button("✎", () => _ = Annotate(), "ghost", "WorkspaceAnnotate", Loc.T("workspace.draw_mark_up_the_web_page")),
             url,
-            Ui.Button("ไป", Go, "pri", "WorkspaceGo"),
+            Ui.Button(Loc.T("workspace.go"), Go, "pri", "WorkspaceGo"),
         };
         for (var i = 0; i < items.Length; i++)
         {
@@ -390,10 +399,10 @@ internal sealed partial class Workspace : Window
         stack.Children.Add(new TextBlock { Text = $"🪟 {label}", FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
         stack.Children.Add(Ui.Hint(
             engine == "webview2"
-                ? "หน้าเว็บแสดงในแผงนี้ — ปุ่ม ✎ วาดทับภาพหน้าเว็บได้ (เปลี่ยน engine ได้ที่ปุ่มมุมขวาบนของแผง)"
-                : "เบราว์เซอร์จริงเปิดเป็นหน้าต่างแยกด้วยโปรไฟล์ของ Mimi (ล็อกอินเว็บเอง cookie อยู่หลังปิด) — แผงนี้ใช้ไม่ได้ขณะเป็นโหมดนี้",
+                ? Loc.T("workspace.the_web_page_shows_in_this")
+                : Loc.T("workspace.the_real_browser_opens_as_a"),
             "Muted"));
-        if (engine != "webview2") stack.Children.Add(Ui.Button($"เปิดหน้าต่าง {label}", () => _ = OpenExternal(), "pri", "WorkspaceOpenExternal"));
+        if (engine != "webview2") stack.Children.Add(Ui.Button(Loc.T("workspace.open_window", ("label", label)), () => _ = OpenExternal(), "pri", "WorkspaceOpenExternal"));
         stack.Children.Add(externalStatus);
         var panel = new Grid { Background = Theme.Brush("Bg") };
         panel.Children.Add(new Border { Child = stack, Padding = new Thickness(24), MaxWidth = 420, CornerRadius = new CornerRadius(12), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1) });
@@ -409,13 +418,13 @@ internal sealed partial class Workspace : Window
         var label = HumanBrowser.Engines.First(entry => entry.Engine == engine).Label;
         if (externalBrowser is { HasExited: false })
         {
-            externalStatus.Text = $"หน้าต่าง {label} เปิดอยู่แล้ว — ปิดหน้าต่างนั้นก่อนจึงจะเปิดที่อยู่อื่นได้ (โปรไฟล์เดียวเปิดได้หน้าต่างเดียว)";
+            externalStatus.Text = Loc.T("workspace.the_window_is_already_open_close", ("label", label));
             return;
         }
         var path = HumanBrowser.Find(engine, Environment.GetEnvironmentVariable, File.Exists);
         if (path is null)
         {
-            externalStatus.Text = $"ไม่พบ {label} บนเครื่องนี้ — ติดตั้งก่อน (หรือตั้ง MIMI_BROWSER_PATH ชี้โปรแกรม) หรือใช้โหมด \"ในแผง\"";
+            externalStatus.Text = Loc.T("workspace.was_not_found_on_this_computer", ("label", label));
             return;
         }
         var profile = browserProfile?.Invoke() ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mimi-workspace-browser");
@@ -429,17 +438,17 @@ internal sealed partial class Workspace : Window
         }
         catch (System.ComponentModel.Win32Exception error)
         {
-            externalStatus.Text = $"เปิดไม่ได้: {error.Message}";
+            externalStatus.Text = Loc.T("workspace.could_not_open", ("message", error.Message));
             return;
         }
         if (externalBrowser is null) return;
-        externalStatus.Text = $"หน้าต่าง {label} เปิดอยู่ — ใช้งาน/ล็อกอินในหน้าต่างนั้น (โปรไฟล์ของ Mimi เก็บ cookie ไว้)";
+        externalStatus.Text = Loc.T("workspace.the_window_is_open_use_it", ("label", label));
         try
         {
             externalBrowser.EnableRaisingEvents = true;
             externalBrowser.Exited += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
-                externalStatus.Text = $"หน้าต่าง {label} ปิดแล้ว — พิมพ์ที่อยู่แล้วกด \"เปิดหน้าต่าง {label}\" อีกครั้งได้";
+                externalStatus.Text = Loc.T("workspace.the_window_is_closed_type_an", ("label", label), ("label2", label));
             });
         }
         catch (Exception)
@@ -497,11 +506,11 @@ internal sealed partial class Workspace : Window
                 args.Handled = true;
                 core.Navigate(args.Uri);
             };
-            core.NavigateToString("<html><body style=\"background:#171215;color:#a48b97;font:14px Segoe UI;display:grid;place-items:center;height:90vh\"><div style=\"text-align:center\"><div style=\"font-size:34px\">◍</div><b style=\"color:#f2e7ec\">Browse the web</b><br>พิมพ์ URL ด้านบนเพื่อเปิดเว็บ</div></body></html>");
+            core.NavigateToString($"<html><body style=\"background:#171215;color:#a48b97;font:14px Segoe UI;display:grid;place-items:center;height:90vh\"><div style=\"text-align:center\"><div style=\"font-size:34px\">◍</div><b style=\"color:#f2e7ec\">{System.Net.WebUtility.HtmlEncode(Loc.T("workspace.browse_the_web"))}</b><br>{System.Net.WebUtility.HtmlEncode(Loc.T("workspace.type_a_url_above"))}</div></body></html>");
         }
         catch (Exception error)
         {
-            url.PlaceholderText = $"เบราว์เซอร์ใช้ไม่ได้: ต้องมี Microsoft Edge WebView2 Runtime ({error.Message})";
+            url.PlaceholderText = Loc.T("workspace.the_browser_is_unavailable_it_needs", ("message", error.Message));
             url.IsEnabled = false;
         }
     }
@@ -539,7 +548,7 @@ internal sealed partial class Workspace : Window
         };
         var colors = new[] { (240, 70, 110), (255, 196, 0), (70, 200, 120), (80, 160, 255), (255, 255, 255) };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(8, 6, 8, 6), Background = Theme.Brush("Glass"), CornerRadius = new CornerRadius(10) };
-        AutomationProperties.SetName(tools, "เครื่องมือวาด");
+        AutomationProperties.SetName(tools, Loc.T("workspace.drawing_tools"));
         foreach (var (r, g, b) in colors)
         {
             var color = Windows.UI.Color.FromArgb(255, (byte)r, (byte)g, (byte)b);
@@ -547,11 +556,11 @@ internal sealed partial class Workspace : Window
             swatch.Click += (_, _) => pen = color;
             tools.Children.Add(swatch);
         }
-        tools.Children.Add(Ui.Button("ล้าง", () => ink.Children.Clear(), "ghost"));
-        if (sendToChat is not null) tools.Children.Add(Ui.Button("ส่งเข้าแชต", () => _ = SendDrawing(), "ghost", "AnnotateSend", "แนบภาพนี้ในแชตที่เปิดอยู่ แล้วพิมพ์ข้อความประกอบ"));
-        tools.Children.Add(Ui.Button(Loc.T("คัดลอก"), () => _ = CopyDrawing(), "ghost", "AnnotateCopy"));
-        tools.Children.Add(Ui.Button("บันทึก PNG", () => _ = SaveDrawing(), "ghost"));
-        tools.Children.Add(Ui.Button("ปิด", () => annotate.Visibility = Visibility.Collapsed, "pri"));
+        tools.Children.Add(Ui.Button(Loc.T("common.clear"), () => ink.Children.Clear(), "ghost"));
+        if (sendToChat is not null) tools.Children.Add(Ui.Button(Loc.T("common.send_to_chat"), () => _ = SendDrawing(), "ghost", "AnnotateSend", Loc.T("workspace.attach_this_picture_in_the_open")));
+        tools.Children.Add(Ui.Button(Loc.T("workspace.copy"), () => _ = CopyDrawing(), "ghost", "AnnotateCopy"));
+        tools.Children.Add(Ui.Button(Loc.T("workspace.save_png"), () => _ = SaveDrawing(), "ghost"));
+        tools.Children.Add(Ui.Button(Loc.T("common.close"), () => annotate.Visibility = Visibility.Collapsed, "pri"));
         annotate.Children.Add(tools);
         return annotate;
     }
@@ -607,11 +616,12 @@ internal sealed partial class Workspace : Window
         }
         await new ContentDialog
         {
+            FlowDirection = LayoutDirection.Flow,
             XamlRoot = Content.XamlRoot,
             RequestedTheme = Theme.Element,
-            Title = "ยังไม่มีแชตที่เปิดอยู่",
-            Content = "เปิดแชตในหน้าต่างหลักของ Mimi ก่อน แล้วกด \"ส่งเข้าแชต\" อีกครั้ง (หรือกดคัดลอกแล้ววางในแชต)",
-            CloseButtonText = "ปิด",
+            Title = Loc.T("workspace.no_chat_is_open"),
+            Content = Loc.T("workspace.open_a_chat_in_mimis_main"),
+            CloseButtonText = Loc.T("common.close"),
         }.ShowAsync();
     }
 
@@ -630,8 +640,8 @@ internal sealed partial class Workspace : Window
     {
         AutomationProperties.SetAutomationId(terminal, "WorkspaceTerminal");
         var actions = Ui.Row(4, termStatus,
-            Ui.Button("Clear", () => PostTerminal(new JsonObject { ["type"] = "clear" }), "ghost"),
-            Ui.Button("Restart", () =>
+            Ui.Button(Loc.T("workspace.terminal_clear"), () => PostTerminal(new JsonObject { ["type"] = "clear" }), "ghost"),
+            Ui.Button(Loc.T("workspace.terminal_restart"), () =>
             {
                 shell?.Dispose();
                 shell = null;
@@ -671,7 +681,7 @@ internal sealed partial class Workspace : Window
         }
         catch (Exception error)
         {
-            termStatus.Text = $"เทอร์มินัลใช้ไม่ได้: {error.Message}";
+            termStatus.Text = Loc.T("workspace.the_terminal_is_unavailable", ("message", error.Message));
         }
     }
 
@@ -690,25 +700,25 @@ internal sealed partial class Workspace : Window
     /// <summary>PowerShell (pwsh when installed) in the workspace folder, under ConPTY.</summary>
     private void StartShell()
     {
-        var pwsh = Environment.GetEnvironmentVariable("PATH")?.Split(';').Select(dir => System.IO.Path.Combine(dir.Trim(), "pwsh.exe")).FirstOrDefault(File.Exists);
-        var command = pwsh is not null ? $"\"{pwsh}\" -NoLogo" : "powershell.exe -NoLogo";
+        // By full path: the terminal starts in the workspace folder, which agents write.
+        var (command, isPwsh) = Mimi.Core.Desktop.Programs.TerminalShell();
         try
         {
             shell = new ConPty(command, Directory.Exists(root) ? root : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), size.Cols, size.Rows);
-            termStatus.Text = pwsh is not null ? "pwsh" : "PowerShell";
+            termStatus.Text = isPwsh ? "pwsh" : "PowerShell";
             termStatus.Foreground = Theme.Brush("Ok");
             var queue = DispatcherQueue;
             shell.Output += text => queue.TryEnqueue(() => PostTerminal(new JsonObject { ["type"] = "output", ["data"] = text }));
             shell.Exited += () => queue.TryEnqueue(() =>
             {
-                termStatus.Text = "จบแล้ว — กด Restart";
+                termStatus.Text = Loc.T("workspace.finished_press_restart");
                 termStatus.Foreground = Theme.Brush("Warn");
             });
             PostTerminal(new JsonObject { ["type"] = "focus" });
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or EntryPointNotFoundException)
         {
-            termStatus.Text = $"เริ่ม shell ไม่ได้: {error.Message}";
+            termStatus.Text = Loc.T("workspace.could_not_start_the_shell", ("message", error.Message));
             termStatus.Foreground = Theme.Brush("Bad");
         }
     }

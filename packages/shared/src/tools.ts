@@ -153,4 +153,7 @@ export interface McpServerView extends McpServerSpec {
   /** Round-trip time of the last health check (connect + list tools), when it succeeded. */
   latencyMs?: number;
   error?: string;
+  /** How many skills it lists, when it offers the skills extension. */
+  skillCount?: number;
+  skillsError?: string;
 }

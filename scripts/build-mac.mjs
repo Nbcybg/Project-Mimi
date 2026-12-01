@@ -7,6 +7,7 @@ import { applyFuses } from './fuses.mjs';
 import { copyPcAgentPackages, packPcAgent } from './pack-pc-agent.mjs';
 import { copyTerminalPackages } from './pack-terminal.mjs';
 import { notarizeMac, signMac } from './signing.mjs';
+import { copyLicenseFiles } from './license-files.mjs';
 
 // Builds the macOS app people install: dist/mac/Mimi.app, a window onto a Mimi server
 // elsewhere (the accounts gateway, or one core). It holds no core and no database; see
@@ -54,6 +55,7 @@ for (const file of ['remote.cjs', 'remote-lib.cjs', 'ui-protocol.cjs', 'updater.
 // The UI is part of the app (app://mimi, ui-protocol.cjs): a server never sends a page.
 execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'sync-ui.mjs')], { stdio: 'inherit' });
 fs.cpSync(path.join(ROOT, 'packages', 'ui'), path.join(APP, 'ui'), { recursive: true });
+copyLicenseFiles(ROOT, APP);
 // updateRepo: where the app looks for newer releases (updater.cjs).
 fs.writeFileSync(
   path.join(APP, 'package.json'),

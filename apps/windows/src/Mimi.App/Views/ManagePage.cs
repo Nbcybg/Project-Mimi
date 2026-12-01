@@ -125,12 +125,12 @@ public sealed partial class ManagePage : UserControl
             var text = state switch
             {
                 Mimi.Core.Net.SocketState.Online => "",
-                Mimi.Core.Net.SocketState.Connecting => "กำลังเชื่อมต่อเซิร์ฟเวอร์… รายการจากเซิร์ฟเวอร์จะแสดงเมื่อเชื่อมต่อได้ และการกดบันทึกจะถูกส่งเมื่อกลับมาเชื่อมต่อ",
-                Mimi.Core.Net.SocketState.Offline => "หลุดการเชื่อมต่อจากเซิร์ฟเวอร์ — รายการจากเซิร์ฟเวอร์จะแสดงเมื่อเชื่อมต่อได้ และการกดบันทึกจะถูกส่งเมื่อกลับมาเชื่อมต่อ",
-                Mimi.Core.Net.SocketState.RateLimited => "เชื่อมต่อถูกระงับชั่วคราว (ใส่รหัสผิดหลายครั้ง) — รอสักครู่แล้วจะลองใหม่เอง",
-                Mimi.Core.Net.SocketState.AppTooOld => "เซิร์ฟเวอร์ต้องการแอปเวอร์ชันใหม่กว่านี้ — อัปเดต Mimi ก่อนจึงใช้หน้านี้ได้",
-                Mimi.Core.Net.SocketState.SignedOut => "โทเค็นหมดอายุ — เข้าสู่ระบบใหม่จึงจะใช้รายการจากเซิร์ฟเวอร์ได้",
-                _ => "ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์ — หัวข้อที่ต้องใช้เซิร์ฟเวอร์จะแสดงเมื่อเข้าสู่ระบบ",
+                Mimi.Core.Net.SocketState.Connecting => Loc.T("page.connecting_to_the_server_server_lists"),
+                Mimi.Core.Net.SocketState.Offline => Loc.T("page.disconnected_from_the_server_server"),
+                Mimi.Core.Net.SocketState.RateLimited => Loc.T("page.connection_paused_for_now_too_many"),
+                Mimi.Core.Net.SocketState.AppTooOld => Loc.T("page.the_server_needs_a_newer_app"),
+                Mimi.Core.Net.SocketState.SignedOut => Loc.T("page.the_token_expired_sign_in_again"),
+                _ => Loc.T("page.not_connected_to_a_server_yet"),
             };
             offlineText.Text = text;
             offline.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -183,12 +183,12 @@ public sealed partial class ManagePage : UserControl
         lookups.Refresh();
         var stack = new StackPanel { Spacing = 8, Padding = new Thickness(12, 8, 12, 24) };
         var lead = MenuLead?.Invoke() ?? "";
-        stack.Children.Add(new TextBlock { Text = $"เลือกหัวข้อที่จะตั้งค่า{(lead.Length > 0 ? $" · {lead}" : "")}", FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(new TextBlock { Text = Loc.T("page.choose_what_to_set_up", ("lead", (lead.Length > 0 ? $" · {lead}" : ""))), FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
         if (MenuActions is { } actions)
         {
             stack.Children.Add(Ui.Row(6,
-                Ui.Button("Credits", actions.Credits, "ghost", "settings-credits", "ดูเครดิตของ Mimi และทีมงาน"),
-                Ui.Button("ตัวช่วยตั้งค่า", actions.Setup, "ghost", "settings-setup", "เปิดตัวช่วยตั้งค่าเริ่มต้นอีกครั้ง")));
+                Ui.Button(Loc.T("common.credits"), actions.Credits, "ghost", "settings-credits", Loc.T("page.see_mimis_credits_and_team")),
+                Ui.Button(Loc.T("page.setup_assistant"), actions.Setup, "ghost", "settings-setup", Loc.T("page.open_the_first_time_setup_assistant"))));
         }
         foreach (var tab in tabs)
         {
@@ -208,7 +208,7 @@ public sealed partial class ManagePage : UserControl
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(14, 10, 12, 10),
-                CornerRadius = new CornerRadius(12),
+                CornerRadius = new CornerRadius(18),
                 Background = Brush("MimiPanelBrush"),
                 BorderBrush = Brush("MimiLineBrush"),
                 BorderThickness = new Thickness(1),
@@ -294,7 +294,7 @@ public sealed partial class ManagePage : UserControl
         head.Children.Add(tools);
         if (def.New is not null)
         {
-            var add = new Button { Content = "+ เพิ่ม", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+            var add = new Button { Content = Loc.T("common.add"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
             AutomationProperties.SetAutomationId(add, $"add-{def.Key}");
             add.Click += (_, _) => Safe(list, Edit(list, null));
             tools.Children.Add(add);
@@ -302,21 +302,21 @@ public sealed partial class ManagePage : UserControl
         // The skill hub takes files in and out: SKILL.md, the hub's .json and a zipped skill folder.
         if (def.Key == "skills")
         {
-            var import = new Button { Content = "นำเข้า", Style = (Style)Application.Current.Resources["MimiGhostButton"] };
+            var import = new Button { Content = Loc.T("page.import"), Style = (Style)Application.Current.Resources["MimiGhostButton"] };
             AutomationProperties.SetAutomationId(import, $"import-{def.Key}");
-            ToolTipService.SetToolTip(import, "ไฟล์ .md / .json หลายไฟล์พร้อมกัน หรือ .zip ทั้งโฟลเดอร์ skill (ของ Claude ก็ได้)");
+            ToolTipService.SetToolTip(import, Loc.T("page.several_md_json_files_at_once"));
             import.Click += (_, _) => Safe(list, ImportSkills(list));
             tools.Children.Add(import);
-            var exportAll = new Button { Content = "ส่งออกทั้งหมด", Style = (Style)Application.Current.Resources["MimiGhostButton"] };
+            var exportAll = new Button { Content = Loc.T("page.export_all"), Style = (Style)Application.Current.Resources["MimiGhostButton"] };
             AutomationProperties.SetAutomationId(exportAll, $"export-{def.Key}");
-            ToolTipService.SetToolTip(exportAll, "skill ที่เขียนเองทุกตัวเป็นไฟล์ .json");
+            ToolTipService.SetToolTip(exportAll, Loc.T("page.every_skill_you_wrote_as_a"));
             exportAll.Click += (_, _) => Safe(list, ExportAllSkills(list));
             tools.Children.Add(exportAll);
         }
         var pageActions = def.Actions?.Where(action => !action.ForItem).ToList() ?? [];
-        var refresh = new Button { Content = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Padding = new Thickness(8, 5, 8, 5) };
-        ToolTipService.SetToolTip(refresh, "โหลดใหม่");
-        AutomationProperties.SetName(refresh, $"โหลด {def.Label} ใหม่");
+        var refresh = new Button { Content = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Width = 34, Height = 34, Padding = new Thickness(0), CornerRadius = new CornerRadius(17) };
+        ToolTipService.SetToolTip(refresh, Loc.T("common.reload"));
+        AutomationProperties.SetName(refresh, Loc.T("page.reload", ("label", def.Label)));
         refresh.Click += (_, _) => list.Refresh();
         tools.Children.Add(refresh);
         panel.Children.Add(head);
@@ -342,7 +342,7 @@ public sealed partial class ManagePage : UserControl
         var rows = new ItemsControl();
         AutomationProperties.SetAutomationId(rows, $"list-{def.Key}");
         panel.Children.Add(rows);
-        var empty = new TextBlock { Text = "ยังไม่มีรายการ", FontSize = 12, Foreground = Brush("MimiFaintBrush"), Visibility = Visibility.Collapsed };
+        var empty = new TextBlock { Text = Loc.T("page.no_items_yet"), FontSize = 12, Foreground = Brush("MimiFaintBrush"), Visibility = Visibility.Collapsed };
         panel.Children.Add(empty);
 
         // One object (profile, budget, defaults): its form sits in the page, as the web's, instead of behind a row.
@@ -364,7 +364,7 @@ public sealed partial class ManagePage : UserControl
             var edited = row.Item.Obj();
             var form = new JsonForm(edited, def.Fields, lookups);
             openForm = form;
-            var save = new Button { Content = "บันทึก", Style = (Style)Application.Current.Resources["AccentButtonStyle"], IsEnabled = false };
+            var save = new Button { Content = Loc.T("common.save"), Style = (Style)Application.Current.Resources["AccentButtonStyle"], IsEnabled = false };
             AutomationProperties.SetAutomationId(save, $"save-{def.Key}");
             // Marked only after the form has drawn itself: building it sets values that are not the person's edits.
             form.Loaded += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -379,13 +379,13 @@ public sealed partial class ManagePage : UserControl
             {
                 if (form.Problems.Count > 0)
                 {
-                    list.Error = $"แก้ JSON ก่อน: {string.Join(", ", form.Problems)}";
+                    list.Error = Loc.T("page.fix_the_json_first", ("list", string.Join(", ", form.Problems)));
                     return;
                 }
                 dirty = false;
                 save.IsEnabled = false;
                 list.Save(edited, row.Id);
-                list.Note = "กำลังบันทึก…";
+                list.Note = Loc.T("common.saving");
             };
             inlineHost.Children.Add(form);
             var bar = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
@@ -434,7 +434,7 @@ public sealed partial class ManagePage : UserControl
                 Paint();
             }
         };
-        return new Border { Background = Brush("MimiPanelBrush"), BorderBrush = Brush("MimiLineBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 10, 12, 12), Child = panel };
+        return new Border { Background = Brush("MimiPanelBrush"), BorderBrush = Brush("MimiLineBrush"), BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(18), Padding = new Thickness(12, 10, 12, 12), Child = panel };
     }
 
     private Button RowButton(EntityList list, EntityRow row)
@@ -466,6 +466,7 @@ public sealed partial class ManagePage : UserControl
             Padding = new Thickness(10, 7, 10, 7),
             Margin = new Thickness(0, 0, 0, 4),
             Background = Brush("MimiRaisedBrush"),
+            CornerRadius = new CornerRadius(14),
         };
         AutomationProperties.SetName(button, row.Title);
         AutomationProperties.SetAutomationId(button, $"{list.Def.Key}-row-{row.Id}");
@@ -533,7 +534,7 @@ public sealed partial class ManagePage : UserControl
 
     private async Task<bool> Confirm(string text)
     {
-        var dialog = new ContentDialog { Title = "ยืนยัน", Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = "ตกลง", CloseButtonText = "ยกเลิก", DefaultButton = ContentDialogButton.Close };
+        var dialog = new ContentDialog { FlowDirection = LayoutDirection.Flow, Title = Loc.T("page.confirm"), Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = Loc.T("page.ok"), CloseButtonText = Loc.T("common.cancel"), DefaultButton = ContentDialogButton.Close };
         return await ShowDialog(dialog) == ContentDialogResult.Primary;
     }
 
@@ -543,19 +544,31 @@ public sealed partial class ManagePage : UserControl
         var box = new TextBlock
         {
             Text = text,
+            FlowDirection = FlowDirection.LeftToRight,
             IsTextSelectionEnabled = true,
             TextWrapping = TextWrapping.Wrap,
             FontFamily = new FontFamily("Cascadia Mono, Consolas"),
             FontSize = 12,
         };
-        await ShowDialog(new ContentDialog { Title = title, Content = Scroll(box), CloseButtonText = "ปิด" });
+        await ShowDialog(new ContentDialog { FlowDirection = LayoutDirection.Flow, Title = title, Content = Scroll(box), CloseButtonText = Loc.T("common.close") });
     }
 
     /// <summary>What an action answered, readable (Controls/ResultView.cs), the JSON folded under it.</summary>
+    /// <summary>The report of what an update changes; applying it is the person's answer to that report.</summary>
+    private async Task UpdatePack(string title, string previewFrame, JsonElement preview)
+    {
+        var apply = Catalog.ApplyPackUpdate(previewFrame, preview);
+        var dialog = new ContentDialog { FlowDirection = LayoutDirection.Flow, Title = title, Content = Scroll(ResultView.Build("pack-update-report", preview)), CloseButtonText = apply is null ? Loc.T("common.close") : Loc.T("common.cancel") };
+        if (apply is not null) dialog.PrimaryButtonText = Loc.T("page.update_as_shown");
+        if (await ShowDialog(dialog) != ContentDialogResult.Primary || apply is null) return;
+        var done = await session.Ask(apply, "pack-update-report", "pack-update", timeout: TimeSpan.FromMinutes(3));
+        await Show(title, "pack-update-report", done);
+    }
+
     private async Task Show(string title, string type, JsonElement reply)
     {
         var view = ResultView.Build(type, reply);
-        await ShowDialog(new ContentDialog { Title = title, Content = Scroll(view), CloseButtonText = "ปิด" });
+        await ShowDialog(new ContentDialog { FlowDirection = LayoutDirection.Flow, Title = title, Content = Scroll(view), CloseButtonText = Loc.T("common.close") });
     }
 
     /// <summary>An item in a form: save, delete, and its actions (the form closes first; one dialog at a time).</summary>
@@ -583,7 +596,7 @@ public sealed partial class ManagePage : UserControl
         if (def.Key == "skills" && row is not null && row.Item.A("files").Any())
         {
             var files = new StackPanel { Spacing = 2 };
-            files.Children.Add(new TextBlock { Text = $"ไฟล์ประกอบในโฟลเดอร์ของ skill ({row.Item.A("files").Count()} ไฟล์ — agent อ่านได้ตอนทำตาม skill และติดตัวตอนส่งออก .zip)", FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
+            files.Children.Add(new TextBlock { Text = Loc.T("page.files_in_the_skills_folder_file", ("count", row.Item.A("files").Count())), FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
             foreach (var file in row.Item.A("files")) files.Children.Add(new TextBlock { Text = $"· {file.GetString()}", FontSize = 12, IsTextSelectionEnabled = true, Foreground = Brush("MimiInkBrush") });
             content.Children.Add(files);
         }
@@ -591,17 +604,18 @@ public sealed partial class ManagePage : UserControl
         var exportMarkdown = false;
         var dialog = new ContentDialog
         {
-            Title = row is null ? $"เพิ่ม: {def.Label}" : row.Title,
-            CloseButtonText = "ปิด",
+            FlowDirection = LayoutDirection.Flow,
+            Title = row is null ? Loc.T("page.add", ("label", def.Label)) : row.Title,
+            CloseButtonText = Loc.T("common.close"),
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (def.Save is not null) dialog.PrimaryButtonText = "บันทึก";
+        if (def.Save is not null) dialog.PrimaryButtonText = Loc.T("common.save");
         // Delete sits at the end of the form, away from the buttons at its foot where it was next to "save".
         var deleting = false;
         Button? delete = null;
         if (def.Delete is not null && row is not null && !def.Single && (def.CanDelete?.Invoke(row.Item) ?? true))
         {
-            delete = new Button { Content = "ลบรายการนี้…", Foreground = Brush("MimiBadBrush"), Margin = new Thickness(0, 12, 0, 0) };
+            delete = new Button { Content = Loc.T("page.delete_this_item"), Foreground = Brush("MimiBadBrush"), Margin = new Thickness(0, 12, 0, 0) };
             AutomationProperties.SetAutomationId(delete, "dialog-delete");
             delete.Click += (_, _) =>
             {
@@ -614,13 +628,13 @@ public sealed partial class ManagePage : UserControl
         if (def.Key == "skills" && row is not null)
         {
             // The .md export is the skill's own two parts — frontmatter and instructions — built on this computer.
-            markdownAction = new("ส่งออก .md", (_, _) => null);
+            markdownAction = new(Loc.T("page.export_md"), (_, _) => null);
             actions = [.. actions, markdownAction];
         }
         if (actions.Count > 0)
         {
             var bar = new StackPanel { Spacing = 6 };
-            bar.Children.Add(new TextBlock { Text = "ทำกับรายการนี้", FontSize = 12, Foreground = Brush("MimiMutedBrush") });
+            bar.Children.Add(new TextBlock { Text = Loc.T("page.actions_for_this_item"), FontSize = 12, Foreground = Brush("MimiMutedBrush") });
             foreach (var action in actions)
             {
                 var button = new Button { Content = action.Label, Margin = new Thickness(0, 0, 6, 6) };
@@ -652,12 +666,12 @@ public sealed partial class ManagePage : UserControl
             var top = (FrameworkElement)content.Children[0];
             (string Label, FrameworkElement Part)[] places =
             [
-                ("ข้อมูลหลัก", top), ("รูป", (FrameworkElement)extraParts.Children[0]), ("อีโมจิ", (FrameworkElement)extraParts.Children[1]),
-                ("เครื่องมือ", (FrameworkElement)extraParts.Children[2]), ("Workflow", (FrameworkElement)extraParts.Children[3]), ("ลบ", delete),
+                (Loc.T("page.main_details"), top), (Loc.T("page.pictures"), (FrameworkElement)extraParts.Children[0]), (Loc.T("common.emoji"), (FrameworkElement)extraParts.Children[1]),
+                (Loc.T("common.tools"), (FrameworkElement)extraParts.Children[2]), ("Workflow", (FrameworkElement)extraParts.Children[3]), (Loc.T("common.delete"), delete),
             ];
             foreach (var (label, part) in places)
             {
-                var jump = new Button { Content = label == "ลบ" ? "ท้ายฟอร์ม" : label, FontSize = 12, Style = (Style)Application.Current.Resources["MimiGhostButton"], Padding = new Thickness(8, 3, 8, 3) };
+                var jump = new Button { Content = label == Loc.T("common.delete") ? Loc.T("page.end_of_form") : label, FontSize = 12, Style = (Style)Application.Current.Resources["MimiGhostButton"], Padding = new Thickness(8, 3, 8, 3) };
                 AutomationProperties.SetAutomationId(jump, $"jump-{places.ToList().FindIndex(place => place.Label == label)}");
                 jump.Click += (_, _) => part.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
                 jumps.Children.Add(jump);
@@ -676,7 +690,7 @@ public sealed partial class ManagePage : UserControl
         {
             if (form.Problems.Count > 0)
             {
-                Complain($"แก้ JSON ก่อน: {string.Join(", ", form.Problems)}");
+                Complain(Loc.T("page.fix_the_json_first", ("list", string.Join(", ", form.Problems))));
                 return false;
             }
             Complain("");
@@ -709,13 +723,13 @@ public sealed partial class ManagePage : UserControl
             void Listen(string type, JsonElement json)
             {
                 if (type == def.Reply) heard.TrySetResult(null);
-                else if (type == "error" && def.Requests?.Contains(json.S("requestType")) == true) heard.TrySetResult(json.S("message", "ผิดพลาด"));
+                else if (type == "error" && def.Requests?.Contains(json.S("requestType")) == true) heard.TrySetResult(json.S("message", Loc.T("common.failed")));
             }
             session.Raw += Listen;
             try
             {
                 list.Save(item, row?.Id);
-                list.Note = "กำลังบันทึก…";
+                list.Note = Loc.T("common.saving");
                 if (!session.Socket.IsOnline) return null; // it goes once the connection is back
                 return await Task.WhenAny(heard.Task, Task.Delay(TimeSpan.FromSeconds(15))) == heard.Task ? await heard.Task : null;
             }
@@ -730,7 +744,7 @@ public sealed partial class ManagePage : UserControl
             if (await Store() is not { } refused) return true;
             list.Note = "";
             if (Visibility != Visibility.Visible) return true; // gone to another page: the list says why
-            Complain($"บันทึกไม่ได้: {refused}");
+            Complain(Loc.T("common.could_not_save", ("refused", refused)));
             return false;
         }
         // Until something ends the form for good: saved, deleted, or left with nothing to lose (or the person's say-so).
@@ -747,7 +761,7 @@ public sealed partial class ManagePage : UserControl
             }
             if (deleting && row is not null)
             {
-                if (await Confirm($"ลบ \"{row.Title}\"?"))
+                if (await Confirm(Loc.T("page.delete", ("title", row.Title))))
                 {
                     list.Delete(row);
                     return;
@@ -760,17 +774,18 @@ public sealed partial class ManagePage : UserControl
             var acting = chosen is not null || exportMarkdown;
             var answer = await ShowDialog(new ContentDialog
             {
-                Title = "ยังไม่ได้บันทึก",
-                Content = new TextBlock { Text = acting ? "มีการแก้ที่ยังไม่บันทึก — คำสั่งนี้ใช้ข้อมูลที่บันทึกไว้ เลือก \"ทิ้งการแก้\" เพื่อทำคำสั่งต่อ" : "มีการแก้ที่ยังไม่บันทึก", TextWrapping = TextWrapping.Wrap },
-                PrimaryButtonText = "บันทึก",
-                SecondaryButtonText = "ทิ้งการแก้",
-                CloseButtonText = "กลับไปแก้",
+                FlowDirection = LayoutDirection.Flow,
+                Title = Loc.T("common.not_saved_yet"),
+                Content = new TextBlock { Text = acting ? Loc.T("page.there_are_unsaved_changes_this_action") : Loc.T("page.there_are_unsaved_changes"), TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = Loc.T("common.save"),
+                SecondaryButtonText = Loc.T("page.discard_changes"),
+                CloseButtonText = Loc.T("page.back_to_editing"),
                 DefaultButton = ContentDialogButton.Close,
             });
             if (answer == ContentDialogResult.Secondary) break;
             if (answer != ContentDialogResult.Primary || !Prepare() || !await Saved()) continue;
             // The action is not run behind a save still on its way (a rename changes what it would be run on).
-            if (acting) list.Note = "กำลังบันทึก… บันทึกเสร็จแล้วสั่งอีกครั้ง";
+            if (acting) list.Note = Loc.T("page.saving_run_it_again_once_saved");
             return;
         }
         if (exportMarkdown && row is not null)
@@ -794,7 +809,7 @@ public sealed partial class ManagePage : UserControl
         if (action.Ask is { Count: > 0 })
         {
             var form = new JsonForm(input, action.Ask, lookups);
-            var ask = new ContentDialog { Title = action.Label, Content = Scroll(form), PrimaryButtonText = "ตกลง", CloseButtonText = "ยกเลิก", DefaultButton = ContentDialogButton.Primary };
+            var ask = new ContentDialog { FlowDirection = LayoutDirection.Flow, Title = action.Label, Content = Scroll(form), PrimaryButtonText = Loc.T("page.ok"), CloseButtonText = Loc.T("common.cancel"), DefaultButton = ContentDialogButton.Primary };
             if (await ShowDialog(ask) != ContentDialogResult.Primary) return;
         }
         if (action.Confirm is { } question && !await Confirm(question)) return;
@@ -817,7 +832,7 @@ public sealed partial class ManagePage : UserControl
         if (action.View == "graph")
         {
             var graph = WorkflowGraph.Create(item, Math.Max(320, ActualWidth - 60), Math.Max(360, ActualHeight - 220));
-            await ShowDialog(new ContentDialog { Title = action.Label, Content = graph, CloseButtonText = "ปิด" });
+            await ShowDialog(new ContentDialog { FlowDirection = LayoutDirection.Flow, Title = action.Label, Content = graph, CloseButtonText = Loc.T("common.close") });
             return;
         }
         try
@@ -834,11 +849,11 @@ public sealed partial class ManagePage : UserControl
                 var file = await picker.PickSingleFileAsync();
                 if (file is null) return;
                 await using var stream = await file.OpenStreamForReadAsync();
-                list.Note = "กำลังอัปโหลด…";
+                list.Note = Loc.T("page.uploading");
                 var path = upload(item, input);
                 if (path.EndsWith("name=", StringComparison.Ordinal)) path += Uri.EscapeDataString(file.Name);
                 var uploaded = await session.Api.SendBody(HttpMethod.Post, path, stream, string.IsNullOrEmpty(file.ContentType) ? "application/octet-stream" : file.ContentType);
-                list.Note = $"อัปโหลด {file.Name} แล้ว";
+                list.Note = Loc.T("page.uploaded_2", ("name", file.Name));
                 // An uploaded file may go on into a frame (a knowledge document takes the attachment id).
                 if (uploaded.ValueKind == JsonValueKind.Object && uploaded.TryGetProperty("id", out var uploadedId) && uploadedId.ValueKind == JsonValueKind.String)
                 {
@@ -860,7 +875,7 @@ public sealed partial class ManagePage : UserControl
             if (action.DeletePath is { } remove)
             {
                 await session.Api.SendBody(HttpMethod.Delete, remove(item));
-                list.Note = "ลบแล้ว";
+                list.Note = Loc.T("page.deleted");
                 list.Refresh();
                 return;
             }
@@ -869,24 +884,24 @@ public sealed partial class ManagePage : UserControl
                 var (path, name) = download(item);
                 var picker = new FileSavePicker { SuggestedFileName = name };
                 var extension = Path.GetExtension(name);
-                picker.FileTypeChoices.Add(extension.Length > 0 ? extension : "ไฟล์", [extension.Length > 0 ? extension : ".bin"]);
+                picker.FileTypeChoices.Add(extension.Length > 0 ? extension : Loc.T("common.file"), [extension.Length > 0 ? extension : ".bin"]);
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, window());
                 var target = await picker.PickSaveFileAsync();
                 if (target is null) return;
-                list.Note = "กำลังดาวน์โหลด…";
+                list.Note = Loc.T("page.downloading");
                 var bytes = await session.Api.Bytes(path);
                 await File.WriteAllBytesAsync(target.Path, bytes);
-                list.Note = $"บันทึกที่ {target.Path} แล้ว";
+                list.Note = Loc.T("page.saved_to", ("path", target.Path));
                 return;
             }
             if (action.PostPath is { } post || action.GetPath is not null)
             {
-                list.Note = "กำลังทำ…";
+                list.Note = Loc.T("page.working");
                 var reply = action.PostPath is { } target2
                     ? await session.Api.PostJson(target2, input)
                     : await session.Api.SendBody(HttpMethod.Get, action.GetPath!);
-                list.Note = "เสร็จแล้ว";
-                if (reply.ValueKind == JsonValueKind.Undefined) await Tell(action.Label, "เรียบร้อย");
+                list.Note = Loc.T("page.finished");
+                if (reply.ValueKind == JsonValueKind.Undefined) await Tell(action.Label, Loc.T("page.done"));
                 else await Show(action.Label, "", reply);
                 return;
             }
@@ -896,18 +911,30 @@ public sealed partial class ManagePage : UserControl
             if (action.Reply is null)
             {
                 session.Send(frame);
-                list.Note = "ส่งแล้ว";
+                list.Note = Loc.T("page.sent");
                 return;
             }
-            list.Note = "กำลังทำ…";
+            list.Note = Loc.T("page.working");
             Log($"ask {frame}");
             var answer = await session.Ask(frame, action.Reply, type, timeout: TimeSpan.FromMinutes(3));
             Log($"answer {answer.GetRawText()[..Math.Min(300, answer.GetRawText().Length)]}");
             list.Note = "";
-            if (answer.TryGetProperty("url", out var url) && url.GetString() is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
+            // "Try this skill": the chat opens with the request in the message box; sending it is the person's move.
+            if (action.Reply == "pack-update-report")
+            {
+                await UpdatePack(action.Label, frame, answer);
+                list.Refresh();
+                return;
+            }
+            if (action.Reply is "skill-try" or "pack-try")
+            {
+                App.Instance?.OpenChatWithDraft(answer.GetProperty("chatId").GetInt64(), answer.GetProperty("text").GetString() ?? "");
+                return;
+            }
+            if (answer.TryGetProperty("url", out var url) && Mimi.Core.Desktop.WebLinks.Safe(url.GetString()) is { } link)
             {
                 Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
-                list.Note = "เปิดหน้าเข้าสู่ระบบในเบราว์เซอร์แล้ว — ทำต่อในเบราว์เซอร์ แล้วกดโหลดใหม่";
+                list.Note = Loc.T("page.opened_the_sign_in_page_in");
                 return;
             }
             await Show(action.Label, action.Reply, answer);
@@ -936,7 +963,7 @@ public sealed partial class ManagePage : UserControl
         var picked = await picker.PickMultipleFilesAsync();
         if (picked.Count == 0) return;
         list.Error = "";
-        list.Note = picked.Any(file => file.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ? "กำลังนำเข้า…" : "";
+        list.Note = picked.Any(file => file.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ? Loc.T("page.importing") : "";
         var drafts = new List<JsonObject>();
         var fromZip = new List<string>();
         foreach (var file in picked)
@@ -956,7 +983,7 @@ public sealed partial class ManagePage : UserControl
         if (drafts.Count == 0 && fromZip.Count == 0)
         {
             list.Note = "";
-            list.Error = "ไม่พบ skill ในไฟล์ — ต้องมีชื่อและคำสั่ง (หรือเป็น .zip ที่มี SKILL.md)";
+            list.Error = Loc.T("page.no_skill_found_in_the_file");
             return;
         }
         if (drafts.Count == 1 && fromZip.Count == 0)
@@ -967,7 +994,7 @@ public sealed partial class ManagePage : UserControl
         }
         var known = lookups.Items("tools").Select(tool => tool.S("name")).ToHashSet();
         var clash = drafts.Where(draft => list.Rows.Any(row => row.Id == draft.Str("name"))).Select(draft => draft.Str("name")).ToList();
-        if (clash.Count > 0 && !await Confirm($"มี skill ชื่อซ้ำ จะเขียนทับ: {string.Join(", ", clash)}"))
+        if (clash.Count > 0 && !await Confirm(Loc.T("page.skills_with_the_same_names_will", ("list", string.Join(", ", clash)))))
         {
             list.Note = "";
             return;
@@ -985,8 +1012,8 @@ public sealed partial class ManagePage : UserControl
             list.Save(draft, null);
         }
         var parts = new List<string>();
-        if (drafts.Count > 0) parts.Add($"นำเข้า {drafts.Count} skill");
-        if (fromZip.Count > 0) parts.Add($"จาก zip: {string.Join(", ", fromZip)}");
+        if (drafts.Count > 0) parts.Add(Loc.T("page.imported_skill_s", ("count", drafts.Count)));
+        if (fromZip.Count > 0) parts.Add(Loc.T("page.from_zip", ("list", string.Join(", ", fromZip))));
         list.Note = string.Join(" · ", parts);
     }
 
@@ -999,7 +1026,7 @@ public sealed partial class ManagePage : UserControl
         var target = await picker.PickSaveFileAsync();
         if (target is null) return;
         await File.WriteAllTextAsync(target.Path, Skills.BuildMarkdown(row.Item));
-        list.Note = $"บันทึกที่ {target.Path} แล้ว";
+        list.Note = Loc.T("page.saved_to", ("path", target.Path));
     }
 
     /// <summary>Every skill the person wrote as one .json (the web client's export-all).</summary>
@@ -1008,7 +1035,7 @@ public sealed partial class ManagePage : UserControl
         var mine = list.Rows.Where(row => !row.Item.B("builtin")).ToList();
         if (mine.Count == 0)
         {
-            list.Error = "ยังไม่มี skill ที่เขียนเอง — ส่งออกได้เฉพาะ skill ของคุณ";
+            list.Error = Loc.T("page.no_skills_of_your_own_yet");
             return;
         }
         var picker = new FileSavePicker { SuggestedFileName = $"mimi-skills-{DateTime.Now:yyyyMMdd-HHmm}.json" };
@@ -1017,6 +1044,6 @@ public sealed partial class ManagePage : UserControl
         var target = await picker.PickSaveFileAsync();
         if (target is null) return;
         await File.WriteAllTextAsync(target.Path, Skills.BuildExportJson(mine.Select(row => row.Item)));
-        list.Note = $"บันทึก {mine.Count} skill ที่ {target.Path} แล้ว";
+        list.Note = Loc.T("page.saved_skill_s_to", ("count", mine.Count), ("path", target.Path));
     }
 }

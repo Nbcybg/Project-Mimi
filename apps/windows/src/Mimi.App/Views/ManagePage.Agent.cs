@@ -10,6 +10,7 @@ using Mimi.App.Services;
 using Mimi.Core.Hub;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using Mimi.Core;
 
 namespace Mimi.App.Views;
 
@@ -32,10 +33,10 @@ public sealed partial class ManagePage
         HashSet<string> Taken() => list.Rows.Select(row => row.Id).Where(id => id != self).Append("overseer").ToHashSet();
         // ยังไม่มีชื่อภายใน (agent ใหม่) = ชื่อภายในตามชื่อที่แสดงไปเรื่อย ๆ จนกว่าจะกดสร้างเอง (agent เดิมไม่แตะชื่อภายในจนกว่าจะขอ)
         var auto = agent.Str("name").Length == 0;
-        var shown = new TextBox { Text = agent.Str("displayName"), PlaceholderText = "เช่น ผู้ช่วยร้านกาแฟ" };
+        var shown = new TextBox { Text = agent.Str("displayName"), PlaceholderText = Loc.T("page.e_g_coffee_shop_assistant") };
         AutomationProperties.SetAutomationId(shown, "AgentDisplayName");
         var slug = new TextBlock { FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        void PaintSlug() => slug.Text = agent.Str("name") is { Length: > 0 } name ? $"ชื่อภายใน: {name}" : "ชื่อภายใน: (จะสร้างให้เองจากชื่อที่แสดงเมื่อบันทึก)";
+        void PaintSlug() => slug.Text = agent.Str("name") is { Length: > 0 } name ? Loc.T("common.internal_name", ("name", name)) : Loc.T("page.internal_name_created_from_the_display");
         shown.TextChanged += (_, _) =>
         {
             agent["displayName"] = shown.Text;
@@ -44,10 +45,10 @@ public sealed partial class ManagePage
         };
         PaintSlug();
         var body = new StackPanel { Spacing = 4 };
-        body.Children.Add(new TextBlock { Text = "ชื่อที่แสดง", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInk2Brush") });
+        body.Children.Add(new TextBlock { Text = Loc.T("common.display_name"), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInk2Brush") });
         body.Children.Add(shown);
         body.Children.Add(slug);
-        body.Children.Add(Ui.Button("สร้างใหม่จากชื่อ", () =>
+        body.Children.Add(Ui.Button(Loc.T("page.create_again_from_the_name"), () =>
         {
             auto = false;
             var keep = agent.Str("name");
@@ -99,33 +100,31 @@ public sealed partial class ManagePage
             Padding = new Thickness(12, 10, 12, 12),
         };
         var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(Ui.Section("เครื่องมือ / Quick Work"));
-        body.Children.Add(Ui.Hint("Quick Work คือ preset ที่ตั้งไว้ใน Hub → กองโมเดล · ติ๊กแล้ว agent เรียกใช้ได้เลย"));
+        body.Children.Add(Ui.Section(Loc.T("page.tools_quick_work")));
+        body.Children.Add(Ui.Hint(Loc.T("page.quick_work_entries_are_presets_from")));
         var lazy = new ToggleSwitch
         {
-            Header = "Lazy tools (tool_search)",
+            Header = Loc.T("page.lazy_tools"),
             IsOn = agent["lazyTools"] is JsonValue lazyValue && lazyValue.TryGetValue<bool>(out var lazyOn) && lazyOn,
-            OnContent = "เปิด",
-            OffContent = "ปิด",
+            OnContent = Loc.T("common.on"),
+            OffContent = Loc.T("common.off"),
         };
         lazy.Toggled += (_, _) => agent["lazyTools"] = lazy.IsOn;
         body.Children.Add(lazy);
-        body.Children.Add(Ui.Hint("เปิด = ส่งเฉพาะ tool_search แล้วโหลดเครื่องมือเมื่อโมเดลขอ (เหมาะกับเครื่องมือเยอะ)"));
+        body.Children.Add(Ui.Hint(Loc.T("page.on_send_only_tool_search_and")));
+        body.Children.Add(AgentFolders(agent));
         var powers = new ToggleSwitch
         {
-            Header = "อำนาจระดับ AI Overseer (overseer_powers)",
+            Header = Loc.T("page.ai_overseer_level_powers_overseer_powers"),
             IsOn = agent["overseerPowers"] is JsonValue powersValue && powersValue.TryGetValue<bool>(out var powersOn) && powersOn,
-            OnContent = "เปิด",
-            OffContent = "ปิด",
+            OnContent = Loc.T("common.on"),
+            OffContent = Loc.T("common.off"),
         };
-        powers.Toggled += (_, _) =>
-        {
-            if (powers.IsOn) agent["overseerPowers"] = true;
-            else agent.Remove("overseerPowers");
-        };
+        // Off is said out loud: a missing key means "keep what the server has".
+        powers.Toggled += (_, _) => agent["overseerPowers"] = powers.IsOn;
         body.Children.Add(powers);
-        body.Children.Add(Ui.Hint("เปิด = agent นี้ได้เครื่องมือของ Overseer (แก้ agent/เครื่องมือ/skill/workflow ของทุกตัว, อ่านแชต, รันคำสั่งและใช้เบราว์เซอร์บนเครื่อง) — งานที่เขียนหรือรันยังต้องขออนุญาตเหมือนเดิม และห้ามคู่กับเครื่องมืออ่านเว็บภายนอก"));
-        var search = new TextBox { PlaceholderText = "กรองชื่อเครื่องมือ", FontSize = 12 };
+        body.Children.Add(Ui.Hint(Loc.T("page.on_this_agent_gets_the_overseers")));
+        var search = new TextBox { PlaceholderText = Loc.T("page.filter_by_tool_name"), FontSize = 12 };
         body.Children.Add(search);
         var list = new StackPanel { Spacing = 2 };
         var scroller = new ScrollViewer { Content = list, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -155,7 +154,7 @@ public sealed partial class ManagePage
                 check.Unchecked += (_, _) => { selected.Remove(tool); Store(); };
                 list.Children.Add(check);
             }
-            if (list.Children.Count == 0) list.Children.Add(Ui.Hint("ไม่พบเครื่องมือที่ตรงกับคำค้น"));
+            if (list.Children.Count == 0) list.Children.Add(Ui.Hint(Loc.T("page.no_tool_matches_the_search")));
         }
         search.TextChanged += (_, _) => Paint();
         Paint();
@@ -179,13 +178,13 @@ public sealed partial class ManagePage
             Padding = new Thickness(12, 10, 12, 12),
         };
         var body = new StackPanel { Spacing = 6 };
-        body.Children.Add(Ui.Section("Workflow ของ agent นี้"));
+        body.Children.Add(Ui.Section(Loc.T("page.this_agents_workflows")));
         var list = new StackPanel { Spacing = 3 };
         void Paint()
         {
             list.Children.Clear();
             var flows = lookups.Items("workflows").Where(entry => entry.S("agent") == name).ToList();
-            if (flows.Count == 0) list.Children.Add(Ui.Hint("ยังไม่มี workflow ของ agent นี้"));
+            if (flows.Count == 0) list.Children.Add(Ui.Hint(Loc.T("page.this_agent_has_no_workflows_yet")));
             foreach (var flow in flows)
             {
                 var title = flow.S("title") is { Length: > 0 } shown ? shown : flow.S("name");
@@ -207,7 +206,7 @@ public sealed partial class ManagePage
         lookups.Changed += Paint;
         card.Unloaded += (_, _) => lookups.Changed -= Paint;
         body.Children.Add(list);
-        body.Children.Add(Ui.Button("เปิดหน้า Workflow", () => App.Instance?.ShowManage(Page.Workflows), "ghost"));
+        body.Children.Add(Ui.Button(Loc.T("page.open_the_workflow_page"), () => App.Instance?.ShowManage(Page.Workflows), "ghost"));
         card.Child = body;
         return card;
     }
@@ -226,16 +225,16 @@ public sealed partial class ManagePage
             Padding = new Thickness(12, 10, 12, 12),
         };
         var body = new StackPanel { Spacing = 6 };
-        body.Children.Add(Ui.Section("ข้อมูลผู้ใช้ที่ agent เห็น"));
-        body.Children.Add(Ui.Hint("มาจาก Settings → โปรไฟล์ของฉัน และถูกเติมใน {{user}} ตอนรัน"));
-        var preview = Ui.Mono("กำลังโหลด…");
+        body.Children.Add(Ui.Section(Loc.T("page.user_details_the_agent_sees")));
+        body.Children.Add(Ui.Hint(Loc.T("page.from_settings_my_profile_filled_into")));
+        var preview = Ui.Mono(Loc.T("page.loading"));
         body.Children.Add(preview);
         void Paint()
         {
             var profile = lookups.Profile;
             if (profile.ValueKind != JsonValueKind.Object)
             {
-                preview.Text = "กำลังโหลด…";
+                preview.Text = Loc.T("page.loading");
                 return;
             }
             var lines = new List<string>();
@@ -253,7 +252,7 @@ public sealed partial class ManagePage
                 var label = field.S("label") is { Length: > 0 } labelText ? labelText : field.S("key");
                 lines.Add($"- {label} ({field.S("key")}): {value.Replace("\r", " ").Replace("\n", " / ")}");
             }
-            preview.Text = lines.Count > 0 ? string.Join("\n", lines) : "(ยังไม่มีข้อมูลผู้ใช้ที่ agent นี้เห็น)";
+            preview.Text = lines.Count > 0 ? string.Join("\n", lines) : Loc.T("page.this_agent_sees_no_user_details");
         }
         Paint();
         lookups.Changed += Paint;
@@ -276,13 +275,13 @@ public sealed partial class ManagePage
             Padding = new Thickness(12, 10, 12, 12),
         };
         var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(Ui.Section("รูปของ agent"));
-        body.Children.Add(Ui.Hint("รูปโปรไฟล์ใช้ในรายการแชต · รูปเต็มตัวใช้เป็นตัวละครบนเวทีแชต"));
+        body.Children.Add(Ui.Section(Loc.T("page.the_agents_pictures")));
+        body.Children.Add(Ui.Hint(Loc.T("page.the_profile_picture_is_used_in")));
         var pictures = new WrapPanel { HorizontalSpacing = 12, VerticalSpacing = 12 };
-        pictures.Children.Add(PictureCard(list, agent, "avatar", "รูปโปรไฟล์ (avatar)", 140, 140, Stretch.UniformToFill));
-        pictures.Children.Add(PictureCard(list, agent, "portrait", "รูปเต็มตัว (portrait)", 140, 200, Stretch.Uniform));
+        pictures.Children.Add(PictureCard(list, agent, "avatar", Loc.T("page.profile_picture_avatar"), 140, 140, Stretch.UniformToFill));
+        pictures.Children.Add(PictureCard(list, agent, "portrait", Loc.T("page.full_body_picture_portrait"), 140, 200, Stretch.Uniform));
         body.Children.Add(pictures);
-        body.Children.Add(Ui.Hint("PNG, JPEG, WebP หรือ GIF ไม่เกิน 8 MB"));
+        body.Children.Add(Ui.Hint(Loc.T("page.png_jpeg_webp_or_gif_8")));
         AutomationProperties.SetAutomationId(card, "agent-pictures");
         card.Child = body;
         return card;
@@ -293,15 +292,15 @@ public sealed partial class ManagePage
         var name = agent.Str("name");
         var e = Uri.EscapeDataString(name);
         var image = new Image { Stretch = stretch, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var empty = new TextBlock { Text = "ยังไม่มีรูป", FontSize = 12, Foreground = Brush("MimiFaintBrush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var empty = new TextBlock { Text = Loc.T("common.no_picture_yet"), FontSize = 12, Foreground = Brush("MimiFaintBrush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var frame = new Grid { Width = width, Height = height };
         frame.Children.Add(image);
         frame.Children.Add(empty);
         var frameBorder = new Border { Background = Brush("MimiRaisedBrush"), CornerRadius = new CornerRadius(10), Child = frame };
         var status = new TextBlock { FontSize = 11, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap };
         var buttons = new WrapPanel { HorizontalSpacing = 4, VerticalSpacing = 4 };
-        var choose = new Button { Content = "เลือกรูป", FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
-        var remove = new Button { Content = "ลบ", FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
+        var choose = new Button { Content = Loc.T("page.choose_picture"), FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
+        var remove = new Button { Content = Loc.T("common.delete"), FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
         buttons.Children.Add(choose);
         buttons.Children.Add(remove);
         var card = new StackPanel { Width = width, Spacing = 5 };
@@ -333,21 +332,21 @@ public sealed partial class ManagePage
             if (file is null) return;
             choose.IsEnabled = false;
             status.Foreground = Brush("MimiMutedBrush");
-            status.Text = "กำลังอัปโหลด…";
+            status.Text = Loc.T("page.uploading");
             try
             {
                 await using var stream = await file.OpenStreamForReadAsync();
                 var type = string.IsNullOrEmpty(file.ContentType) ? "image/png" : file.ContentType;
                 await session.Api.SendBody(HttpMethod.Post, $"/api/agent-image/{e}/{slot}", stream, type);
                 agent[slot] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
-                status.Text = "อัปโหลดแล้ว";
+                status.Text = Loc.T("page.uploaded");
                 Load();
                 list.Refresh();
             }
             catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException)
             {
                 status.Foreground = Brush("MimiBadBrush");
-                status.Text = $"อัปโหลดไม่สำเร็จ: {error.Message}";
+                status.Text = Loc.T("common.upload_failed", ("message", error.Message));
             }
             finally
             {
@@ -359,19 +358,19 @@ public sealed partial class ManagePage
             if (agent.Str(slot).Length == 0) return;
             remove.IsEnabled = false;
             status.Foreground = Brush("MimiMutedBrush");
-            status.Text = "กำลังลบ…";
+            status.Text = Loc.T("page.deleting");
             try
             {
                 await session.Api.SendBody(HttpMethod.Delete, $"/api/agent-image/{e}/{slot}");
                 agent[slot] = "";
-                status.Text = "ลบแล้ว";
+                status.Text = Loc.T("page.deleted");
                 Load();
                 list.Refresh();
             }
             catch (Exception error) when (error is HttpRequestException or InvalidOperationException)
             {
                 status.Foreground = Brush("MimiBadBrush");
-                status.Text = $"ลบไม่สำเร็จ: {error.Message}";
+                status.Text = Loc.T("page.delete_failed", ("message", error.Message));
             }
             finally
             {
@@ -399,8 +398,8 @@ public sealed partial class ManagePage
             Padding = new Thickness(12, 10, 12, 12),
         };
         var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(Ui.Section("รูปตามอีโมจิ (sprite)"));
-        body.Children.Add(Ui.Hint("agent ส่งอีโมจิตัวไหน ตัวละครจะเปลี่ยนเป็นรูปนั้น · ถ้าไม่มีรูปของอีโมจินั้นจะใช้รูปเต็มตัว"));
+        body.Children.Add(Ui.Section(Loc.T("page.emoji_pictures_sprite")));
+        body.Children.Add(Ui.Hint(Loc.T("page.when_the_agent_sends_an_emoji")));
         var grid = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 8 };
         var status = new TextBlock { FontSize = 11, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap };
 
@@ -410,7 +409,7 @@ public sealed partial class ManagePage
             var keys = known.Select(entry => entry.Key).OrderBy(key => key, StringComparer.Ordinal).ToList();
             if (keys.Count == 0)
             {
-                grid.Children.Add(Ui.Hint("ยังไม่มีรูปตามอีโมจิ"));
+                grid.Children.Add(Ui.Hint(Loc.T("page.no_emoji_pictures_yet")));
                 return;
             }
             foreach (var key in keys)
@@ -423,7 +422,7 @@ public sealed partial class ManagePage
                 tile.Children.Add(frame);
                 tile.Children.Add(new TextBlock { Text = StageData.EmojiOf(key), FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center });
                 var remove = new Button { Content = "×", FontSize = 12, MinHeight = 0, Padding = new Thickness(4, 0, 4, 2), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
-                ToolTipService.SetToolTip(remove, "ลบรูปนี้");
+                ToolTipService.SetToolTip(remove, Loc.T("page.delete_this_picture"));
                 remove.Click += async (_, _) =>
                 {
                     try
@@ -431,14 +430,14 @@ public sealed partial class ManagePage
                         await session.Api.SendBody(HttpMethod.Delete, $"/api/sprite/agent/{e}/{key}");
                         known.Remove(key);
                         agent["sprites"] = known.DeepClone();
-                        status.Text = "ลบแล้ว";
+                        status.Text = Loc.T("page.deleted");
                         Paint();
                         list.Refresh();
                     }
                     catch (Exception error) when (error is HttpRequestException or InvalidOperationException)
                     {
                         status.Foreground = Brush("MimiBadBrush");
-                        status.Text = $"ลบไม่สำเร็จ: {error.Message}";
+                        status.Text = Loc.T("page.delete_failed", ("message", error.Message));
                     }
                 };
                 tile.Children.Add(remove);
@@ -449,7 +448,7 @@ public sealed partial class ManagePage
         Paint();
         body.Children.Add(grid);
 
-        var emoji = new TextBox { PlaceholderText = "พิมพ์หรือวางอีโมจิ เช่น 😊", Width = 190 };
+        var emoji = new TextBox { PlaceholderText = Loc.T("page.type_or_paste_an_emoji_e"), Width = 190 };
         var quick = new WrapPanel { HorizontalSpacing = 2, VerticalSpacing = 2 };
         foreach (var item in QuickEmoji)
         {
@@ -457,21 +456,21 @@ public sealed partial class ManagePage
             button.Click += (_, _) => emoji.Text = item;
             quick.Children.Add(button);
         }
-        var choose = new Button { Content = "เลือกรูปให้อีโมจินี้", FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
+        var choose = new Button { Content = Loc.T("page.choose_a_picture_for_this_emoji"), FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
         choose.Click += async (_, _) =>
         {
             var key = StageData.LastEmojiKey(emoji.Text);
             if (key is null)
             {
                 status.Foreground = Brush("MimiBadBrush");
-                status.Text = "ใส่อีโมจิก่อน";
+                status.Text = Loc.T("page.enter_an_emoji_first");
                 return;
             }
             var file = await PickImage();
             if (file is null) return;
             choose.IsEnabled = false;
             status.Foreground = Brush("MimiMutedBrush");
-            status.Text = "กำลังอัปโหลด…";
+            status.Text = Loc.T("page.uploading");
             try
             {
                 await using var stream = await file.OpenStreamForReadAsync();
@@ -479,14 +478,14 @@ public sealed partial class ManagePage
                 await session.Api.SendBody(HttpMethod.Post, $"/api/sprite/agent/{e}/{key}", stream, type);
                 known[key] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
                 agent["sprites"] = known.DeepClone();
-                status.Text = $"เพิ่มรูปแล้ว {StageData.EmojiOf(key)}";
+                status.Text = Loc.T("page.picture_added", ("emoji", StageData.EmojiOf(key)));
                 Paint();
                 list.Refresh();
             }
             catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException)
             {
                 status.Foreground = Brush("MimiBadBrush");
-                status.Text = $"อัปโหลดไม่สำเร็จ: {error.Message}";
+                status.Text = Loc.T("common.upload_failed", ("message", error.Message));
             }
             finally
             {
@@ -525,14 +524,14 @@ public sealed partial class ManagePage
             }
         }
         var body = new StackPanel { Spacing = 6 };
-        body.Children.Add(Ui.Hint("ต่อเครื่องมือ: default = ตามนโยบายความเสี่ยง, allow = ไม่ถาม, ask = ถามทุกครั้ง, deny = ห้าม"));
+        body.Children.Add(Ui.Hint(Loc.T("page.per_tool_default_follow_the_risk")));
         if (names.Count == 0)
         {
-            body.Children.Add(Ui.Hint("เลือกเครื่องมือด้านล่างก่อน สิทธิ์ของเครื่องมือนั้นจะมาแสดงที่นี่"));
+            body.Children.Add(Ui.Hint(Loc.T("page.choose_tools_below_first_their")));
         }
         else
         {
-            var filter = new TextBox { PlaceholderText = "กรองเครื่องมือ", FontSize = 12 };
+            var filter = new TextBox { PlaceholderText = Loc.T("page.filter_tools"), FontSize = 12 };
             body.Children.Add(filter);
             var rows = new StackPanel { Spacing = 4 };
             body.Children.Add(rows);
@@ -568,7 +567,7 @@ public sealed partial class ManagePage
         }
         var expander = new Expander
         {
-            Header = "สิทธิ์ต่อเครื่องมือ (Agent permissions)",
+            Header = Loc.T("page.per_tool_permissions_agent_permissions"),
             IsExpanded = false,
             Content = body,
         };

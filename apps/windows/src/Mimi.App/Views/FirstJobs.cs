@@ -1,3 +1,4 @@
+using Mimi.Core;
 namespace Mimi.App.Views;
 
 /// <summary>
@@ -7,21 +8,21 @@ namespace Mimi.App.Views;
 internal sealed record FirstJob(string Key, string Title, string Description, string PresetId, string DraftText)
 {
     /// <summary>ใครทำงานนี้ให้: ข้อความหลัง "ต้องใช้: " บนการ์ด (ไม่ใช้คำว่า agent/preset ต่อผู้ใช้)</summary>
-    public string Needs => PresetId == "pc-helper" ? "ผู้ช่วยจัดการเครื่อง" : "ผู้ช่วยเลขา";
+    public string Needs => PresetId == "pc-helper" ? Loc.T("jobs.computer_helper") : Loc.T("jobs.secretary");
 }
 
 internal static class FirstJobs
 {
-    public static readonly IReadOnlyList<FirstJob> All =
+    public static IReadOnlyList<FirstJob> All =>
     [
-        new("reply", "ตอบลูกค้า", "ร่างคำตอบจากข้อความที่ลูกค้าส่งมา ให้คุณตรวจก่อนส่ง", "secretary",
-            "ช่วยร่างคำตอบลูกค้าจากข้อความต่อไปนี้ให้สุภาพและกระชับ ฉันจะวางข้อความลูกค้าต่อไปนี้: "),
-        new("email", "สรุปอีเมลและนัดหมาย", "อ่านอีเมลกับปฏิทิน แล้วบอกว่าวันนี้ต้องทำอะไร", "secretary",
-            "สรุปอีเมลและนัดหมายที่สำคัญของวันนี้ให้หน่อย ว่าฉันต้องทำอะไรก่อน"),
-        new("files", "จัดไฟล์และใบเสร็จ", "แยกไฟล์เข้าโฟลเดอร์ตามเดือนและประเภท โดยไม่ลบไฟล์", "pc-helper",
-            "ช่วยจัดไฟล์ในโฟลเดอร์ที่ฉันอนุญาตเข้าโฟลเดอร์ตามเดือนและประเภท โดยไม่ลบไฟล์ใด ๆ — บอกฉันก่อนว่าจะย้ายอะไรไปไหน"),
-        new("content", "ร่างคอนเทนต์", "เขียนโพสต์หรือแคปชันจากข้อมูลร้านของคุณ", "secretary",
-            "ช่วยร่างโพสต์โปรโมตร้านฉัน 3 แบบ สั้น กระชับ ใช้งานได้จริง"),
+        new("reply", Loc.T("jobs.reply_to_a_customer"), Loc.T("jobs.draft_a_reply_to_a_customers"), "secretary",
+            Loc.T("jobs.help_me_draft_a_polite_concise")),
+        new("email", Loc.T("jobs.summarize_email_and_appointments"), Loc.T("jobs.reads_your_email_and_calendar_then"), "secretary",
+            Loc.T("jobs.summarize_todays_important_emails_and")),
+        new("files", Loc.T("jobs.sort_files_and_receipts"), Loc.T("jobs.sorts_files_into_folders_by_month"), "pc-helper",
+            Loc.T("jobs.help_me_sort_the_files_in")),
+        new("content", Loc.T("jobs.draft_content"), Loc.T("jobs.writes_posts_or_captions_from_your"), "secretary",
+            Loc.T("jobs.help_me_draft_3_short_concise")),
     ];
 
     /// <summary>งานจาก key ของการ์ด หรือ null</summary>

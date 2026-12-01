@@ -15,6 +15,28 @@ export class LocalExecutor implements ToolExecutor {
   }
 }
 
+/**
+ * Puts each browser tool call on the calling agent's browser profile. One place for every
+ * path a call takes (chat, workflow, task, the Overseer, the vault fill). `profileOf`
+ * answers undefined for the shared browser; what the caller put in the context is not kept.
+ */
+export class BrowserProfileExecutor implements ToolExecutor {
+  private readonly next: ToolExecutor;
+  private readonly profileOf: (agent: string) => string | undefined;
+
+  constructor(next: ToolExecutor, profileOf: (agent: string) => string | undefined) {
+    this.next = next;
+    this.profileOf = profileOf;
+  }
+
+  execute(tool: ToolDefinition, input: unknown, context: ToolContext): Promise<string> {
+    if (!tool.name.startsWith('browser_')) return this.next.execute(tool, input, context);
+    const { browserProfile: _given, ...rest } = context;
+    const profile = this.profileOf(context.agent);
+    return this.next.execute(tool, input, profile === undefined ? rest : { ...rest, browserProfile: profile });
+  }
+}
+
 /** The connection to the PC agent, if one is attached. */
 export interface PcLink {
   readonly online: boolean;

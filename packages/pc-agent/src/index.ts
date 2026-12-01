@@ -20,6 +20,8 @@ import { installAppTool } from './tools/apps.ts';
 import { statementReadTool } from './tools/statement.ts';
 import { browserFillSecretTool } from './tools/secret-fill.ts';
 import { pcInternalTools as mcpInternalTools } from './tools/mcp-session.ts';
+import { browserProfileForgetTool } from './tools/browser.ts';
+import { shareTools } from './tools/share.ts';
 
 export { PcAgent, type PcAgentOptions } from './client.ts';
 export {
@@ -56,8 +58,27 @@ export {
 } from './mcp/client.ts';
 export { closeMcpSessions, type McpRunSpec, mcpSessionTool } from './tools/mcp-session.ts';
 /** Internal tools the core calls itself; agents never see their schemas. */
-export const pcInternalTools = [...mcpInternalTools, browserFillSecretTool];
+export const pcInternalTools = [...mcpInternalTools, browserFillSecretTool, browserProfileForgetTool, ...shareTools];
+export { browserProfileForgetTool };
+export { closeBrowserSession } from './tools/browser.ts';
 export { browserFillSecretTool } from './tools/secret-fill.ts';
+export { shareFetchTool, sharePublishTool, shareTools, MAX_SHARED_BYTES } from './tools/share.ts';
+export {
+  agentFolder,
+  confine,
+  CONFINED_PC_TOOLS,
+  type Confinement,
+  isAgentFolderName,
+  checkGrant,
+  foldersForTool,
+  gitWriteRefusal,
+  CONFINED_GIT_TOOLS,
+  type Grants,
+  PRIVATE_SHELL_TOOLS,
+  READ_ONLY_CAPABLE_TOOLS,
+  sharedFolder,
+  WORKSPACES_DIR,
+} from './tools/isolation.ts';
 export { atomicOutput, backupFilePath, resolveSingleOutput, type AtomicOutput, type SingleOutput } from './tools/output-target.ts';
 export { APP_MANAGERS, installAppTool, packageCommand, pickAppManager, setPackageProbe, setPackageRunner, type AppManager, type PackageRunner } from './tools/apps.ts';
 export {
@@ -75,9 +96,9 @@ export {
   type StatementTransaction,
 } from './tools/statement.ts';
 export { BrowserSession, checkUrl, isLocalHost } from './browser/session.ts';
-export { browserArguments, browserProfileDir, findBrowserExecutable, readDevToolsAddress, startBrowser } from './browser/launcher.ts';
+export { BROWSER_PROFILE_ID, browserArguments, browserProfileDir, findBrowserExecutable, profileDirOf, readDevToolsAddress, startBrowser } from './browser/launcher.ts';
 export { browserSession, browserTools, formatSnapshot, setBrowserSession } from './tools/browser.ts';
-export { fileTools, moveToTrash, wildcardToRegExp } from './tools/files.ts';
+export { copyPathTool, fileInfoTool, fileTools, moveToTrash, wildcardToRegExp } from './tools/files.ts';
 export { isOrganizerReadOnly, organizeFilesTool, organizeTools, undoOrganizeTool } from './tools/organize.ts';
 export {
   allowedComputerApps,

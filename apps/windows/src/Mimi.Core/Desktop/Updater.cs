@@ -133,7 +133,7 @@ public static partial class Updater
     public static (bool Valid, string? Signer) SignatureOf(string file)
     {
         // The path goes through the environment, never into the command text.
-        var start = new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$s = Get-AuthenticodeSignature -LiteralPath $env:MIMI_SIGNED_FILE; \"$($s.Status)|$($s.SignerCertificate.Subject)\""])
+        var start = new ProcessStartInfo(Programs.System32("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", "$s = Get-AuthenticodeSignature -LiteralPath $env:MIMI_SIGNED_FILE; \"$($s.Status)|$($s.SignerCertificate.Subject)\""])
         {
             RedirectStandardOutput = true,
             UseShellExecute = false,
@@ -173,6 +173,8 @@ public static partial class Updater
     /// </summary>
     public static string SwapScript(int pid, bool mirror) => string.Join("\r\n",
         "@echo off",
+        // cmd would take a tasklist.bat or robocopy.exe from the current folder before Windows' own.
+        "set \"NoDefaultCurrentDirectoryInExePath=1\"",
         // Without them the lines below would name other places (or none): do nothing at all.
         $"if not defined {SourceVariable} exit /b 1",
         $"if not defined {TargetVariable} exit /b 1",
@@ -181,6 +183,8 @@ public static partial class Updater
         $"tasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)",
         // /XF: the installer's uninstaller is not in the zip and stays.
         $"robocopy \"%{SourceVariable}%\" \"%{TargetVariable}%\" {(mirror ? "/MIR" : "/E")} /XF \"Uninstall Mimi.exe\" /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul",
+        // The new app (and the terminals it opens) starts without it.
+        "set \"NoDefaultCurrentDirectoryInExePath=\"",
         $"start \"\" \"%{TargetVariable}%\\Mimi.exe\"",
         $"rmdir /s /q \"%{StageVariable}%\"",
         "");
@@ -198,7 +202,7 @@ public static partial class Updater
     {
         // /s with the path in a second pair of quotes: without it cmd drops the quotes around a path that holds
         // & ( ) or ^ — characters a Windows account name may have — and runs something else.
-        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", $"/d /s /c \"\"{script}\"\"")
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec") ?? Programs.System32("cmd.exe"), $"/d /s /c \"\"{script}\"\"")
         {
             UseShellExecute = false,
             CreateNoWindow = true,

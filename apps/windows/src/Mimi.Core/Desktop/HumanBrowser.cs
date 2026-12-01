@@ -9,9 +9,9 @@ namespace Mimi.Core.Desktop;
 public static class HumanBrowser
 {
     /// <summary>engine id → ชื่อที่แสดง ("webview2" = ฝังในแผงเหมือนเดิม)</summary>
-    public static readonly IReadOnlyList<(string Engine, string Label)> Engines =
+    public static IReadOnlyList<(string Engine, string Label)> Engines =>
     [
-        ("webview2", "ในแผง (WebView2)"),
+        ("webview2", Loc.T("workspace.in_the_panel_webview2")),
         ("firefox", "Firefox"),
         ("edge", "Edge"),
         ("chrome", "Chrome"),

@@ -1,6 +1,7 @@
 export * from './calendar.ts';
 export * from './connectors.ts';
 export * from './events.ts';
+export * from './exe-search.ts';
 export * from './knowledge.ts';
 export * from './messages.ts';
 export * from './oauth.ts';

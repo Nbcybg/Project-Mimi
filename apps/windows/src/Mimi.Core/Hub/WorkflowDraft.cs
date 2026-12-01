@@ -56,9 +56,9 @@ public sealed class WorkflowDraft
         ["trigger"] = new JsonObject { ["pool"] = "manual", ["config"] = new JsonObject() },
         ["vars"] = new JsonObject(),
         ["nodes"] = new JsonArray(
-            new JsonObject { ["id"] = "n1", ["type"] = "trigger_manual", ["title"] = "ทริกเกอร์: กดรันเอง", ["config"] = new JsonObject(), ["links"] = new JsonObject { ["main"] = new JsonArray("n2") }, ["position"] = new JsonArray(60, 120) },
+            new JsonObject { ["id"] = "n1", ["type"] = "trigger_manual", ["title"] = Loc.T("flow.trigger_run_manually"), ["config"] = new JsonObject(), ["links"] = new JsonObject { ["main"] = new JsonArray("n2") }, ["position"] = new JsonArray(60, 120) },
             new JsonObject { ["id"] = "n2", ["type"] = "agent", ["title"] = "AI agent", ["config"] = new JsonObject { ["agent"] = firstAgent, ["instruction"] = "" }, ["links"] = new JsonObject { ["main"] = new JsonArray("n3") }, ["position"] = new JsonArray(320, 120) },
-            new JsonObject { ["id"] = "n3", ["type"] = "chat", ["title"] = "ส่งเข้าแชต", ["config"] = new JsonObject { ["text"] = "{{ $json.text }}" }, ["links"] = new JsonObject { ["main"] = new JsonArray() }, ["position"] = new JsonArray(580, 120) }),
+            new JsonObject { ["id"] = "n3", ["type"] = "chat", ["title"] = Loc.T("common.send_to_chat"), ["config"] = new JsonObject { ["text"] = "{{ $json.text }}" }, ["links"] = new JsonObject { ["main"] = new JsonArray() }, ["position"] = new JsonArray(580, 120) }),
     };
 
     private static string S(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
@@ -111,7 +111,7 @@ public sealed class WorkflowDraft
         {
             ["id"] = id,
             ["type"] = type,
-            ["title"] = $"ทริกเกอร์: {pool}",
+            ["title"] = Loc.T("flow.trigger", ("pool", pool)),
             ["config"] = config,
             ["links"] = new JsonObject { ["main"] = new JsonArray(starts.Select(start => (JsonNode)JsonValue.Create(start)!).ToArray()) },
         });

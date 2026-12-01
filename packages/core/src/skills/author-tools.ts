@@ -77,6 +77,9 @@ export function createSkillAuthorTools(deps: SkillAuthorDeps): ToolDefinition<an
       if (existing?.builtin) {
         throw new Error(`"${name}" is a built-in skill and cannot be replaced. Pick another name.`);
       }
+      if (existing?.remote) {
+        throw new Error(`"${name}" is a skill of MCP server "${existing.remote.server}" and cannot be replaced. Pick another name.`);
+      }
       if (existing && !isOn(input.replace, false)) {
         const names = deps.skills().map((skill) => skill.name).join(', ');
         throw new Error(

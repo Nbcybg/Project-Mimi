@@ -2,6 +2,8 @@ import os from 'node:os';
 import type { PcMessage, PcRequest, ToolDefinition } from '@mimi/shared';
 import { pcInternalTools, pcTools } from './index.ts';
 import { LocalConsent } from './local-consent.ts';
+import { checkGrant, confine, type Confinement, CONFINED_GIT_TOOLS, CONFINED_PC_TOOLS, foldersForTool, gitWriteRefusal, PRIVATE_SHELL_TOOLS } from './tools/isolation.ts';
+import { resolveAllowedPath } from './tools/path-guard.ts';
 import { isOrganizerReadOnly } from './tools/organize.ts';
 
 export interface PcAgentOptions {
@@ -109,6 +111,10 @@ export class PcAgent {
         allowedDirs: this.options.allowedDirs,
         tools: [...this.tools.keys()],
         consent: this.consent !== null,
+        // This agent confines a private agent's calls to that agent's folders.
+        workspaces: true,
+        // And it can give an agent a browser profile of its own.
+        browserProfiles: true,
       });
     });
 
@@ -144,6 +150,53 @@ export class PcAgent {
 
     const tool = this.tools.get(request.tool);
     if (!tool) return respond(false, `This PC agent has no tool "${request.tool}".`);
+    // Narrow only: the core names the agent, never a folder. This machine works the folders out
+    // under its own ALLOWED_DIRS and checks they are inside them, so a request can take reach
+    // away and never add to it. Checked before the consent question.
+    let confinement: Confinement | undefined;
+    if (request.workspace !== undefined) {
+      // Commands only when this agent's shell policy says so. This machine's own limits still
+      // apply to them (MIMI_PC_SHELL, the question on this screen).
+      // Reading git only with a working folder: that repository is the one it reads.
+      const readsRepo = CONFINED_GIT_TOOLS.has(tool.name) && Boolean(request.workingFolder);
+      if (!CONFINED_PC_TOOLS.has(tool.name) && !readsRepo && !(request.workspaceShell === true && PRIVATE_SHELL_TOOLS.has(tool.name))) {
+        return respond(false, `"${tool.name}" can reach outside an agent's own folder, so this computer does not run it for "${request.workspace}".`);
+      }
+      try {
+        const base = this.options.allowedDirs[0];
+        if (!base) throw new Error('No folders are allowed on this computer.');
+        const asked = Array.isArray(request.workspaceFolders) ? request.workspaceFolders : [];
+        confinement = confine(base, String(request.workspace), {
+          allowedDirs: this.options.allowedDirs,
+          sharedRead: request.workspaceSharedRead === true,
+          ...(request.workingFolder ? { workingFolder: String(request.workingFolder) } : {}),
+          folders: asked.map((grant) => ({ path: String(grant?.path ?? ''), access: grant?.access === 'write' ? 'write' : 'read' })),
+        });
+        // A grant this computer cannot give stops the call: working without it would look like
+        // the files were not there.
+        if (confinement.problems.length > 0) {
+          throw new Error(`This computer cannot give "${request.workspace}" a folder it was granted: ${confinement.problems.join('; ')}. Change the agent's folders, or allow it on this computer.`);
+        }
+        for (const folder of [...confinement.allowedDirs, ...confinement.readOnlyDirs]) resolveAllowedPath(folder, this.options.allowedDirs);
+      } catch (error) {
+        return respond(false, (error as Error).message);
+      }
+    }
+    // For an agent without a private folder, a working folder only changes where relative
+    // paths start, and only to a folder this computer already allows.
+    let working: string | undefined;
+    if (request.workspace === undefined && request.workingFolder !== undefined) {
+      const base = this.options.allowedDirs[0];
+      const checked = base ? checkGrant(base, { path: String(request.workingFolder), access: 'write' }, this.options.allowedDirs) : { problem: 'no folders are allowed' };
+      if ('problem' in checked) {
+        return respond(false, `This computer cannot use the working folder of "${request.agent}": ${checked.problem}. Change it on the agent's page, or allow it on this computer.`);
+      }
+      working = checked.folder;
+    }
+    if (confinement) {
+      const refused = gitWriteRefusal(tool.name, request.input, confinement);
+      if (refused) return respond(false, refused);
+    }
     const parsed = tool.inputSchema.safeParse(request.input);
     if (!parsed.success) return respond(false, `Invalid input for ${request.tool}.`);
 
@@ -180,8 +233,19 @@ export class PcAgent {
         thread: request.thread,
         agent: request.agent,
         ...(request.taskId ? { taskId: request.taskId } : {}),
-        allowedDirs: this.options.allowedDirs,
-        ...(request.projectRoots?.length ? { projectRoots: request.projectRoots } : {}),
+        ...(request.browserProfile === undefined ? {} : { browserProfile: String(request.browserProfile) }),
+        ...(confinement
+          ? {
+              allowedDirs: foldersForTool(confinement, tool.name),
+              readOnlyDirs: confinement.readOnlyDirs,
+              sharedDir: confinement.sharedDir,
+              workspace: request.workspace,
+              ...(confinement.working ? { workingFolder: confinement.working } : {}),
+            }
+          : {
+              allowedDirs: working ? [working, ...this.options.allowedDirs] : this.options.allowedDirs,
+              ...(request.projectRoots?.length ? { projectRoots: request.projectRoots } : {}),
+            }),
       });
       respond(true, output);
     } catch (error) {

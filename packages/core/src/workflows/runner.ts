@@ -53,6 +53,10 @@ export interface WorkflowMailItem {
 }
 
 export interface WorkflowRunnerDeps {
+  /** The deps a run of `owner`'s workflow uses: narrowed when that agent has a folder of its own. */
+  scoped?(owner: string): WorkflowRunnerDeps;
+  /** Adds what the person needs to know to a node's failure (set by `scoped` for a private agent). */
+  explainFailure?(message: string): string;
   /** Runs a configured agent and returns its final answer. */
   runAgent(agentName: string, prompt: string, thread: string, signal?: AbortSignal): Promise<string>;
   /** A tool or preset from the pool, by name. */
@@ -531,6 +535,16 @@ async function runHttp(config: Record<string, JsonValue>, item: FlowItem, index:
 }
 
 async function executeNode(node: WorkflowNode, items: FlowItem[], ctx: NodeContext): Promise<Record<string, FlowItem[]>> {
+  try {
+    return await executeNodeBody(node, items, ctx);
+  } catch (error) {
+    // The same error object goes on: the run tells stops and pauses apart by their class.
+    if (error instanceof Error && ctx.deps.explainFailure) error.message = ctx.deps.explainFailure(error.message);
+    throw error;
+  }
+}
+
+async function executeNodeBody(node: WorkflowNode, items: FlowItem[], ctx: NodeContext): Promise<Record<string, FlowItem[]>> {
   const { deps, workflow } = ctx;
   // A first-class custom node (`custom:<name>`) runs its sandbox code with the node's config.
   if (node.type.startsWith('custom:')) {
@@ -1562,9 +1576,11 @@ export interface ParkedRun {
 export type ResumeOutcome = { kind: 'approval'; decision: 'approved' | 'rejected' | 'timeout'; note?: string } | { kind: 'wait' };
 
 function contextFrom(workflow: WorkflowView, state: RunState, deps: WorkflowRunnerDeps, signal?: AbortSignal): NodeContext {
+  // Every node reads its folders and tools from here.
+  const scoped = deps.scoped?.(workflow.agent) ?? deps;
   return {
     workflow,
-    deps,
+    deps: scoped,
     signal,
     thread: state.thread,
     execution: state.execution,

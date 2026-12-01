@@ -1,5 +1,139 @@
 # Changelog
 
+## 0.10.0 - 2026-12-01
+
+- **Fix:** an agent file the core cannot read (an unknown field, for one) no longer shuts the server down. Only
+  that agent is left out until its file is right again; a notification names the file and why, and nothing
+  saves over it.
+- **Windows app, new look,** in the manner of current AI chat apps: white cards on a soft glow of sky, lilac and
+  pink (deep navy on the dark theme), a vivid blue accent, capsule and round buttons, the chosen chip solid; a
+  hello by the hour with the assistant's orb, job cards two by two with coloured icons, a floating menu with
+  icons, a capsule message box; the caption is clear and the glow runs under it. The orb and glow are drawn by
+  the app (new theme colours `Strong`, `StrongInk`, `Glow1`–`Glow3`; `themes/sunset.json` is a peach example).
+  The text is set in Kanit (SIL Open Font License), shipped with the app; the chat page keeps Windows' own
+  font for reading.
+  **A new install now starts light**; a saved choice stays. The web app keeps its old look.
+  - Fixed: in the character chat on the light theme, the time and the menu button under your own message
+    were white on a pale background.
+  - Fixed: a status label in the setup wizard stretched across the whole row.
+- **Windows app, fixed:** the setup wizard opens a sign-in link from the server only when it is a web address.
+- **Skills have versions.** Every change keeps a revision you can look at and put back; your copy of a built-in
+  skill says when the app ships a newer one; "try it" opens a chat with an example request ready to send.
+- **Skills from MCP servers** (`io.modelcontextprotocol/skills`). Nothing is used until you approve it; the
+  approval covers the exact files (sha256, checked on every read) and ends when anything changes. A server's
+  skill gets no tools and picks no model, and one from a server marked untrusted cannot be used by an agent
+  with a shell. Tested against a stand-in server, not yet a real one.
+- **Packs have releases.** Changelog, "update available", a preview of everything an update would do, and an
+  apply that never overwrites or deletes what you changed. Try-it examples. A remote catalog can be signed
+  (`MIMI_PACK_CATALOG_KEY`, `scripts/pack-catalog.mjs`); a bad or older signed catalog is not used.
+- **A browser per agent.** New agents get their own browser profile (logins and cookies apart). **Agents you
+  already have keep using the shared one** until you switch them. A PC agent from before this refuses such a
+  call: update Mimi on that computer.
+  - Fixed: opening the browser right after closing it could fail with "The browser connection closed".
+- **Telegram and Slack as chat channels** (Hub → ช่องแชต). Pair with a one-time code in a private chat; the bot
+  then hears only you there. Tool permissions are answered in the app only. Slack uses Socket Mode, no public
+  address. Tested against stand-ins, not yet the real services. Text only.
+- `SECURITY.md` and a draft `PRIVACY.md`.
+- **Windows app: languages and themes.** Texts are in one catalog file per language (Thai, English) with tests for
+  missing, unused and hardcoded ones; right-to-left layout when a catalog asks for it (none ships yet); colour
+  themes from JSON files, with the reason when one is refused. Some pages need a restart to change language
+  completely. The new English wording has not been reviewed, and this has not been tried in the running app.
+- **Claude plan: the Anthropic component is no longer shipped with Mimi.** The Claude Agent SDK and its
+  `claude` program are proprietary, so installers and the Docker image leave them out.
+  - **One click installs and connects it** (setup wizard, providers page, web settings): from npm, about 300 MB on disk,
+    pinned, into the user's data folder, only when you ask. When you are not signed in, the message gives the
+    command with the full path of the program that was installed.
+  - A reply that fails because the sign-in is missing or has expired is now `E-AUTH` with that command,
+    not the CLI's "Please run /login".
+  - **After updating, if you already use the Claude plan:** its next reply says the component is missing.
+    Press "install and connect" once.
+  - The Windows installer now carries npm beside `node.exe`, so installing works without Node.js on the
+    computer (this also applies to the agent CLIs).
+- **License: AGPL-3.0-only, or a commercial license** from Noobcyborg Studio (`LICENSE`, `LICENSING.md`).
+  Third-party components keep their own licenses (`THIRD-PARTY-NOTICES.md`, `licenses/`); no license is
+  granted for the background images and sounds. Packaged builds and the Docker image carry these files.
+  - **Contributions need the CLA** (`CLA.md`, `CONTRIBUTING.md`). A workflow of ours
+    (`.github/workflows/cla.yml`) sets the `CLA` status on pull requests and records acceptances on the
+    `cla-signatures` branch.
+  - **Source of the running version** (AGPL section 13): `/health` says `license` and `source`, and the
+    web and Windows Credits link to it. Set `MIMI_SOURCE_URL` if you run a modified Mimi.
+- **Security, Windows: a program file left in a folder could run instead of the real one.** Programs the
+  core, the PC agent and the desktop apps start by name (the shell, git, `taskkill`, an MCP server started
+  through `cmd`) could be taken from the folder they were started in. Mimi now looks on `PATH` only
+  (`NoDefaultCurrentDirectoryInExePath`, set on its own processes; the Windows app and the Electron
+  workspace terminal use full paths, and both update scripts set it for themselves).
+  - Command lines you or an agent write (`run_shell`, custom shell tools, coding CLIs) get the same
+    environment as before, so **inside** `cmd` a bare name is still looked up in the command's folder first.
+  - An MCP server whose command is a script in its own folder must now be written `.\name.cmd`.
+  - The Windows app starts `node` only from a full path found on `PATH`, and says so when there is none.
+- **A folder of its own per agent** (`workspace: private`): Mimi's file tools then open only
+  `mimi-workspaces/Agents/<agent>` under the first allowed folder, plus what is added to it:
+  `shared_folder: read` (the shared folder, **read only**) and `folders:` (project folders, read only
+  unless `access: write`). Only tools known never to write see the read-only ones. Git (except reading
+  the working folder's repository, below), ffmpeg, the
+  browser, computer control, MCP, CLI runtimes, workflow authoring and the Overseer powers are off.
+  **It is not a sandbox:** it limits tools, not processes, and agents without a private folder still reach
+  everything.
+  - **Every new agent gets one.** All allowed folders only when the user chooses it, or when what creates
+    the agent declares it (`privateWorkspace: false`; a pack agent with `"workspace": "shared"`). Mimi never
+    decides it on its own: an agent that cannot be private (CLI model, Overseer powers) **is not created**,
+    and the error says what to choose. Tools the settings turn off are listed on the agent, in a
+    notification, and to the agent itself.
+  - **Never silently "not found":** when a private agent finds nothing or is stopped at a folder boundary,
+    the tool result (and a workflow node's error) says which folders it can reach and where to add one. A
+    granted folder that cannot be used stops the call.
+  - **Existing agents never move silently**: relative paths would change. The Windows app shows a preview
+    (new working folder, tools lost, workflow paths, files it used, with the access you plan to add) and
+    copies the chosen files; originals stay, nothing is overwritten, and a failed copy leaves the agent as
+    it was.
+  - **Starters that work on your files take the folder when the agent is made.** `coder` needs a git
+    repository and `pc-helper` a folder to manage (`requiresFolder`). Without one they are not created:
+    not as an empty folder, not on the first allowed folder, not on the shared one. This holds for the
+    wizards, the starter list, packs, the Overseer, and an older app that copies a starter without saying
+    which (told by its instructions). `secretary` and `researcher` still start with an empty folder.
+  - **Working folder** (`working_folder`, any agent): relative paths start there and the agent may read and
+    write it. It must be inside the allowed folders and not the one that holds `mimi-workspaces`. The PC
+    checks it against its own `ALLOWED_DIRS`. If it cannot be used, the call fails; nothing is written
+    somewhere else instead.
+  - **An agent with its own folder only reads `.git`**: hooks and settings there run programs the next time
+    you use git. (A shell, if you turn it on, is not limited by this.)
+  - **Reading git works with a private folder** (`git_status`, `git_diff`, `git_log`), only on the repository
+    that is the agent's working folder; `git_commit` stays off, and the shell is off until you turn it on.
+    Because reading git still starts programs named in its settings, these calls name the repository
+    outright (git never searches for one), start git by its full path, switch off fsmonitor, hooks,
+    content filters, external diff and textconv, signature checks and network protocols, and refuse a
+    repository that takes settings from a file the agent can write. With content filters off, files that use
+    one (for example Git LFS) may show as changed; the result says so.
+- **Shell policy per agent** (`shell_policy: off | ask | normal`; default `off` with a private folder, else
+  `normal`). A folder does not hold a command in: with commands on, an agent can reach whatever the
+  computer's account can. `ask` ignores earlier grants; tasks and workflows then run no commands.
+- **PC agent confinement is narrow-only**: the PC works out the agent's own folder itself, and checks every
+  granted folder against its own `ALLOWED_DIRS`; one it does not allow stops the call, so the core can never
+  widen it. **A PC agent that predates this is refused confined work** — update Mimi on that computer.
+- **Verified file hand-over** (`share_file`, `shared_files`, `receive_file`): owner, recipient, size and
+  SHA-256 are kept in the database (schema 26); a file that changed in the shared folder is not copied, and
+  every attempt is recorded.
+- **Fix:** the Windows app showed the "Overseer powers" switch as off even when it was on, and switching it
+  off did not take them away.
+- **Fix:** `find_files` with `contains` read through links out of the allowed folders, and a link to a
+  not-yet-existing target passed the path check.
+
+- **Agent CLIs as models (ACP).** Claude Agent, Codex, Gemini CLI, opencode, Qwen Code, GitHub Copilot CLI
+  and goose can be connected as providers (`gemini-cli/default`), so each agent picks its runtime in the
+  same box as its model. Mimi's tools reach the CLI over MCP and pass the same permission gate. What the
+  CLI asks to do with its own tools is rated by kind (`cli_edit`, `cli_execute`…); a mode switch always
+  asks, and an agent that reads third-party content gets no shell. Mimi can install a pinned version from
+  npm after a confirmation, or use `MIMI_*_PATH` or the copy on PATH. Windows app: Settings → providers.
+  Tested against a stand-in ACP agent, **not yet against any of the real CLIs.**
+- **Ollama and LM Studio are detected** on the core's machine, connected in one click (providers page, and
+  the first-run wizard of the Windows app), with no API key.
+- **The chat queue survives a restart.** Waiting messages are stored (schema 25). After a restart nothing
+  runs by itself: resume or drop what is left, and a turn that was cut off is marked as such. The Windows
+  app has a queue bar (hold, resume, drop). New frames: `queue-list`, `queue-pause`, `queue-resume`,
+  `queue-cancel`, `queue`. The web client works as before but shows no queue controls.
+- **Fix:** the 120-second "model went quiet" cut no longer runs while a CLI runtime (Claude plan included)
+  waits for a tool or for the user's answer to a permission question.
+
 ## 0.9.1 - 2026-11-29
 
 A bug-fix release for the native Windows app (`apps/windows`). The core and the web UI behave as in 0.9.0.

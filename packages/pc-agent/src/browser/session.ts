@@ -2,6 +2,7 @@ import type { CdpClient } from './cdp.ts';
 
 const LOAD_TIMEOUT_MS = 15_000;
 const SETTLE_MS = 700;
+const CLOSE_TIMEOUT_MS = 5_000;
 const REF = /^e\d+$/;
 
 /** True for addresses on this computer or the local network. */
@@ -514,7 +515,13 @@ export class BrowserSession {
   async close(): Promise<void> {
     const cdp = this.cdp;
     if (cdp) {
+      // The browser drops the connection once it has shut down. Not waiting for that lets the
+      // next call attach to a browser on its way out, and delete its profile while it writes.
+      const gone = new Promise<void>((resolve) => cdp.onClose(() => resolve()));
+      let timer: NodeJS.Timeout | undefined;
       await cdp.send('Browser.close').catch(() => {});
+      await Promise.race([gone, new Promise<void>((resolve) => (timer = setTimeout(resolve, CLOSE_TIMEOUT_MS)))]);
+      clearTimeout(timer);
       cdp.close();
     }
     this.reset();

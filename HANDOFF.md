@@ -3,6 +3,52 @@
 > **หมายเหตุ 2026-11-11:** แอป Android native (Kotlin, `android/`) ถูกถอดออกแล้ว Android = Tauri + Rust ดู [`docs/android.md`](docs/android.md)
 > ส่วนที่พูดถึง `android/` ด้านล่างเป็นประวัติ (โค้ดเดิมอยู่ที่ git tag `kotlin-android-final`)
 
+## รอบที่ 15 (2026-12-01 ค่ำ) — v0.10.0 ขึ้น GitHub แล้ว · **ยังไม่ได้ปล่อย release และยังไม่ได้ deploy**
+
+อ่านหัวข้อนี้ก่อน · คำว่า "ยังไม่ commit / push" ในรอบที่ 13–14 เป็นสถานะก่อนรอบนี้
+
+### สถานะ
+- `main` = `b46dc38` (v0.10.0) ตามด้วย commit เอกสารส่งต่อ · ของเดิม v0.9.1 อยู่ที่ branch `backup/main-2026-12-01-v0.9.1`
+  (`2777179`)
+- ตรวจก่อน push: `npm run typecheck` ผ่าน · `npm test` 960/961 (ข้อที่ไม่ผ่าน: "real browsers" เกิน 60 วิ, รันแยกด้วยเวลา
+  180 วิ ผ่าน 6/6 และใช้ราว 55 วิ) · `Mimi.Core.Tests` 355/355 · build แอป x64 `-p:Version=0.10.0` 0 error 0 warning
+- **ไม่ได้ push tag `v*`** (จะเรียก `release.yml` เผยแพร่ release ทันที) · **Railway ยังไม่ได้ deploy** · ไม่ได้ build ตัวติดตั้ง
+- โฟลเดอร์โปรเจกต์ยังไม่ใช่ git repo · วิธี push: clone ใหม่ แล้ว `git --git-dir=<clone>/.git --work-tree=<โฟลเดอร์โปรเจกต์>
+  add -A -- .` โดยตัดไฟล์ภายในและไฟล์สถานะของเครื่องออก ตรวจ `git diff --cached` ก่อน commit
+
+### งานที่เหลือ
+
+**ก่อนปล่อยให้ผู้ใช้**
+- [ ] ดูผล CI ของ `b46dc38` (รอบก่อน ๆ บน GitHub ล้ม รวมถึง 0.9.1)
+- [ ] build ตัวติดตั้ง Windows แล้วตรวจว่า `Assets/Fonts/Kanit.ttc`, `OFL.txt` และไฟล์ license ติดไปครบ ·
+  **ห้ามแจก `dist/` ที่ build ไว้ก่อน 0.10.0**
+- [ ] ลองแอปกับข้อมูลจริง: ฐานข้อมูลจะเป็น schema 27 ให้สำรองก่อน
+- [ ] ตัดสินใจ push tag `v0.10.0` (ผู้ใช้จะได้รับอัปเดต) และ deploy Railway (deploy ด้วยมือ)
+
+**ตั้งค่าบน GitHub**
+- [ ] branch protection ของ `main`: ตั้งสถานะ `CLA` เป็น required (ไม่ตั้งก็ไม่กันอะไร) แล้วลองเปิด PR จากบัญชีอื่น
+- [ ] เปิด private vulnerability reporting (`SECURITY.md` ชี้ไปทางนี้)
+
+**หน้าตาใหม่ของแอป Windows**
+- [ ] ยังไม่ได้ดูด้วยตา: workflow, Workspace, แกลเลอรี, กล่องโต้ตอบ, แชตที่มีตัวละคร/พื้นหลัง, แชตกลุ่ม, ธีมมืดหลังใส่
+  Kanit, RTL, DPI อื่น, ลาก/ขยายหน้าต่างจากแถบบนใหม่
+- [ ] ยังไม่ได้รัน UI test หลังเปลี่ยนหน้าตา (`tests/Mimi.App.UiTests` ใช้เมาส์/คีย์บอร์ดจริง ต้องถามเจ้าของก่อน)
+- [ ] ทางเลือกที่ยังไม่ทำ: เมนูล่างแถวเดียว (ต้องย้ายบางรายการไปเมนู), ลูกแก้วกับคำแนะนำในแชตว่าง
+- เว็บ UI ยังเป็นหน้าตาเดิม และไม่มีหน้า runtime, แถบคิวแชต, ตั้งค่าโฟลเดอร์เพิ่ม/shell
+
+**รายการ 14 ข้อ**
+- ยังไม่เริ่ม: 2 (มือถือ; iOS ต้องใช้ Mac, push/store ต้องใช้บัญชี), 3 (Teams; ต้องตัดสิน hosted/billing),
+  13 (ต้องมีเครื่อง Sunshine), 14 (เครื่องนี้ไม่มี Docker/Nix) · 9 รอไฟล์ export ตัวอย่างของ Grok Bot
+- ทำบางส่วน: 5 (ยังไม่มี browser extension), 8 (ยังไม่มี linter ใน CI, UI E2E ฯลฯ · `PRIVACY.md` ยังเป็นร่าง)
+
+**ยังไม่เคยลองกับของจริง:** Telegram / Slack, skill จาก MCP server, CLI runtime, ติดตั้งแล้วล็อกอิน Claude,
+Ollama / LM Studio, PC จริงที่มีกล่องขออนุญาต, macOS / Linux, Docker
+
+**งานดูแล**
+- [ ] `browser-profiles.test.ts` "real browsers" ใช้เวลาชิดหรือเกิน 60 วิ
+- [ ] เทสต์ทิ้งโฟลเดอร์ temp ค้าง (`mimi-root-*`, `mimi-hooks-*`, `mimi-rules-*`, `mimi-browser-*`) และอาจทิ้ง Edge ค้าง
+- [ ] โปรเจกต์ UI test มี `NU1904` (`System.Drawing.Common` 5.0.2, ช่องโหว่ critical, ดึงมาทางอ้อม)
+
 ## รอบที่ 14 (2026-12-01) — ต่อรายการ 14 ข้อ: ทำ 10, 4, 5 (ส่วนโปรไฟล์), 12, 8 (บางส่วน) · **ยังไม่ commit / push / deploy**
 
 - **ข้อ 10**: `skills/skill-history.ts` (zip ต่อรุ่นใน `skills/.history/`, สูงสุด 20) · `skills/mcp-skills.ts` (SEP-2640: `skills/list`,

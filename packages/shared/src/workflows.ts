@@ -211,7 +211,7 @@ export interface WorkflowRunResult {
   /** Present when a `respond` node shaped the webhook answer. */
   response?: WorkflowResponse;
   /** Set when the run paused: it is stored and finishes when the answer or the time comes. */
-  suspended?: { id: number; nodeId: string; kind: 'approval' | 'wait'; resumeAt?: string };
+  suspended?: { id: number; nodeId: string; kind: 'approval' | 'email' | 'wait'; resumeAt?: string };
   nodes: WorkflowRunNodeView[];
 }
 

@@ -111,6 +111,17 @@ public sealed record ChatMessageView(
 /// <summary>A pinned message, as the pin bar lists it (protocol.ts PinView).</summary>
 public sealed record PinView(long Id, long SessionId, string Role, string Agent = "", string Text = "", string CreatedAt = "");
 
+/// <summary>One model call from the usage log (the "which model answered" audit).</summary>
+public sealed record ModelUsageView(
+    long Id,
+    string CreatedAt,
+    string Agent,
+    string Provider,
+    string Model,
+    long InputTokens,
+    long OutputTokens,
+    double CostUsd);
+
 /// <summary>One message found by <c>search</c>.</summary>
 public sealed record SearchHit(
     long MessageId,
@@ -144,7 +155,11 @@ public sealed record SessionView(
     string CreatedAt = "",
     string LastMessageAt = "",
     string? ReadAt = null,
-    bool Unread = false);
+    bool Unread = false,
+    bool Pinned = false,
+    bool Archived = false,
+    bool IsChapter = false,
+    long? ParentId = null);
 
 public sealed record PermissionRequest(
     string Id,
@@ -191,7 +206,9 @@ public sealed record LiveTurnView(
 public sealed record AgentSummary(string Name, string? DisplayName = null, string Description = "");
 
 /// <summary>The fields of an agent the chat screens use (the editor's are many more).</summary>
-public sealed record AgentView(string Name, string? DisplayName = null, string Description = "", string? Avatar = null, string? Portrait = null)
+public sealed record AgentView(string Name, string? DisplayName = null, string Description = "", string? Avatar = null, string? Portrait = null, string WorkingFolder = "",
+    /// <summary>สกิลที่ agent นี้มี — ใช้เติมรายการ "/ชื่อสกิล" ในช่องพิมพ์</summary>
+    IReadOnlyList<string>? Skills = null)
 {
     public string ShownName => string.IsNullOrWhiteSpace(DisplayName) ? Name : DisplayName!;
 }

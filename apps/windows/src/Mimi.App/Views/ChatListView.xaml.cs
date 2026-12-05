@@ -9,6 +9,16 @@ using Mimi.App.Controls;
 
 namespace Mimi.App.Views;
 
+/// <summary>Chat rows and the section headers inserted by ChatListViewModel.Refresh().</summary>
+public sealed class ChatRowSelector : DataTemplateSelector
+{
+    public DataTemplate? ChatTemplate { get; set; }
+    public DataTemplate? HeaderTemplate { get; set; }
+
+    protected override DataTemplate? SelectTemplateCore(object item) =>
+        item is ChatRow { IsHeader: true } ? HeaderTemplate : ChatTemplate;
+}
+
 public sealed partial class ChatListView : UserControl
 {
     /// <summary>เมนูหน้า (nav): (key, label) — key ไปที่ <see cref="Navigate"/> และ automation id ไม่เปลี่ยน งาน 7 เปลี่ยนแค่คำบนปุ่มเป็นภาษางาน</summary>
@@ -22,6 +32,11 @@ public sealed partial class ChatListView : UserControl
     {
         ViewModel = viewModel;
         InitializeComponent();
+        List.ItemTemplateSelector = new ChatRowSelector
+        {
+            ChatTemplate = (DataTemplate)Resources["ChatRowTemplate"],
+            HeaderTemplate = (DataTemplate)Resources["ChatSectionTemplate"],
+        };
         for (var i = 0; i < Pages.Length; i++)
         {
             var (key, label) = Pages[i];
@@ -202,7 +217,7 @@ public sealed partial class ChatListView : UserControl
 
     private void OnChatClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is ChatRow row) Open?.Invoke(row.Id);
+        if (e.ClickedItem is ChatRow { IsHeader: false } row) Open?.Invoke(row.Id);
     }
 
     private async void OnNewGroup(object sender, RoutedEventArgs e)

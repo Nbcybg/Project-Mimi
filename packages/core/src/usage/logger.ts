@@ -1,4 +1,4 @@
-import type { Capability, RunFinishReason, UsageSnapshot } from '@mimi/shared';
+import type { Capability, ModelUsageView, RunFinishReason, UsageSnapshot } from '@mimi/shared';
 import type { Db } from '../db/db.ts';
 import { estimateCost, type TokenUsage } from '../providers/pricing.ts';
 import type { ModelInfo, ModelRef } from '../providers/registry.ts';
@@ -101,6 +101,35 @@ export class UsageLogger {
       cachedTokens: call.cachedTokens,
       costUsd,
     };
+  }
+
+  /** Recent model calls, newest first: which model actually answered, with its cost. */
+  recentModels(limit = 50): ModelUsageView[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, created_at, agent, provider, model, input_tokens, output_tokens, cost_usd
+           FROM usage_log ORDER BY id DESC LIMIT ?`,
+      )
+      .all(Math.max(1, Math.min(Math.floor(limit), 200))) as Array<{
+      id: number;
+      created_at: string;
+      agent: string;
+      provider: string;
+      model: string;
+      input_tokens: number;
+      output_tokens: number;
+      cost_usd: number;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      createdAt: row.created_at,
+      agent: row.agent,
+      provider: row.provider,
+      model: row.model,
+      inputTokens: row.input_tokens,
+      outputTokens: row.output_tokens,
+      costUsd: row.cost_usd,
+    }));
   }
 
   /** One row per tool call, so the Overseer can see what is used and what fails. */

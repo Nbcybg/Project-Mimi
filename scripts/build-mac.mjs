@@ -64,6 +64,8 @@ fs.writeFileSync(
 // Node 24 refuses to strip TypeScript types under node_modules, so the PC agent
 // and shared sources live beside the app, not in node_modules/@mimi.
 packPcAgent(ROOT, APP);
+// The browser extension is loaded unpacked by the user; ship the sources with the app.
+fs.cpSync(path.join(ROOT, 'extension'), path.join(APP, 'browser-extension'), { recursive: true });
 // The outside packages the copied PC agent imports (zod, pdf-lib).
 copyPcAgentPackages(ROOT, APP);
 // The Workspace terminal: node-pty (prebuilt for this system) and xterm.js.

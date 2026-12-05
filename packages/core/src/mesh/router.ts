@@ -1,4 +1,4 @@
-import type { AgentEvent, MeshContext } from '@mimi/shared';
+import type { AgentEvent, MeshContext, TeamTaskStatus, TeamTaskView } from '@mimi/shared';
 import { z } from 'zod';
 import type { AgentCatalog, AgentDefinition } from '../agents/loader.ts';
 import type { Db } from '../db/db.ts';
@@ -7,10 +7,11 @@ import type { MeshToolProvider, RunInput } from '../loop/agent-loop.ts';
 import type { Settings } from '../providers/settings.ts';
 import { defineTool, type ToolContext, type ToolDefinition } from '../tools/registry.ts';
 import { TraceBudget } from './budget.ts';
+import { TeamBoard } from './board.ts';
 
 export type AgentRunner = (input: RunInput) => AsyncGenerator<AgentEvent>;
 type RunFinish = Extract<AgentEvent, { type: 'run-finish' }>;
-type MessageStatus = 'pending' | 'running' | 'replied' | 'failed' | 'timeout';
+type MessageStatus = 'pending' | 'running' | 'replied' | 'failed' | 'timeout' | 'objected';
 
 export interface AgentMessage {
   id: number;
@@ -80,6 +81,12 @@ const ReplyInput = z.object({
   result: z.string().min(1).describe('Your complete result'),
 });
 
+const ObjectInput = z.object({
+  message_id: z.number().int().positive().describe('The id of the agent message you were given'),
+  reason: z.string().min(1).describe('Why this work should not go ahead, in plain language'),
+  evidence: z.string().optional().describe('The numbers and where they came from — never guess'),
+});
+
 /** Renders an agent-to-agent message as the text that wakes the receiving agent. */
 function renderMessage(message: AgentMessage): string {
   const lines = [
@@ -137,6 +144,7 @@ export class MeshRouter implements MeshToolProvider {
   private readonly budgets = new Map<string, TraceBudget>();
   private readonly explicitReplies = new Map<number, string>();
   private chatHooks: MeshChatHooks | null = null;
+  private board: TeamBoard | null = null;
   /** Threads with a run in flight that belongs to the mesh (or waits on it), with how many. */
   private readonly busyThreads = new Map<string, number>();
 
@@ -155,6 +163,11 @@ export class MeshRouter implements MeshToolProvider {
   /** Lets delegated work show up in the receiver's own chat; without it every message gets a hidden thread. */
   attachChats(hooks: MeshChatHooks): void {
     this.chatHooks = hooks;
+  }
+
+  /** Keeps every hand-off on the durable team board. */
+  attachBoard(board: TeamBoard): void {
+    this.board = board;
   }
 
   /** Marks a thread as in use until the returned function is called. */
@@ -185,6 +198,48 @@ export class MeshRouter implements MeshToolProvider {
     this.budgets.delete(traceId);
   }
 
+  /**
+   * Runs a stopped board node again through the same path as `send_to`: the original task
+   * (kept in agent_messages) wakes the assignee, and its answer returns to the owner.
+   * Tokens spent before the pause are charged back to the trace budget when it is known.
+   */
+  async resumeTask(taskId: number, options: { emit?: (event: AgentEvent) => void; signal?: AbortSignal } = {}): Promise<string> {
+    const task = this.board?.get(taskId);
+    if (!task) throw new Error(`No team task #${taskId}.`);
+    if (task.status === 'done' || task.status === 'cancelled') throw new Error(`Team task #${taskId} is already ${task.status}.`);
+    const message = task.messageId === null ? undefined : this.getMessage(task.messageId);
+    if (!message || message.mode !== 'delegate') {
+      // A manually made board row has no agent message to wake; the user still gets a todo.
+      this.board!.update(taskId, { status: 'todo' });
+      return `Team task #${taskId} has no delegated message; marked todo.`;
+    }
+    const target = this.agents.get(message.to);
+    this.budgetFor(message.traceId).precharge(task.tokens);
+    this.board!.update(taskId, { status: 'running', result: '', evidence: '' });
+    this.setStatus(message.id, 'running');
+    const context: ToolContext = {
+      traceId: message.traceId,
+      thread: `mesh:${message.id}`,
+      agent: message.from,
+      allowedDirs: [],
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.emit ? { emit: options.emit } : {}),
+    };
+    return this.runDelegate(message, target, context);
+  }
+
+  /** Moves the work to another agent: the helper (`assignee`) changes, the owner stays. */
+  reassign(taskId: number, assignee: string): TeamTaskView {
+    const task = this.board?.get(taskId);
+    if (!task) throw new Error(`No team task #${taskId}.`);
+    this.agents.get(assignee); // unknown names are refused with the loader's message
+    this.board!.update(taskId, { assignee, status: 'todo', result: '', evidence: '' });
+    if (task.messageId !== null) {
+      this.db.prepare(`UPDATE agent_messages SET to_agent = ? WHERE id = ?`).run(assignee, task.messageId);
+    }
+    return this.board!.get(taskId)!;
+  }
+
   getMessage(id: number): AgentMessage | undefined {
     const row = this.db.prepare(`SELECT * FROM agent_messages WHERE id = ?`).get(id) as MessageRow | undefined;
     if (!row) return undefined;
@@ -210,10 +265,33 @@ export class MeshRouter implements MeshToolProvider {
       .run(status, result ?? null, id);
   }
 
+  private boardUpdate(messageId: number, status: TeamTaskStatus, result?: string, evidence?: string, tokens?: number): void {
+    const task = this.board?.forMessage(messageId);
+    if (!task) return;
+    this.board?.update(task.id, {
+      status,
+      ...(result !== undefined ? { result } : {}),
+      ...(evidence !== undefined ? { evidence } : {}),
+      ...(tokens !== undefined ? { tokens } : {}),
+    });
+  }
+
+  /** Input + output tokens of one delegated run; the board's "budget used" column. */
+  private static usedTokens(finish: RunFinish | undefined): number {
+    return finish ? finish.usage.inputTokens + finish.usage.outputTokens : 0;
+  }
+
+  /** A stopped node never delivers a result to its owner: the user decides what happens next. */
+  private boardBlock(message: AgentMessage): string | undefined {
+    const task = this.board?.forMessage(message.id);
+    if (!task || !['objected', 'awaiting_user', 'paused', 'cancelled'].includes(task.status)) return undefined;
+    return `Work on message #${message.id} is ${task.status} by the user's decision. ${task.evidence} Do not send it or finish it yourself.`;
+  }
+
   toolsFor(agent: AgentDefinition, mesh: MeshContext | undefined): ToolDefinition<any>[] {
     const tools: ToolDefinition<any>[] = [];
     if (agent.canMessage.length > 0) tools.push(this.sendTool(agent), this.sendAgentsTool(agent));
-    if (mesh?.mode === 'delegate') tools.push(this.replyTool());
+    if (mesh?.mode === 'delegate') tools.push(this.replyTool(), this.objectTool(agent));
     return tools;
   }
 
@@ -302,6 +380,42 @@ export class MeshRouter implements MeshToolProvider {
     });
   }
 
+  /**
+   * A helper's "I object": it pauses the node and tells the user in the room. The helper
+   * only supplies the reason and evidence; it cannot cancel the work or send on its own.
+   */
+  private objectTool(agent: AgentDefinition): ToolDefinition<z.infer<typeof ObjectInput>> {
+    return defineTool({
+      name: 'object_to_owner',
+      description:
+        'Object to the work you were given instead of replying. Use this when a check shows the work should not go ahead: give a reason and the evidence (numbers and their source). The user decides what happens; you cannot cancel or send anything.',
+      risk: 'read',
+      target: 'core',
+      inputSchema: ObjectInput,
+      summarize: (input) => `Object to message #${input.message_id}: ${input.reason.slice(0, 120)}`,
+      execute: async (input, context) => {
+        const message = this.getMessage(input.message_id);
+        if (!message || message.to !== agent.name || message.traceId !== context.traceId) {
+          throw new Error(`Message #${input.message_id} is not addressed to you.`);
+        }
+        const known = this.board?.forMessage(message.id);
+        if (!known) throw new Error(`Message #${input.message_id} has no open team task.`);
+        const task = this.board?.object(known.id, agent.name, input.reason, input.evidence ?? '');
+        if (!task) throw new Error(`Message #${input.message_id} has no open team task.`);
+        this.setStatus(message.id, 'objected', input.evidence ? `${input.reason}\n${input.evidence}` : input.reason);
+        context.emit?.({
+          type: 'team-objection',
+          taskId: task.id,
+          by: agent.name,
+          to: message.from,
+          reason: input.reason,
+          ...(input.evidence ? { evidence: input.evidence } : {}),
+        });
+        return `Objection recorded for ${message.from} (task #${task.id}). The user must decide. End your turn now.`;
+      },
+    });
+  }
+
   private async send(
     sender: AgentDefinition,
     input: z.infer<typeof SendInput>,
@@ -348,6 +462,19 @@ export class MeshRouter implements MeshToolProvider {
         ).lastInsertRowid,
     );
 
+    if (mode === 'delegate') {
+      const parent = context.mesh?.messageId ? this.board?.forMessage(context.mesh.messageId) : undefined;
+      this.board?.create({
+        traceId: context.traceId,
+        parentId: parent?.id ?? null,
+        messageId: id,
+        owner: sender.name,
+        assignee: target.name,
+        title: input.task,
+        ...(input.max_tokens ? { budgetTokens: input.max_tokens } : {}),
+      });
+    }
+
     if (mode === 'handoff') {
       context.requestHandoff!({ messageId: id, to: target.name });
       return `Handed off to ${target.name} (message #${id}). They answer the user now. End your turn without adding anything.`;
@@ -375,6 +502,7 @@ export class MeshRouter implements MeshToolProvider {
     if (!this.runner) throw new Error('Mesh router is not attached to a runner');
     const runner = this.runner;
     this.setStatus(message.id, 'running');
+    this.boardUpdate(message.id, 'running', '', '');
 
     // Like a person messaging a colleague: the task lands in the receiver's own chat as the
     // sender's bubble, and the receiver answers there. If that chat is in use right now (the
@@ -447,6 +575,9 @@ export class MeshRouter implements MeshToolProvider {
       context.signal?.removeEventListener('abort', onAbort);
     }
 
+    const stopped = this.boardBlock(message);
+    if (stopped) throw new Error(stopped);
+
     const explicit = this.explicitReplies.get(message.id);
     this.explicitReplies.delete(message.id);
     if (explicit !== undefined) {
@@ -461,12 +592,14 @@ export class MeshRouter implements MeshToolProvider {
           text: explicit,
         });
       }
+      this.boardUpdate(message.id, 'done', explicit, undefined, MeshRouter.usedTokens(finish as RunFinish | undefined));
       return `Reply from ${target.name} (message #${message.id}):\n${explicit}`;
     }
 
     if (outcome === 'timeout') {
       controller.abort();
       this.setStatus(message.id, 'timeout');
+      this.boardUpdate(message.id, 'failed', undefined, `Timed out after ${Math.round(this.settings.reply_timeout_ms / 1000)}s`, MeshRouter.usedTokens(finish as RunFinish | undefined));
       throw new Error(
         `${target.name} did not reply within ${Math.round(this.settings.reply_timeout_ms / 1000)}s (message #${message.id}). Continue without them.`,
       );
@@ -474,9 +607,13 @@ export class MeshRouter implements MeshToolProvider {
     const done = finish as RunFinish | undefined;
     if (!done || done.reason === 'error' || done.reason === 'aborted') {
       this.setStatus(message.id, 'failed');
+      this.boardUpdate(message.id, 'failed', undefined, done?.error ?? done?.reason ?? 'no result', MeshRouter.usedTokens(done));
       throw new Error(`${target.name} failed on message #${message.id}: ${done?.error ?? done?.reason ?? 'no result'}`);
     }
+    const blockedAfterRun = this.boardBlock(message);
+    if (blockedAfterRun) throw new Error(blockedAfterRun);
     const result = done.text.trim() || `(no answer; ${target.name} stopped: ${done.error ?? done.reason})`;
+    this.boardUpdate(message.id, 'done', result, undefined, MeshRouter.usedTokens(done));
     this.setStatus(message.id, 'replied', result);
     return `Reply from ${target.name} (message #${message.id}):\n${result}`;
   }

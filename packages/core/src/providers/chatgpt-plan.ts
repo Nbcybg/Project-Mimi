@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { restrictFileToOwner } from '../app/file-perms.ts';
 
 /**
  * Uses the user's ChatGPT plan through OpenAI's "Sign in with ChatGPT" for open-source and
@@ -114,6 +115,8 @@ export class ChatGptPlan {
     const temp = `${this.file}.${process.pid}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(this.stored, null, 2), { mode: 0o600 });
     fs.renameSync(temp, this.file);
+    // On Windows mode 0600 is a no-op; lock the file down with an ACL once it exists.
+    restrictFileToOwner(this.file);
   }
 
   get connected(): boolean {

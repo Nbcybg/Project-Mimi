@@ -19,7 +19,7 @@ import path from 'node:path';
 import { saveAgent } from '../agents/loader.ts';
 import type { AppSettings } from '../app/app-settings.ts';
 import type { AgentImages } from '../chat/agent-images.ts';
-import { stripAttachments } from '../chat/attachments.ts';
+import { MAX_CHAT_ATTACHMENTS, stripAttachments } from '../chat/attachments.ts';
 import type { QueuedTurn, TurnPayload } from '../chat/turn-queue.ts';
 import type { Chat, Session } from '../chat/chat-store.ts';
 import { STATUS_KEYS } from '../chat/state-store.ts';
@@ -31,6 +31,7 @@ import { latestRevision, recordRevision, restoreRevision, revisionFiles, setBuil
 import { BUILTIN_SKILLS, builtinDigest, builtinHasUpdate, deleteSkill, readSkillBody, saveSkill, skillExamples, skillVersion, SKILL_NAME, type Skill } from '../skills/skills.ts';
 import { toTriggerInfo } from '../scheduler/triggers.ts';
 import { toAttachmentView } from './http-api.ts';
+import { snippet } from './snippet.ts';
 
 export interface ChatApiContext {
   core: Core;
@@ -74,16 +75,7 @@ const OLDER_PAGE = 60;
 /** Most messages one `chat-open {afterId}` returns; `hasMore` says to ask again from the last. */
 const NEWER_PAGE = 200;
 const PREVIEW_LENGTH = 90;
-const SNIPPET_RADIUS = 70;
 const PRESET_NAME = /^[a-z0-9][a-z0-9_-]*$/;
-
-function snippet(text: string, term: string): string {
-  const flat = text.replace(/\s+/g, ' ');
-  const at = Math.max(flat.toLowerCase().indexOf(term.toLowerCase()), 0);
-  const start = Math.max(at - SNIPPET_RADIUS, 0);
-  const end = Math.min(at + term.length + SNIPPET_RADIUS, flat.length);
-  return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`;
-}
 
 /**
  * Everything the chat-based client asks for over the socket: chats and their sessions,
@@ -107,6 +99,10 @@ export function createChatApi(context: ChatApiContext) {
     lastMessageAt: session.lastMessageAt,
     readAt: session.readAt,
     unread: chats.unread(session),
+    pinned: session.pinned,
+    archived: session.archived,
+    isChapter: session.isChapter,
+    parentId: session.parentId,
   });
 
   const chatView = (chat: Chat): ChatView => {
@@ -591,7 +587,8 @@ export function createChatApi(context: ChatApiContext) {
       case 'chat-send': {
         const chatId = Number(message.chatId);
         const text = typeof message.text === 'string' ? message.text.trim() : '';
-        const attachments = (message.attachments ?? []).map(String).slice(0, 20);
+        const attachments = (message.attachments ?? []).map(String);
+        if (attachments.length > MAX_CHAT_ATTACHMENTS) throw new Error(`A message may carry at most ${MAX_CHAT_ATTACHMENTS} files.`);
         if (!text && attachments.length === 0) return true;
         if (!chats.getChat(chatId)) throw new Error(`Chat #${chatId} does not exist.`);
         const replyTo = message.replyTo === undefined ? undefined : Number(message.replyTo);
@@ -640,6 +637,30 @@ export function createChatApi(context: ChatApiContext) {
         const session = chats.newSession(chat.id, false);
         broadcast({ type: 'chat-session', chatId: chat.id, session: sessionView(session), started: true });
         reply(historyMessage(chat.id, session.id));
+        return true;
+      }
+      case 'session-update': {
+        const sessionId = Number(message.sessionId);
+        const session = chats.getSession(sessionId);
+        if (!session) throw new Error(`Session #${sessionId} does not exist.`);
+        if (message.fork) {
+          const fork = core.forkSession(sessionId, message.messageId === undefined ? undefined : Number(message.messageId));
+          broadcast(chatsMessage());
+          broadcast({ type: 'chat-session', chatId: fork.chatId, session: sessionView(fork), started: true });
+          reply(historyMessage(fork.chatId, fork.id));
+          return true;
+        }
+        if (typeof message.title === 'string') chats.describe(sessionId, { title: message.title.trim().slice(0, 120) });
+        if (message.unread === true) chats.markUnread(sessionId);
+        chats.organize(sessionId, {
+          ...(typeof message.pinned === 'boolean' ? { pinned: message.pinned } : {}),
+          ...(typeof message.archived === 'boolean' ? { archived: message.archived } : {}),
+          ...(typeof message.isChapter === 'boolean' ? { isChapter: message.isChapter } : {}),
+          ...(message.parentId !== undefined ? { parentId: message.parentId === null ? null : Number(message.parentId) } : {}),
+        });
+        const updated = chats.getSession(sessionId)!;
+        broadcast(chatsMessage());
+        broadcast({ type: 'chat-session', chatId: updated.chatId, session: sessionView(updated), started: false });
         return true;
       }
       case 'session-context': {

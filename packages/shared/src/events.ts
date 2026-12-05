@@ -40,8 +40,18 @@ export type AgentEvent =
   /** A file the agent sent to the user (made or picked by a tool), shown under its message. */
   | { type: 'attachment'; attachment: AttachmentView }
   | { type: 'usage'; round: number; usage: UsageSnapshot }
+  /**
+   * The model was changed because the first one hit a limit or failed. `resetAt` is an epoch
+   * in milliseconds when the old model may be tried again, when the provider says.
+   */
+  | { type: 'model-switch'; from: string; to: string; reason: string; code: string; resetAt?: number }
   /** Something a sub-agent did while working on agent-to-agent message `messageId`. */
   | { type: 'agent-activity'; agent: string; messageId: number; event: AgentEvent }
+  /**
+   * A peer objected to work it was given. The board pauses the work and only the user may
+   * decide; the helper may suggest, but may not cancel the task or send anything itself.
+   */
+  | { type: 'team-objection'; taskId: number; by: string; to: string; reason: string; evidence?: string }
   /** A task started, changed or finished; the chat renders these as a task card. */
   | { type: 'task-start'; task: TaskView }
   | { type: 'task-update'; task: TaskView }

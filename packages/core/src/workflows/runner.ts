@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { isTriggerNodeType, type ConnectorRuntime, type FlowItem, type JsonValue, type Operator, type WorkflowNode, type WorkflowNodeTestResult, type WorkflowNodeTrace, type WorkflowResponse, type WorkflowRunNodeView, type WorkflowRunResult, type WorkflowView } from '@mimi/shared';
+import { isAlwaysAskTool, isEmailSendTool, isTriggerNodeType, type ConnectorRuntime, type FlowItem, type JsonValue, type Operator, type WorkflowNode, type WorkflowNodeTestResult, type WorkflowNodeTrace, type WorkflowResponse, type WorkflowRunNodeView, type WorkflowRunResult, type WorkflowView } from '@mimi/shared';
 import type { ToolContext, ToolDefinition } from '../tools/registry.ts';
 import { type Ask, askJson, attributesOf, categoriesOf, classifyText, extractFields } from './ai-nodes.ts';
 import type { KnowledgeStore } from '../knowledge/store.ts';
 import { renderHits } from '../knowledge/store.ts';
 import type { ApprovalDecision } from './approvals.ts';
+import { MAX_APPROVAL_MS } from './approvals.ts';
 import { DEFAULT_TOKEN_SECRET, sendTelegram } from './telegram.ts';
 import { sandbox } from './sandbox.ts';
 import { safeFetch, type Lookup } from './net-guard.ts';
@@ -367,7 +368,7 @@ function policyFor(deps: WorkflowRunnerDeps, agent: string, tool: string): 'allo
   return deps.permissionsFor?.(agent)?.[tool] ?? deps.permissions?.[tool];
 }
 
-/** Every vault value, as `$secret.NAME`; empty names are left out. */
+/** Every value, as `$secret.NAME`; empty names are left out. */
 function secretsOf(deps: WorkflowRunnerDeps): Record<string, JsonValue> {
   const out: Record<string, JsonValue> = {};
   for (const name of deps.secretNames?.() ?? []) {
@@ -376,6 +377,122 @@ function secretsOf(deps: WorkflowRunnerDeps): Record<string, JsonValue> {
   }
   return out;
 }
+
+/** How long a workflow mail draft waits for the person; the approval node's default, capped at a day. */
+export const EMAIL_APPROVAL_TIMEOUT_MS = Math.min(MAX_APPROVAL_MS, 60 * 60_000);
+
+/** One real send behind a workflow's mail node, with the text the person confirms. */
+export interface EmailCall {
+  kind: 'tool' | 'mcp' | 'connector';
+  /** The tool name, or `<connector>_<operation>` for a connector. */
+  tool: string;
+  agent: string;
+  risk: string;
+  /** What the person sees in the chat before this one send is approved. */
+  text: string;
+  /** The item the call was routed with; its fields are kept in the node's output. */
+  item: FlowItem;
+  /** Tool / MCP input (already parsed by the tool schema). */
+  input?: JsonValue;
+  /** Connector call details. */
+  connector?: { connector: string; operation: string; version?: string; account?: string; idempotencyKey?: string; input: Record<string, JsonValue> };
+}
+
+/** The confirmation shown for one mail call: the tool's own summary plus the input it would send. */
+export function emailApprovalText(workflow: WorkflowView, toolName: string, input: JsonValue, tool?: ToolDefinition): string {
+  const title = workflow.title?.trim() || workflow.name;
+  const lines: string[] = [`📧 Workflow "${title}" ต้องการส่งอีเมลด้วย ${toolName}`];
+  if (tool) {
+    try {
+      lines.push(tool.summarize(input as never));
+    } catch {
+      // The summary is only a convenience; the fields below are the real check.
+    }
+  }
+  const fields = input && typeof input === 'object' && !Array.isArray(input) ? Object.entries(input) : [];
+  for (const [key, value] of fields) {
+    if (value === undefined || value === null || value === '') continue;
+    const raw = typeof value === 'string' ? value : JSON.stringify(value);
+    const shown = raw.length > 500 ? `${raw.slice(0, 500)}…` : raw;
+    lines.push(`- ${key}: ${shown}`);
+  }
+  lines.push('', 'กด "อนุมัติ" เพื่อส่งเมลฉบับนี้หนึ่งครั้ง หรือ "ปฏิเสธ" เพื่อไม่ส่ง');
+  return lines.join('\n');
+}
+
+/** Runs one approved mail call; the only path to a real send from a workflow. */
+async function runEmailCall(call: EmailCall, ctx: NodeContext): Promise<FlowItem[]> {
+  if (call.kind === 'connector') {
+    if (!ctx.deps.connector) throw new Error('connector node: no connector runtime is configured');
+    const detail = call.connector!;
+    ctx.trace = {
+      connector: detail.connector,
+      operation: detail.operation,
+      ...(detail.version ? { connectorVersion: detail.version } : {}),
+      requestId: `${ctx.execution.id}:email`,
+    };
+    const result = await loggedToolCall(ctx, call.agent, call.tool, call.risk, () =>
+      ctx.deps.connector!.execute({
+        connector: detail.connector,
+        operation: detail.operation,
+        input: detail.input,
+        agent: call.agent,
+        ...(detail.account ? { account: detail.account } : {}),
+        ...(detail.version ? { version: detail.version } : {}),
+        ...(detail.idempotencyKey ? { idempotencyKey: detail.idempotencyKey } : {}),
+        ...(ctx.signal ? { signal: ctx.signal } : {}),
+      }),
+    );
+    return result.items.length > 0 ? result.items : normalizeItems(result.text ?? {});
+  }
+  const tool = ctx.deps.tool(call.tool);
+  if (!tool) throw new Error(`"${call.tool}" is no longer available, so the e-mail was not sent`);
+  const text = await loggedToolCall(ctx, call.agent, call.tool, call.risk, () =>
+    tool.execute(
+      call.input ?? {},
+      {
+        traceId: `workflow:${ctx.thread}`,
+        thread: ctx.thread,
+        agent: call.agent,
+        allowedDirs: ctx.deps.allowedDirs,
+        ...(ctx.deps.projectRoots?.length ? { projectRoots: ctx.deps.projectRoots } : {}),
+        signal: ctx.signal,
+      },
+      {},
+    ),
+  );
+  return [{ json: { ...call.item.json, text } }];
+}
+
+/**
+ * A workflow cannot send mail without a person: it is stored as a paused run and
+ * comes back here only with the answer. Approved, each call runs exactly once.
+ */
+async function approvedEmailOutputs(ctx: NodeContext, calls: EmailCall[]): Promise<FlowItem[]> {
+  const first = calls[0]!;
+  if (ctx.suspendable) {
+    throw new RunSuspended({ kind: 'email', agent: first.agent, text: first.text, timeoutMs: EMAIL_APPROVAL_TIMEOUT_MS, calls, done: [] });
+  }
+  if (!ctx.deps.requestApproval) {
+    throw new Error(`"${first.tool}" sends e-mail and the user must confirm every send, but this run has no way to ask; nothing was sent`);
+  }
+  const out: FlowItem[] = [];
+  for (const call of calls) {
+    const answer = await ctx.deps.requestApproval({
+      workflow: `${ctx.workflow.agent}/${ctx.workflow.name}`,
+      agent: call.agent,
+      text: call.text,
+      timeoutMs: EMAIL_APPROVAL_TIMEOUT_MS,
+      signal: ctx.signal,
+    });
+    if (answer.decision !== 'approved') {
+      throw new Error(`ไม่ได้ส่งอีเมล: ${answer.decision === 'timeout' ? 'หมดเวลารอการยืนยันจากผู้ใช้' : 'ผู้ใช้ปฏิเสธ'}`);
+    }
+    out.push(...(await runEmailCall(call, ctx)));
+  }
+  return out;
+}
+
 
 /** The literal vault values worth replacing on sight (short ones would hit normal words). */
 function secretValuesOf(deps: WorkflowRunnerDeps): string[] {
@@ -804,17 +921,27 @@ async function executeNodeBody(node: WorkflowNode, items: FlowItem[], ctx: NodeC
     }
     case 'tool': {
       const out: FlowItem[] = [];
+      const mail: EmailCall[] = [];
       for (const [index, item] of items.entries()) {
         const config = (await resolveValue(node.config, contextAt(ctx, item, index, items))) as { tool?: JsonValue; input?: JsonValue; agent?: JsonValue };
         const toolName = asText(config.tool);
         const tool = deps.tool(toolName);
         if (!tool) throw new Error(`tool node: unknown tool "${toolName}"`);
-        if (tool.alwaysAsk) throw new Error(`tool node: "${toolName}" needs the user's approval on every call, so it cannot run unattended in a workflow`);
-        // Unattended runs cannot ask: anything beyond reading needs the node's own consent
-        // (or an "allow" for the tool, global or this agent's). A "deny" always wins.
         const agentName = asText(config.agent) || workflow.agent;
         const policy = policyFor(deps, agentName, toolName);
+        // A "deny" wins even over the mail question: a tool the person turned off is never offered.
         if (policy === 'deny') throw new Error(`tool node: "${toolName}" is denied by the permission settings`);
+        if (isEmailSendTool(toolName)) {
+          // Sending mail always waits for a person, also when the node is allowed to act.
+          const parsed = tool.inputSchema.safeParse(config.input ?? {});
+          if (!parsed.success) throw new Error(`tool node "${toolName}": invalid input`);
+          const input = parsed.data as JsonValue;
+          mail.push({ kind: 'tool', tool: toolName, agent: agentName, risk: tool.risk, text: emailApprovalText(workflow, toolName, input, tool), item, input });
+          continue;
+        }
+        if (tool.alwaysAsk || isAlwaysAskTool(toolName)) throw new Error(`tool node: "${toolName}" needs the user's approval on every call, so it cannot run unattended in a workflow`);
+        // Unattended runs cannot ask: anything beyond reading needs the node's own consent
+        // (or an "allow" for the tool, global or this agent's). A "deny" always wins.
         if (tool.risk !== 'read' && policy !== 'allow' && node.config.allow !== true) {
           throw new Error(`tool node: "${toolName}" can change things (${tool.risk}); tick "อนุญาตให้ทำงานนี้" on the node to let the workflow run it`);
         }
@@ -831,19 +958,28 @@ async function executeNodeBody(node: WorkflowNode, items: FlowItem[], ctx: NodeC
         const text = await loggedToolCall(ctx, context.agent, toolName, tool.risk, () => tool.execute(parsed.data, context, {}));
         out.push({ json: { ...item.json, text } });
       }
+      if (mail.length > 0) out.push(...(await approvedEmailOutputs(ctx, mail)));
       return { main: out };
     }
     case 'mcp': {
       const out: FlowItem[] = [];
+      const mail: EmailCall[] = [];
       for (const [index, item] of items.entries()) {
         const config = (await resolveValue(node.config, contextAt(ctx, item, index, items))) as { tool?: JsonValue; input?: JsonValue };
         const toolName = asText(config.tool).trim();
         if (!toolName.startsWith('mcp_')) throw new Error('mcp node: choose an MCP tool (mcp_<server>_<tool>)');
         const tool = deps.tool(toolName);
         if (!tool) throw new Error(`mcp node: unknown tool "${toolName}" (refresh that MCP server on the Tools screen)`);
-        if (tool.alwaysAsk) throw new Error(`mcp node: "${toolName}" needs the user's approval on every call, so it cannot run unattended in a workflow`);
         const policy = policyFor(deps, workflow.agent, toolName);
         if (policy === 'deny') throw new Error(`mcp node: "${toolName}" is denied by the permission settings`);
+        if (isEmailSendTool(toolName)) {
+          const parsed = tool.inputSchema.safeParse(config.input ?? {});
+          if (!parsed.success) throw new Error(`mcp node "${toolName}": ${z.prettifyError(parsed.error)}`);
+          const input = parsed.data as JsonValue;
+          mail.push({ kind: 'mcp', tool: toolName, agent: workflow.agent, risk: tool.risk, text: emailApprovalText(workflow, toolName, input, tool), item, input });
+          continue;
+        }
+        if (tool.alwaysAsk || isAlwaysAskTool(toolName)) throw new Error(`mcp node: "${toolName}" needs the user's approval on every call, so it cannot run unattended in a workflow`);
         if (tool.risk !== 'read' && policy !== 'allow' && node.config.allow !== true) {
           throw new Error(`mcp node: "${toolName}" can change things (${tool.risk}); tick "allow" on the node to let the workflow run it`);
         }
@@ -861,6 +997,7 @@ async function executeNodeBody(node: WorkflowNode, items: FlowItem[], ctx: NodeC
         );
         out.push({ json: { ...item.json, text } });
       }
+      if (mail.length > 0) out.push(...(await approvedEmailOutputs(ctx, mail)));
       return { main: out };
     }
     case 'assert': {
@@ -913,6 +1050,7 @@ async function executeNodeBody(node: WorkflowNode, items: FlowItem[], ctx: NodeC
     case 'connector': {
       if (!deps.connector) throw new Error('connector node: no connector runtime is configured');
       const out: FlowItem[] = [];
+      const mail: EmailCall[] = [];
       for (const [index, item] of items.entries()) {
         const config = (await resolveValue(node.config, contextAt(ctx, item, index, items))) as {
           connector?: JsonValue;
@@ -939,19 +1077,46 @@ async function executeNodeBody(node: WorkflowNode, items: FlowItem[], ctx: NodeC
         if (operation.confirmPhrase) {
           throw new Error(`connector node: "${connectorKey}_${operationKey}" moves money and needs the user's approval every time; it cannot run unattended in a workflow`);
         }
-        // A workflow runs unattended: anything beyond reading needs the node's own
-        // consent (or an "allow" for the tool in the settings file). A "deny" always wins.
         const toolName = `${connectorKey}_${operationKey}`;
-        const policy = policyFor(deps, workflow.agent, toolName);
-        if (policy === 'deny') throw new Error(`connector node: "${toolName}" is denied by the permission settings`);
-        if (operation.risk !== 'read' && policy !== 'allow' && node.config.allow !== true) {
-          throw new Error(`connector node: "${toolName}" can change things (${operation.risk}); tick "อนุญาตให้ทำงานนี้" on the node to let the workflow run it`);
-        }
         const rawInput = config.input;
         if (rawInput !== undefined && rawInput !== null && (typeof rawInput !== 'object' || Array.isArray(rawInput))) {
           throw new Error('connector node: "input" must be a JSON object');
         }
         const account = asText(config.account) || undefined;
+        // A "deny" wins even over the mail question: an operation the person turned off is never offered.
+        const policy = policyFor(deps, workflow.agent, toolName);
+        if (policy === 'deny') throw new Error(`connector node: "${toolName}" is denied by the permission settings`);
+        if (isEmailSendTool(toolName)) {
+          // Sending mail always waits for a person, also when the node is allowed to act.
+          const idempotencyKey = Number(node.retries ?? 0) > 0
+            ? `mimi-${`${ctx.execution.id}-${node.id}-${index}`.replace(/[^a-zA-Z0-9_-]/g, '-')}`.slice(0, 180)
+            : undefined;
+          mail.push({
+            kind: 'connector',
+            tool: toolName,
+            agent: workflow.agent,
+            risk: operation.risk,
+            text: emailApprovalText(workflow, toolName, (rawInput ?? {}) as JsonValue),
+            item,
+            connector: {
+              connector: connectorKey,
+              operation: operationKey,
+              ...(version ? { version } : {}),
+              ...(account ? { account } : {}),
+              ...(idempotencyKey ? { idempotencyKey } : {}),
+              input: (rawInput ?? {}) as Record<string, JsonValue>,
+            },
+          });
+          continue;
+        }
+        if (isAlwaysAskTool(toolName)) {
+          throw new Error(`connector node: "${toolName}" needs the user's approval every time; it cannot run unattended in a workflow`);
+        }
+        // A workflow runs unattended: anything beyond reading needs the node's own
+        // consent (or an "allow" for the tool in the settings file).
+        if (operation.risk !== 'read' && policy !== 'allow' && node.config.allow !== true) {
+          throw new Error(`connector node: "${toolName}" can change things (${operation.risk}); tick "อนุญาตให้ทำงานนี้" on the node to let the workflow run it`);
+        }
         const idempotencyKey = Number(node.retries ?? 0) > 0
           ? `mimi-${`${ctx.execution.id}-${node.id}-${index}`.replace(/[^a-zA-Z0-9_-]/g, '-')}`.slice(0, 180)
           : undefined;
@@ -981,6 +1146,7 @@ async function executeNodeBody(node: WorkflowNode, items: FlowItem[], ctx: NodeC
         };
         out.push(...(result.items.length > 0 ? result.items : normalizeItems(result.text ?? {})));
       }
+      if (mail.length > 0) out.push(...(await approvedEmailOutputs(ctx, mail)));
       return { main: out };
     }
     case 'http': {
@@ -1542,13 +1708,17 @@ function passOutput(node: WorkflowNode): string {
 /** What a paused node waits for. */
 export type SuspendWait =
   | { kind: 'approval'; agent: string; text: string; timeoutMs: number }
+  | { kind: 'email'; agent: string; text: string; timeoutMs: number; calls: EmailCall[]; done: FlowItem[] }
   | { kind: 'wait'; resumeAt: string };
+
+/** The paused state of a mail node waiting for its answer. */
+type EmailWait = Extract<SuspendWait, { kind: 'email' }>;
 
 /** Thrown by a node that waits for something outside the run; the run is stored instead. */
 export class RunSuspended extends Error {
   readonly wait: SuspendWait;
   constructor(wait: SuspendWait) {
-    super(wait.kind === 'approval' ? 'waiting for approval' : `waiting until ${wait.resumeAt}`);
+    super(wait.kind === 'approval' ? 'waiting for approval' : wait.kind === 'email' ? 'waiting for e-mail approval' : `waiting until ${wait.resumeAt}`);
     this.wait = wait;
   }
 }
@@ -1908,6 +2078,67 @@ export async function runWorkflow(
   return driveWithLimits(workflow, state, deps, signal, runLimits(deps, options));
 }
 
+/** Ends a paused mail node: a yes sends each waiting call once, in order; anything else sends nothing. */
+async function resumeEmail(
+  workflow: WorkflowView,
+  node: WorkflowNode,
+  parked: ParkedRun,
+  wait: EmailWait,
+  outcome: ResumeOutcome,
+  deps: WorkflowRunnerDeps,
+  signal: AbortSignal | undefined,
+  at: number,
+): Promise<WorkflowRunResult> {
+  const state = parked.state;
+  const title = node.title?.trim() || node.id;
+  const makeView = (status: WorkflowRunNodeView['status'], extra: Partial<WorkflowRunNodeView> = {}): WorkflowRunNodeView => ({
+    id: node.id,
+    title,
+    type: node.type,
+    status,
+    input: parked.input,
+    output: [],
+    ...extra,
+  });
+  const place = (entry: WorkflowRunNodeView) => {
+    if (at >= 0) state.views[at] = entry;
+    else state.views.push(entry);
+  };
+  if (outcome.kind !== 'approval' || outcome.decision !== 'approved') {
+    state.failed = true;
+    place(makeView('error', { error: `ไม่ได้ส่งอีเมล: ${outcome.kind === 'approval' && outcome.decision === 'timeout' ? 'หมดเวลารอการยืนยันจากผู้ใช้' : 'ผู้ใช้ปฏิเสธ'}` }));
+    return resultOf(workflow, state, deps);
+  }
+  const call = wait.calls[0];
+  if (!call) {
+    state.failed = true;
+    place(makeView('error', { error: 'ไม่ได้ส่งอีเมล: ไม่มีคำขอยืนยันที่ค้างอยู่' }));
+    return resultOf(workflow, state, deps);
+  }
+  let produced: FlowItem[];
+  try {
+    produced = await runEmailCall(call, contextFrom(workflow, state, deps, signal));
+  } catch (error) {
+    state.failed = true;
+    place(makeView('error', { error: redactText((error as Error).message, secretValuesOf(deps)) }));
+    return resultOf(workflow, state, deps);
+  }
+  const done = [...wait.done, ...produced];
+  const rest = wait.calls.slice(1);
+  if (rest.length > 0) {
+    // Every send has its own yes; the run waits again for the next one.
+    const next: EmailWait = { ...wait, text: rest[0]!.text, calls: rest, done };
+    place(makeView('waiting'));
+    const id = deps.park!({ workflow: parked.workflow, nodeId: node.id, input: parked.input, wait: next, state });
+    return resultOf(workflow, state, deps, { id, nodeId: node.id, kind: 'email' });
+  }
+  const entry = makeView('ok', { output: done });
+  place(entry);
+  recordOutput(state, node, entry);
+  settle(state, node, { main: done });
+  return driveWithLimits(workflow, state, deps, signal, runLimits(deps));
+}
+
 /** Finishes a paused run: the waiting node ends with `outcome`, then the rest runs. */
 export async function resumeWorkflow(
   workflow: WorkflowView,
@@ -1923,6 +2154,9 @@ export async function resumeWorkflow(
     state.failed = true;
     if (at >= 0) state.views[at] = { ...state.views[at]!, status: 'error', error: 'the node was removed while the run was paused' };
     return resultOf(workflow, state, deps);
+  }
+  if (parked.wait.kind === 'email') {
+    return resumeEmail(workflow, node, parked, parked.wait, outcome, deps, signal, at);
   }
   let outputs: Record<string, FlowItem[]>;
   if (outcome.kind === 'approval') {

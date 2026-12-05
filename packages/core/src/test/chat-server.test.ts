@@ -185,6 +185,45 @@ test('chats over the socket: create, send with a file, search, go back', async (
   await app.stop();
 });
 
+test('team board over the socket: a client lists the work and the user can stop it', async () => {
+  const app = await boot();
+  await app.ask(null, 'welcome');
+
+  const node = app.server.core.teamBoard.create({ traceId: 't', owner: 'mimi', assignee: 'tim', title: 'เช็กวันลา' });
+  const board = await app.ask({ type: 'team-board' }, 'team-board');
+  assert.deepEqual(board.tasks.map((task) => [task.title, task.status, task.owner]), [['เช็กวันลา', 'todo', 'mimi']]);
+
+  const reassigned = await app.ask({ type: 'team-action', taskId: node.id, action: 'reassign', assignee: 'scout' }, 'team-task');
+  assert.equal(reassigned.task.assignee, 'scout');
+  assert.equal(reassigned.task.owner, 'mimi', 'reassign moves the doer, not the owner');
+
+  const changed = await app.ask({ type: 'team-action', taskId: node.id, action: 'cancel' }, 'team-task');
+  assert.equal(changed.task.status, 'cancelled');
+  assert.equal(app.server.core.teamBoard.get(node.id)?.status, 'cancelled');
+  await app.stop();
+});
+
+test('settings over the socket: the fallback order is saved and the model audit can be read', async () => {
+  const app = await boot();
+  try {
+    await app.ask(null, 'welcome');
+
+    const saved = await app.ask({ type: 'settings-save', fallback: { models: ['lab/flash', 'lab/pro'], cooldownSeconds: 90 } }, 'settings');
+    assert.deepEqual(saved.settings.fallbackModels, ['lab/flash', 'lab/pro']);
+    assert.equal(saved.settings.fallbackCooldownSeconds, 90);
+    assert.deepEqual((await app.ask({ type: 'model-usage', limit: 5 }, 'model-usage')).rows, []);
+
+    const opened = await app.ask({ type: 'chat-create', kind: 'direct', agents: ['mimi'] }, 'chat-history');
+    await app.finished({ type: 'chat-send', chatId: opened.chat.id, text: 'สวัสดี' });
+    const audit = await app.ask({ type: 'model-usage', limit: 5 }, 'model-usage');
+    assert.ok(audit.rows.length >= 1, JSON.stringify(audit.rows));
+    assert.ok(audit.rows.some((row) => row.model === 'mimi'), 'the answering model is in the audit');
+    assert.ok(audit.rows.every((row) => row.costUsd >= 0));
+  } finally {
+    await app.stop();
+  }
+});
+
 test('hubs over the socket: model pool, skills, status and agent pictures', async () => {
   const app = await boot();
   await app.ask(null, 'welcome');
@@ -499,5 +538,63 @@ test('pin and react: marks come back in the history and are broadcast; pins list
 
   assert.match((await app.ask({ type: 'message-react', messageId: answer!.id, emoji: '' }, 'error')).message, /one emoji/);
   assert.match((await app.ask({ type: 'message-pin', messageId: 99999, pinned: true }, 'error')).message, /message of a chat/);
+  await app.stop();
+});
+
+test('a message may carry more than 20 files, and says so when it carries too many', async () => {
+  const app = await boot();
+  await app.ask(null, 'welcome');
+  const chatId = (await app.ask({ type: 'chat-create', kind: 'direct', agents: ['mimi'] }, 'chat-history')).chat.id;
+  const ids: string[] = [];
+  for (let index = 0; index < 25; index++) {
+    const upload = await app.api(`/api/upload?name=file-${index}.txt`, { method: 'POST', body: `file ${index}` });
+    ids.push(((await upload.json()) as { id: string }).id);
+  }
+  // The message is stored before the agent answers; no need to wait for a model here.
+  await app.post({ type: 'chat-send', chatId, text: 'ส่ง 25 ไฟล์', attachments: ids });
+  const history = await app.ask({ type: 'chat-open', chatId }, 'chat-history');
+  assert.equal(history.messages.find((message) => message.role === 'user')?.attachments.length, 25, 'nothing is silently dropped');
+
+  // A fresh chat: the first message's turn is still queued, and chat-send errors are sent at once.
+  const other = (await app.ask({ type: 'chat-create', kind: 'direct', agents: ['mimi'] }, 'chat-history')).chat.id;
+  const tooMany = await app.ask({ type: 'chat-send', chatId: other, text: 'เกิน', attachments: Array.from({ length: 101 }, (_, index) => ids[index % ids.length]!) }, 'error');
+  assert.match(tooMany.message, /at most 100 files/);
+  await app.stop();
+});
+
+test('a session can be pinned, chaptered, archived, marked unread, nested and forked', async () => {
+  const app = await boot();
+  await app.ask(null, 'welcome');
+  const chatId = (await app.ask({ type: 'chat-create', kind: 'direct', agents: ['mimi'] }, 'chat-history')).chat.id;
+  const upload = await app.api('/api/upload?name=fork.txt', { method: 'POST', body: 'แอกของเดิม' });
+  const fileId = ((await upload.json()) as { id: string }).id;
+  await app.finished({ type: 'chat-send', chatId, text: 'แรก', attachments: [fileId] });
+  const first = (await app.ask({ type: 'chat-open', chatId }, 'chat-history')).session!;
+  const patch = (change: Record<string, unknown>) => app.post({ type: 'session-update', sessionId: first.id, ...change });
+  await patch({ pinned: true, isChapter: true, title: 'Chapter-One-Test' });
+  await patch({ archived: false });
+  let history = await app.ask({ type: 'chat-open', chatId }, 'chat-history');
+  const updated = history.sessions.find((session) => session.id === first.id)!;
+  assert.deepEqual([updated.title, updated.pinned, updated.isChapter, updated.archived], ['Chapter-One-Test', true, true, false]);
+
+  await patch({ unread: true });
+  // chat-open would mark it read; the chat list is the unread badge the app shows.
+  const listed = await app.ask({ type: 'chats-list' }, 'chats');
+  assert.equal(listed.chats.find((chat) => chat.id === chatId)?.unread, true);
+
+  await patch({ fork: true });
+  history = await app.ask({ type: 'chat-open', chatId }, 'chat-history');
+  const fork = history.sessions.find((session) => session.title === 'Chapter-One-Test (fork)')!;
+  assert.equal(fork.parentId, first.id);
+  assert.equal(fork.pinned, false);
+  const forkedHistory = await app.ask({ type: 'chat-open', chatId, sessionId: fork.id }, 'chat-history');
+  assert.equal(forkedHistory.messages.filter((message) => message.role === 'user').length, 1);
+  const forkedFile = forkedHistory.messages.find((message) => message.role === 'user')!.attachments[0]!;
+  assert.equal(forkedFile.name, 'fork.txt');
+  assert.notEqual(forkedFile.id, fileId, 'fork clones the file so both messages keep their own');
+
+  await patch({ archived: true });
+  history = await app.ask({ type: 'chat-open', chatId }, 'chat-history');
+  assert.equal(history.sessions.find((session) => session.id === first.id)?.archived, true);
   await app.stop();
 });

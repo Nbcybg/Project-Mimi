@@ -190,7 +190,7 @@ test('can_message is enforced, and agents without peers get no send_to at all', 
   const tools = (agent: string, mesh?: Parameters<typeof target.core.mesh.toolsFor>[1]) =>
     target.core.mesh.toolsFor(target.core.agents.get(agent), mesh).map((tool) => tool.name);
   assert.deepEqual(tools('mimi'), ['send_to', 'send_agents']);
-  assert.deepEqual(tools('tim', { messageId: 1, from: 'mimi', mode: 'delegate', hop: 1 }), ['send_to', 'send_agents', 'reply']);
+  assert.deepEqual(tools('tim', { messageId: 1, from: 'mimi', mode: 'delegate', hop: 1 }), ['send_to', 'send_agents', 'reply', 'object_to_owner']);
   assert.deepEqual(target.core.mesh.toolsFor({ ...target.core.agents.get('scout'), canMessage: [] }, undefined), []);
   await target.cleanup();
 });
@@ -344,5 +344,74 @@ test('persona and skill index are injected by the core; sub-agents ask the same 
   assert.equal(eventsOf(events, 'tool-result')[0]!.result.output, 'QUIZ RULES: ask five questions.');
   const nested = flatten(events).filter(({ agent }) => agent === 'tim');
   assert.ok(nested.some(({ event }) => event.type === 'tool-call' && event.call.name === 'read_file'));
+  await target.cleanup();
+});
+
+test('team board: delegated work is a persistent tree with one owner per node', async () => {
+  const mimi = scriptedModel([toolStep('send_to', { agent: 'scout', task: 'research' }), textStep('done')]);
+  const scout = scriptedModel([toolStep('send_to', { agent: 'tim', task: 'check the dates' }), textStep('checked')]);
+  const tim = scriptedModel([textStep('31 March')]);
+  const target = await makeTestCore({ models: { mimi, scout, tim } });
+
+  await turn(target, 'mimi', 'start');
+
+  const tasks = target.core.teamBoard.list();
+  assert.deepEqual(tasks.map((task) => [task.owner, task.assignee, task.status]), [
+    ['mimi', 'scout', 'done'],
+    ['scout', 'tim', 'done'],
+  ]);
+  assert.equal(tasks[0]!.messageId, 1);
+  assert.equal(tasks[1]!.parentId, tasks[0]!.id);
+  assert.match(tasks[1]!.result, /31 March/);
+  assert.ok(tasks.every((task) => task.tokens > 0), JSON.stringify(tasks.map((task) => [task.assignee, task.tokens])));
+  await target.cleanup();
+});
+
+test('resume after an objection wakes the assignee again and its answer reaches the owner', async () => {
+  const mimi = scriptedModel([toolStep('send_to', { agent: 'tim', task: 'write the leave email' }), textStep('sent after resume')]);
+  const tim = scriptedModel([
+    toolStep('object_to_owner', { message_id: 1, reason: 'Leave quota exceeded', evidence: '12 of 15 days used' }),
+    textStep('I object'),
+    textStep('RESUMED: 3 days left, write that instead'),
+  ]);
+  const target = await makeTestCore({ models: { mimi, tim } });
+
+  await turn(target, 'mimi', 'write the leave email');
+  const [stopped] = target.core.teamBoard.list();
+  assert.equal(stopped!.status, 'awaiting_user');
+
+  const reply = await target.core.mesh.resumeTask(stopped!.id);
+
+  assert.match(reply, /RESUMED: 3 days left/);
+  const [task] = target.core.teamBoard.list();
+  assert.equal(task!.status, 'done');
+  assert.equal(task!.result, 'RESUMED: 3 days left, write that instead');
+  assert.equal(task!.evidence, '', 'the objection is cleared by the user resume');
+  assert.equal(rows(target)[0]!.status, 'replied');
+  await target.cleanup();
+});
+
+test('a peer objection pauses the work: no result reaches the owner and even a grant cannot send mail', async () => {
+  const mimi = scriptedModel([toolStep('send_to', { agent: 'tim', task: 'write the leave email' }), textStep('sent')]);
+  const tim = scriptedModel([
+    toolStep('object_to_owner', { message_id: 1, reason: 'Leave quota exceeded', evidence: '12 of 15 days used — HR sheet, June 2026' }),
+    textStep('I object'),
+  ]);
+  const target = await makeTestCore({ models: { mimi, tim } });
+
+  const events = await turn(target, 'mimi', 'write the leave email');
+
+  const task = target.core.teamBoard.list()[0]!;
+  assert.equal(task.status, 'awaiting_user');
+  assert.match(task.evidence, /HR sheet/);
+  const result = eventsOf(events, 'tool-result')[0]!.result;
+  assert.equal(result.ok, false);
+  assert.match(result.output, /awaiting_user by the user's decision/);
+  assert.ok(flatten(events).some(({ event }) => event.type === 'team-objection'));
+  assert.equal(rows(target)[0]!.status, 'objected', 'the agent message does not stay "running" after an objection');
+  assert.equal(target.core.teamBoard.pendingCount(task.traceId), 1);
+  // The gate refuses every permission while the objection is open, grant or no grant.
+  const request = target.core.deps.gate.createRequest({ traceId: task.traceId, agent: 'mimi', tool: 'gmail_send', risk: 'network', input: {}, summary: 'send leave email' });
+  assert.deepEqual(await target.core.deps.gate.decide(request), { allow: false, reason: 'denied' });
   await target.cleanup();
 });

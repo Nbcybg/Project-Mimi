@@ -49,7 +49,7 @@ internal sealed partial class VrmView : Grid
         await web.EnsureCoreWebView2Async();
         var core = web.CoreWebView2;
         core.Settings.AreDevToolsEnabled = false;
-        core.Settings.AreDefaultContextMenusEnabled = false;
+        WebContextMenu.TextOnly(core);
         core.Settings.IsStatusBarEnabled = false;
         core.SetVirtualHostNameToFolderMapping(AppHost, Path.Combine(AppContext.BaseDirectory, "Assets", "web"), CoreWebView2HostResourceAccessKind.Allow);
         core.SetVirtualHostNameToFolderMapping(ModelHost, folder, CoreWebView2HostResourceAccessKind.Allow);

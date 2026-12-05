@@ -31,6 +31,22 @@ public sealed class ElectronParityTests
     }
 
     [Fact]
+    public void A_slash_command_is_offered_only_at_the_very_start()
+    {
+        Assert.Equal("", Mentions.SlashTyping("/", 1));
+        Assert.Equal("su", Mentions.SlashTyping("/su", 3));
+        Assert.Equal("su-m", Mentions.SlashTyping("/su-m", 5));
+        Assert.Null(Mentions.SlashTyping(" /su", 4)); // ไม่ใช่ตัวแรกของข้อความ
+        Assert.Null(Mentions.SlashTyping("/su now", 7)); // มีอาร์กิวเมนต์แล้ว
+        Assert.Null(Mentions.SlashTyping("/สกิล", 5)); // ชื่อสกิลเป็น a-z 0-9 -
+        Assert.Equal(["summarize"], Mentions.SlashOptions(["summarize", "translate"], "SU"));
+        Assert.Equal(2, Mentions.SlashOptions(["summarize", "translate"], "").Count);
+        var (text, caret) = Mentions.SlashApply("รายงาน /su หน่อย", 11, "summarize");
+        Assert.Equal("/summarize หน่อย", text);
+        Assert.Equal(11, caret);
+    }
+
+    [Fact]
     public void Background_spans_pick_the_first_that_holds_the_time_and_cross_midnight()
     {
         Assert.Equal("06:05", BackgroundRules.Clock("6:05"));
@@ -96,6 +112,11 @@ public sealed class ElectronParityTests
         Assert.Contains("--remote-debugging-port=0", args);
         Assert.Contains(@"--user-data-dir=C:\profile", args);
         Assert.DoesNotContain(args, arg => arg.StartsWith("--headless", StringComparison.Ordinal));
+
+        // MIMI_BROWSER_ENGINE=firefox: the same button opens Firefox with its own profile.
+        var firefox = Path.Combine(@"C:\PF", "Mozilla Firefox", "firefox.exe");
+        Assert.Equal(firefox, AgentBrowser.Find("firefox", Env, file => file == firefox));
+        Assert.Equal(new[] { "-profile", @"C:\profile", "-no-remote", "about:blank" }, AgentBrowser.Arguments("firefox", @"C:\profile"));
     }
 
     [Fact]

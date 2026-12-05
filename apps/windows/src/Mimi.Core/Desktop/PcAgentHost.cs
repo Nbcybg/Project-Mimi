@@ -43,7 +43,9 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         IReadOnlyList<string> apps,
         bool shell,
         string browserProfile,
-        IReadOnlyDictionary<string, string?> current)
+        IReadOnlyDictionary<string, string?> current,
+        string? geckodriverPath = null,
+        string? browserEngine = null)
     {
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in new[] { "PATH", "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "HOMEDRIVE", "HOMEPATH", "USERNAME", "COMPUTERNAME", "PATHEXT", "ComSpec", "ProgramFiles", "ProgramFiles(x86)", "ProgramData" })
@@ -58,6 +60,8 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         env["ALLOWED_DIRS"] = string.Join(';', folders);
         env["MIMI_ALLOWED_APPS"] = string.Join(';', apps);
         env["MIMI_BROWSER_PROFILE"] = browserProfile;
+        if (geckodriverPath is not null) env["MIMI_GECKODRIVER_PATH"] = geckodriverPath;
+        if (browserEngine is not null) env["MIMI_BROWSER_ENGINE"] = browserEngine;
         // No MIMI_BROWSER_PATH: without the Electron shell the agent drives the Edge or Chrome it finds.
         env["MIMI_PC_NAME"] = $"{Environment.UserName}@{Environment.MachineName}";
         return env;

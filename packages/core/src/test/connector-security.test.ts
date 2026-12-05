@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,6 +68,43 @@ test('safeFetch: private URLs and redirects to metadata are blocked', async () =
   assert.equal(calls, 1);
   await assert.rejects(safeFetch('http://127.0.0.1:8080/admin', {}, { fetchFn, lookup }), /local network/);
   assert.equal(calls, 1);
+});
+
+test('safeFetch: the pinned client dials the address that was checked, not a later DNS answer', async () => {
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'text/plain' });
+    response.end(`host:${request.headers.host}`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    // The guard's DNS answer for rebind.test is a public address; an attacker who owns the
+    // name would rather the connection asked again and got a private one. The transport's
+    // lookup must return exactly the checked addresses — never a second resolution.
+    const dialed: string[] = [];
+    const response = await safeFetch('http://rebind.test/file', {}, {
+      lookup: async () => ['93.184.216.34'],
+      transport: (target, options) => {
+        options.lookup?.('rebind.test', { all: true }, (_error, addresses) => {
+          for (const entry of Array.isArray(addresses) ? addresses : []) dialed.push(entry.address);
+        });
+        // The local server stands in for "where the pinned connection actually goes";
+        // createConnection plays the part the pinned lookup plays in production, so the
+        // Host header still comes from the URL the caller named.
+        return http.request({
+          ...options,
+          host: target.hostname,
+          path: `${target.pathname}${target.search}`,
+          createConnection: () => net.connect({ host: '127.0.0.1', port }),
+        });
+      },
+    });
+    assert.deepEqual(dialed, ['93.184.216.34'], 'the transport was handed the checked addresses only');
+    assert.match(await response.text(), /^host:rebind\.test(?::80)?$/, 'Host still names the site the caller asked for');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test('safeFetch: public redirects are followed', async () => {

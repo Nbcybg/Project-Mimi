@@ -757,6 +757,180 @@ test('runner: tool node passes the owning agent to tools', async () => {
   assert.deepEqual(seen, ['mimi', 'tim']);
 });
 
+test('runner: tools that need approval every time never run unattended in a workflow', async () => {
+  let sent = 0;
+  const mailer = defineTool({
+    name: 'gmail_send',
+    description: 'fake Gmail sender',
+    risk: 'network',
+    target: 'core',
+    inputSchema: z.object({ to: z.string(), subject: z.string(), body: z.string() }),
+    summarize: (input) => `Send e-mail to ${input.to}`,
+    execute: async () => {
+      sent++;
+      return 'sent';
+    },
+  });
+  const note = defineTool({
+    name: 'note',
+    description: 'an ordinary write tool',
+    risk: 'write',
+    target: 'core',
+    inputSchema: z.object({ text: z.string() }),
+    summarize: (input) => input.text,
+    execute: async (input) => {
+      sent++;
+      return `noted ${input.text}`;
+    },
+  });
+  const mailConnector = {
+    get: (key: string) =>
+      key === 'sendgrid'
+        ? {
+            key: 'sendgrid',
+            label: 'SendGrid',
+            category: 'email',
+            description: 'mail',
+            auth: { kind: 'api_key', fields: [] },
+            operations: [{ key: 'send_email', label: 'Send email', method: 'POST', path: '/mail', fields: [], risk: 'network' }],
+          }
+        : undefined,
+    execute: async () => {
+      sent++;
+      return { items: [], text: 'sent' };
+    },
+  } as unknown as WorkflowRunnerDeps['connector'];
+
+  // A mail tool is refused even when the node and the policy say "allow".
+  const deps = fakeDeps([]);
+  deps.tool = (name) => (name === 'gmail_send' ? mailer : name === 'note' ? note : undefined);
+  deps.permissions = { gmail_send: 'allow' };
+  const mail = await runWorkflow(
+    stored(
+      workflowView({
+        nodes: [{ id: 'n1', type: 'tool', config: { tool: 'gmail_send', allow: true, input: { to: 'a@b.c', subject: 's', body: 'b' } }, links: { main: [] } }],
+      }),
+    ),
+    [{ json: {} }],
+    deps,
+  );
+  assert.equal(mail.ok, false);
+  assert.match(mail.nodes[0]!.error!, /sends e-mail/);
+  assert.match(mail.nodes[0]!.error!, /no way to ask/);
+  assert.equal(sent, 0, 'nothing was sent');
+
+  // A connector that sends mail is refused the same way.
+  const connector = await runWorkflow(
+    stored(
+      workflowView({
+        nodes: [{ id: 'n1', type: 'connector', config: { connector: 'sendgrid', operation: 'send_email', allow: true, input: { to: 'a@b.c' } }, links: { main: [] } }],
+      }),
+    ),
+    [{ json: {} }],
+    { ...deps, permissions: { sendgrid_send_email: 'allow' }, connector: mailConnector },
+  );
+  assert.equal(connector.ok, false);
+  assert.match(connector.nodes[0]!.error!, /sends e-mail/);
+  assert.equal(sent, 0);
+
+  // An ordinary write tool with the node's consent still runs.
+  const ordinary = await runWorkflow(
+    stored(workflowView({ nodes: [{ id: 'n1', type: 'tool', config: { tool: 'note', allow: true, input: { text: 'hi' } }, links: { main: [] } }] })),
+    [{ json: {} }],
+    { ...deps, permissions: { note: 'allow' } },
+  );
+  assert.equal(ordinary.ok, true, ordinary.result);
+  assert.equal(sent, 1);
+  assert.equal(ordinary.nodes[0]!.output[0]!.json.text, 'noted hi');
+});
+
+test('runner: a workflow mail asks the person, sends once when approved and nothing when refused', async () => {
+  const calls: string[] = [];
+  let sent = 0;
+  const mailer = defineTool({
+    name: 'gmail_send',
+    description: 'fake Gmail sender',
+    risk: 'network',
+    target: 'core',
+    inputSchema: z.object({ to: z.string(), subject: z.string(), body: z.string(), cc: z.string().optional() }),
+    summarize: (input) => `Send e-mail to ${input.to}: "${input.subject}"`,
+    execute: async (input) => {
+      sent++;
+      return `Sent to ${input.to}`;
+    },
+  });
+  const deps = fakeDeps(calls);
+  deps.tool = (name) => (name === 'gmail_send' ? mailer : undefined);
+  deps.permissions = { gmail_send: 'allow' };
+  const asked: string[] = [];
+  const sentBeforeAsk: number[] = [];
+  let answer: 'approved' | 'rejected' | 'timeout' = 'approved';
+  deps.requestApproval = async (request) => {
+    sentBeforeAsk.push(sent);
+    asked.push(request.text);
+    return { decision: answer };
+  };
+  const mailFlow = stored(
+    workflowView({
+      nodes: [
+        {
+          id: 'n1',
+          type: 'tool',
+          title: 'ส่งเมล',
+          config: { tool: 'gmail_send', allow: true, input: { to: 'a@b.c', subject: 'รายงาน', body: 'สวัสดี', cc: 'cc@b.c' } },
+          links: { main: ['n2'] },
+        },
+        { id: 'n2', type: 'chat', title: 'แจ้ง', config: { text: 'ส่งแล้ว: {{ $json.text }}' }, links: { main: [] } },
+      ],
+    }),
+  );
+
+  const approved = await runWorkflow(mailFlow, [{ json: { n: 1 } }], deps);
+  assert.equal(approved.ok, true, approved.result);
+  assert.equal(sent, 1, 'one send for one approval');
+  assert.equal(asked.length, 1);
+  assert.deepEqual(sentBeforeAsk, [0], 'nothing was sent before the answer');
+  assert.match(asked[0]!, /a@b\.c/);
+  assert.match(asked[0]!, /รายงาน/);
+  assert.match(asked[0]!, /สวัสดี/);
+  assert.match(asked[0]!, /cc@b\.c/);
+  assert.deepEqual(calls, ['chat:mimi:ส่งแล้ว: Sent to a@b.c']);
+  // The item's own fields are kept next to the tool's answer.
+  assert.deepEqual(approved.nodes[0]!.output[0]!.json, { n: 1, text: 'Sent to a@b.c' });
+
+  // Two items: each send gets its own yes, and each is sent once.
+  calls.length = 0;
+  asked.length = 0;
+  sent = 0;
+  const twice = await runWorkflow(mailFlow, [{ json: { n: 1 } }, { json: { n: 2 } }], deps);
+  assert.equal(twice.ok, true, twice.result);
+  assert.equal(sent, 2);
+  assert.equal(asked.length, 2);
+
+  // Refused / timed out: the node fails and no mail goes out.
+  sent = 0;
+  answer = 'rejected';
+  const rejected = await runWorkflow(mailFlow, [{ json: {} }], deps);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.nodes[0]!.error!, /ไม่ได้ส่งอีเมล/);
+  assert.equal(sent, 0);
+
+  answer = 'timeout';
+  const timedOut = await runWorkflow(mailFlow, [{ json: {} }], deps);
+  assert.equal(timedOut.ok, false);
+  assert.match(timedOut.nodes[0]!.error!, /ไม่ได้ส่งอีเมล/);
+  assert.equal(sent, 0);
+
+  // A deny in the settings wins even over the mail question: nothing is asked or sent.
+  deps.permissions = { gmail_send: 'deny' };
+  const before = asked.length;
+  const denied = await runWorkflow(mailFlow, [{ json: {} }], deps);
+  assert.equal(denied.ok, false);
+  assert.match(denied.nodes[0]!.error!, /denied by the permission settings/);
+  assert.equal(asked.length, before, 'no question for a denied tool');
+  assert.equal(sent, 0);
+});
+
 test('runner: wait until a date, and an abort ends the wait', async () => {
   const workflow = stored(workflowView({}));
   const node = (config: Record<string, JsonValue>) => ({ id: 'n1', type: 'wait' as const, config, links: { main: [] } });

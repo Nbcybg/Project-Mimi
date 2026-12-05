@@ -79,6 +79,25 @@
             <SolidColorBrush x:Key="MimiChatTimeBrush" Color="{StaticResource MimiFaint}" />
             <SolidColorBrush x:Key="MimiChatUserTimeBrush" Color="{StaticResource MimiFaint}" />
 
+            <!-- The same small right-click menu on every text control: Cut / Copy / Paste / Select all.
+                 Its items are built when it opens, from the control it opened on (see App.OnTextMenuOpening). -->
+            <MenuFlyout x:Key="MimiTextMenu" />
+            <Style TargetType="TextBox">
+                <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
+            </Style>
+            <Style TargetType="RichEditBox">
+                <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
+            </Style>
+            <Style TargetType="PasswordBox">
+                <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
+            </Style>
+            <Style TargetType="TextBlock">
+                <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
+            </Style>
+            <Style TargetType="RichTextBlock">
+                <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
+            </Style>
+
             <Style x:Key="MimiGlassCircleButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Width" Value="44" />
                 <Setter Property="Height" Value="44" />

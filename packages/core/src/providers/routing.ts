@@ -9,6 +9,7 @@ import {
 } from './registry.ts';
 import { adapterByProvider } from './runtimes/adapters.ts';
 import type { Settings } from './settings.ts';
+import { ModelFailover } from './failover.ts';
 
 /** The opencode-style model keys, usable globally (settings file) and per agent (frontmatter). */
 export interface ModelSelection {
@@ -28,6 +29,8 @@ export type MediaKind = 'image' | 'speech' | 'video';
 export interface ModelService {
   /** Picks the model for a capability: agent override first, then the settings file. */
   resolve(capability: Capability, agent?: ModelSelection): ModelRef;
+  /** The user's ordered backups when the chosen model is rate-limited or fails. */
+  failover?: ModelFailover;
   info(ref: ModelRef): ModelInfo;
   languageModel(ref: ModelRef): Promise<LanguageModel>;
   /** A model that makes pictures, spoken audio or video; absent where no provider can. */
@@ -68,6 +71,7 @@ export class ModelRouter implements ModelService {
   private readonly defaults: () => ModelSelection & { model: string };
   private readonly registry: ProviderRegistry;
   private readonly presets: () => Record<string, ModelPreset>;
+  readonly failover: ModelFailover;
 
   /** `defaults` and `presets` may be functions, so changes made in the app apply without a restart. */
   constructor(
@@ -78,6 +82,7 @@ export class ModelRouter implements ModelService {
     this.defaults = typeof defaults === 'function' ? defaults : () => defaults;
     this.registry = registry;
     this.presets = presets;
+    this.failover = new ModelFailover((name) => resolveModelName(name, presets()));
   }
 
   /**

@@ -48,8 +48,10 @@ export async function serveCalendarPush(
     });
     response.end(result.body);
   } catch (error) {
+    // The push endpoint is public: the reason stays in the server log, not in the answer.
+    console.error(`calendar push failed: ${(error as Error).message}`);
     response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
-    response.end((error as Error).message);
+    response.end('Bad request.');
   }
   return true;
 }

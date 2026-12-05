@@ -30,7 +30,8 @@ export class BrowserProfileExecutor implements ToolExecutor {
   }
 
   execute(tool: ToolDefinition, input: unknown, context: ToolContext): Promise<string> {
-    if (!tool.name.startsWith('browser_')) return this.next.execute(tool, input, context);
+    // The borrowed browser is the user's own session, not one of the agents' profiles.
+    if (!tool.name.startsWith('browser_') || tool.name.startsWith('browser_borrow_')) return this.next.execute(tool, input, context);
     const { browserProfile: _given, ...rest } = context;
     const profile = this.profileOf(context.agent);
     return this.next.execute(tool, input, profile === undefined ? rest : { ...rest, browserProfile: profile });

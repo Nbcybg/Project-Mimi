@@ -28,6 +28,7 @@ public sealed partial class SettingsView : UserControl
         AutoLock.SelectedIndex = Array.IndexOf(AppConfig.LockChoices, config.AutoLockMinutes);
         HideOnBlur.IsOn = config.Window.HideOnBlur;
         OnTop.IsOn = config.Window.OnTop;
+        KeepAwake.IsOn = config.KeepAwake;
         PcAgent.IsOn = config.PcAgent.Enabled;
         PcShell.IsOn = config.PcAgent.Shell;
         PcShell.IsEnabled = config.PcAgent.Enabled;
@@ -62,6 +63,14 @@ public sealed partial class SettingsView : UserControl
     private void OnOnTop(object sender, RoutedEventArgs e)
     {
         if (!loading) app.SetOnTop(OnTop.IsOn);
+    }
+
+    private void OnKeepAwake(object sender, RoutedEventArgs e)
+    {
+        if (loading) return;
+        app.Config.KeepAwake = KeepAwake.IsOn;
+        app.SaveConfig();
+        Native.Win32.KeepAwake(KeepAwake.IsOn);
     }
 
     private async void OnPcAgent(object sender, RoutedEventArgs e)

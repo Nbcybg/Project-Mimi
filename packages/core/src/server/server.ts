@@ -727,6 +727,11 @@ export async function startServer(
     remoteCatalog.packs,
   );
   const packsMessage = (): ServerMessage => ({ type: 'packs', catalog: packs.catalogViews(), installed: packs.installed(), remote: remoteCatalog.status });
+  // ชีวิตของ hook (`user/hooks.json`) สำหรับหน้าจัดการ: ไฟล์เสียยังคืนรายการดีล่าสุด + เหตุผล
+  const hooksMessage = (saved?: boolean): ServerMessage => {
+    const view = core.hooks.view();
+    return { type: 'hooks', hooks: view.hooks, ...(view.broken ? { broken: view.broken } : {}), ...(saved ? { saved: true } : {}) };
+  };
 
   // On a server (MIMI_PUBLIC_URL or Railway's domain) OAuth providers send the browser back to
   // this core's own /oauth/callback; on a computer the sign-in uses a temporary local port.
@@ -846,6 +851,8 @@ export async function startServer(
       sessionMaxTokens: appSettings.session.maxTokens ?? core.settings.session.max_tokens,
       groupMaxTurns: core.settings.mesh.max_hops,
       compactAt: core.settings.compaction.threshold,
+      fallbackModels: appSettings.fallback.models,
+      fallbackCooldownSeconds: appSettings.fallback.cooldownSeconds,
       tunnel: tunnelUnavailable ? { state: 'off', unavailable: tunnelUnavailable } : tunnel.status(),
       ready: (() => {
         try {
@@ -1038,6 +1045,15 @@ export async function startServer(
     }
     if (change.session) {
       appSettings.setSession(change.session);
+    }
+    if (change.fallback) {
+      const models = change.fallback.models?.map((name) => String(name).trim()).filter(Boolean) ?? appSettings.fallback.models;
+      for (const name of models) checkModels({ model: name });
+      appSettings.setFallback({
+        models,
+        ...(change.fallback.cooldownSeconds !== undefined ? { cooldownSeconds: change.fallback.cooldownSeconds } : {}),
+      });
+      core.models.failover?.configure(appSettings.fallback.models, appSettings.fallback.cooldownSeconds * 1000);
     }
     if (change.timezone !== undefined) {
       const zone = String(change.timezone ?? '').trim();
@@ -1460,6 +1476,7 @@ export async function startServer(
       const token = core.secrets.get(link.tokenSecret);
       if (!token) throw new Error(`there is no secret "${link.tokenSecret}"`);
       if (link.kind === 'telegram') await sendTelegram(token, externalChat, text, { apiBase: coreOptions.telegram?.apiBase });
+      else if (link.kind === 'teams') throw new Error('Teams chat transport is not enabled yet (hosted/billing decision pending).');
       else await sendSlack({ apiBase: coreOptions.slack?.apiBase }, token, externalChat, text);
     },
     changed: () => {
@@ -1543,6 +1560,8 @@ export async function startServer(
     broadcast(chatApi.mcpSkillsMessage());
     broadcast(agentsMessage());
   };
+  // The team board is shared state: every client sees a peer's objection and the user's decision.
+  core.listeners.teamTask = (task) => broadcast({ type: 'team-task', task });
 
   /** Memory writer and compaction report back once they are done; nobody waits for them. */
   const reportJobs = () => {
@@ -1662,6 +1681,38 @@ export async function startServer(
           core.taskRunner.control(message.taskId, message.action);
         }
         break;
+      case 'team-board':
+        reply({ type: 'team-board', tasks: core.teamBoard.list() });
+        break;
+      case 'team-action': {
+        // Only the user changes a stopped node. An agent's objection never resolves itself.
+        if (message.action === 'reassign') {
+          const assignee = message.assignee?.trim();
+          if (!assignee) {
+            reply({ type: 'error', message: 'Choose a new assignee for this task.' });
+          } else {
+            try {
+              core.mesh.reassign(message.taskId, assignee);
+            } catch (error) {
+              reply({ type: 'error', message: (error as Error).message });
+            }
+          }
+          break;
+        }
+        if (message.action === 'resume') {
+          // Waking the assignee is a whole agent run; the board update is announced at once
+          // and the run reports through the usual team-task broadcasts.
+          core.teamBoard.update(message.taskId, { status: 'todo' });
+          void core.mesh.resumeTask(message.taskId).catch((error: Error) => {
+            const classified = classifyError(error);
+            broadcast({ type: 'error', message: classified.message, code: classified.code });
+          });
+          break;
+        }
+        const status = message.action === 'pause' ? 'paused' : 'cancelled';
+        core.teamBoard.update(message.taskId, { status });
+        break;
+      }
       case 'task-kill':
         core.taskRunner.cancelAll();
         break;
@@ -1688,6 +1739,9 @@ export async function startServer(
       }
       case 'history':
         reply({ type: 'history', messages: core.history(message.beforeId, Math.min(message.limit ?? 50, 200)) });
+        break;
+      case 'model-usage':
+        reply({ type: 'model-usage', rows: core.usage.recentModels(message.limit) });
         break;
       case 'triggers-sync': {
         const triggers = core.triggers.list('active');
@@ -2488,6 +2542,14 @@ export async function startServer(
           (error: Error) => reply({ type: 'error', message: error.message, requestType: message.type }),
         );
         break;
+      case 'hooks-list':
+        reply(hooksMessage());
+        break;
+      case 'hooks-save': {
+        const hooks = core.hooks.save(Array.isArray(message.hooks) ? message.hooks : []);
+        broadcast({ type: 'hooks', hooks, saved: true });
+        break;
+      }
       case 'packs-list':
         reply(packsMessage());
         break;
@@ -3007,9 +3069,16 @@ export async function startServer(
     } else if (request.method === 'POST' && url.pathname === '/mcp' && config.mcpToken) {
       // Mimi as an MCP server: other MCP clients (opencode, Claude Code…) use Mimi's read-only
       // tools with this token. Not a browser endpoint: the token comes in Authorization.
-      if (!sameToken(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1], config.mcpToken)) {
+      // Wrong tokens count against the same address limiter as the rest of the server, so a
+      // short or leaked token cannot be tried without end.
+      const mcpAddress = addressOf(request);
+      if (limiter.blocked(mcpAddress)) {
+        response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '600' }).end(JSON.stringify({ error: 'too many wrong tokens; try again later' }));
+      } else if (!sameToken(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1], config.mcpToken)) {
+        limiter.fail(mcpAddress);
         response.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'this endpoint needs MIMI_MCP_TOKEN as a bearer token' }));
       } else {
+        limiter.succeed(mcpAddress);
         const answer = await handleMcpMessage(await readJson(request), {
           tools: () =>
             core.tools
@@ -3025,10 +3094,18 @@ export async function startServer(
         else response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(answer));
       }
     } else if (request.method === 'POST' && /^\/app\/[a-z-]+$/.test(url.pathname)) {
-      const authorized = sameToken(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1], config.token);
-      if (!authorized || !mimi.onAppAction) {
-        response.writeHead(authorized ? 404 : 401).end();
+      // The launcher's endpoint; the token is the same one every client uses, so its
+      // guesses are counted too.
+      const appAddress = addressOf(request);
+      const authorized = !limiter.blocked(appAddress) && sameToken(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1], config.token);
+      if (!authorized) {
+        limiter.fail(appAddress);
+        response.writeHead(401).end();
+      } else if (!mimi.onAppAction) {
+        limiter.succeed(appAddress);
+        response.writeHead(404).end();
       } else {
+        limiter.succeed(appAddress);
         mimi.onAppAction(url.pathname.slice('/app/'.length));
         response.writeHead(204).end();
       }

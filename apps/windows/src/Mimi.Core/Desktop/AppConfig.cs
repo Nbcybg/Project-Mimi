@@ -112,6 +112,8 @@ public sealed class AppConfig
     public string WorkspaceRoot { get; set; } = "";
     /// <summary>The Workspace browser pane's engine: "webview2" (embedded, the default), "firefox", "edge" or "chrome".</summary>
     public string WorkspaceBrowser { get; set; } = "webview2";
+    /// <summary>Keep the computer awake while Mimi is open (Win32 SetThreadExecutionState).</summary>
+    public bool KeepAwake { get; set; }
 
     /// <summary>The look of a chat, created on first change.</summary>
     public ChatLook Look(long chatId, bool create = false)

@@ -79,7 +79,7 @@ export interface TabInfo {
 }
 
 /** Finds the page's interactive elements, tags them with refs and reads the visible text. */
-const SNAPSHOT_SCRIPT = `(() => {
+export const SNAPSHOT_SCRIPT = `(() => {
   const MAX_ITEMS = 120, MAX_TEXT = 6000;
   document.querySelectorAll('[data-mimi-ref]').forEach((el) => el.removeAttribute('data-mimi-ref'));
   const shown = (el) => {
@@ -92,7 +92,7 @@ const SNAPSHOT_SCRIPT = `(() => {
   const secretField = (el) => {
     const auto = String(el.getAttribute('autocomplete') || '').toLowerCase();
     const hint = [el.name, el.id, auto, el.getAttribute('aria-label'), el.placeholder].join(' ').toLowerCase();
-    return el.type === 'password' || auto.startsWith('cc-') || /card.?number|cvv|cvc|security.?code|\\bpin\\b|\\bpass(word|code)?\\b/.test(hint);
+    return el.type === 'password' || auto.startsWith('cc-') || /card.?number|cvv|cvc|security.?code|\\bpin\\b|\\botp\\b|one.?time|2fa|verification.?code|authenticator|\\bpass(word|code)?\\b/.test(hint);
   };
   const items = [];
   for (const el of document.querySelectorAll(selector)) {

@@ -1,6 +1,7 @@
 import type { ToolDefinition } from '@mimi/shared';
 import { readFileTool } from './tools/read-file.ts';
 import { browserTools } from './tools/browser.ts';
+import { browserBorrowTools } from './browser-lending/tools.ts';
 import { fileTools } from './tools/files.ts';
 import { computerTools } from './tools/computer.ts';
 import { mediaTools } from './tools/media.ts';
@@ -146,6 +147,10 @@ export {
   workspaceTools,
   workspaceUndoTool,
 } from './tools/workspace.ts';
+export { FirefoxSession } from './browser/firefox-session.ts';
+export { attachGecko, launchGecko, GeckoDriver, GeckoError, DEFAULT_PORT } from './browser/geckodriver.ts';
+export { browserBorrowTools } from './browser-lending/tools.ts';
+export { installBrowserLending, uninstallBrowserLending } from './browser-lending/install.ts';
 export { parseProcessList, powerInvocation, systemTools } from './tools/system.ts';
 export { clipboardTool, screenshotTool, screenTools } from './tools/screen.ts';
 export { readFileTool, runShellTool, writeFileTool };
@@ -175,5 +180,6 @@ export const pcTools: ToolDefinition<any>[] = [
   ...computerTools,
   ...systemTools,
   ...browserTools,
+  ...browserBorrowTools,
   ...screenTools,
 ];

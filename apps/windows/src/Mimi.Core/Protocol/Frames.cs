@@ -13,7 +13,11 @@ public abstract record AgentEvent
     public sealed record Attachment(AttachmentView File) : AgentEvent;
     public sealed record Permission(PermissionRequest Request) : AgentEvent;
     public sealed record PermissionDecision(string RequestId) : AgentEvent;
+    /// <summary>The model changed after a limit or failure; shown in the room with its reason.</summary>
+    public sealed record ModelSwitch(string From, string To, string Reason, string Code, long? ResetAt) : AgentEvent;
     public sealed record Activity(string Agent, AgentEvent Event) : AgentEvent;
+    /// <summary>A peer objected to its work: the board pauses it and only the user may decide.</summary>
+    public sealed record TeamObjection(long TaskId, string By, string To, string Reason, string Evidence) : AgentEvent;
     public sealed record RunFinish(string Reason, string Text, SpeechStyle? Speech, string? Error, string? ErrorCode, string? HandoffTo) : AgentEvent;
     /// <summary>A task card event (task-start / -update / -step / -plan / -receipt / -finish), kept as JSON.</summary>
     public sealed record Task(string Type, JsonElement Json) : AgentEvent;
@@ -74,6 +78,8 @@ public abstract record ServerFrame
     /// <summary>The answer to <c>rewind</c>: the text taken back, to edit and send again, and the files put back.</summary>
     public sealed record Rewound(long ChatId, long SessionId, string Text, IReadOnlyList<string> Restored, IReadOnlyList<string> Skipped) : ServerFrame;
     public sealed record SearchResults(string Query, IReadOnlyList<SearchHit> Hits) : ServerFrame;
+    /// <summary>The answer to <c>model-usage</c>: which models actually answered, newest first.</summary>
+    public sealed record ModelUsage(IReadOnlyList<ModelUsageView> Rows) : ServerFrame;
     /// <summary>The notification inbox (the newest first) and how many are unread.</summary>
     public sealed record Notifications(IReadOnlyList<NotificationSyncItem> Items, int Unread) : ServerFrame;
     public sealed record Unknown(string Type) : ServerFrame;
@@ -132,11 +138,25 @@ public static class FrameParser
                 return Decode<PermissionRequest>(json, "request") is { } request ? new AgentEvent.Permission(request) : new AgentEvent.Other(type);
             case "permission-decision":
                 return new AgentEvent.PermissionDecision(Str(json, "requestId") ?? "");
+            case "model-switch":
+                return new AgentEvent.ModelSwitch(
+                    Str(json, "from") ?? "",
+                    Str(json, "to") ?? "",
+                    Str(json, "reason") ?? "",
+                    Str(json, "code") ?? "",
+                    Long(json, "resetAt"));
             case "agent-activity":
             {
                 var inner = Get(json, "event");
                 return new AgentEvent.Activity(Str(json, "agent") ?? "", inner.ValueKind == JsonValueKind.Object ? ParseEvent(inner) : new AgentEvent.Other("?"));
             }
+            case "team-objection":
+                return new AgentEvent.TeamObjection(
+                    Long(json, "taskId") ?? 0,
+                    Str(json, "by") ?? "",
+                    Str(json, "to") ?? "",
+                    Str(json, "reason") ?? "",
+                    Str(json, "evidence") ?? "");
             case "run-finish":
             {
                 var handoff = Get(json, "handoff");
@@ -246,6 +266,7 @@ public static class FrameParser
             List<string>(json, "restored"),
             List<string>(json, "skipped")),
         "search-results" => new ServerFrame.SearchResults(Str(json, "query") ?? "", List<SearchHit>(json, "hits")),
+        "model-usage" => new ServerFrame.ModelUsage(List<ModelUsageView>(json, "rows")),
         "notifications" => new ServerFrame.Notifications(List<NotificationSyncItem>(json, "items"), (int)(Long(json, "unread") ?? 0)),
         _ => new ServerFrame.Unknown(type),
     };

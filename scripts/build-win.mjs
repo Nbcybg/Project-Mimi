@@ -9,6 +9,7 @@ import { copyTerminalPackages } from './pack-terminal.mjs';
 import { patchWindowsApp } from './patch-exe.mjs';
 import { signWindows } from './signing.mjs';
 import { copyLicenseFiles } from './license-files.mjs';
+import { fetchGeckodriver } from './fetch-geckodriver.mjs';
 
 // Builds the Windows app people install: dist/win/Mimi/Mimi.exe, a window onto a Mimi server
 // elsewhere (the accounts gateway, or one core), the same app as build-mac.mjs. It holds no
@@ -65,6 +66,10 @@ fs.writeFileSync(
 // Node 24 refuses to strip TypeScript types under node_modules, so the PC agent
 // and shared sources live beside the app, not in node_modules/@mimi.
 packPcAgent(ROOT, APP);
+// The browser extension is loaded unpacked by the user; ship the sources with the app.
+fs.cpSync(path.join(ROOT, 'extension'), path.join(APP, 'browser-extension'), { recursive: true });
+// Firefox's agent browser needs its WebDriver binary beside the PC agent.
+fs.copyFileSync(await fetchGeckodriver(ROOT), path.join(APP, 'geckodriver.exe'));
 // The outside packages the copied PC agent imports (zod, pdf-lib).
 copyPcAgentPackages(ROOT, APP);
 // The Workspace terminal: node-pty (prebuilt for this system) and xterm.js.

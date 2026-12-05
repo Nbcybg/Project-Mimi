@@ -144,19 +144,20 @@ test('contract: every connector has complete, valid, provider-free metadata', ()
 });
 
 test('integration: core poll trigger dedupes seen tasks and reruns only new ones', async () => {
-  const booted = await makeTestCore();
-  const realFetch = globalThis.fetch;
   const requests: string[] = [];
-  try {
-    let tasks = [
-      { id: 'task-1', content: 'first' },
-      { id: 'task-2', content: 'second' },
-    ];
-    globalThis.fetch = (async (input: string | URL | Request) => {
+  let tasks = [
+    { id: 'task-1', content: 'first' },
+    { id: 'task-2', content: 'second' },
+  ];
+  // The proper seam (not a global fetch swap): connectors call this instead of the
+  // net-guard's own transport.
+  const booted = await makeTestCore({
+    fetchFn: (async (input: string | URL | Request) => {
       requests.push(String(input));
       return Response.json(tasks);
-    }) as typeof fetch;
-
+    }) as typeof fetch,
+  });
+  try {
     const connection = booted.core.connections.save({
       connector: 'todoist',
       name: 'Phase 2 poll',
@@ -189,7 +190,6 @@ test('integration: core poll trigger dedupes seen tasks and reruns only new ones
     assert.ok(requests.every((url) => url === 'https://api.todoist.com/rest/v2/tasks'));
     assert.ok(!JSON.stringify(booted.core.workflowRuns.list('mimi/poll-tasks')).includes('todoist-phase2-test-token'));
   } finally {
-    globalThis.fetch = realFetch;
     await booted.cleanup();
   }
 });

@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Mimi — Lend Browser",
+  "version": "0.1.0",
+  "description": "Lets the Mimi PC agent read and operate the browser you are signed into, only while you press Lend.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7dgFqUQq+b3pfAf2JiSB8De3JLBLB8jQ7BKk9ORC7VPIHcK+8vPH1nDZu9EOyt5C+KOeX6W7EJt6HetOSvonwgOo5TOj5q/8BhY/Wv9xIwG9dFQEhteVy0Fh1/7W0asjOZ09DntEf9EH3s3Oh+BW4P1qz4jb8iAtIzi3smNwI/OGnnpC1t+6GM5vCoIvS4FH4fsBSCapdZRdfFouy3qSfEhF4sZmSO6WEkkQ1V/rUpxBYIDPmF3FmVp5Q7iha6yEZuzxp3hlcRwy/5oqYlnb5Edyw7DJog5Vpg+ljjBjHFUG/TMx9uowhWGF4zLJT8B5iwBNS+tXZK82DDRM+Fv7kwIDAQAB",
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Mimi browser lending" },
+  "permissions": ["activeTab", "tabs", "scripting", "nativeMessaging"],
+  "host_permissions": ["<all_urls>"]
+}

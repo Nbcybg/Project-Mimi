@@ -195,7 +195,10 @@ export async function handleHttpApi(
         } else payload = raw;
       }
       const header = request.headers['x-mimi-secret'];
-      const secret = (Array.isArray(header) ? header[0] : header) ?? url.searchParams.get('secret') ?? undefined;
+      // The header is the credential's place. `?secret=` is accepted only on a GET webhook,
+      // where the whole call — key included — is already in the URL by design; on POST/PUT
+      // a query string would just end up in proxy and server access logs.
+      const secret = (Array.isArray(header) ? header[0] : header) ?? (request.method === 'GET' ? url.searchParams.get('secret') ?? undefined : undefined);
       const reply = await deps.webhook(rest[0]!, payload, secret, request.headers);
       if (reply === null) throw new HttpError(404, 'No such webhook.');
       // content-length, transfer-encoding and connection belong to the server, not the workflow.

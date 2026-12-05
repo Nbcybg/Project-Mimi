@@ -15,7 +15,7 @@
 | **Skill** | คู่มือ/สคริปต์ทำงานเฉพาะทาง (รูปแบบเดียวกับ Claude `SKILL.md`) | `user/skills/<ชื่อ>/SKILL.md` | หัวข้อ 5 |
 | **Custom workflow node** (`custom:<ชื่อ>`) | node ที่เขียนเองสำหรับ workflow | `user/nodes/<ชื่อ>.json` | หัวข้อ 6 |
 | **Trigger pool** | trigger ที่ผู้ใช้สร้างเองให้ workflow | `user/triggers/` | หัวข้อ 7 |
-| **Plugin ยืม browser** | agent ใช้เบราว์เซอร์จริงของผู้ใช้ (session ที่ล็อกอินอยู่) | extension + native messaging | **ยังเป็นดีไซน์** [`browser-lending.md`](browser-lending.md) |
+| **Plugin ยืม browser** | agent ใช้เบราว์เซอร์จริงของผู้ใช้ (session ที่ล็อกอินอยู่) | extension + native messaging | มีโค้ดแล้ว ยังไม่ลองจริง [`browser-lending.md`](browser-lending.md) |
 
 กติกาความปลอดภัยกลาง (ใช้กับทุกทาง):
 
@@ -161,11 +161,14 @@ node ที่เขียน JavaScript เอง รันใน sandbox แ�
 trigger ที่ผู้ใช้สร้างเอง (`user/triggers/`) กลายเป็น `trigger_custom` ให้ workflow ใด ๆ เริ่มได้ —
 สร้างผ่านหน้า **Hub → Trigger** (เพิ่ม trigger ใน pool) หรือให้ Overseer สร้าง นิยามแต่ละตัวบอกเองว่ารับ field อะไร
 
-## 8. Plugin ยืม browser (สถานะ: ดีไซน์)
+## 8. Plugin ยืม browser (สถานะ: มีโค้ดแล้ว, ยังไม่ลองกับเบราว์เซอร์จริง)
 
 agent ทำงานในเบราว์เซอร์จริงของผู้ใช้ (คุกกี้/session ที่ล็อกอินอยู่แล้ว) ผ่าน extension (MV3) + native messaging
-โดยผู้ใช้กด "ยืม" ให้ต่อครั้ง เครื่องมือชุดยืมเป็น always-ask ทุกตัว — ยังไม่ได้ลงมือ อ่านดีไซน์เต็มที่
-[`browser-lending.md`](browser-lending.md) ก่อนเริ่ม (งานนี้ต้องเขียน extension 3 เบราว์เซอร์ + native host + registry key)
+โดยผู้ใช้กด "ยืม" ให้ต่อครั้ง เครื่องมือ `browser_borrow_*` เป็น always-ask ทุกตัว ห้ามพิมพ์ช่องลับ และแยกจาก
+`browser_*`/โปรไฟล์ของ agent — โค้ดอยู่ที่ [`extension/`](../extension/README.md) และ
+`packages/pc-agent/src/browser-lending/` · วิธีติดตั้ง/เปิดใช้งานอยู่ใน README ของ extension ·
+ยังไม่ได้ลองกับ Chrome/Edge/Firefox จริงและยังไม่ขึ้น store · อ่านดีไซน์เต็มที่
+[`browser-lending.md`](browser-lending.md)
 
 ## 9. Hook (lifecycle ของ agent)
 
@@ -180,7 +183,7 @@ agent ทำงานในเบราว์เซอร์จริงขอ�
       "event": "PreToolUse",
       "matcher": "write_file|edit_file|apply_patch",
       "type": "shell",
-      "command": "prettier --write \"{{input.path}}\""
+      "command": "node my-guards/prettier.js"
     },
     {
       "name": "no-force-push",
@@ -198,8 +201,11 @@ agent ทำงานในเบราว์เซอร์จริงขอ�
 - **event**: `PreToolUse` (ก่อนประตูสิทธิ์) · `PostToolUse` (หลัง tool รันจริง เห็นผลลัพธ์) · `SessionStart` (session แชตเปิดใหม่) · `TurnEnd` (คำตอบจบ พร้อมเหตุผล)
 - **matcher**: regular expression กับชื่อ tool (Pre/PostToolUse เท่านั้น) — ไม่ใส่คือทุก tool
 - **type**: `shell` (คำสั่ง) · `http` (ยิง JSON ของ payload ไป URL, `body` ใส่เองได้เป็น template) · `mcp` (เรียก tool ของ MCP server ที่ต่อไว้ เช่น `"tool": "mcp_notify_alert"`)
-- template `{{tool}}` `{{agent}}` `{{summary}}` `{{input}}` `{{result}}` `{{reason}}` ใช้ได้ใน command/body —
-  และ shell hook ได้ payload เป็น JSON บน stdin กับตัวแปร `MIMI_TOOL` `MIMI_INPUT` ฯลฯ ด้วย
+- template `{{tool}}` `{{agent}}` `{{summary}}` `{{input}}` `{{result}}` `{{reason}}` ใช้ได้ใน **body ของ http hook และ input ของ mcp hook** —
+  ส่วน **command ของ shell hook** รับได้เฉพาะ placeholder ที่ server สร้างเอง (`{{event}}` `{{thread}}` `{{chatId}}` `{{sessionId}}` `{{traceId}}`)
+  เพราะค่าอย่าง summary/input/result คือสิ่งที่โมเดลหรือหน้าเว็บช่วยกำหนดได้ — วางลงบรรทัดคำสั่งคือเปิดช่อง command injection
+  ให้อ่านจากตัวแปร `MIMI_SUMMARY` `MIMI_INPUT` ฯลฯ หรือ JSON บน stdin แทน (core จะปฏิเสธไฟล์ที่ใส่ placeholder เหล่านั้นใน command พร้อมบอกเหตุผล)
+- และ shell hook ได้ payload เป็น JSON บน stdin กับตัวแปร `MIMI_TOOL` `MIMI_INPUT` ฯลฯ ด้วย
 - **การกั้น (PreToolUse เท่านั้น)**: shell exit code **2** (เหตุผลใน stderr) · http ตอบ **403** (เหตุผลใน body) ·
   mcp คืนข้อความขึ้นต้น **`block: ...`** — เครื่องมือไม่ถูกรัน agent เห็นข้อความ "Blocked by hook" และพูดต่อเองได้
 - hook ล้ม (exit อื่น/http พัง/mcp ไม่มี) **ไม่พัง turn** — core โน้ตในแชตให้เห็น แล้วทำงานต่อ

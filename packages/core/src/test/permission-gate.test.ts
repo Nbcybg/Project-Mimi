@@ -199,6 +199,26 @@ test('browser_fill_secret asks every time: grants and allow overrides do not cov
   assert.equal(gate.modeFor('stripe_refund_payment', 'write', 'trace', { overrides: { stripe_refund_payment: 'allow' } }), 'ask');
 });
 
+test('sending mail is confirmed every time: no grant, no allow override, no grant button', () => {
+  const gate = new PermissionGate(new FakeBroker(true), { alwaysLoad: () => ({ '*': ['gmail_send'] }) });
+  for (const tool of ['gmail_send', 'outlook_send', 'smtp_send', 'smtp_reply', 'send_email', 'connector_send_mail']) {
+    assert.equal(gate.grant('trace', tool, { scope: 'always', agent: 'mimi' }), false, tool);
+    assert.equal(gate.grant('trace', tool, { scope: 'task' }), false, tool);
+    assert.equal(gate.modeFor(tool, 'network', 'trace', { agent: 'mimi', overrides: { [tool]: 'allow' } }), 'ask', tool);
+    assert.equal(gate.createRequest({ traceId: 't', agent: 'mimi', tool, risk: 'network', input: {}, summary: 'send mail' }).noGrant, true, tool);
+  }
+  // A plain read tool still keeps its grant button.
+  assert.equal(gate.createRequest({ traceId: 't', agent: 'mimi', tool: 'gmail_search', risk: 'read', input: {}, summary: 'search' }).noGrant, false);
+});
+
+test('an open team objection stops even an already granted send', async () => {
+  const gate = new PermissionGate(new FakeBroker(true), { blocked: (traceId) => traceId === 'objected' });
+  const request = gate.createRequest({ traceId: 'objected', agent: 'mimi', tool: 'gmail_send', risk: 'network', input: {}, summary: 'send mail' });
+  assert.deepEqual(await gate.decide(request), { allow: false, reason: 'denied' });
+  const other = gate.createRequest({ traceId: 'clear', agent: 'mimi', tool: 'gmail_send', risk: 'network', input: {}, summary: 'send mail' });
+  assert.deepEqual(await gate.decide(other), { allow: true, via: 'user' });
+});
+
 test('stopping the caller withdraws the permission prompt', async () => {
   let aborted = false;
   const broker: PermissionBroker = {

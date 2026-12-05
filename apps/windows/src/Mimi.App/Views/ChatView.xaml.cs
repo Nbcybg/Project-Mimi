@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -73,6 +74,8 @@ public sealed partial class ChatView : UserControl
             CharacterButton.Content = Loc.T("chat.character");
             RailButton.Content = Loc.T("chat.info");
             Composer.PlaceholderText = Loc.T("chat.type_a_message");
+            UpdateComposerHint();
+            QueueToggle.IsChecked = ViewModel.CtrlEnterQueues;
             OlderNote.Text = Loc.T("chat.viewing_an_older_session");
             BackToLatestLink.Content = Loc.T("chat.back_to_the_latest_session");
             LoadOlderLink.Content = Loc.T("chat.load_earlier_messages");
@@ -158,6 +161,8 @@ public sealed partial class ChatView : UserControl
     public static Visibility AgentNameRow() => NameRow(false);
     public static Brush NoteBrush(bool bad) => (Brush)Application.Current.Resources[bad ? "MimiBadBrush" : "MimiMutedBrush"];
     public static Visibility Not(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
+    public static Visibility Show(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+    public static string MailConfirmHint() => Loc.T("chat.mail_confirm_every_time");
     /// <summary>Several pins: the list; one pin: unpin it.</summary>
     public static string PinsGlyph(bool many) => many ? "" : "";
 
@@ -177,6 +182,14 @@ public sealed partial class ChatView : UserControl
     public static string WordPutBack() => Loc.T("chat.put_files_back");
 
     public void FocusComposer() => Composer.Focus(FocusState.Programmatic);
+
+    private void UpdateComposerHint() => ComposerHint.Text = Loc.T(ViewModel.CtrlEnterQueues ? "chat.enter_hint_queue" : "chat.enter_hint_insert");
+
+    private void OnQueueToggle(object sender, RoutedEventArgs e)
+    {
+        ViewModel.CtrlEnterQueues = QueueToggle.IsChecked == true;
+        UpdateComposerHint();
+    }
 
     private void ScrollDown()
     {
@@ -200,9 +213,9 @@ public sealed partial class ChatView : UserControl
         var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (shift) return;
         e.Handled = true;
-        // ระหว่าง AI กำลังตอบ: Enter = แทรก (หยุดคำตอบแล้วถามต่อทันที) · Ctrl+Enter = เข้าคิวรอคำตอบจบ (core ต่อคิวเอง)
+        // ระหว่าง AI กำลังตอบ: ปุ่มสลับกำหนดว่าปุ่มไหนแทรกและปุ่มไหนเข้าคิว (core ต่อคิวเอง)
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        ViewModel.Send(queued: ctrl);
+        ViewModel.Send(queued: ViewModel.CtrlEnterQueues ? ctrl : !ctrl);
     }
 
     private static T Tagged<T>(object sender) => (T)((FrameworkElement)sender).Tag;
@@ -294,12 +307,72 @@ public sealed partial class ChatView : UserControl
     {
         SessionsMenu.Items.Clear();
         SessionsMenu.Items.Add(Item(Loc.T("chat.new_session_2"), ViewModel.NewSession));
-        if (ViewModel.SessionChoices.Count > 0) SessionsMenu.Items.Add(new MenuFlyoutSeparator());
-        foreach (var (id, label, current) in ViewModel.SessionChoices.Take(40))
+        var current = ViewModel.CurrentSession;
+        if (current is not null)
         {
-            var entry = new ToggleMenuFlyoutItem { Text = label, IsChecked = current };
+            SessionsMenu.Items.Add(new MenuFlyoutSeparator());
+            var pin = new ToggleMenuFlyoutItem { Text = Loc.T(current.Pinned ? "chat.session_unpin" : "chat.session_pin"), IsChecked = current.Pinned };
+            pin.Click += (_, _) => ViewModel.PinSession(!current.Pinned);
+            SessionsMenu.Items.Add(pin);
+            var chapter = new ToggleMenuFlyoutItem { Text = Loc.T(current.IsChapter ? "chat.session_unchapter" : "chat.session_chapter"), IsChecked = current.IsChapter };
+            chapter.Click += (_, _) => ViewModel.ChapterSession(!current.IsChapter);
+            SessionsMenu.Items.Add(chapter);
+            SessionsMenu.Items.Add(Item(Loc.T("chat.session_mark_unread"), ViewModel.MarkSessionUnread));
+            SessionsMenu.Items.Add(Item(Loc.T("chat.session_rename"), () => _ = RenameSession()));
+            SessionsMenu.Items.Add(Item(Loc.T("chat.session_fork"), () => ViewModel.ForkSession()));
+            var nest = new MenuFlyoutSubItem { Text = Loc.T("chat.session_nest") };
+            nest.Items.Add(Item(Loc.T("chat.session_root"), () => ViewModel.NestSession(null)));
+            foreach (var (id, label, _, _, _, _) in ViewModel.SessionChoices.Where(choice => choice.Id != current.Id).Take(20))
+                nest.Items.Add(Item(label, () => ViewModel.NestSession(id)));
+            SessionsMenu.Items.Add(nest);
+            SessionsMenu.Items.Add(Item(Loc.T(current.Archived ? "chat.session_unarchive" : "chat.session_archive"), () => ViewModel.ArchiveSession(!current.Archived)));
+        }
+        if (ViewModel.SessionChoices.Count > 0) SessionsMenu.Items.Add(new MenuFlyoutSeparator());
+        foreach (var (id, label, selected, _, _, _) in ViewModel.SessionChoices.Take(40))
+        {
+            var entry = new ToggleMenuFlyoutItem { Text = label, IsChecked = selected };
             entry.Click += (_, _) => ViewModel.OpenSession(id);
             SessionsMenu.Items.Add(entry);
+        }
+    }
+
+    private async Task RenameSession()
+    {
+        if (ViewModel.CurrentSession is not { } session) return;
+        var title = new TextBox { Header = Loc.T("chat.session_rename"), Text = session.Title, MaxLength = 120 };
+        var dialog = new ContentDialog
+        {
+            FlowDirection = Controls.LayoutDirection.Flow,
+            XamlRoot = XamlRoot,
+            Title = Loc.T("chat.session_rename"),
+            Content = title,
+            PrimaryButtonText = Loc.T("common.save"),
+            CloseButtonText = Loc.T("common.cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && title.Text.Trim().Length > 0)
+            ViewModel.RenameSession(title.Text.Trim());
+    }
+
+    /// <summary>The plug in the header: which connectors exist and which ones are connected (Hub/Lookups).</summary>
+    private void OnConnectorMenuOpening(object sender, object e)
+    {
+        ConnectorMenu.Items.Clear();
+        var lookups = App.Instance?.ConnectorLookups;
+        var connectors = lookups?.Get("connectors") ?? [];
+        if (connectors.Count == 0)
+        {
+            ConnectorMenu.Items.Add(new MenuFlyoutItem { Text = Loc.T("chat.no_connectors_here"), IsEnabled = false });
+            return;
+        }
+        foreach (var (id, label) in connectors.Take(30))
+        {
+            var connected = lookups!.Get($"connections:{id}").Count > 0;
+            ConnectorMenu.Items.Add(new MenuFlyoutItem
+            {
+                Text = $"{label} — {(connected ? Loc.T("common.connected") : Loc.T("manage.not_connected"))}",
+                IsEnabled = false,
+            });
         }
     }
 
@@ -388,9 +461,17 @@ public sealed partial class ChatView : UserControl
     {
         if (sender is not FrameworkElement { Tag: MessageItem message }) return;
         args.Handled = true;
-        var menu = MessageMenu(message);
+        var menu = MessageMenu(message, SelectedText(args.OriginalSource as DependencyObject, sender));
         if (args.TryGetPosition(sender, out var point)) menu.ShowAt(sender, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
         else menu.ShowAt((FrameworkElement)sender);
+    }
+
+    /// <summary>Right-clicking highlighted message text offers "copy selection" before the message actions.</summary>
+    private static string SelectedText(DependencyObject? source, DependencyObject bubble)
+    {
+        for (var node = source; node is not null && node != bubble; node = VisualTreeHelper.GetParent(node))
+            if (node is Controls.MessageText text && text.SelectedText.Length > 0) return text.SelectedText;
+        return "";
     }
 
     private void OnMessageMore(object sender, RoutedEventArgs e) => MessageMenu(Tagged<MessageItem>(sender)).ShowAt((FrameworkElement)sender);
@@ -403,7 +484,7 @@ public sealed partial class ChatView : UserControl
         MessageMenu(message).ShowAt((FrameworkElement)sender);
     }
 
-    private MenuFlyout MessageMenu(MessageItem message)
+    private MenuFlyout MessageMenu(MessageItem message, string selected = "")
     {
         var menu = new MenuFlyout();
         MenuFlyoutItem Item(string text, Action act)
@@ -411,6 +492,13 @@ public sealed partial class ChatView : UserControl
             var item = new MenuFlyoutItem { Text = text };
             item.Click += (_, _) => act();
             return item;
+        }
+        if (selected.Length > 0)
+        {
+            menu.Items.Add(Item($"⧉ {Loc.T("chat.copy_selection")}", () => Copy(selected)));
+            menu.Items.Add(Item($"❝ {Loc.T("chat.quote_selection")}", () => Quote(selected)));
+            menu.Items.Add(Item($"📎 {Loc.T("chat.attach_selection")}", () => _ = ViewModel.Attach(
+                new MemoryStream(Encoding.UTF8.GetBytes(selected)), "selection.txt", "text/plain", Loc.T("chat.attach_selection"))));
         }
         menu.Items.Add(Item(message.Loved ? $"❤️ {Loc.T("chat.unlike")}" : $"🤍 {Loc.T("chat.like")}", () => ViewModel.React(message.Id, ChatViewModel.Love)));
         var react = new MenuFlyoutSubItem { Text = $"😊 {Loc.T("chat.react")}" };
@@ -431,6 +519,7 @@ public sealed partial class ChatView : UserControl
         if (message.HasText) menu.Items.Add(Item($"⧉ {Loc.T("chat.copy_text")}", () => Copy(ViewModel.TextOf(message.Id))));
         if (!message.IsUser && message.HasText) menu.Items.Add(Item($"🔊 {Loc.T("chat.read_aloud")}", () => ViewModel.Speak(message.Id)));
         menu.Items.Add(Item($"📌 {Loc.T(message.Pinned ? "chat.unpin" : "chat.pin")}", () => ViewModel.TogglePin(message.Id)));
+        menu.Items.Add(Item($"⑂ {Loc.T("chat.fork_from_here")}", () => ViewModel.ForkSession(message.Id)));
         if (message.IsUser)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -445,6 +534,18 @@ public sealed partial class ChatView : UserControl
         package.SetText(text);
         Clipboard.SetContent(package);
         ViewModel.Info = Loc.T("chat.copied");
+    }
+
+    /// <summary>Puts the highlighted words in the composer as a quote, without losing what was typed.</summary>
+    private void Quote(string text)
+    {
+        var quoted = string.Join("\n", text.Replace("\r\n", "\n").Split('\n').Select(line => $"> {line}"));
+        var at = Composer.SelectionStart;
+        var before = at > 0 && Composer.Text[at - 1] != '\n' ? "\n" : "";
+        var insert = $"{before}{quoted}\n";
+        Composer.Text = Composer.Text.Insert(at, insert);
+        Composer.SelectionStart = at + insert.Length;
+        Composer.Focus(FocusState.Programmatic);
     }
 
     private async Task AskRewind(long id)

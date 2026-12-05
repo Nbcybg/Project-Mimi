@@ -1705,7 +1705,7 @@
     if (meta.length > 0) box.append(el('p', 'hint', meta.join(' · ')));
     if (runResult.startedAt) box.append(el('p', runResult.ok ? 'hint' : 'hint badtxt', runResult.result));
     if (runResult.suspended) {
-      box.append(el('p', 'hint', runResult.suspended.kind === 'approval' ? '⏸ run นี้พักรอคำตอบในแชต — ตอบแล้วจะทำต่อเอง (ปิดแอประหว่างนั้นได้)' : `⏸ run นี้พักไว้ จะทำต่อเองตอน ${M().fmtDate(runResult.suspended.resumeAt)}`));
+      box.append(el('p', 'hint', runResult.suspended.kind === 'approval' || runResult.suspended.kind === 'email' ? '⏸ run นี้พักรอคำตอบในแชต — ตอบแล้วจะทำต่อเอง (ปิดแอประหว่างนั้นได้)' : `⏸ run นี้พักไว้ จะทำต่อเองตอน ${M().fmtDate(runResult.suspended.resumeAt)}`));
     }
     for (const node of runResult.nodes) {
       const row = el('div', `wrun ${node.status}`);

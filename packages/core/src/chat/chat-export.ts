@@ -40,9 +40,16 @@ const HEADER = [
   'expired_attachments',
 ];
 
-/** CSV field: always quoted, so commas, quotes and new lines inside a message survive. */
+/**
+ * CSV field: always quoted, so commas, quotes and new lines inside a message survive.
+ * A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is marked as
+ * text (a leading apostrophe): Excel would otherwise treat chat text as a formula, and
+ * a message shaped like one would run on the machine that opens the export.
+ */
 function field(value: unknown): string {
-  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const text = String(value ?? '');
+  const marked = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${marked.replace(/"/g, '""')}"`;
 }
 
 /**

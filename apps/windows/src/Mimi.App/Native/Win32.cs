@@ -164,6 +164,16 @@ internal static partial class Win32
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern nint GetModuleHandleW(string? name);
 
+    private const uint ES_CONTINUOUS = 0x80000000, ES_SYSTEM_REQUIRED = 0x00000001, ES_DISPLAY_REQUIRED = 0x00000002;
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint flags);
+
+    /// <summary>Prevent sleep/screen-off while the app runs; call again with false to release.</summary>
+    public static void KeepAwake(bool on) => SetThreadExecutionState(on
+        ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+        : ES_CONTINUOUS);
+
     /// <summary>How long nobody touched the keyboard or mouse.</summary>
     public static TimeSpan IdleTime()
     {

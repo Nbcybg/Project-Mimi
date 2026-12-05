@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using Mimi.Core.Hub;
 
 namespace Mimi.Core.Tests;
 
@@ -239,6 +241,57 @@ public sealed partial class CatalogTests
         Assert.Null(uses[3].Arguments);
         Assert.NotEmpty(CatalogGuard.KeysInCode("A.cs", "Loc.T(\"a.one\", count);").Problems);
         Assert.NotEmpty(CatalogGuard.KeysInCode("A.cs", "Loc.T($\"a.{name}\");").Problems);
+    }
+
+    [Fact]
+    public void The_team_board_is_a_hub_tab_with_user_decisions()
+    {
+        Loc.Set("th");
+        Assert.Contains(Catalog.HubTabs, tab => tab.Lists.Any(list => list.Key == "team"));
+        var team = Catalog.Team;
+        Assert.Equal("team-board", team.Reply);
+        Assert.Contains(team.Actions!, action => action.Label == Loc.T("team.pause"));
+        var cancel = team.Actions!.First(action => action.Label == Loc.T("team.cancel"));
+        var frame = cancel.Frame(JsonDocument.Parse("""{"id":7,"status":"running"}""").RootElement, new System.Text.Json.Nodes.JsonObject());
+        Assert.NotNull(frame);
+        Assert.Contains("team-action", frame!);
+        Assert.Contains("cancel", frame!);
+
+        // Reassign names the person who does the work (assignee), not the owner.
+        var reassign = team.Actions!.First(action => action.Label == Loc.T("team.reassign"));
+        Assert.Contains(reassign.Ask!, field => field.Path == "assignee");
+        Assert.DoesNotContain(reassign.Ask!, field => field.Path == "owner");
+        var send = reassign.Frame(JsonDocument.Parse("""{"id":7,"status":"running","owner":"mimi","assignee":"mimi"}""").RootElement,
+            new System.Text.Json.Nodes.JsonObject { ["assignee"] = "tim" });
+        Assert.NotNull(send);
+        using (var parsed = JsonDocument.Parse(send!))
+        {
+            Assert.Equal("team-action", parsed.RootElement.GetProperty("type").GetString());
+            Assert.Equal("reassign", parsed.RootElement.GetProperty("action").GetString());
+            Assert.Equal("tim", parsed.RootElement.GetProperty("assignee").GetString());
+            Assert.False(parsed.RootElement.TryGetProperty("owner", out _), "the owner is left as it was");
+        }
+        Loc.Set("en");
+        Assert.Equal("Team work board", Catalog.Team.Label);
+        Assert.Equal("New assignee", Loc.T("team.new_assignee"));
+        Loc.Set(Loc.DefaultLanguage);
+    }
+
+    [Fact]
+    public void The_settings_form_saves_the_ordered_fallback_list_and_the_audit_is_in_the_hub()
+    {
+        Loc.Set("th");
+        Assert.Contains(Catalog.General.Fields!, field => field.Path == "fallback.models" && field.Kind == FieldKind.List);
+        Assert.Contains(Catalog.General.Fields!, field => field.Path == "fallback.cooldownSeconds" && field.Kind == FieldKind.Number);
+        var saved = Catalog.General.Save!(JsonDocument.Parse("""
+            {"defaults":{},"timezone":"","session":{},"storage":{},"allowedDirs":[],"projectRoots":[],
+             "fallback":{"models":["lab/flash","lab/pro"],"cooldownSeconds":90}}
+            """).RootElement.Deserialize<System.Text.Json.Nodes.JsonObject>()!, null);
+        Assert.Contains("settings-save", saved);
+        Assert.Contains("lab/pro", saved);
+        Assert.Equal("model-usage", Catalog.ModelUsage.Reply);
+        Assert.Contains(Catalog.HubTabs, tab => tab.Key == "models" && tab.Lists.Any(list => list.Key == "model-usage"));
+        Loc.Set(Loc.DefaultLanguage);
     }
 
     [GeneratedRegex(@"^[a-z][a-z0-9]*\.[a-z0-9_]+$")]

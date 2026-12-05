@@ -1,4 +1,5 @@
 using Mimi.Core.Chat;
+using Mimi.Core.Hub;
 using Mimi.Core.Protocol;
 
 namespace Mimi.Core.Tests;
@@ -131,6 +132,31 @@ public class ChatTimelineTests
         Assert.Equal("write_file", Assert.Single(state.PermissionList).Tool);
         state = state.Reduce(FrameParser.Parse("""{"type":"permission-resolved","requestId":"p1","decision":{"allow":true,"via":"user"}}"""));
         Assert.Empty(state.PermissionList);
+    }
+
+    [Fact]
+    public void A_teammates_objection_is_shown_in_the_room_even_from_a_sub_agent()
+    {
+        Loc.Set("th");
+        var direct = new ChatTimeline(1).Reduce(FrameParser.Parse("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"a","event":{"type":"team-objection","taskId":7,"by":"tim","to":"mimi","reason":"ลาเกินโควตา","evidence":"ใช้ไป 12 จาก 15 วัน — ไฟล์ HR"}}"""));
+        var note = Assert.Single(direct.NoteList);
+        Assert.Contains("เพื่อนในทีมขอทัก", note.Text);
+        Assert.Contains("ไฟล์ HR", note.Text);
+
+        var nested = new ChatTimeline(1).Reduce(FrameParser.Parse("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"a","event":{"type":"agent-activity","agent":"tim","messageId":1,"event":{"type":"team-objection","taskId":7,"by":"tim","to":"mimi","reason":"ตรวจไม่ได้","evidence":""}}}"""));
+        Assert.Contains("ตรวจไม่ได้", Assert.Single(nested.NoteList).Text);
+    }
+
+    [Fact]
+    public void A_model_switch_is_visible_with_its_reason_and_reset_time()
+    {
+        Loc.Set("th");
+        var state = new ChatTimeline(1).Reduce(FrameParser.Parse("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"model-switch","from":"lab/flash","to":"lab/pro","reason":"quota exhausted","code":"E-RATE-429","resetAt":2000}}"""));
+        var note = Assert.Single(state.NoteList);
+        Assert.Contains("สลับโมเดล", note.Text);
+        Assert.Contains("lab/pro", note.Text);
+        Assert.Contains("E-RATE-429", note.Text);
+        Assert.Contains("quota exhausted", note.Text);
     }
 
     [Fact]

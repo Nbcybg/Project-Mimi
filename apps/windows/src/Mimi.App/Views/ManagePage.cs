@@ -837,6 +837,16 @@ public sealed partial class ManagePage : UserControl
         }
         try
         {
+            // แพ็กจากไฟล์: เปิด FileOpenPicker แล้วอ่านเนื้อหา JSON เอง (ไม่ต้องแปะทั้งก้อน)
+            if (action.PickFile is { } filter)
+            {
+                var picker = new FileOpenPicker();
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, window());
+                foreach (var extension in filter.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) picker.FileTypeFilter.Add(extension);
+                var picked = await picker.PickSingleFileAsync();
+                if (picked is null) return;
+                input[action.PickInto ?? "source"] = await File.ReadAllTextAsync(picked.Path);
+            }
             if (action.UploadPath is { } upload)
             {
                 var picker = new FileOpenPicker();

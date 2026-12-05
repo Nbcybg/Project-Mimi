@@ -35,6 +35,7 @@ import {
   withSideEvents,
 } from '../providers/claude-subscription.ts';
 import { claudeSignInError, loadClaudeModule } from '../providers/claude-component.ts';
+import { retryAfterOf } from '../providers/failover.ts';
 import { formatModelRef, providerOptionsFor } from '../providers/registry.ts';
 import type { AcpToolCall } from '../providers/runtimes/acp-client.ts';
 import { adapterByProvider, isAcpRuntime } from '../providers/runtimes/adapters.ts';
@@ -387,12 +388,19 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   // Config errors (unknown tool or model, missing API key) surface before anything is stored.
   const modelRef = deps.models.resolve('chat', agent.models);
   const modelInfo = deps.models.info(modelRef);
+  const failover = deps.models.failover;
+  const startSwitch = failover?.start(modelRef);
+  let activeRef = failover?.currentRef() ?? modelRef;
+  // The model actually running this turn: a start() switch to a backup must be reflected
+  // everywhere below, not only in activeRef.
+  let activeInfo = startSwitch ? deps.models.info(activeRef) : modelInfo;
   const declaredNames = [...new Set(agent.tools.flatMap((name) => deps.tools.expand?.(name) ?? [name]))];
   const declaredTools = (names: string[]): ToolDefinition[] =>
     names.map((name) => deps.tools.get(name)).filter((tool): tool is ToolDefinition => tool !== undefined && usable(tool));
   // Claude through the user's plan, and ACP agent CLIs: the CLI runs the tool loop, calling
   // Mimi's tools over MCP.
   const acp = isAcpRuntime(modelInfo.npm) && deps.runtimes !== undefined;
+  // A CLI that owns its own tool loop cannot change model mid-turn: its bridge is bound to one model.
   const bridged = isClaudeSubscription(modelInfo.npm) || isAcpRuntime(modelInfo.npm);
   // The stricter of the definition being run and the one on disk. A private folder is enforced
   // or the run does not happen.
@@ -534,8 +542,8 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
     sideEvents.push({ type: 'permission-decision', requestId: request.id, decision });
     return decision.allow;
   };
-  const model = !bridged
-    ? await deps.models.languageModel(modelRef)
+  let model = !bridged
+    ? await deps.models.languageModel(activeRef)
     : acp
       ? deps.runtimes!.model(
           modelRef.provider,
@@ -608,8 +616,8 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   if (input.attachments?.length) deps.media?.link(input.attachments, userMessageId);
   const tail = deps.messages.after(thread, state.summarizedThrough);
   // A model that can see documents gets the files themselves, not only their description.
-  const wantsImages = modelInfo.imageInput;
-  const wantsPdf = modelInfo.inputs?.includes('pdf') ?? false;
+  const wantsImages = activeInfo.imageInput;
+  const wantsPdf = activeInfo.inputs?.includes('pdf') ?? false;
   const media =
     deps.media && (wantsImages || wantsPdf)
       ? deps.media.promptFiles(
@@ -618,12 +626,14 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         )
       : undefined;
   const messages = buildHistory(tail, agent.name, { group: input.group, media });
-  const providerOptions = providerOptionsFor(modelInfo);
+  let providerOptions = providerOptionsFor(activeInfo);
 
-  const runId = deps.usage.startRun({ traceId, agent: agent.name, model: modelRef });
+  const runId = deps.usage.startRun({ traceId, agent: agent.name, model: activeRef });
   const startedAt = Date.now();
   const total: UsageSnapshot = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
   let rounds = 0;
+  /** A turn that already called a tool is never retried on another model: no duplicate side effects. */
+  let callsThisRun = 0;
   let contextTokens = 0;
   let text = '';
   let speech: SpeechStyle | undefined;
@@ -633,7 +643,8 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   /** Some models end a turn with no text at all (everything went into reasoning); they get one more go. */
   let nudged = false;
 
-  yield { type: 'run-start', traceId, agent: agent.name, model: formatModelRef(modelRef), userMessageId };
+  yield { type: 'run-start', traceId, agent: agent.name, model: formatModelRef(activeRef), userMessageId };
+  if (startSwitch) yield { type: 'model-switch', ...startSwitch };
 
   try {
     while (true) {
@@ -651,7 +662,15 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       rounds++;
       text = '';
       const callStartedAt = Date.now();
-      const prompt = withCacheBreakpoints(modelInfo.npm, system, messages);
+      const recovered = failover && !bridged ? failover.recover() : null;
+      if (recovered) {
+        activeRef = failover!.currentRef();
+        activeInfo = deps.models.info(activeRef);
+        providerOptions = providerOptionsFor(activeInfo);
+        model = await deps.models.languageModel(activeRef);
+        yield { type: 'model-switch', from: recovered.from, to: recovered.to, reason: recovered.reason, code: recovered.code };
+      }
+      const prompt = withCacheBreakpoints(activeInfo.npm, system, messages);
       // A provider that accepts the request and then goes silent would hold the turn (and, in a
       // group, every agent queued behind it) until someone presses stop: cut the call instead.
       const roundAbort = new AbortController();
@@ -684,7 +703,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         // Rebuilt every round so tools loaded by tool_search are offered at once.
         tools: bridged ? undefined : toSdkTools(tools),
         providerOptions,
-        ...modelRef.params,
+        ...activeRef.params,
         abortSignal: roundAbort.signal,
         // Errors arrive as stream parts and are handled below; skip the default console dump.
         onError: () => {},
@@ -742,6 +761,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
             if (visible) yield { type: 'text-delta', text: visible };
           } else if (part.type === 'tool-call') {
             if (part.providerExecuted) continue; // the CLI already ran it through the bridge
+            callsThisRun++;
             calls.push({ id: part.toolCallId, name: part.toolName, input: part.input });
           } else if (part.type === 'finish-step') {
             usage = part.usage;
@@ -753,6 +773,20 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         }
       } catch (caught) {
         if (stalled) throw new Error(`E-TIMEOUT: the model sent nothing for ${Math.round(STALL_MS / 1000)} s, so the call was cut`);
+        // Only a call that never reached a tool is safe to repeat. The switch is a user-visible event,
+        // and the failed attempt does not use up a model round.
+        const switched = failover && !bridged && callsThisRun === 0 ? failover.fail(caught, retryAfterOf(caught)) : null;
+        if (switched) {
+          activeRef = failover!.currentRef();
+          activeInfo = deps.models.info(activeRef);
+          providerOptions = providerOptionsFor(activeInfo);
+          model = await deps.models.languageModel(activeRef);
+          text = '';
+          usage = undefined;
+          rounds--;
+          yield { type: 'model-switch', ...switched };
+          continue;
+        }
         throw isClaudeSubscription(modelInfo.npm) ? claudeSignInError(caught, deps.runtimes?.claudeComponent()?.program) : caught;
       } finally {
         stopWatching();
@@ -796,7 +830,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         traceId,
         agent: agent.name,
         kind: 'chat',
-        model: modelInfo,
+        model: activeInfo,
         inputTokens: usage?.inputTokens ?? 0,
         outputTokens: usage?.outputTokens ?? 0,
         cachedTokens: usage?.inputTokenDetails.cacheReadTokens ?? 0,

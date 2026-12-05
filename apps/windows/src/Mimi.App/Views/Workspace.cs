@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Text;
@@ -49,6 +50,16 @@ internal sealed partial class Workspace : Window
     private readonly Func<string>? browserProfile;
     private readonly WebView2 terminal = new() { FlowDirection = FlowDirection.LeftToRight };
     private readonly TextBlock termStatus = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock changesStatus = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
+    private readonly StackPanel changesList = new() { Spacing = 2 };
+    private readonly TextBox diffText = new()
+    {
+        IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
+        FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 11,
+        MaxHeight = 320, Visibility = Visibility.Collapsed,
+    };
+    private Border? terminalPane;
+    private Border? changesPane;
     private readonly Grid annotate = new() { Visibility = Visibility.Collapsed };
     private readonly Image shot = new() { Stretch = Stretch.Uniform };
     private readonly Canvas ink = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
@@ -78,6 +89,7 @@ internal sealed partial class Workspace : Window
         var top = new Grid { Padding = new Thickness(12, 8, 12, 8), ColumnSpacing = 10, Background = Theme.Brush("Panel"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var brand = Ui.Row(8, new Border
         {
@@ -90,9 +102,12 @@ internal sealed partial class Workspace : Window
         top.Children.Add(brand);
         var choose = Ui.Button(Loc.T("workspace.choose_folder"), () => _ = ChooseRoot(), "ghost", "WorkspaceRoot");
         Grid.SetColumn(choose, 1);
-        Grid.SetColumn(rootText, 2);
+        var changesToggle = Ui.Button(Loc.T("workspace.changes"), ToggleChanges, "ghost", "WorkspaceChanges");
+        Grid.SetColumn(changesToggle, 2);
+        Grid.SetColumn(rootText, 3);
         rootText.Foreground = Theme.Brush("Muted");
         top.Children.Add(choose);
+        top.Children.Add(changesToggle);
         top.Children.Add(rootText);
 
         var layout = new Grid { ColumnSpacing = 0 };
@@ -101,12 +116,16 @@ internal sealed partial class Workspace : Window
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star), MinWidth = 260 });
         var files = FilesPane();
         var web = BrowserPane();
-        var term = TerminalPane();
+        terminalPane = TerminalPane();
+        changesPane = ChangesPane();
+        changesPane.Visibility = Visibility.Collapsed;
         Grid.SetColumn(web, 1);
-        Grid.SetColumn(term, 2);
+        Grid.SetColumn(terminalPane, 2);
+        Grid.SetColumn(changesPane, 2);
         layout.Children.Add(files);
         layout.Children.Add(web);
-        layout.Children.Add(term);
+        layout.Children.Add(terminalPane);
+        layout.Children.Add(changesPane);
 
         var page = new Grid { Background = Theme.Brush("Bg"), RequestedTheme = Theme.Element };
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -497,6 +516,7 @@ internal sealed partial class Workspace : Window
         {
             await browser.EnsureCoreWebView2Async();
             var core = browser.CoreWebView2;
+            WebContextMenu.Browser(core);
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
             core.SourceChanged += (_, _) => url.Text = core.Source == "about:blank" ? "" : core.Source;
@@ -634,6 +654,111 @@ internal sealed partial class Workspace : Window
         if (file is not null) await File.WriteAllBytesAsync(file.Path, await Drawing());
     }
 
+    // ---------- changed files (like opencode's changed-files review) ----------
+
+    private void ToggleChanges()
+    {
+        if (terminalPane is null || changesPane is null) return;
+        var show = changesPane.Visibility != Visibility.Visible;
+        changesPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        terminalPane.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        if (show) RefreshChanges();
+    }
+
+    private Border ChangesPane()
+    {
+        var actions = Ui.Row(4,
+            Ui.Button(Loc.T("workspace.changes_diff"), ShowDiff, "ghost"),
+            Ui.Button(Loc.T("workspace.changes_copy"), CopyChanges, "ghost"),
+            Ui.Button(Loc.T("workspace.changes_send"), SendChanges, "ghost"));
+        var body = new ScrollViewer
+        {
+            Content = new StackPanel { Spacing = 4, Children = { changesStatus, changesList, diffText } },
+        };
+        return Pane("CHANGES", actions, body, "WorkspaceChangesPane");
+    }
+
+    private string ChangesText() => string.Join("\n", changesList.Children.OfType<TextBlock>().Select(block => block.Text));
+
+    private string GitOutput(params string[] args)
+    {
+        var git = Programs.Resolve("git");
+        if (git is null || !Directory.Exists(root)) return "";
+        var start = new ProcessStartInfo(git)
+        {
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("git did not start");
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit(5000);
+        return output;
+    }
+
+    private void RefreshChanges()
+    {
+        changesList.Children.Clear();
+        diffText.Visibility = Visibility.Collapsed;
+        try
+        {
+            if (Programs.Resolve("git") is null || !Directory.Exists(root))
+            {
+                changesStatus.Text = Loc.T("workspace.changes_no_git");
+                return;
+            }
+            var lines = GitOutput("status", "--porcelain").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0).ToList();
+            changesStatus.Text = lines.Count == 0 ? Loc.T("workspace.changes_empty") : $"{lines.Count}";
+            foreach (var line in lines)
+                changesList.Children.Add(new TextBlock
+                {
+                    Text = line,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                    FontSize = 11,
+                    IsTextSelectionEnabled = true,
+                    Foreground = Theme.Brush("Ink"),
+                });
+        }
+        catch (Exception error)
+        {
+            changesStatus.Text = error.Message;
+        }
+    }
+
+    /// <summary>The same working-tree diff opencode shows, capped so a huge repo cannot freeze the window.</summary>
+    private void ShowDiff()
+    {
+        try
+        {
+            var diff = GitOutput("diff", "--stat") + "\n" + GitOutput("diff");
+            diffText.Text = diff.Length > 30000 ? diff[..30000] + "\n…" : diff.TrimEnd();
+            diffText.Visibility = Visibility.Visible;
+        }
+        catch (Exception error)
+        {
+            changesStatus.Text = error.Message;
+        }
+    }
+
+    private void CopyChanges()
+    {
+        var text = ChangesText();
+        if (text.Length == 0) return;
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
+    }
+
+    private void SendChanges()
+    {
+        if (App.Instance?.OpenChatId is { } chatId && ChangesText() is { Length: > 0 } text)
+            App.Instance.OpenChatWithDraft(chatId, text);
+    }
+
     // ---------- the terminal ----------
 
     private Border TerminalPane()
@@ -657,7 +782,7 @@ internal sealed partial class Workspace : Window
         {
             await terminal.EnsureCoreWebView2Async();
             var core = terminal.CoreWebView2;
-            core.Settings.AreDefaultContextMenusEnabled = false;
+            WebContextMenu.TextOnly(core);
             core.SetVirtualHostNameToFolderMapping("app.mimi", System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "web"), CoreWebView2HostResourceAccessKind.Allow);
             core.WebMessageReceived += (_, args) =>
             {

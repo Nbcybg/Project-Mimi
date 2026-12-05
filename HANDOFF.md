@@ -3,6 +3,428 @@
 > **หมายเหตุ 2026-11-11:** แอป Android native (Kotlin, `android/`) ถูกถอดออกแล้ว Android = Tauri + Rust ดู [`docs/android.md`](docs/android.md)
 > ส่วนที่พูดถึง `android/` ด้านล่างเป็นประวัติ (โค้ดเดิมอยู่ที่ git tag `kotlin-android-final`)
 
+## รอบที่ 23 (2026-12-05) — สำรวจความปลอดภัยซ้ำ (AI agent) + แก้ MEDIUM/LOW ทั้งชุด · **ยังไม่ commit / push / deploy**
+
+ตามคำขอเจ้าของ: "เช็คโครงการครบมั้ย มี bug มั้ย ลองสำรวจความปลอดภัย" — ผู้ช่วย (opencode/GLM) สำรวจโค้ดจริงทั้ง core
+(`server`, `hooks`, `workflows/net-guard`, `chat/chat-export`, `calendar/push`, `packs`, `config`, `app/secrets`,
+`providers/auth-store`, `gateway/accounts`), PC agent (`local-consent`, `browser-lending/relay`), extension
+(`background.js`) และ web UI โดยเทียบกับ `docs/security-review.md` — สรุปเต็มอยู่ที่หัวข้อ **15** ของไฟล์นั้น
+สิ่งที่เอกสารอ้างไว้ตรงกับโค้ดจริง (ตรวจแล้ว) ยกเว้นสองจุดที่แก้ในเอกสาร (X-Frame-Options/HSTS ที่เลิกเสิร์ฟหน้าเว็บไปแล้ว,
+mode 600 บน Windows)
+
+### สิ่งที่ทำ (ทุกข้อมี regression test)
+- **DNS rebinding ใน SSRF guard (กลาง–สูง)** — `safeFetch` เดิมเช็ค DNS ทีเดียวแล้วให้ `fetch` resolve ใหม่เอง:
+  ผู้คุม DNS ของชื่อสาธารณะผ่านเช็คด้วย IP ปลอดภัยแล้วต่อ `127.0.0.1`/metadata จริง ตอนนี้เมื่อไม่มี `fetchFn` ถูก inject
+  คำขอรันบน http/https request ของ `net-guard.ts` เองพร้อม `lookup` ที่ pin ไปที่ address ที่ตรวจแล้วเท่านั้น
+  (Host/SNI/certificate ยังยึดชื่อที่ผู้ใช้ระบุ, เช็คใหม่ทุก hop ของ redirect, signal เดิมใช้ได้, ไม่มี signal จะมี cap 300 วิ)
+  `tools/media-tools.ts` ที่เคยวน redirect เองก็เข้ามาในกติกาเดียวกัน (`onTarget` บอก URL สุดท้ายสำหรับชื่อไฟล์)
+  เพิ่ม seam `CoreOptions.connectorFetch` สำหรับ test ที่ต้องแทน fetch ของ connector (แทนการแปะ `globalThis.fetch`
+  ที่จะโดน pin bypass แล้วยิงเน็ตจริง — `connector-phase2.test.ts` ถูกย้ายมาใช้ seam แล้ว)
+- **shell hook template injection (กลาง–สูง)** — `{{summary}}`/`{{result}}`/`{{input}}` ฯลฯ (ค่าที่โมเดล/เว็บภายนอกปั้นได้)
+  เคยถูกแทนลง command ก่อนรันผ่าน shell จริง ตอนนี้ `parseHookList` ปฏิเสธตั้งแต่อ่าน/บันทึก พร้อมบอกว่าให้อ่านจาก
+  `MIMI_*` หรือ stdin แทน; command ใช้ได้เฉพาะ `{{event}}` `{{thread}}` `{{chatId}}` `{{sessionId}}` `{{traceId}}`
+  (ค่าที่ server สร้างเอง — test เดิมที่ใช้ `{{thread}}` ยังผ่าน) · อัปเดต `docs/plugins.md` (ตัวอย่าง `{{input.path}}`
+  เดิมไม่เคยถูกแทนจริงอยู่แล้ว เปลี่ยนเป็นสคริปต์อ่าน stdin)
+- **extension: selector injection (กลาง)** — `borrowClick`/`borrowType` ตรวจ `^e\d+$` ก่อนแตะ querySelector
+  (เหมือน schema ฝั่ง PC) ref ที่ปั้นไม่สามารถหลบ `data-mimi-secret` ได้อีก
+- **ต่ำ** — `POST /mcp` และ `POST /app/<action>` เข้า `AuthLimiter` เดียวกับ `/api` (429/401 เมื่อโดนบล็อก) และ
+  `MIMI_MCP_TOKEN` ต่ำกว่า 16 ตัวถูกปฏิเสธตั้งแต่ `loadConfig` · webhook `?secret=` เฉพาะ GET (POST/PUT ใช้ header) ·
+  chat CSV ขยาย `'` หน้าเซลล์ที่ Excel ตีความเป็นสูตร (DDE) · dialog ยืนยันบนเครื่อง (PowerShell/osascript/zenity)
+  ใช้ `sanitizedEnv()` + `dialogEnv()` แทน `...process.env` (ไม่รั่ว `MIMI_TOKEN`) · `/api/calendar/push` ตอบคำเดียว
+  เหตุผลอยู่ใน log · `MIMI_PACK_CATALOG_URL`/pack-by-URL ผ่าน `assertPublicUrl` · relay ของ browser lending
+  ใช้ `timingSafeEqual`
+- **Windows: ไฟล์ลับได้ ACL เจ้าของเดียว** — mode 0600 ไม่มีผลบน Windows; เพิ่ม `restrictFileToOwner`
+  (`icacls /inheritance:r /grant:r <user>:(F)` ตอนสร้างไฟล์ครั้งแรก ล้มเงียบ ๆ ไม่พังงาน) ทั้ง core
+  (`app/file-perms.ts`: secrets.json, auth.json, chatgpt-plan, accounts.db) และ pc-agent (`file-perms.ts`: relay state)
+  ไฟล์ใหม่ที่ spawn program ถูก guard test ของโปรเจกต์ (`exe-search.test.ts`) จับว่าต้อง import `@mimi/shared` — แก้แล้ว
+- เอกสาร: `docs/security-review.md` หัวข้อ 15 ใหม่ + แก้ §3/§4 ที่ stale + §14 packs (ลายเซ็น Ed25519 มีแล้ว) ·
+  `CHANGELOG.md` (Unreleased) · `.env.example` (MIMI_MCP_TOKEN ≥ 16)
+
+### ผลตรวจ
+- `npm.cmd run typecheck` → ผ่าน (ทุก phase)
+- `npm.cmd test` → **1023/1023 ผ่าน** (~121 วิ; baseline 1015 + ใหม่ 8: pin ของ safeFetch, `resolvePublicUrl`,
+  limiter ของ /mcp+app, gate ของ `MIMI_MCP_TOKEN`, hook placeholder, DDE ของ CSV, dialogEnv+file-perms 2, extension 2)
+- `npm.cmd run lint` → **0 error / 45 warning** (เท่าเดิม)
+- `dotnet test` → **407/407 ผ่าน** (รอบตรวจก่อนแก้ — โค้ดฝั่ง C# ไม่ถูกแตะรอบนี้; `{{summary}}` ใน C# test เป็น mcp input
+  ซึ่งยังอนุญาต)
+- ระวังสภาพแวดล้อม: ครั้งแรกรัน full suite ค้าง 20 นาทีเพราะ **Edge 38 process + node ตัวหนึ่งค้างจากรอบก่อน** ทำให้
+  test ช้า ~10 เท่า — เก็บ zombie แล้วรันใหม่ผ่านปกติ (เป็น known issue ที่ HANDOFF รอบ 15 เคยจดไว้เรื่อง Edge ค้าง)
+
+### ยังไม่ได้ทดสอบ (ตามจริง)
+- pinned transport ยังไม่ได้ยิงเว็บจริงนอกเครื่อง (test ใช้ transport seam + createConnection จำลอง; พฤติกรรม
+  `http.request(URL, { lookup })` กับ HTTPS จริง/SNI ควรเช็คอีกครั้งเมื่อมีเว็บจริง)
+- icacls ตรวจแค่ "ไม่พังงาน" บนเครื่อง Windows นี้ ยังไม่ได้อ่าน ACL กลับมายืนยันว่า inherit ถูกตัดจริงทุกเคส
+  (และยังไม่ได้ทดสอบบนโดเมน/บัญชีที่ `USERDOMAIN` แปลก ๆ)
+- hook ที่ผู้ใช้เขียน `{{tool}}` ไว้แล้วใน `user/hooks.json` จะโดนปฏิเสธทั้งไฟล์ตอนโหลด (ไฟล์ broken, แจ้งในแชต)
+  — การ migrate ของจริงในมือผู้ใช้ยังไม่ได้ลอง
+- test ที่ยังใช้ `globalThis.fetch` แปะกับ route ที่ `allowLocal: true` (tool-pool, connector-security) ยังเหมือนเดิม
+  ไม่โดน pin กระทบ แต่ควรย้ายมาใช้ seam เมื่อมีโอกาส
+
+### ไฟล์ที่แตะ
+- `packages/core/src/workflows/net-guard.ts` (pin + `resolvePublicUrl` + `PinnedTransport`/`onTarget`),
+  `tools/media-tools.ts`, `core.ts` (connectorFetch), `hooks/hooks.ts`, `chat/chat-export.ts`, `calendar/push.ts`,
+  `packs/{packs.ts,remote-catalog.ts}`, `config.ts`, `server/server.ts`, `app/{secrets.ts,file-perms.ts}` (ใหม่),
+  `providers/{auth-store.ts,chatgpt-plan.ts}`, `gateway/accounts.ts`
+- `packages/pc-agent/src/{local-consent.ts,file-perms.ts (ใหม่)}`, `browser-lending/relay.ts`
+- `extension/background.js`
+- test: `test/{connector-security,hooks,server,security,storage-policy,chat-server-แก้ตาม,connector-phase2,core-helpers}.ts`,
+  `pc-agent/src/{file-perms.test.ts (ใหม่),browser-lending/{injected,relay}.test.ts}`
+- เอกสาร: `docs/security-review.md`, `docs/plugins.md`, `CHANGELOG.md`, `HANDOFF.md`, `.env.example`
+
+## รอบที่ 22 (2026-12-05) — ปิดช่องเมลใน workflow + cooldown ตาม Retry-After + ปุ่ม reassign C# · **ยังไม่ commit / push / deploy**
+
+ทำตาม `C:\Users\noobc\.opencode\plan\mimi-round22-2026-12-05-deepseek.md` ทีละ Phase 1 → 5
+ทุก fix มี regression test และผ่าน typecheck + `npm test` + `dotnet test` ใน phase ที่แตะ
+
+### สิ่งที่ทำ
+- **Phase 1 — workflow ห้ามเครื่องมือ always-ask รันเงียบ**
+  - `workflows/runner.ts`: tool node และ mcp node ใช้ `isAlwaysAskTool(toolName)` คู่กับ `tool.alwaysAsk` เดิม;
+    connector node ตรวจ `isAlwaysAskTool('<connector>_<operation>')` เพิ่มจาก `operation.confirmPhrase`
+  - เทสต์: `gmail_send` แม้ `allow: true` + policy `allow` → โยนและไม่ execute; `sendgrid_send_email` → โยน;
+    tool write ธรรมดาที่ยังติ๊ก allow ยังรัน (กัน regression)
+- **Phase 2 — เมลใน workflow = รอคนยืนยัน (ใช้ approval / parked run เดิม)**
+  - `isEmailSendTool()` → สร้างข้อความยืนยันจาก `summarize` + input จริง (ผู้รับ/cc/หัวเรื่อง/เนื้อความ/ไฟล์แนบ
+    ตาม field ที่ tool ส่งมา ไม่ hardcode รายชื่อ field) แล้วถามผ่าน `deps.requestApproval`
+  - top-level run ใช้ `RunSuspended` kind ใหม่ `email` + `parkedRuns`/`approvals.requestParked`
+    → คำถามอยู่ในแชต มีปุ่ม และ run รอดข้ามรีสตาร์ต; core `park()` รู้จัก kind `email`
+  - approved → execute จริงครั้งเดียวแล้วไปต่อ; rejected/timeout → node ล้มข้อความ “ไม่ได้ส่งอีเมล” และไม่มีเมลออก;
+    run ที่ถามไม่ได้ (sub-workflow / node test) → fail closed เหมือน Phase 1; `deny` ในการตั้งค่าชนะคำถามเมล
+    (ไม่ถาม ไม่ส่ง)
+  - หลาย item = ยืนยันทีละฉบับ: resume ส่งเฉพาะ call ที่อนุมัติ แล้ว park ใหม่เพื่อถามฉบับถัดไป (ไม่ส่งซ้ำ)
+  - ครอบ tool / mcp / connector; `browser_fill_secret` และเงิน (`confirmPhrase`) ยังโยนเหมือนเดิม
+  - `suspended.kind = 'email'`; `packages/ui/feature-workflows.js` แสดงข้อความรอคำตอบในแชตเหมือน approval
+- **Phase 3 — cooldown ตาม `Retry-After`**
+  - สำรวจแล้ว: error ที่ถึง `failover.fail` คือ `part.error` ของ ai-sdk stream; `APICallError` พก
+    `responseHeaders` (และมี `Headers`/`cause` ให้เดินต่อ) → เข้าถึง header ได้จริง จึงทำ
+  - เพิ่ม `retryAfterOf()` อ่าน `retry-after` (วินาทีหรือ HTTP date), `retryAfterMs`/`retryAfter`, เดิน `cause`
+    4 ชั้น, cap 24 ชม.; `fail(error, retryAfterMs?)` ใช้ค่านั้นแทน cooldown คงที่ และ agent-loop ส่งค่าจาก caught
+  - ไม่มี header → ใช้ `fallback.cooldownSeconds` เดิม; ไม่ hardcode เวลารายผู้ให้บริการ
+- **Phase 4 — แอป C#: ปุ่ม “มอบหมายใหม่”**
+  - `Hub/Catalog.cs`: action reassign ส่ง `("assignee", input["assignee"])` และ Ask key เป็น `assignee`
+    (เดิมส่ง `owner` ทำให้ core ตอบ “Choose a new assignee”)
+  - `team.reassign` = “มอบหมายใหม่” / “Reassign”; เปลี่ยน key `team.new_owner` → `team.new_assignee`
+    (“ผู้รับงานใหม่” / “New assignee”) และลบ key เก่าที่ไม่ใช้แล้ว
+  - ตรวจ Hub → ทีม ส่วนอื่นแล้วตรง core: columns tokens/evidence, status map ครบ, `When:` ของ pause/resume อ้างสถานะถูก
+- **Phase 5 — lint**
+  - ลบ `const now` ที่ไม่ใช้ใน `mesh/board.ts`, `socketUrl` ใน `cli/remote.ts`, type `ServerMessage` ใน `remote-cli.test.ts`
+
+### ผลตรวจ
+- `npm.cmd run typecheck` → ผ่าน (Phase 1, 2, 3, 5 และรอบสุดท้าย)
+- `npm.cmd test` → Phase 1 **1012/1012**, Phase 2 **1014/1014**, Phase 3 **1015/1015**, Phase 5 **1015/1015**
+- `dotnet test apps/windows/tests/Mimi.Core.Tests` → **407/407** (Phase 1, 2, 3, 4, 5)
+- `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → **0 error / 0 warning**
+- `npm.cmd run lint` → **0 error / 45 warning** (จาก 48)
+- หมายเหตุ: `npm test` รอบ Phase 3 ครั้งแรกค้างที่ real-browser test หลัง agent server รีสตาร์ต (>2 ชม.)
+  — kill process ที่ค้างแล้วรันใหม่ผ่าน **1015/1015**; ไม่ใช่ failure ของเทสต์ที่เพิ่ม
+
+### ยังไม่ได้ทดสอบ (ตามจริง)
+- **ไม่ได้เปิดแอปจริง / กดปุ่ม reassign จริง / รัน FlaUI** ตามกติกา — ตรวจด้วย unit test (`CatalogTests`)
+- ยังไม่ได้ทดสอบ workflow เมลกับ Gmail / SendGrid จริง หรือข้ามรีสตาร์ตของ core จริง (เทสต์ระดับ runner +
+  parked run JSON และ `parkingDeps`)
+- `Retry-After` ทดสอบด้วย error จำลอง (header/Headers/cause/HTTP-date/cap); ยังไม่ได้ยิงผู้ให้บริการจริงที่ส่ง header
+- ยังเปิดอยู่ตามแผน: custom tool ที่ส่งเมลแต่ชื่อไม่ตรง pattern (รอ flag ประกาศเอง), shell ที่อาจส่งเมล,
+  chat node ใน workflow ตามเวลาที่เจอ permission gate แล้ว fail-closed (รอจน timeout = ปฏิเสธ)
+- UI run summary ของ `kind: 'email'` แก้ข้อความแล้วแต่ยังไม่ได้เปิดดูด้วยตา
+
+### ไฟล์ที่แตะ
+- Phase 1–2: `packages/core/src/workflows/runner.ts`, `packages/core/src/core.ts`,
+  `packages/shared/src/workflows.ts`, `packages/core/src/test/{workflows.test.ts,parked-runs.test.ts}`,
+  `packages/ui/feature-workflows.js`
+- Phase 3: `packages/core/src/providers/failover.ts`, `packages/core/src/loop/agent-loop.ts`,
+  `packages/core/src/test/failover.test.ts`
+- Phase 4: `apps/windows/src/Mimi.Core/Hub/Catalog.cs`, `apps/windows/src/Mimi.Core/Strings/{th,en}.json`,
+  `apps/windows/tests/Mimi.Core.Tests/CatalogTests.cs`
+- Phase 5: `packages/core/src/mesh/board.ts`, `packages/core/src/cli/remote.ts`,
+  `packages/core/src/test/remote-cli.test.ts`
+- เอกสาร: `CHANGELOG.md`, `HANDOFF.md`
+
+## รอบที่ 21 (2026-12-05) — bugfix ตามแผนตรวจ 2026-12-01 (Phase 1–4) · **ยังไม่ commit / push / deploy**
+
+ทำตาม `C:\Users\noobc\.opencode\plan\mimi-bugfix-2026-12-05-deepseek.md` ทีละ Phase 1 → 4
+ทุก fix มี regression test และผ่าน typecheck + `npm test` + `dotnet test` ของทุก phase
+
+### สิ่งที่ทำ
+- **Phase 1 — failover/โมเดลที่ใช้จริง**
+  - `agent-loop.ts`: `usage.startRun` ใช้ `activeRef` และ `usage.logCall` ใช้ `activeInfo` (อัปเดตตามการสลับ),
+    ความสามารถรับรูป/PDF (`wantsImages`/`wantsPdf`) อ่านจาก `activeInfo` หลัง `failover.start()` แล้ว
+  - `failover.ts`: ถ้าโมเดลหลักพักอยู่และไม่มีตัวสำรองว่าง จะโยน `E-RATE: no backup model is available …`
+    แทนการลองตัวที่พักเงียบ ๆ (เลือกทางนี้เพราะไม่ทำให้ event/สตรีมเพี้ยน)
+  - `cli/chat.ts` + `cli/format.ts`: `npm run chat` แสดงบรรทัด `[model from → to: code reason]` (ทั้ง run หลักและ sub-agent)
+- **Phase 2 — `--json` ของ workflow**
+  - `cli/remote.ts`: โหมดปกติพิมพ์สรุปสั้น (ชื่อ workflow, agent, ok/failed, ผลบรรทัดเดียว ≤300 ตัวอักษร)
+    โหมด `--json` ยังพิมพ์ `WorkflowResult` ดิบ · ตัวจัดรูปอยู่ใน `cli/format.ts` และเทสต์ทั้งสองโหมด
+- **Phase 3 — กระดานทีม**
+  - `team_tasks.create` เริ่มที่ `todo`; `runDelegate` เปลี่ยนเป็น `running` เมื่อผู้รับเริ่มทำจริง
+  - `object_to_owner` ตั้ง board เป็น `awaiting_user` และ `agent_messages.status = 'objected'`
+    (migration ใหม่ `031-team-objection.sql` เพราะ SQLite แก้ CHECK เดิมไม่ได้) → ไม่ค้าง `running` อีก
+  - `board.object()` รับ **task id** อย่างเดียว (ไม่เดาจาก message id ที่บังเอิญซ้ำ) และ router หา node จาก message ก่อน
+  - `team-action resume` ปลุก assignee ใหม่ผ่าน `MeshRouter.resumeTask()` ซึ่งใช้ path เดียวกับ `send_to`
+    โดยอ่านงานต้นทางจาก `agent_messages` เดิม (ไม่เพิ่มคอลัมน์ source) · token ที่ใช้ไปก่อนพักถูก pre-charge
+    เข้า trace budget แต่จำนวนรอบ/เวลาเดิมยังไม่ถูกคืน
+  - reassign เปลี่ยน `assignee` (คนทำ) ไม่แตะ `owner` และอัปเดต `agent_messages.to_agent` ให้ resume ไปคนใหม่
+  - `boardUpdate` บันทึก token ของ run (`input + output`) ลง `team_tasks.tokens` เมื่อจบ/ล้ม/หมดเวลา
+  - `TeamBoard.reconcile()` เรียกตอน `createCore`: งาน `running` → `paused` พร้อม note ว่ารีสตาร์ต,
+    `agent_messages` ที่ค้าง `running` → `failed`; งาน `awaiting_user` คงเดิม
+- **Phase 4 — UI กระดานทีมใน `packages/ui`**
+  - เพิ่มเมนู/หน้า **ทีม** (`#view-team`) แสดงต้นไม้งาน พร้อมสถานะ เจ้าของ → ผู้ทำ ผล หลักฐาน token/budget
+    และปุ่มพัก/ส่งต่อ/ยกเลิก/มอบหมายใหม่
+  - event `team-objection` ขึ้นการ์ดในแชตทันที (เหตุผล + หลักฐาน + ส่งต่อ/พักไว้แก้/ยกเลิก)
+  - event `model-switch` แสดงในแชต/บรรทัด sub-agent
+  - กติกาการแสดงผลแยกเป็น `packages/ui/team-view.js` (ไม่ผูก DOM) + เทสต์ `packages/ui/src/team-view.test.ts`
+  - **ยังไม่แตะ UI ฝั่งแอป C#** ตามแผน (ยกไปรอบหน้า)
+
+### ผลตรวจ
+- `npm.cmd run typecheck` → ผ่านทุก phase
+- `npm.cmd test` → **1011/1011 ผ่าน** (baseline 999 + เทสต์ใหม่; มี browser test flaky 1 ครั้งแล้วผ่านเมื่อรันซ้ำ)
+- `dotnet test apps/windows/tests/Mimi.Core.Tests` → **407/407 ผ่าน**
+- ไม่มี commit/push/deploy (โฟลเดอร์นี้ไม่ใช่ git repo)
+
+### ยังไม่ได้ทดสอบ (ตามจริง)
+- **ไม่ได้เปิดแอปจริง / ใช้เมาส์-คีย์บอร์ด / รัน FlaUI** ตามกติกาเจ้าของ — UI web ใหม่ยังไม่ได้เปิดดูด้วยตา
+  (ตรวจด้วย unit test ของ `team-view.js` + `node --check` เท่านั้น)
+- ยังไม่ได้ทดสอบ resume/reassign/objection ผ่าน UI จริงหรือข้ามรีสตาร์ตกับงาน agent จริง (เทสต์อยู่ระดับ core/DB/socket)
+- ยังไม่ได้ลองกับผู้ให้บริการโมเดลจริง: การสลับ + โมเดลสำรองที่ความสามารถรูป/PDF ต่างกัน, cooldown จริง
+- งานนอกขอบเขตรอบนี้ยังเปิดอยู่: กติกาเมลกับ workflow ตามเวลา/shell/custom tool ชื่ออื่น (รอเจ้าของตัดสิน),
+  cooldown จากเวลารีเซ็ตจริงของผู้ให้บริการ, และ UI กระดานทีมฝั่งแอป C#
+
+### ไฟล์ที่แตะ
+- Phase 1: `packages/core/src/{loop/agent-loop.ts,providers/failover.ts,cli/chat.ts,cli/format.ts,cli/remote-client.ts}`,
+  `packages/core/src/test/{failover.test.ts,cli-format.test.ts}`
+- Phase 2: `packages/core/src/cli/remote.ts`, `packages/core/src/test/remote-cli.test.ts`
+- Phase 3: `packages/core/src/db/{db.ts,031-team-objection.sql}`, `packages/core/src/mesh/{board.ts,router.ts,budget.ts}`,
+  `packages/core/src/{core.ts,server/server.ts}`, `packages/shared/src/protocol.ts`,
+  `packages/core/src/test/{mesh.test.ts,team-board.test.ts,chat-server.test.ts,db.test.ts,chat-media.test.ts}`
+- Phase 4: `packages/ui/{index.html,app.js,team-view.js}`, `packages/ui/src/team-view.test.ts`
+- เอกสาร: `CHANGELOG.md`, `HANDOFF.md`
+
+## รอบที่ 20 (2026-12-05) — 4.2 แชตว่าง + 4.5 คำแปล + 5.2 เตรียม FlaUI + Phase 3B scaffold · **ยังไม่ commit / push / deploy**
+
+เจ้าของเลือก layout แชตว่าง: **ลูกแก้วใหญ่กลางจอ + การ์ด 2×2 ใต้** · ยังไม่ให้รัน FlaUI/เปิดแอปบนเครื่อง
+(เตรียมโค้ด/ขั้นตอนก่อน) · Phase 3B ยังไม่มี Entra ID/ใบรับรอง (ทำ scaffold + เอกสารก่อน)
+
+### สิ่งที่ทำ
+- **4.2 แชตว่าง** — `Views/ChatListView.xaml`: เพิ่ม `OrnamentView Kind="Orb"` 116 px กลางพื้นที่ว่าง
+  เหนือหัวข้อ "เริ่มจากงาน…" + คำแนะนำสั้น ๆ (`chatlist.choose_a_job_or_type`, th/en) แล้วตามด้วยการ์ดงาน 2×2 เดิม ·
+  ย้าย `xmlns:controls` ขึ้น root (เดิมประกาศเฉพาะ element หัว)
+- **4.5 คำแปลอังกฤษ** — ไล่คีย์ `chat.*` / `common.*` / `settings.*` (หน้าแชต/ตั้งค่า/การ์ดขออนุญาต) และสแกนว่า
+  `en.json` ไม่มีตัวอักษรไทยค้าง · แก้ 2 ประโยคให้เป็นธรรมชาติ (`chat.all_messages_and_sessions_of_this`,
+  `chat.some_of_these_already_show_in`) · ไม่ได้เปลี่ยนคำศัพท์เฉพาะ (MCP, RAG, token, …)
+- **5.2 เตรียม FlaUI** — `tests/Mimi.App.UiTests/ChatActionTests.cs` (partial ของชุดเดิม) เพิ่มเทสต์รีแอ็กชัน
+  ไป-กลับผ่าน core (ถูกใจ → เมนูเป็นเลิกถูกใจ → เอาออก) โดยหาเมนูจากท้ายชื่อ (กันอีโมจิ) — **ยังไม่ได้รัน**
+  เนื่องจากเจ้าของยังไม่ให้ใช้เมาส์/คีย์บอร์ด · ส่งต่อ/ค้นหา session เก่า/การ์ดขออนุญาต เป็นขั้นมือใน
+  `docs/native/windows-qa-checklist.md` (พร้อมขั้น Visual QA 4.1 ทั้ง 9 หน้า)
+- **Phase 3B scaffold (ยังไม่ลงทะเบียน/เซ็นจริง)** — `apps/windows/package/Package.appxmanifest.template`
+  (sparse package + `uap10:AllowExternalContent`), `apps/windows/package/README.md` (Entra ID + WNS + ใบรับรอง +
+  ทดสอบ end-to-end), `scripts/windows-sparse-package.mjs` (สร้าง `AppxManifest.xml`, `--pack` ใช้ MakeAppx `/nv`
+  + SignTool) · ทดลองกับ Windows SDK 10.0.26100: MakeAppx แพ็กผ่านเมื่อใช้ `/nv` (ยังไม่เซ็น/ติดตั้งจริง)
+
+### ผลตรวจ
+- `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → **0 error, 0 warning**
+- `dotnet build apps/windows/tests/Mimi.App.UiTests/Mimi.App.UiTests.csproj` → **0 error, 0 warning**
+- `dotnet test apps/windows/tests/Mimi.Core.Tests` → **407/407 ผ่าน**
+- `npm run typecheck` → ผ่าน · `npm test` → **999/999 ผ่าน**
+- `node --check scripts/windows-sparse-package.mjs` ผ่าน · MakeAppx pack แม่แบบ sparse ผ่าน (ไม่เซ็น)
+
+### ยังไม่ได้ทดสอบ (ตามจริง)
+- **4.1 Visual QA ยังไม่ได้เปิดแอปดู** (ทั้ง 9 หน้า/ธีมมืด-สว่าง/DPI/RTL) · **4.2 ยังไม่ได้เห็นผลจริงบนจอ**
+- **5.2 ยังไม่ได้รัน** `ChatActionTests` (FlaUI) และยังไม่มีเทสต์อัตโนมัติของส่งต่อ/ค้นหาเก่า/การ์ดขออนุญาต
+- **Phase 3B ยังไม่ได้**: ลงทะเบียน Entra ID, ขอ/เชื่อถือใบรับรอง, ติดตั้ง sparse package, เปิด WNS จริง,
+  ทดสอบปิดแอป → push → toast → คลิกเปิดแชต · build script ปกติยังไม่ใส่ identity
+- ยังไม่ได้ build ตัวติดตั้ง/arm64/Windows 10 1809+ ตาม Phase 5.4 และยังไม่ได้รัน checklist มือ Phase 5.1
+
+### ไฟล์ที่แตะ
+`apps/windows/src/Mimi.App/Views/ChatListView.xaml`, `Strings/en.json`, `Strings/th.json`,
+`apps/windows/tests/Mimi.App.UiTests/ChatActionTests.cs`, `docs/native/windows-qa-checklist.md`,
+`docs/native/README.md`, `apps/windows/package/{Package.appxmanifest.template,README.md}`,
+`scripts/windows-sparse-package.mjs`
+
+## รอบที่ 19 (2026-12-05) — Phase 4.3 (ฟอร์มไฟล์นำเข้า) + 4.4 (snippet ไทย) + Phase 5.3 (NU1904) · **ยังไม่ commit / push / deploy**
+
+ทำเฉพาะงานที่ตรวจด้วยโค้ดได้ · **Phase 4.1/4.2 (Visual QA / แชตว่าง) ยังไม่ทำ** เพราะต้องเปิดแอปจริงดูด้วยตา
+และ 4.2 ต้องให้เจ้าของเลือก layout ก่อน · 4.5 (ตรวจคำแปลอังกฤษทั้งชุด) ยังไม่ได้ไล่อ่านครบ
+
+### สิ่งที่ทำ
+- **4.3 ฟอร์ม "แปะ JSON" → FileOpenPicker** — `Hub/Entities.cs` เพิ่ม `EntityAction.PickInto` (ค่าเริ่มต้น `source`)
+  และ `Views/ManagePage.cs` ใช้ช่องนั้น · OpenAPI (ตรวจ/นำเข้า): เอา `source` Multiline ออกจากฟอร์ม เหลือ key/label/replace
+  แล้วเปิด FileOpenPicker `.json` อ่านเนื้อหาเอง · Workflow import n8n/Make/Zapier: เอา `json` Multiline ออก
+  เหลือ source/agent/save แล้วเลือกไฟล์ `.json` เข้า `json` · ลบ key ที่ไม่ใช้ (`manage.export_file_json`,
+  `manage.openapi_3_x_content_json`) · core ยังรับเฉพาะเนื้อหา JSON (ไม่รองรับ URL สำหรับสองงานนี้) จึงไม่มีช่อง URL
+- **4.4 Search snippet ตัดกลางพยางค์ไทย** — แยกเป็น `packages/core/src/server/snippet.ts` ใช้ `Intl.Segmenter`
+  (grapheme เสมอ + ขอบคำไทยเมื่ออยู่ในระยะ 16 ตัวอักษร) ขอบ snippet จึงไม่ขึ้นต้นด้วยสระ/วรรณยุกต์ที่ขาดพยัญชนะ
+  (`…ั`) และไม่ตัดกลางอีโมจิ · `chat-api.ts` ใช้ตัวใหม่ · เทสต์ใหม่ `snippet.test.ts` 3 ตัว (มีเคสที่เดิมตัดที่ `ั` พอดี)
+- **5.3 NU1904** — `tests/Mimi.App.UiTests/Mimi.App.UiTests.csproj` pin `System.Drawing.Common` **9.0.0**
+  ทับ 5.0.2 ที่ FlaUI ดึงมาทางอ้อม · restore + build UiTests ผ่าน 0 warning (NU1904 หาย)
+
+### ผลตรวจ
+- `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → **0 error, 0 warning**
+- `dotnet build apps/windows/tests/Mimi.App.UiTests/Mimi.App.UiTests.csproj` → **0 error, 0 warning** (NU1904 หาย)
+- `dotnet test apps/windows/tests/Mimi.Core.Tests` → **407/407 ผ่าน** (เดิม 405 + ใหม่ 2: `ImportPickerTests`)
+- `npm run typecheck` → ผ่าน
+- `npm test` → **999/999 ผ่าน** (ใหม่ 3: `snippet.test.ts`)
+
+### ยังไม่ได้ทดสอบ (ตามจริง)
+- **4.1 Visual QA ยังไม่ได้เริ่ม**: ยังไม่ได้เปิดแอปดูทีละหน้า (แชต/ตัวละคร 2D/VRM, dialog + ธีมมืด, กลุ่ม, workflow,
+  Workspace, แกลเลอรี, RTL/DPI/ลากหน้าต่าง) · **4.2 แชตว่าง** ยังไม่เสนอ layout ให้เจ้าของเลือก · 4.5 ยังไม่ได้ไล่คำแปลครบ
+- ยังไม่ได้กดปุ่มนำเข้า OpenAPI / n8n/Make/Zapier ด้วยเมาส์จริงกับไฟล์จริง (unit test ตรวจเฉพาะ action/frame)
+- ยังไม่ได้รัน UI test (FlaUI) · ยังไม่ได้ทดสอบ snippet ในหน้าค้นหาจริงของแอป/เว็บ
+- ยังไม่ได้รัน `dotnet test` ของ UiTests (ต้องมี core + token ตาม README และขออนุญาตเจ้าของก่อนรันเมาส์จริง)
+
+### ไฟล์ที่แตะ
+`apps/windows/src/Mimi.Core/Hub/{Catalog.cs,Entities.cs}`, `Strings/{th,en}.json`,
+`apps/windows/src/Mimi.App/Views/ManagePage.cs`, `tests/Mimi.Core.Tests/ImportPickerTests.cs`,
+`apps/windows/tests/Mimi.App.UiTests/Mimi.App.UiTests.csproj`,
+`packages/core/src/server/{snippet.ts,chat-api.ts}`, `packages/core/src/test/snippet.test.ts`
+
+## รอบที่ 18 (2026-12-05) — Phase 2: หน้าจัดการ lifecycle hooks (`user/hooks.json`) · **ยังไม่ commit / push / deploy**
+
+ทำตามแผนข้อ 7 รอบ 2 · core เพิ่ม frame `hooks-list` / `hooks-save` และแอป C# มีแท็บ Hub → Hook
+แก้ไฟล์ JSON ด้วยฟอร์มจริง (ไม่ต้องเปิดไฟล์เอง)
+
+### สิ่งที่ทำ
+- **core** — `packages/core/src/hooks/hooks.ts`: แยก `parseHookList` / `readHooksFile` / `writeHooksFile`
+  (ตรวจ schema strict + matcher regex + ช่องบังคับของแต่ละชนิดก่อนเขียน; เขียน `{"hooks":[…]}` แบบอ่านง่าย),
+  `HookEngine.view()` (รายการดีล่าสุด + `broken` เมื่อไฟล์เสีย) และ `save()` (เขียนแล้วโหลดใหม่ทันที) ·
+  `core.ts` expose `hooks` ใน `Core` · `server.ts` เพิ่ม `hooks-list` (R `hooks`) และ `hooks-save`
+  (ตรวจแล้ว broadcast `hooks {saved}`; hook ผิด → `error.requestType=hooks-save` ไฟล์เดิมไม่เปลี่ยน) ·
+  `packages/shared/src/protocol.ts` เพิ่ม `HookDefinitionView`, ClientMessage และ ServerMessage
+- **แอป C#** — `Hub/Catalog.cs` เพิ่ม entity `Hooks` (Single) เป็น `FieldKind.Rows`: การ์ดต่อ hook
+  (เพิ่ม/ลบ), ช่อง name / event (Choice 4 จังหวะ) / matcher / type (shell/http/mcp) / enabled / timeout,
+  ช่องของแต่ละชนิดด้วย `ShowWhen` (shell: command; http: url/method/headers/body; mcp: tool/input) ·
+  `SaveHooks()` ตัดช่องว่างและช่องของชนิดอื่นออกก่อนส่ง (core strict) · แท็บ Hub ใหม่ "Hook" ต่อจาก Skill ·
+  `Requests`/`ReplyNote` แสดงเหตุผลเมื่อไฟล์เสีย
+- i18n th/en ครบ (23 key ใหม่) · `docs/native/api-contract.md` B.6 อัปเดต frame แพ็ก (url/sha256/update) + hooks
+
+### ผลตรวจ
+- `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → **0 error, 0 warning**
+- `dotnet test apps/windows/tests/Mimi.Core.Tests` → **405/405 ผ่าน** (เดิม 403 + ใหม่ 2: `HooksCatalogTests`)
+- `npm run typecheck` → ผ่าน
+- `npm test` → **996/996 ผ่าน** (ใหม่ 1: `server.test.ts` "hooks: the management screen reads, saves, refuses a wrong hook and reports a broken file")
+
+### ยังไม่ได้ทดสอบ (ตามจริง)
+- **ยังไม่ได้เปิดแอปจริงกดเพิ่ม/ลบ hook ในฟอร์ม** และยังไม่ได้ยืนยันว่า `user/hooks.json` ที่แอปเขียน
+  ถูก core อ่านแล้วทำงานจริง (เทสต์ฝั่ง core ตรวจ frame/ไฟล์; ฝั่ง C# ตรวจ frame ที่สร้าง)
+- ยังไม่ได้สร้าง hook shell ที่เขียน log แล้วคุยกับ agent จน hook ทำงาน / แก้ผ่านฟอร์ม / ลบ ตามตรวจรับ
+- ยังไม่ได้ลอง hook ชนิด http/mcp จาก UI · ยังไม่ได้รัน UI test (FlaUI)
+
+### ไฟล์ที่แตะ
+`packages/core/src/hooks/hooks.ts`, `core.ts`, `server/server.ts`, `test/server.test.ts`,
+`packages/shared/src/protocol.ts`, `apps/windows/src/Mimi.Core/Hub/Catalog.cs`,
+`Strings/{th,en}.json`, `tests/Mimi.Core.Tests/HooksCatalogTests.cs`, `docs/native/api-contract.md`
+
+## รอบที่ 17 (2026-12-05) — Phase 1.1 (slash autocomplete) + 1.2 (แพ็กจากไฟล์/ลิงก์) · **ยังไม่ commit / push / deploy**
+
+เริ่มตาม `C:\Users\noobc\.opencode\plan\mimi-windows-handoff-deepseek.md` ข้อ 7 รอบ 1 · ชั้น A ของ Phase 3
+(G-PUSH-2 ฝั่ง gateway) ตรวจแล้วว่า **ทำเสร็จก่อนรอบนี้แล้ว**: `packages/core/src/gateway/gateway.ts` มี
+`GET/POST /push/relay`, `notify/native-push.ts` ส่ง WNS raw push, และ `test/push-wns-relay.test.ts` ครอบ relay +
+WNS ครบ (ผ่านใน `npm test`) — รอบนี้จึงไม่แก้โค้ดฝั่ง gateway
+
+### สิ่งที่ทำ
+- **1.1 `/ชื่อสกิล` ในช่องพิมพ์** — `Mimi.Core/Chat/Mentions.cs` เพิ่ม `SlashTyping` (เฉพาะต้นข้อความ,
+  `^/([a-z0-9-]*)$` เหมือน `app.js` renderMention), `SlashOptions`, `SlashApply` ·
+  `Protocol/Models.cs` `AgentView` รับ `skills` จาก frame `agents` (โดเมนเดียวกับ `use_skill` ไม่ต้องเพิ่ม frame) ·
+  `ChatViewModel` เพิ่ม `HasSkillCommands` + `SlashOptions(text,caret)` รวมสกิลของ agent ในแชต (ไม่ซ้ำ) ·
+  `Views/ChatView.Composer.cs` ใช้ popup เดิม: `/` ต้นข้อความแสดงรายการ, Tab/Enter/คลิกเติม `"/ชื่อ "`,
+  Esc ปิด, hint ใต้ช่องพิมพ์บอกเมื่อมีสกิล (`chat.type_slash_skill_name_to_run_the`)
+- **1.2 แพ็กจากไฟล์/ลิงก์** — `Hub/Entities.cs` `EntityAction.PickFile` ใหม่ · `Views/ManagePage.cs` เปิด
+  FileOpenPicker อ่าน `.json` ใส่ `input["source"]` ก่อนสร้าง frame · `Hub/Catalog.cs` entity แพ็ก:
+  ปุ่มติดตั้ง/ตรวจไฟล์เดิมเปลี่ยนจาก `FieldKind.Multiline` (แปะ JSON) เป็น file picker, เพิ่ม
+  **ติดตั้งจากลิงก์ (https)** / **ตรวจลิงก์ก่อนติดตั้ง** (`pack-install` / `pack-preview` พร้อม `url` + `sha256`
+  ไม่บังคับ), และ **อัปเดตจากลิงก์** (`pack-update-preview` — core รับ `url`+`sha256` อยู่แล้ว) ·
+  ลบ key ที่ไม่ใช้แล้ว (`manage.pack_file_content_json`, `manage.newer_pack_file_content_json`) และเพิ่ม key ใหม่ th/en ครบ
+- เทสต์ใหม่: `PackLinkTests` (3 ตัว — ไฟล์/ลิงก์/sha256/ไม่มีช่องแปะ JSON), `ViewModelTests` slash (1 ตัว),
+  `ElectronParityTests` slash regex (1 ตัว) · พิมพ์ `/` ต้นข้อความยังกันอีเมล/ข้อความกลางประโยค
+
+### ผลตรวจ
+- `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → **0 error, 0 warning**
+- `dotnet test apps/windows/tests/Mimi.Core.Tests` → **403/403 ผ่าน** (เดิม 398 + ใหม่ 5)
+- `npm run typecheck` → ผ่าน
+- `npm test` → **995/995 ผ่าน** (รวม `push-wns-relay.test.ts` ของชั้น A)
+
+### ยังไม่ได้ทดสอบ (ตามจริง)
+- **ยังไม่ได้เปิดแอปจริงพิมพ์ `/`** ด้วยเมาส์/คีย์บอร์ด และยังไม่ได้ยืนยันว่า skill ถูกเรียกจริงในแชต
+- **ยังไม่ได้ติดตั้งแพ็กจาก file picker หรือลิงก์ https จริงกับ core** (unit test ตรวจเฉพาะ frame/action;
+  การดาวน์โหลด https ใช้เทสต์เดิม `fetchPackText` กับ fake fetch) — ยังไม่ได้ลอง sha256 ผิดกับ core จริง
+- ยังไม่ได้รัน UI test (FlaUI) ของสองฟีเจอร์นี้ · ยังไม่ได้ build ตัวติดตั้ง/ทดสอบบนเครื่องจริง
+- ข้อจำกัดที่รู้: ตัวพิมพ์ใหญ่ใน `/SU` ไม่ขึ้นรายการ (เหมือนเว็บที่ regex เป็น a-z เท่านั้น) — พิมพ์เล็กเพื่อดูรายการ
+
+### ไฟล์ที่แตะ
+`apps/windows/src/Mimi.Core/Chat/Mentions.cs`, `Protocol/Models.cs`, `ViewModels/ChatViewModel.cs`,
+`Hub/Catalog.cs`, `Hub/Entities.cs`, `Strings/{th,en}.json`, `apps/windows/src/Mimi.App/Views/ChatView.Composer.cs`,
+`Views/ManagePage.cs`, `tests/Mimi.Core.Tests/{PackLinkTests,ViewModelTests,ElectronParityTests}.cs`,
+`apps/windows/README.md`, `docs/native/feature-inventory.md`, `CHANGELOG.md`
+
+## รอบที่ 16 (2026-12-03) — เริ่มข้อ 3 (Teams), 5 (browser extension), 8 (linter ใน CI) · **ยังไม่ commit / push / deploy**
+
+เจ้าของตัดสินในรอบนี้: **(3)** ทำ groundwork ของ Teams ก่อน ยังไม่ตัดสิน hosted/billing · **(5)** ทำขั้น 1–4 ของ
+`docs/browser-lending.md` เลย · **(8)** อนุญาตโหลดแพ็กเกจสำหรับ linter
+
+### สถานะ/ตรวจสอบ
+- `npm run typecheck` ผ่าน · `npm run lint` ผ่าน (0 error, 46 warning ของ unused binding เดิม — ตั้งให้เป็น warning
+  เพื่อไม่บล็อก CI; ค่อยเก็บทีหลัง) · `npm test` **984/984** · `Mimi.Core.Tests` **369/369**
+- **เมนูคลิกขวาของแอป C# (2026-12-03/04 ต่อ)**: check แล้วพบ WebView2 ของเทอร์มินัล/VRM ปิด `AreDefaultContextMenusEnabled`
+  (ไม่มีเมนูเลย) — เปลี่ยนเป็นเปิด + กรองคำสั่งใน `Controls/WebContextMenu.cs` ตาม `Mimi.Core/Desktop/TextContextMenu.cs`
+  (ตัด/คัดลอก/วาง/เลือกทั้งหมด; เบราว์เซอร์เพิ่ม ย้อน/ถัดไป/โหลดใหม่/ลิงก์; ที่เหลือกดแล้วไม่โชว์) · เจ้าของยืนยันว่า control ของ WinUI
+  ก็ไม่โชว์เมนูเช่นกัน จึงใส่ `MenuFlyout` ร่วมใน `App.xaml`/`App.xaml.cs` ให้ทุก TextBox/RichEditBox/PasswordBox/TextBlock/
+  RichTextBlock (สร้างรายการตอนเปิดตาม target, รหัสผ่านไม่ให้คัดลอก/ตัด) + คีย์ `common.{copy,cut,paste,select_all}` th/en ·
+  เมนูข้อความเพิ่ม "คัดลอกข้อความที่เลือก" (`Controls/MessageText.cs`, `Views/ChatView.xaml.cs`, คีย์ `chat.copy_selection`) ·
+  **ลิมิตไฟล์**: `chat-send` เคย `slice(0,20)` แบบเงียบ → เปลี่ยนเป็น `MAX_CHAT_ATTACHMENTS=100` ใน `chat/attachments.ts` และ error
+  ชัดเจนเมื่อเกิน (`server/chat-api.ts`), อัปเดต `docs/native/api-contract.md` + เทสต์ใหม่ใน `chat-server.test.ts` ·
+  `Mimi.Core.Tests` **398/398** · build App x64 0 error 0 warning
+- **QoL 10 ข้อ (2026-12-04)**: (1) toggle `mimi.suggestReplies` กันข้อความแนะนำใส่ช่องพิมพ์ · (2) toggle `mimi.ctrlEnterQueue`
+  + ปุ่ม ⌃↵ ในช่องพิมพ์สลับ Enter/Ctrl+Enter · (3)(4) `session-update` frame ใหม่ + migration `030-session-organization.sql`
+  (`pinned`, `archived`, `is_chapter`, `parent_id`) ให้ rename/unread/pin/archive/chapter/nest/**fork** (`core.forkSession` คัดลอกข้อความ)
+  · (5) เมนูข้อความเพิ่ม quote/attach selection · (6) chapter แสดงเป็น 📖 ในเมนู session · (7) `AppConfig.KeepAwake` +
+  `Win32.SetThreadExecutionState` · (8) รายการแชตแบ่ง section ตาม workingFolder ของ agent (header เฉพาะเมื่อมี >1 section) ·
+  (9) Workspace มี pane "Changes" (`git status --porcelain`, copy / ส่งเข้าแชต) · (10) การ์ด connector ในตั้งค่า ·
+  `Mimi.Core.Tests` **398/398** · typecheck ผ่าน · build App x64 0 error 0 warning · node เต็ม **994/995**
+  (เทสต์จริง Firefox ล้มเพราะ local-network guard ในเครื่องนี้ ไม่เกี่ยวกับการเปลี่ยนแปลง; migration v14 → 30 แก้แล้วโดยให้เทสต์
+  drop คอลัมน์ใหม่ของ session ด้วย)
+- **ข้อจำกัดที่เหลือของ QoL ทำต่อแล้ว (2026-12-04)**: fork ตอนนี้ `attachments.clone()` ไฟล์ของข้อความด้วย (เทสต์ใน `chat-server.test.ts`
+  ตรวจ id ใหม่) · chapter มีรายการกดข้ามใน status panel (`Views/ChatView.Stage.cs`) · Workspace → Changes มีปุ่ม "ดู diff"
+  (`git diff --stat` + `git diff`, จำกัด 30k ตัวอักษร) · หัวแชตมีปุ่ม 🔌 แสดง connector ที่มี/เชื่อมต่อแล้ว ·
+  `Mimi.Core.Tests` **398/398** · build x64 0 error 0 warning · **ยังไม่ได้ลองกดด้วยเมาส์จริง**
+- โฟลเดอร์ยังไม่ใช่ git repo → ยังไม่ commit/push และยังไม่ build ตัวติดตั้ง/ deploy เหมือนรอบ 15
+- **ยังไม่ได้ลองกับเบราว์เซอร์จริง** (Chrome/Edge/Firefox), ยังไม่ได้รัน native host จากแพ็กที่ติดตั้ง,
+  ยังไม่ได้กด Lend ใน popup จริง
+
+### สิ่งที่ทำ
+**Teams (ข้อ 3 — groundwork เท่านั้น)**
+- `ChannelKind` มี `teams` · migration `029-channel-teams.sql` (สร้างตาราง `channel_links` ใหม่เพราะ SQLite แก้ CHECK ไม่ได้,
+  user_version 28→29 — อัปเดต expectation ใน `db.test.ts`, `chat-media.test.ts`) · `bridge.create/receive/claim`
+  รับ teams · `views()` โชว์ `TEAMS_PENDING` · `server.ts` send ปฏิเสธ teams ชัดเจน · Hub ของ C# มีปุ่ม "เชื่อม Teams"
+  พร้อมคำแปล th/en · เทสต์ pairing ตามตัวใน `channels.test.ts`
+- **ยังไม่มี transport** — ต้องตัดสิน hosted/billing (บอทต้องมี HTTPS สาธารณะ) ก่อนเชื่อมจริง; ตามกติกาเดิม
+  คำขออนุญาตต้องตอบในแอป ไม่ใช่จากแชตภายนอก
+
+**Browser extension (ข้อ 5 — ตามสเปก 4 ขั้น)**
+- `extension/`: MV3 โค้ดร่วม 3 manifest (Chrome/Edge ใช้ `key` เดียวกัน → id คงที่, Firefox ใช้ id ของตัวเอง),
+  `background.js`, `content.js` (ref/label แบบเดิม + mark `data-mimi-secret`), popup แจ้งสถานะ/ปุ่มหยุดยืม, README
+- `packages/pc-agent/src/browser-lending/`: `framing.ts` (native messaging 32-bit), `relay.ts` (localhost + token,
+  ต้อง auth แล้วกด Lend ก่อนส่งคำสั่ง), `native-host.ts`, `install.ts` (registry HKCU 3 เบราว์เซอร์ + `.cmd` wrapper
+  ที่รันด้วย `node` หรือ `ELECTRON_RUN_AS_NODE` ในแอปที่ติดตั้ง), `tools.ts` (`browser_borrow_*` 8 ตัว)
+- กติกา: `alwaysAsk` ทุกตัว (ทั้ง spec และ `isAlwaysAskTool` ใน shared), `untrustedInput`, **ไม่** `allowWithShell`,
+  ไม่ถูกบังคับใส่ browser profile ของ agent (`executor.ts`) · เทสต์: framing/relay/tools/manifest/snapshot ด้วย DOM จำลอง
+- `scripts/{build-win,build-mac,build-win-native}.mjs` คัด extension ไป `browser-extension/` · `docs/browser-lending.md`,
+  `docs/plugins.md`, `CHANGELOG.md` อัปเดตแล้ว
+- **ต่อจากรอบนี้ (2026-12-03 ต่อ):** แอป C# (`App.StartPcAgent` → `EnsureBrowserLendingHost`) และ Electron
+  (`remote.cjs startPcAgent`) เรียก `install.ts` เองครั้งแรกที่ connect PC แล้ว — กันซ้ำด้วยไฟล์ `.cmd`,
+  ล้มเหลวแล้วลองใหม่ได้, มี toast/notification · เพิ่ม `BrowserLending.cs` + เทสต์ C# · `browser_borrow_press`
+  สำหรับ Enter เรียก `form.requestSubmit()` ถ้าหน้าไม่ได้จัดการคีย์ (เทสต์ 2 ตัว) · `Mimi.Core.Tests` 370/370,
+  App x64 build 0/0
+- **ทำต่อ (2026-12-03 อีกช่วง):** เจ้าของตัดสินใช้ **geckodriver** และอนุญาตติดตั้ง Firefox — ติดตั้ง Firefox จริง
+  + geckodriver 0.37.1 (ตรวจ SHA-256) แล้ว · เพิ่ม `browser/geckodriver.ts`, `browser/firefox-session.ts`
+  (`FirefoxSession` ใช้ method ชุดเดียวกับ `BrowserSession`, เลือกด้วย `MIMI_BROWSER_ENGINE=firefox`),
+  `scripts/fetch-geckodriver.mjs` + คัด binary ใน `build-win`/`build-win-native`, ส่ง path/engine ให้ PC agent
+  จาก C# และ Electron, `AgentBrowser` เปิด Firefox ได้ · เทสต์ fake WebDriver 6 ตัว + **เทสต์จริงกับ Firefox**
+  (open/snapshot/type/click/tabs/screenshot/check) ผ่าน · `npm test` 993/993, `Mimi.Core.Tests` 370/370
+- **ยังไม่ทำ:** ทดสอบ extension จริง 3 เบราว์เซอร์, ขึ้น store, full-page/JPEG screenshot ของ Firefox (CDP-only—
+  ตอนนี้ได้ PNG viewport) · บางเว็บที่ใช้ custom key handler อาจยังต้องให้ผู้ใช้กด Enter เองในหน้าต่างจริง
+
+**Linter (ข้อ 8)**
+- โหลด `eslint@^9` + `typescript-eslint@^8` เป็น devDependency (lockfile อัปเดต; version 0.9.1→0.10.0 ด้วย) ·
+  `eslint.config.js`, `npm run lint` / `lint:fix` · step ใหม่ใน `.github/workflows/test.yml` หลัง typecheck
+- รัน `node scripts/third-party-notices.mjs` แล้วตาม `CONTRIBUTING.md` (devDependency ถูกข้ามโดยสคริปต์)
+
 ## รอบที่ 15 (2026-12-01 ค่ำ) — v0.10.0 ขึ้น GitHub แล้ว · **ยังไม่ได้ปล่อย release และยังไม่ได้ deploy**
 
 อ่านหัวข้อนี้ก่อน · คำว่า "ยังไม่ commit / push" ในรอบที่ 13–14 เป็นสถานะก่อนรอบนี้

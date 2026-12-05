@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { restrictFileToOwner } from '../app/file-perms.ts';
 
 interface ApiCredential {
   type: 'api';
@@ -52,7 +53,10 @@ export class AuthStore {
 
   private save(): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const existed = fs.existsSync(this.file);
     fs.writeFileSync(this.file, JSON.stringify(this.credentials, null, 2), { mode: 0o600 });
+    // On Windows mode 0600 is a no-op; lock the new file down with an ACL instead.
+    if (!existed) restrictFileToOwner(this.file);
   }
 
   get(provider: string): string | undefined {

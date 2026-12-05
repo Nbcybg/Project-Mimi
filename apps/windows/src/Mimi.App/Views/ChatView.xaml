@@ -130,8 +130,15 @@
                     <TextBlock Text="{x:Bind Who}" FontSize="12" Foreground="{StaticResource MimiWarnBrush}" FontWeight="SemiBold" />
                     <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
                     <TextBlock Text="{x:Bind Detail}" Style="{StaticResource MimiCaption}" MaxLines="4" IsTextSelectionEnabled="True" />
+                    <!-- Sending mail: show the draft itself. "Always allow" is hidden by CanGrant. -->
+                    <StackPanel Spacing="4" Visibility="{x:Bind local:ChatView.Show(IsEmail)}">
+                        <TextBlock Text="{x:Bind MailTo}" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
+                        <TextBlock Text="{x:Bind MailBody}" IsTextSelectionEnabled="True" TextWrapping="Wrap" MaxLines="12" Foreground="{StaticResource MimiInkBrush}" />
+                        <TextBlock Text="{x:Bind MailAttachments}" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
+                        <TextBlock Text="{x:Bind local:ChatView.MailConfirmHint()}" Style="{StaticResource MimiCaption}" Foreground="{StaticResource MimiWarnBrush}" />
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Button Content="{x:Bind local:ChatView.WordAllowOnce()}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnAllowOnce" AutomationProperties.AutomationId="AllowOnce" />
+                        <Button Content="{x:Bind AllowLabel}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnAllowOnce" AutomationProperties.AutomationId="AllowOnce" />
                         <DropDownButton Content="{x:Bind local:ChatView.WordAllowMore()}" Visibility="{x:Bind CanGrant}">
                             <DropDownButton.Flyout>
                                 <MenuFlyout>
@@ -141,7 +148,7 @@
                                 </MenuFlyout>
                             </DropDownButton.Flyout>
                         </DropDownButton>
-                        <Button Content="{x:Bind local:ChatView.WordDeny()}" Tag="{x:Bind}" Click="OnDeny" />
+                        <Button Content="{x:Bind DenyLabel}" Tag="{x:Bind}" Click="OnDeny" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -174,7 +181,7 @@
     <Grid RowDefinitions="Auto,*,Auto,Auto">
         <StackPanel x:Name="ChatHeader">
             <!-- The session on screen, its context meter, and the chat's menu. -->
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="4" Padding="12,5,6,5" Background="{StaticResource MimiPanelBrush}"
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="4" Padding="12,5,6,5" Background="{StaticResource MimiPanelBrush}"
                   BorderBrush="{StaticResource MimiLineBrush}" BorderThickness="0,0,0,1">
                 <StackPanel VerticalAlignment="Center" Spacing="2">
                     <TextBlock AutomationProperties.AutomationId="SessionLabel" Text="{x:Bind ViewModel.SessionLabel, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextTrimming="CharacterEllipsis" />
@@ -195,7 +202,13 @@
                         <MenuFlyout x:Name="SessionsMenu" Opening="OnSessionsOpening" />
                     </DropDownButton.Flyout>
                 </DropDownButton>
-                <Button x:Name="ChatMenuButton" Grid.Column="5" Style="{StaticResource MimiHeaderButton}" Content="&#xE712;" AutomationProperties.AutomationId="ChatMenuButton"
+                <DropDownButton x:Name="ConnectorButton" Grid.Column="5" Content="🔌" FontSize="12" Padding="8,4" AutomationProperties.AutomationId="ConnectorButton"
+                                tr:Tr.Tip="chat.connectors">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout x:Name="ConnectorMenu" Opening="OnConnectorMenuOpening" />
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <Button x:Name="ChatMenuButton" Grid.Column="6" Style="{StaticResource MimiHeaderButton}" Content="&#xE712;" AutomationProperties.AutomationId="ChatMenuButton"
                         tr:Tr.Name="chat.chat_options" tr:Tr.Tip="chat.chat_options">
                     <Button.Flyout>
                         <MenuFlyout x:Name="ChatMenu" Opening="OnChatMenuOpening" />
@@ -312,7 +325,10 @@
                     <TextBox Grid.Column="2" x:Name="Composer" AutomationProperties.AutomationId="Composer" tr:Tr.Name="chat.type_a_message_2"
                              tr:Tr.Placeholder="chat.type_a_message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160" BorderThickness="0" Background="Transparent"
                              PreviewKeyDown="OnComposerKey" IsSpellCheckEnabled="False" FontFamily="XamlAutoFontFamily" />
-                    <Button Grid.Column="3" x:Name="EmojiButton" Content="🙂" Background="Transparent" BorderThickness="0" Padding="6,4" VerticalAlignment="Bottom"
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Bottom">
+                    <ToggleButton x:Name="QueueToggle" Content="⌃↵" Width="30" Height="30" CornerRadius="15" Padding="0"
+                                  FontSize="12" tr:Tr.Tip="chat.ctrl_enter_toggle" Click="OnQueueToggle" />
+                    <Button x:Name="EmojiButton" Content="🙂" Background="Transparent" BorderThickness="0" Padding="6,4" VerticalAlignment="Bottom"
                             tr:Tr.Name="common.emoji" tr:Tr.Tip="chat.emoji_or_press_win">
                         <Button.Flyout>
                             <Flyout x:Name="EmojiFlyout" Placement="Top">
@@ -320,6 +336,7 @@
                             </Flyout>
                         </Button.Flyout>
                     </Button>
+                    </StackPanel>
                     <Grid x:Name="SendHost" Grid.Column="4" VerticalAlignment="Bottom">
                         <Button x:Name="SendButton" AutomationProperties.AutomationId="SendButton" Style="{StaticResource AccentButtonStyle}" Content="&#xE724;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                 Width="40" Height="40" CornerRadius="20" Padding="0" tr:Tr.Name="chat.send" Command="{x:Bind ViewModel.SendCommand}" IsEnabled="{x:Bind ViewModel.CanSend, Mode=OneWay}"

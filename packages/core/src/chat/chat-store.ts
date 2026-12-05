@@ -22,6 +22,12 @@ export interface Session {
   lastMessageAt: string;
   /** When the user last opened this session; null until then (shows as unread/new). */
   readAt: string | null;
+  pinned: boolean;
+  archived: boolean;
+  /** A session marked as a chapter of its chat (quick navigation in the app). */
+  isChapter: boolean;
+  /** Parent session when nested; null at the top level. */
+  parentId: number | null;
 }
 
 interface ChatRow {
@@ -41,6 +47,10 @@ interface SessionRow {
   created_at: string;
   last_message_at: string;
   read_at: string | null;
+  pinned: number;
+  archived: number;
+  is_chapter: number;
+  parent_id: number | null;
 }
 
 const toChat = (row: ChatRow): Chat => ({
@@ -60,6 +70,10 @@ const toSession = (row: SessionRow): Session => ({
   createdAt: row.created_at,
   lastMessageAt: row.last_message_at,
   readAt: row.read_at,
+  pinned: row.pinned === 1,
+  archived: row.archived === 1,
+  isChapter: row.is_chapter === 1,
+  parentId: row.parent_id,
 });
 
 /**
@@ -280,6 +294,33 @@ export class ChatStore {
   /** The user opened this session: everything up to now counts as read. */
   markRead(sessionId: number): void {
     this.db.prepare(`UPDATE sessions SET read_at = ? WHERE id = ?`).run(this.now().toISOString(), sessionId);
+    this.changed();
+  }
+
+  /** The user wants this session to stay "ใหม่" until they open it. */
+  markUnread(sessionId: number): void {
+    this.db.prepare(`UPDATE sessions SET read_at = NULL WHERE id = ?`).run(sessionId);
+    this.changed();
+  }
+
+  /** Pin/archive/chapter/nest are flags of a session, not of a chat. */
+  organize(
+    sessionId: number,
+    change: { pinned?: boolean; archived?: boolean; isChapter?: boolean; parentId?: number | null },
+  ): void {
+    const session = this.getSession(sessionId);
+    if (!session) return;
+    const parentId = change.parentId === undefined ? session.parentId : change.parentId;
+    if (parentId === sessionId || (parentId !== null && !this.getSession(parentId))) return;
+    this.db
+      .prepare(`UPDATE sessions SET pinned = ?, archived = ?, is_chapter = ?, parent_id = ? WHERE id = ?`)
+      .run(
+        change.pinned === undefined ? (session.pinned ? 1 : 0) : change.pinned ? 1 : 0,
+        change.archived === undefined ? (session.archived ? 1 : 0) : change.archived ? 1 : 0,
+        change.isChapter === undefined ? (session.isChapter ? 1 : 0) : change.isChapter ? 1 : 0,
+        parentId,
+        sessionId,
+      );
     this.changed();
   }
 

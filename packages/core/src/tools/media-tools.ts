@@ -9,7 +9,7 @@ import type { ModelInfo, ModelRef } from '../providers/registry.ts';
 import type { MediaKind, ModelSelection, ModelService, VideoModel } from '../providers/routing.ts';
 import type { UsageLogger } from '../usage/logger.ts';
 import { allowedPath, kindOfFile } from '../workflows/file-nodes.ts';
-import { assertPublicUrl } from '../workflows/net-guard.ts';
+import { safeFetch } from '../workflows/net-guard.ts';
 import { defineTool, type ToolContext, type ToolDefinition } from './registry.ts';
 
 /**
@@ -116,29 +116,30 @@ export function createMediaTools(deps: MediaToolDeps): ToolDefinition<any>[] {
       durationMs: Date.now() - startedAt,
     });
 
-  /** Downloads a public link (no local network), following a few redirects by hand. */
+  /** Downloads a public link (no local network), with every redirect checked and pinned. */
   const download = async (url: string, signal?: AbortSignal): Promise<{ data: Buffer; mime: string; name: string }> => {
-    const fetchFn = deps.fetchFn ?? fetch;
-    let current = new URL(url);
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      if (current.protocol !== 'https:' && current.protocol !== 'http:') throw new Error('Only http(s) links can be sent.');
-      if (!deps.fetchFn) await assertPublicUrl(current.toString());
-      const response = await fetchFn(current, { redirect: 'manual', signal: signal ?? AbortSignal.timeout(60_000) });
-      const location = response.headers.get('location');
-      if (response.status >= 300 && response.status < 400 && location) {
-        current = new URL(location, current);
-        continue;
-      }
-      if (!response.ok) throw new Error(`${current.host} answered HTTP ${response.status}`);
-      const declared = Number(response.headers.get('content-length') ?? 0);
-      if (declared > MAX_ATTACHMENT_BYTES) throw new Error('The file is larger than 25 MB.');
-      const data = Buffer.from(await response.arrayBuffer());
-      const mime = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-      const fromHeader = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get('content-disposition') ?? '')?.[1];
-      const name = decodeURIComponent(fromHeader ?? path.basename(current.pathname)) || 'download';
-      return { data, mime: mime || kindOfFile(name).mime, name };
-    }
-    throw new Error('Too many redirects.');
+    if (new URL(url).protocol !== 'https:' && new URL(url).protocol !== 'http:') throw new Error('Only http(s) links can be sent.');
+    let final = new URL(url);
+    const response = await safeFetch(
+      url,
+      { signal: signal ?? AbortSignal.timeout(60_000) },
+      {
+        maxRedirects: MAX_REDIRECTS,
+        // The address a redirect chain ends on decides the file's fallback name.
+        onTarget: (target) => {
+          final = target;
+        },
+        ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
+      },
+    );
+    if (!response.ok) throw new Error(`${final.host} answered HTTP ${response.status}`);
+    const declared = Number(response.headers.get('content-length') ?? 0);
+    if (declared > MAX_ATTACHMENT_BYTES) throw new Error('The file is larger than 25 MB.');
+    const data = Buffer.from(await response.arrayBuffer());
+    const mime = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+    const fromHeader = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get('content-disposition') ?? '')?.[1];
+    const name = decodeURIComponent(fromHeader ?? path.basename(final.pathname)) || 'download';
+    return { data, mime: mime || kindOfFile(name).mime, name };
   };
 
   const sendFile = defineTool({

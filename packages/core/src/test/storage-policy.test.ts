@@ -73,6 +73,10 @@ test('chat CSV keeps messages and expired media as rows, not as files', () => {
   assert.match(all.csv, /"แมวที่บ้าน"/);
   assert.match(all.csv, /expired_attachments/);
   assert.match(all.csv, /"cat\.png \(image\/png, 10 bytes\)"/);
+  // Excel treats a cell that starts with =, +, -, @, a tab or CR as a formula; chat text is
+  // marked as text so an export cannot run on the machine that opens it.
+  db.prepare(`INSERT INTO messages (thread, trace_id, agent, role, content, text) VALUES ('thread-1', 'trace', 'mimi', 'user', '"=cmd|''/c calc''!A0"', '=cmd|''/c calc''!A0')`).run();
+  assert.match(chatCsv(db)!.csv, /"'=cmd\|'\/c calc'!A0"/);
   assert.equal(chatCsv(db, 999), null);
   const one = chatCsv(db, chatId)!;
   assert.equal(one.filename.startsWith(`mimi-chat-${chatId}-`), true);

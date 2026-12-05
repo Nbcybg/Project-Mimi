@@ -15,6 +15,7 @@ import type {
   WorkflowView,
 } from '@mimi/shared';
 import type { ImportedConnectors } from '../connectors/imported.ts';
+import { assertPublicUrl } from '../workflows/net-guard.ts';
 import { AGENT_NAME, WORKFLOW_NAME } from '../workflows/workflow-store.ts';
 import { compareVersions } from './versions.ts';
 
@@ -365,6 +366,15 @@ export async function fetchPackText(url: string, sha256?: string, fetchFn: typeo
     throw new Error(`"${url}" is not a URL`);
   }
   if (parsed.protocol !== 'https:') throw new Error('a pack URL must use https');
+  // On the real transport the address is also checked: a pack URL the user pasted is fine,
+  // a pack that points into this machine's own network is not.
+  if (fetchFn === fetch) {
+    try {
+      await assertPublicUrl(parsed.toString());
+    } catch {
+      throw new Error('a pack URL must be on the public internet, not this machine\'s network');
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {

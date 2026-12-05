@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { embedMany, generateText } from 'ai';
-import type { AgentEvent, CalendarChangeView, ConnectorRuntime, HistoryMessage, Notification, ToolContext, WorkflowRunResult } from '@mimi/shared';
+import type { AgentEvent, CalendarChangeView, ConnectorRuntime, HistoryMessage, Notification, TeamTaskView, ToolContext, WorkflowRunResult } from '@mimi/shared';
 import { type AgentDefinition, AgentCatalog, saveAgent, shellPolicyOf } from './agents/loader.ts';
 import type { AppSettings } from './app/app-settings.ts';
 import { SecretStore } from './app/secrets.ts';
@@ -17,7 +17,7 @@ import {
   PROMPTS,
 } from './chat/attachments.ts';
 import { ToolFileExecutor } from './chat/tool-files.ts';
-import { ChatStore } from './chat/chat-store.ts';
+import { ChatStore, type Session } from './chat/chat-store.ts';
 import { ChatEngine } from './chat/engine.ts';
 import { ConnectorRegistry } from './connectors/registry.ts';
 import { ConnectorRuntimeImpl } from './connectors/runtime.ts';
@@ -50,6 +50,7 @@ import { MemoryFiles } from './memory/files.ts';
 import { describeCompaction, PostTurnJobs } from './memory/post-turn.ts';
 import { MemoryStore } from './memory/store.ts';
 import { MemoryWriter } from './memory/writer.ts';
+import { TeamBoard } from './mesh/board.ts';
 import { MeshRouter } from './mesh/router.ts';
 import { MicrosoftAuth } from './microsoft/auth.ts';
 import { outlookListUnread, outlookMarkRead } from './microsoft/tools.ts';
@@ -157,6 +158,8 @@ export interface CoreListeners {
   oauthChanged?: () => void;
   /** Calendar subscription or delta state changed (broadcast to open screens). */
   calendarChanged?: () => void;
+  /** One node of the team board changed (broadcast to open screens). */
+  teamTask?: (task: TeamTaskView) => void;
 }
 
 export interface CoreOptions {
@@ -169,6 +172,8 @@ export interface CoreOptions {
   catalog?: ModelCatalog;
   models?: ModelService;
   runtimes?: RuntimeService;
+  /** Tests point connector calls at a fake fetch instead of the net-guard transport. */
+  connectorFetch?: typeof fetch;
   /** Tests point the messengers somewhere else. */
   telegram?: { apiBase?: string; pollSeconds?: number; retryMs?: number };
   slack?: { apiBase?: string; retryMs?: number };
@@ -212,6 +217,8 @@ export interface Core {
   localSkills(): Skill[];
   /** Skills MCP servers offer, and the user's approvals of them. */
   mcpSkills: McpSkillStore;
+  /** Lifecycle hooks (`user/hooks.json`): the management screen reads and replaces the whole list. */
+  hooks: HookEngine;
   /** Starts or stops reading bots after the Telegram listeners changed. */
   syncTelegram(): void;
   /** Deletes an agent's own browser profile (logins, cookies) from the computer that has it. */
@@ -281,6 +288,8 @@ export interface Core {
   chatTriggers(chatId: number, text: string, attachmentIds?: string[]): { consumed: boolean; run(): void };
   /** Stores a user message in a chat without an agent turn (a chat trigger took it). */
   postUserMessage(chatId: number, text: string, attachmentIds?: string[]): { sessionId: number; id: number; createdAt: string };
+  /** Copies a session's messages into a new one (optionally up to `messageId`), nested under the original. */
+  forkSession(sessionId: number, messageId?: number): Session;
   /** Runs a workflow by hand with optional input; returns every node's input and output. */
   runWorkflow(agent: string, name: string, input?: JsonValue, options?: { pins?: boolean; eventId?: string }): Promise<WorkflowRunResult>;
   /** Runs again from one node with the input it got in a stored run; earlier nodes keep that run's outputs. */
@@ -303,9 +312,13 @@ export interface Core {
   compactor: Compactor;
   jobs: PostTurnJobs;
   mesh: MeshRouter;
+  /** The durable team work board (plan 2026-12-01, item 1). */
+  teamBoard: TeamBoard;
   triggers: TriggerStore;
   scheduler: Scheduler;
   deps: AgentLoopDeps;
+  /** Recent model calls, for the "which model answered" audit in clients. */
+  usage: UsageLogger;
   listeners: CoreListeners;
   /** One user turn: compaction check, the agent run (and any handoffs), then the background jobs. */
   runTurn(input: RunInput): AsyncGenerator<AgentEvent>;
@@ -403,6 +416,7 @@ export async function createCore(
       registry,
       () => options.app?.presets ?? {},
     );
+  models.failover?.configure(options.app?.fallback.models ?? [], (options.app?.fallback.cooldownSeconds ?? 60) * 1000);
 
   const db = openDb(config.dbPath);
   const messages = new MessagesRepo(db);
@@ -508,8 +522,12 @@ export async function createCore(
   triggers.onChange = (trigger) => triggerFiles.write(trigger);
   triggers.onDelete = (id) => triggerFiles.remove(id);
   const triggerSync = triggerFiles.reconcile(triggers);
-  const mesh = new MeshRouter({ db, agents, messages, settings: settings.mesh });
   const listeners: CoreListeners = {};
+  const teamBoard = new TeamBoard(db, (task) => listeners.teamTask?.(task));
+  const pausedTeamTasks = teamBoard.reconcile();
+  if (pausedTeamTasks > 0) console.error(`team: paused ${pausedTeamTasks} task(s) left running by the last shutdown; resume or cancel them.`);
+  const mesh = new MeshRouter({ db, agents, messages, settings: settings.mesh });
+  mesh.attachBoard(teamBoard);
   // Filled by the server when it runs on a public address; a computer uses a loopback port.
   let oauthReceiver: ReceiverFactory | undefined;
 
@@ -623,7 +641,12 @@ export async function createCore(
     nativeKeys: connectorSpecs.map((spec) => spec.key),
   });
   for (const error of importedConnectors.load()) console.error(`imported connector skipped: ${error}`);
-  const connections = new ConnectorConnections({ dir: config.oauthDir, registry: connectorRegistry, secrets });
+  const connections = new ConnectorConnections({
+    dir: config.oauthDir,
+    registry: connectorRegistry,
+    secrets,
+    ...(options.connectorFetch ? { fetchFn: options.connectorFetch } : {}),
+  });
   // Google connectors reuse the OAuth accounts (and their refresh tokens); every other
   // service reads a connector connection, with the old vault/env names as a fallback.
   const connectorAuth: ConnectorAuthResolver = {
@@ -636,7 +659,12 @@ export async function createCore(
       return connections.resolve(connector, account);
     },
   };
-  const connectors = new ConnectorRuntimeImpl({ registry: connectorRegistry, auth: connectorAuth, retries: 1 });
+  const connectors = new ConnectorRuntimeImpl({
+    registry: connectorRegistry,
+    auth: connectorAuth,
+    retries: 1,
+    ...(options.connectorFetch ? { fetchFn: options.connectorFetch } : {}),
+  });
 
   // Assigned just below; tool calls only happen after this core is built.
   let mailWatch: MailWatch;
@@ -907,6 +935,8 @@ export async function createCore(
     overrides: settings.permission,
     alwaysLoad: () => options.app?.permissionGrants ?? {},
     alwaysSave: (grants) => options.app?.setPermissionGrants(grants),
+    // A peer's objection is a hard stop, not model advice: even an "always allow" grant fails.
+    blocked: (traceId) => teamBoard.pendingCount(traceId) > 0,
   });
   // Lifecycle hooks (`user/hooks.json`): the user's own code at the fixed moments of an agent's
   // life. mcp hooks call a tool of a connected MCP server; failures are noted, never fatal.
@@ -1396,7 +1426,7 @@ export async function createCore(
     // Approvals and long waits store the run; it finishes later, also after a restart.
     park: (parked) => {
       const id = parkedRuns.add(parked);
-      if (parked.wait.kind === 'approval') {
+      if (parked.wait.kind === 'approval' || parked.wait.kind === 'email') {
         const { chatId } = approvals.requestParked({ workflow: `${parked.workflow.agent}/${parked.workflow.name}`, agent: parked.wait.agent, text: parked.wait.text, timeoutMs: parked.wait.timeoutMs, runId: id });
         notify({ kind: 'approval', title: 'รออนุมัติ', body: parked.wait.text, agent: parked.wait.agent, ...(chatId !== undefined ? { chatId } : {}) });
       }
@@ -1695,6 +1725,41 @@ export async function createCore(
     if (attachmentIds.length > 0) attachments.link(attachmentIds, id);
     chats.touch(session.id);
     return { sessionId: session.id, id, createdAt: messages.get(id)?.createdAt ?? new Date().toISOString() };
+  }
+
+  function forkSession(sessionId: number, messageId?: number): Session {
+    const source = chats.getSession(sessionId);
+    if (!source) throw new Error(`Session #${sessionId} does not exist.`);
+    if (messageId !== undefined && !messages.get(messageId)) throw new Error(`Message #${messageId} does not exist.`);
+    const fork = chats.newSession(source.chatId, false);
+    chats.describe(fork.id, { title: `${source.title || `Session #${source.id}`} (fork)` });
+    chats.organize(fork.id, { parentId: source.id });
+    for (const row of messages.full(source.thread)) {
+      if (messageId !== undefined && row.id > messageId) break;
+      const id = messages.append({
+        thread: fork.thread,
+        traceId: row.traceId,
+        agent: row.agent,
+        role: row.role,
+        content: row.content,
+        text: row.text,
+        speech: row.speech,
+        context: row.context,
+      });
+      if (row.replyTo || row.forwardFrom || row.forwardChat) {
+        messages.setMeta(id, {
+          ...(row.replyTo ? { replyTo: row.replyTo } : {}),
+          ...(row.forwardFrom ? { forwardFrom: row.forwardFrom, forwardChat: row.forwardChat } : {}),
+        });
+      }
+      // Files must be cloned: the original message keeps its own copies.
+      const copies = (attachments.forMessages([row.id]).get(row.id) ?? [])
+        .map((file) => (file.deletedAt ? undefined : attachments.clone(file.id)))
+        .filter((copy): copy is string => copy !== undefined);
+      if (copies.length > 0) attachments.link(copies, id);
+    }
+    chats.touch(fork.id);
+    return chats.getSession(fork.id)!;
   }
 
   /** Finishes a stored run: its waiting node ends with `outcome`, the rest runs, history records it. */
@@ -2159,6 +2224,7 @@ export async function createCore(
     skills: currentSkills,
     localSkills,
     mcpSkills: mcpSkills!,
+    hooks,
     forgetBrowserProfile,
     syncTelegram: () => telegram.sync(),
     tools: toolPool,
@@ -2187,6 +2253,7 @@ export async function createCore(
     telegram,
     chatTriggers,
     postUserMessage,
+    forkSession,
     async runWorkflow(agent: string, name: string, input?: JsonValue, options?: { pins?: boolean; eventId?: string }): Promise<WorkflowRunResult> {
       const workflow = workflows.get(agent, name);
       if (!workflow) throw new Error(`No workflow "${name}" for agent "${agent}".`);
@@ -2237,6 +2304,7 @@ export async function createCore(
     compactor,
     jobs,
     mesh,
+    teamBoard,
     triggers,
     scheduler,
     mailWatch,
@@ -2245,6 +2313,7 @@ export async function createCore(
       if (!calendarFixed) calendarSync.setPublicUrl(url);
     },
     deps,
+    usage,
     listeners,
     runTurn,
     async fire(id: number, payload?: string): Promise<string> {

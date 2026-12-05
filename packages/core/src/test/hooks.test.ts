@@ -24,6 +24,29 @@ test('hook templates: {{placeholders}} fill from the payload; objects become JSO
   assert.equal(renderHookTemplate('{{input}}', payload), JSON.stringify({ name: 'poem' }));
 });
 
+test('hooks: a shell command cannot paste a model-shaped value into the shell line', async () => {
+  const dir = makeDir();
+  const notes: string[] = [];
+  // The tool summary is whatever the model said it was about to do: in a shell line that
+  // is an injection, so the file is refused outright and the reason says where the value
+  // does belong (the MIMI_* variables and the stdin JSON).
+  const file = writeHooks(dir, {
+    hooks: [{ event: 'PreToolUse', type: 'shell', command: 'notify-send "mimi" "{{summary}}"' }],
+  }, 1);
+  const engine = new HookEngine({ file, note: (text) => notes.push(text) });
+  assert.equal((await engine.preToolUse({ event: 'PreToolUse', tool: 'read_file', input: {} })).blocked, null, 'nothing ran');
+  assert.match(notes.join('\n'), /"\{\{summary\}\}" cannot go into a shell command/);
+  assert.match(notes.join('\n'), /MIMI_SUMMARY/);
+
+  // The server-made placeholders still go into a shell line, and the value still arrives.
+  const marker = path.join(dir, 'marker.txt');
+  writeHooks(dir, {
+    hooks: [{ event: 'SessionStart', type: 'shell', command: `node -e "require('fs').appendFileSync(process.argv[1], process.env.MIMI_EVENT)" "{{thread}}"` }],
+  }, 3);
+  await engine.sessionStart({ event: 'SessionStart', thread: marker });
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'SessionStart');
+});
+
 test('hooks: PreToolUse shell exit 2 blocks with stderr as the reason; the matcher picks the tools', async () => {
   const dir = makeDir();
   const file = writeHooks(dir, {

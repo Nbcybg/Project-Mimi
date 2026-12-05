@@ -3,12 +3,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:tr="using:Mimi.App.Controls"
+    xmlns:controls="using:Mimi.App.Controls"
     xmlns:vm="using:Mimi.Core.ViewModels"
     xmlns:local="using:Mimi.App.Views">
     <!-- The web app's side panel (index.html aside.side): hello, search, chats with their tabs, the pages, the PC agent. -->
     <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Padding="14,0,16,8">
-            <controls:OrnamentView xmlns:controls="using:Mimi.App.Controls" Kind="Orb" Width="58" Height="58" />
+            <controls:OrnamentView Kind="Orb" Width="58" Height="58" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                 <TextBlock x:Name="HelloText" FontSize="24" FontWeight="Bold" Foreground="{StaticResource MimiInkBrush}" TextWrapping="Wrap" />
                 <TextBlock tr:Tr.Text="chatlist.what_can_mimi_help_with" FontSize="13" Foreground="{StaticResource MimiMutedBrush}" TextWrapping="Wrap" />
@@ -75,8 +76,14 @@
                     <Setter Property="CornerRadius" Value="22" />
                 </Style>
             </ListView.ItemContainerStyle>
+            <ListView.Resources>
+                <DataTemplate x:Key="ChatSectionTemplate" x:DataType="vm:ChatRow">
+                    <TextBlock Text="{x:Bind Section}" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60"
+                               Foreground="{StaticResource MimiAccentTextBrush}" Margin="4,8,4,2" />
+                </DataTemplate>
+            </ListView.Resources>
             <ListView.ItemTemplate>
-                <DataTemplate x:DataType="vm:ChatRow">
+                <DataTemplate x:Key="ChatRowTemplate" x:DataType="vm:ChatRow">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Padding="12,11" CornerRadius="22" Background="{StaticResource MimiPanelBrush}"
                           BorderBrush="{StaticResource MimiLineSoftBrush}" BorderThickness="1" AutomationProperties.Name="{x:Bind Title}">
                         <local:Avatar Path="{x:Bind Avatar}" Initial="{x:Bind Initial}" Size="46" />
@@ -100,7 +107,12 @@
                    Style="{StaticResource MimiCaption}" TextWrapping="Wrap" TextAlignment="Center" Margin="24,20" VerticalAlignment="Top" />
         <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Visibility="{x:Bind ViewModel.ShowJobs, Mode=OneWay}">
             <StackPanel Spacing="6" Padding="12,2,12,6" MaxWidth="430">
+                <!-- ลูกแก้วใหญ่กลางพื้นที่ว่าง แล้วคำแนะนำสั้น ๆ + การ์ดงาน 2×2 (เจ้าของเลือก layout นี้ 2026-12-05) -->
+                <controls:OrnamentView Kind="Orb" Width="116" Height="116" HorizontalAlignment="Center" Margin="0,4,0,4"
+                                        AutomationProperties.AutomationId="EmptyOrb" />
                 <TextBlock x:Name="EmptyTitle" tr:Tr.Text="chatlist.start_with_a_job_you_want" Style="{StaticResource MimiSectionTitle}" HorizontalAlignment="Center" Margin="0" />
+                <TextBlock tr:Tr.Text="chatlist.choose_a_job_or_type" Style="{StaticResource MimiCaption}" HorizontalAlignment="Center"
+                           TextAlignment="Center" TextWrapping="Wrap" MaxWidth="360" Margin="0,0,0,4" />
                 <Grid x:Name="JobCards" ColumnDefinitions="*,*" ColumnSpacing="10" RowSpacing="10" />
                 <Button x:Name="EmptySetup" AutomationProperties.AutomationId="EmptySetupButton" tr:Tr.Content="chatlist.start_setup_3_steps" Click="OnSetup"
                         Style="{StaticResource MimiGhostButton}" FontSize="12" HorizontalAlignment="Center" />

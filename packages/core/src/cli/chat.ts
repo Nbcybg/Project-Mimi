@@ -10,6 +10,7 @@ import { describeCompaction } from '../memory/post-turn.ts';
 import { CliBroker } from '../permissions/cli-broker.ts';
 import { formatModelRef, parseModelRef } from '../providers/registry.ts';
 import { formatMemoryEntry, formatMemoryList, formatModelList, MEMORY_NOTE } from './commands.ts';
+import { modelSwitchText } from './format.ts';
 import { LineReader } from './line-reader.ts';
 
 const HELP = `Commands:
@@ -48,6 +49,7 @@ class Renderer {
     else if (event.type === 'tool-call') this.line(`${tag} tool ${event.call.name} ${preview(event.call.input, 120)}`);
     else if (event.type === 'tool-result' && !event.result.ok) this.line(`${tag} failed: ${preview(event.result.output, 120)}`);
     else if (event.type === 'permission-decision' && !event.decision.allow) this.line(`${tag} permission ${event.decision.reason}`);
+    else if (event.type === 'model-switch') this.line(`${tag} model ${modelSwitchText(event)}`);
     else if (event.type === 'run-finish') this.line(`${tag} done (${event.reason}, $${event.usage.costUsd.toFixed(5)})`);
   }
 
@@ -75,6 +77,9 @@ class Renderer {
         break;
       case 'permission-decision':
         if (!event.decision.allow) this.line(`  [permission ${event.decision.reason}]`);
+        break;
+      case 'model-switch':
+        this.line(`  [model ${modelSwitchText(event)}]`);
         break;
       case 'run-finish': {
         const { usage } = event;

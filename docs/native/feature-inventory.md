@@ -23,10 +23,10 @@
 | 12 | ตอบกลับ / ส่งต่อ / คัดลอก / react / ปักหมุด + แถบหมุด | chat (`feature-chat.js`) | `chat-send.replyTo/forward`, `message-react`, `message-pin`, `message-marks` | S | clipboard, emoji | A |
 | 13 | ย้อนบทสนทนา (rewind) | chat | `rewind` → `rewound` | S | – | A |
 | 14 | session: ดูรายการ, เริ่มใหม่, มาตรวัด context/cost | chat header, rail | `session-new`, `session-context`, `chat-session` | S | – | A |
-| 15 | ค้นหาข้อความทุกแชต | search | `search` → `search-results` | S | – | A |
+| 15 | ค้นหาข้อความทุกแชต | search | `search` → `search-results` | S | – (snippet ตัดขอบคำไทย/ขอบ grapheme แล้วรอบ 19) | A |
 | 16 | สร้าง/แก้แชตกลุ่ม (สมาชิก, ลำดับ, ชื่อ) + rail สมาชิก/สถานะ | chat, rail | `chat-create`, `chat-update`, `chat-delete`, `status` | S | – | A |
 | 17 | inbox แจ้งเตือน (🔔) + toast | header | `notifications-list`, `notifications-read`, `notification` | S | – | A |
-| 18 | push notification | ระบบ | ดู `push-and-background.md` (ยังไม่มี API native) | M–L | FCM / APNs / WNS, notification permission | A |
+| 18 | push notification | ระบบ | ดู `push-and-background.md` (FCM/APNs/WNS + gateway relay มีแล้ว; WNS ยังไม่ทดสอบจริง) | M–L | FCM / APNs / WNS, notification permission | A (Android), B (Windows) |
 | 19 | widget แชตล่าสุด (Android มีแล้ว) | home screen | `GET /api/widget` | S | Glance / WidgetKit / Windows Widgets | A (Android), B (อื่น) |
 | 20 | อ่านออกเสียง (auto + ปุ่ม 🔊) | chat | `run-finish.speech`, `ui` `mimi.autoSpeak` | S | TTS ของระบบ | A |
 | 21 | เสียงแจ้ง (ส่ง / ตอบเสร็จ / ขออนุญาต) | – | `ui` `mimi.chatSound` | S | SoundPool / AVAudioPlayer | A |
@@ -65,16 +65,17 @@
 | 44 | แกลเลอรีของ agent (ค้นหา, หน้า, อัปโหลดหลายรูป, แก้, ลบ) | Agent (`feature-gallery.js`) | `gallery-*`, `/api/gallery/*` | M | photo picker หลายรูป, ทำ thumbnail | B |
 | 45 | กองโมเดล (preset: temperature, top_p, …) | Hub → models | `preset-save`, `preset-delete`, `settings.presets` | S | – | B |
 | 46 | Skill (แก้, import/export .md หลายไฟล์ + .json ทั้งชุด + .zip ทั้งโฟลเดอร์แบบ Anthropic `skills/<name>/SKILL.md` + ไฟล์ประกอบ) | Hub → skills | `skills-list`, `skill-save`, `skill-delete`, `/api/skill-archive` | M | file picker | B |
-| 47 | Node & เครื่องมือ (เครื่องมือ custom, preset, MCP, connector, import OpenAPI) | Hub → nodes (`feature-tools.js`, `feature-agent-tools.js`) | `tools-list`, `tool-*`, `mcp-*`, `connector-import-*` | L | file picker | C |
+| 47 | Node & เครื่องมือ (เครื่องมือ custom, preset, MCP, connector, import OpenAPI) | Hub → nodes (`feature-tools.js`, `feature-agent-tools.js`) | `tools-list`, `tool-*`, `mcp-*`, `connector-import-*` | L | file picker (นำเข้า OpenAPI ด้วยไฟล์แล้วรอบ 19) | C |
 | 48 | Trigger (เตือน, agent task, cron, webhook, mail, calendar) | Hub → triggers (`feature-triggers.js`) | `triggers-list`, `trigger-*`, `trigger-pool-*`, `calendar-*`, `mail-watch` | M | date/time picker, copy webhook URL | B |
 | 49 | บัญชี (Google/Microsoft OAuth, connector connection, กล่องเมล IMAP/POP3/SMTP) | Hub → accounts (`feature-accounts.js`, `feature-mail.js`) | `oauth-*`, `connector-connection-*`, `mail-watch*`, `mail-account-test` | M | เบราว์เซอร์ระบบ | B |
 | 50 | คีย์ลับ (vault: ชื่อเท่านั้น, นำเข้า .env) | Hub → secrets (`feature-secrets.js`) | `secrets-list`, `secrets-save` | S | file picker | B |
 | 51 | คลังความรู้ (collection, เพิ่มข้อความ/URL/ไฟล์, ค้นหา, embed) | Hub → knowledge (`feature-knowledge.js`) | `knowledge-*`, `/api/upload` | M | file picker | B |
 | 52 | ตู้เสื้อผ้า (ชุด, รูป, sprite, VRM ของชุด) | Hub → wardrobe (`feature-wardrobe.js`) | `wardrobe-*`, `/api/wardrobe-image/*`, `/api/wardrobe-model/*`, `/api/sprite/outfit/*` | M | photo picker | B (VRM: C) |
 | 53 | ฉากหลัง (ฉากสำเร็จรูป, อัปโหลด, keyword สำหรับ auto, เลือกต่อ agent) | Hub → backgrounds (`feature-backgrounds.js`) | `backgrounds-*`, `background-select`, `/api/background-image/*` | M | photo picker | B |
-| 54 | แพ็กสำเร็จรูป (preview, ติดตั้ง, ลบ, checklist ค่าที่ขาด) | Hub → packs (`feature-packs.js`) | `packs-list`, `pack-*` | M | file picker (แพ็กจากไฟล์) | B |
+| 54 | แพ็กสำเร็จรูป (preview, ติดตั้ง, ลบ, checklist ค่าที่ขาด) | Hub → packs (`feature-packs.js`) | `pack-preview`, `pack-install` (รับ `source` หรือ `url`+`sha256`), `pack-*` | M | file picker + ลิงก์ https (ทำแล้วรอบ 17) | B |
 | 55 | Workflow: รายการ, เปิด/ปิด, รันเอง, ประวัติการรัน | workflows (`feature-workflows.js`) | `workflows-list`, `workflow-save`, `workflow-run`, `workflow-runs`, `workflow-run-get` | M | – | B |
-| 56 | Workflow canvas (ลาก node, เส้นเชื่อม, ตั้งค่า node, ทดสอบ node, expression preview, import n8n/Make/Zapier) | workflows (`feature-canvas.js`, `feature-workflows.js` 2,697 บรรทัด) | `workflow-test-node`, `workflow-expr-preview`, `workflow-run-from`, `workflow-import-*` | L | canvas/gesture (pan, zoom, drag) | C |
+| 56 | Workflow canvas (ลาก node, เส้นเชื่อม, ตั้งค่า node, ทดสอบ node, expression preview, import n8n/Make/Zapier) | workflows (`feature-canvas.js`, `feature-workflows.js` 2,697 บรรทัด) | `workflow-test-node`, `workflow-expr-preview`, `workflow-run-from`, `workflow-import-*` | L | canvas/gesture (pan, zoom, drag) · import ไฟล์ n8n/Make/Zapier (ทำแล้วรอบ 19) | C |
+| 57 | Lifecycle hooks (PreToolUse / PostToolUse / SessionStart / TurnEnd; shell / http / mcp, matcher, timeout, เปิด/ปิด) | Hub → hooks (ใหม่ในแอป C#; เว็บยังไม่มี UI) | `hooks-list`, `hooks-save` (ไฟล์ `user/hooks.json` ทั้งไฟล์) | M | – | B |
 
 ## 4. สิ่งที่มีเฉพาะเว็บ/เดสก์ท็อปและไม่ต้องย้าย
 

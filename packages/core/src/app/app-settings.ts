@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ModelPreset } from '../providers/routing.ts';
-import type { ProviderDef } from '../providers/settings.ts';
+import { modelRefString, type ProviderDef } from '../providers/settings.ts';
 import { cleanTimeZone } from '../timezone.ts';
 
 /** Environment variables the settings screen may write. Nothing else is accepted from a client. */
@@ -49,6 +49,8 @@ interface StoredSettings {
   session: SessionPolicy;
   /** IANA zone chosen in the app; unset keeps MIMI_TIMEZONE / Asia/Bangkok. */
   timezone: string;
+  /** User-ordered backup models for a chat model that hits a limit or fails. */
+  fallback: ModelFallback;
   preferences: PreferencesView;
   /** Screen settings every device of the user shares (character position, sounds, …), key → value. */
   ui: Record<string, string>;
@@ -71,6 +73,13 @@ function readPermissionGrants(value: unknown): Record<string, string[]> {
   if (Array.isArray(value)) add('*', value);
   else if (value && typeof value === 'object') for (const [agent, families] of Object.entries(value)) add(agent, families);
   return out;
+}
+
+export interface ModelFallback {
+  /** `provider/model` or preset names, in the order they are tried; at most eight. */
+  models: string[];
+  /** How long a failed model rests before it can be used again. */
+  cooldownSeconds: number;
 }
 
 export interface SessionPolicy {
@@ -103,6 +112,17 @@ function savedQuotaBytes(value: unknown, fallbackMb: number): number {
   const bytes = Number(value);
   if (!Number.isFinite(bytes) || bytes <= 0) return fallbackMb * 1024 * 1024;
   return Math.round(Math.min(bytes, 100_000 * 1024 * 1024));
+}
+
+/** Only known model refs survive; the order is the user's, and nothing is added silently. */
+function readFallback(value: unknown): ModelFallback {
+  const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const models = Array.isArray(raw.models)
+    ? [...new Set(raw.models.map((item) => String(item).trim()).filter((name) => modelRefString.safeParse(name).success))].slice(0, 8)
+    : [];
+  const seconds = Number(raw.cooldownSeconds);
+  const cooldownSeconds = Number.isFinite(seconds) && seconds >= 5 && seconds <= 86_400 ? Math.round(seconds) : 60;
+  return { models, cooldownSeconds };
 }
 
 /** Only sane numbers survive; anything else means "use the mimi.json value". */
@@ -156,6 +176,7 @@ export class AppSettings {
       },
       session: sessionPolicy(stored.session),
       timezone: cleanTimeZone(stored.timezone),
+      fallback: readFallback(stored.fallback),
       preferences: { ...stored.preferences },
       ui: stored.ui && typeof stored.ui === 'object' ? { ...stored.ui } : {},
       permissionGrants: readPermissionGrants(stored.permissionGrants),
@@ -197,6 +218,20 @@ export class AppSettings {
 
   get timezone(): string {
     return this.data.timezone;
+  }
+
+  get fallback(): ModelFallback {
+    return this.data.fallback;
+  }
+
+  /** Saves the ordered backup models exactly as given, after dropping anything that is not a model ref. */
+  setFallback(change: { models?: string[]; cooldownSeconds?: number }): ModelFallback {
+    this.data.fallback = readFallback({
+      models: change.models ?? this.data.fallback.models,
+      cooldownSeconds: change.cooldownSeconds ?? this.data.fallback.cooldownSeconds,
+    });
+    this.save();
+    return this.data.fallback;
   }
 
   /** Sets the zone agents use for times and reminders; throws on an unknown name. */

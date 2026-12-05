@@ -8,13 +8,13 @@ import { openDb } from '../db/db.ts';
 import { MessagesRepo } from '../db/messages-repo.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-db-'));
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(async () => fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
 test('a fresh database is created at the latest schema version', () => {
   const db = openDb(path.join(tmp, 'nested', 'fresh.db'));
-  assert.equal(db.pragma('user_version', { simple: true }), 27);
+  assert.equal(db.pragma('user_version', { simple: true }), 31);
   const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).all() as { name: string }[];
-  for (const name of ['agent_messages', 'agent_runs', 'file_receipts', 'file_transfers', 'memories', 'messages', 'summaries', 'tasks', 'thread_state', 'triggers', 'turn_queue', 'usage_log']) {
+  for (const name of ['agent_messages', 'agent_runs', 'file_receipts', 'file_transfers', 'memories', 'messages', 'summaries', 'tasks', 'team_tasks', 'thread_state', 'triggers', 'turn_queue', 'usage_log']) {
     assert.ok(tables.some((table) => table.name === name), `missing table ${name}`);
   }
   db.close();
@@ -30,13 +30,16 @@ test('a phase-1 database is upgraded in place and keeps its messages', () => {
   v1.close();
 
   const db = openDb(file);
-  assert.equal(db.pragma('user_version', { simple: true }), 27);
+  assert.equal(db.pragma('user_version', { simple: true }), 31);
   const [message] = new MessagesRepo(db).after('main', 0);
   assert.deepEqual(
     { text: message!.text, content: message!.content, context: message!.context },
     { text: 'สวัสดี', content: 'สวัสดี', context: undefined },
   );
   assert.deepEqual(db.prepare(`SELECT cache_write_tokens FROM usage_log`).get(), { cache_write_tokens: 0 });
+  // The rebuilt agent_messages table still accepts the new objection status.
+  db.prepare(`INSERT INTO agent_messages (trace_id, from_agent, to_agent, task, status) VALUES ('t', 'mimi', 'tim', 'x', 'objected')`).run();
+  assert.equal((db.prepare(`SELECT status FROM agent_messages`).get() as { status: string }).status, 'objected');
   db.close();
 
   // Opening again must not re-run migrations.

@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.Windows.AppLifecycle;
 using Mimi.App.Audio;
 using Mimi.App.Native;
@@ -15,6 +16,7 @@ using Mimi.Core.Hub;
 using Mimi.Core.Net;
 using Mimi.Core.Protocol;
 using Mimi.Core.ViewModels;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
 using ChatView = Mimi.App.Views.ChatView;
 using Mimi.App.Controls;
@@ -73,6 +75,8 @@ public sealed partial class App : Application
     private SearchView searchView = null!;
     private InboxViewModel inbox = null!;
     private Lookups lookups = null!;
+    /// <summary>The connector and connection lists the settings card shows (Hub/Lookups.cs).</summary>
+    internal Lookups ConnectorLookups => lookups;
     private StageData stageData = null!;
     private WorkflowEditor workflowEditor = null!;
     private SetupWizard setup = null!;
@@ -109,6 +113,8 @@ public sealed partial class App : Application
         // Started by a push while it was not running: into the tray, like a start with Windows.
         background = args.Contains("--background") || IsPushStart();
         InitializeComponent();
+        // Events cannot be set in Application XAML; the shared text menu is hooked here instead.
+        (Resources["MimiTextMenu"] as MenuFlyout)?.Opening += OnTextMenuOpening;
         UnhandledException += (_, e) =>
         {
             Trace.WriteLine(e.Exception);
@@ -155,6 +161,7 @@ public sealed partial class App : Application
         // which signing out wipes — not beside Mimi.exe.
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(folders.Cache, "WebView2"));
         Config = AppConfig.Read(folders.Config, home);
+        Native.Win32.KeepAwake(Config.KeepAwake);
         // Before any page is built: its words and the direction of its layout come from the language.
         Loc.Set(Config.Language);
         Loc.Changed += () => ui.Post(() =>
@@ -332,6 +339,78 @@ public sealed partial class App : Application
             updates.Start();
             _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ => ui.Post(() => _ = CheckForUpdate()), TaskScheduler.Default);
         }
+    }
+
+    // ---------- text right-click menu (Cut / Copy / Paste / Select all, like the Electron window) ----------
+
+    /// <summary>
+    /// App.xaml gives every TextBox, RichEditBox, PasswordBox, TextBlock and RichTextBlock this flyout as
+    /// ContextFlyout. The items are built when it opens, from the control it opened on, so one menu serves
+    /// all inputs without touching each of the ~40 places that create one.
+    /// </summary>
+    private void OnTextMenuOpening(object? sender, object args)
+    {
+        if (sender is not MenuFlyout menu) return;
+        menu.Items.Clear();
+        var target = menu.Target ?? FocusManager.GetFocusedElement() as FrameworkElement;
+        var selected = "";
+        Action? cut = null;
+        Action? paste = null;
+        Action? selectAll = null;
+        switch (target)
+        {
+            case TextBox box:
+                selected = box.SelectedText;
+                cut = box.CutSelectionToClipboard;
+                paste = box.PasteFromClipboard;
+                selectAll = box.SelectAll;
+                break;
+            case PasswordBox password: // never offer Copy/Cut of a secret, but pasting works
+                paste = password.PasteFromClipboard;
+                selectAll = password.SelectAll;
+                break;
+            case RichEditBox rich:
+                var range = rich.TextDocument.Selection;
+                selected = range.Text;
+                cut = () => range.Cut();
+                paste = () => range.Paste(0); // TextSetOptions.None
+                selectAll = () => range.SetRange(0, range.StoryLength);
+                break;
+            case TextBlock block when block.IsTextSelectionEnabled:
+                selected = block.SelectedText;
+                selectAll = block.SelectAll;
+                break;
+            case RichTextBlock richBlock when richBlock.IsTextSelectionEnabled:
+                selected = richBlock.SelectedText;
+                selectAll = richBlock.SelectAll;
+                break;
+        }
+        if (selected.Length > 0)
+        {
+            menu.Items.Add(TextMenuItem(Loc.Key("common.copy"), () =>
+            {
+                if (target is RichEditBox rich) rich.TextDocument.Selection.Copy();
+                else PutOnClipboard(selected);
+            }));
+            if (cut is not null) menu.Items.Add(TextMenuItem(Loc.Key("common.cut"), cut));
+        }
+        if (paste is not null) menu.Items.Add(TextMenuItem(Loc.Key("common.paste"), paste));
+        if (selectAll is not null) menu.Items.Add(TextMenuItem(Loc.Key("common.select_all"), selectAll));
+        if (menu.Items.Count == 0) menu.Hide(); // labels with no selection: no menu at all
+    }
+
+    private static MenuFlyoutItem TextMenuItem(TextKey key, Action action)
+    {
+        var item = new MenuFlyoutItem { Text = Loc.T(key) };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private static void PutOnClipboard(string text)
+    {
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
     }
 
     // ---------- signing in and out ----------
@@ -950,6 +1029,8 @@ public sealed partial class App : Application
     internal void OpenChatWithDraft(long chatId, string text)
     {
         OpenChat(chatId);
+        // Suggested text (skill-try, workspace) only lands in the composer when the person wants it.
+        if (Session.UiValue("mimi.suggestReplies") == "0") return;
         if (chat.ChatId == chatId && !chat.Suggest(text)) toasts.Show(Loc.T("app.there_is_unsent_text_in_this"), Loc.T("app.it_was_not_overwritten_the_request", ("text", text)), null);
     }
 
@@ -1091,11 +1172,12 @@ public sealed partial class App : Application
         if (Session.Server is { } server) Process.Start(new ProcessStartInfo(server) { UseShellExecute = true });
     }
 
-    /// <summary>The agent's own browser profile in Edge/Chrome, to sign in to sites by hand (Electron's "เปิดเบราว์เซอร์ของ Mimi").</summary>
+    /// <summary>The agent's own browser profile, to sign in to sites by hand (Electron's "เปิดเบราว์เซอร์ของ Mimi").</summary>
     internal void OpenAgentBrowser()
     {
         if (current is null || Config.Server.Length == 0) return;
-        var browser = AgentBrowser.Find(Environment.GetEnvironmentVariable, File.Exists);
+        var engine = Environment.GetEnvironmentVariable("MIMI_BROWSER_ENGINE") ?? "";
+        var browser = AgentBrowser.Find(engine, Environment.GetEnvironmentVariable, File.Exists);
         if (browser is null)
         {
             toasts.Show(Loc.T("app.could_not_open_mimis_browser"), Loc.T("app.edge_or_chrome_was_not_found"), null);
@@ -1104,7 +1186,7 @@ public sealed partial class App : Application
         var profile = folders.AgentBrowserDir(Config.Server, current.Username);
         Directory.CreateDirectory(profile);
         var start = new ProcessStartInfo(browser) { UseShellExecute = false };
-        foreach (var argument in AgentBrowser.Arguments(profile)) start.ArgumentList.Add(argument);
+        foreach (var argument in AgentBrowser.Arguments(engine, profile)) start.ArgumentList.Add(argument);
         try
         {
             Process.Start(start);
@@ -1189,13 +1271,16 @@ public sealed partial class App : Application
         foreach (var dir in usable) Directory.CreateDirectory(dir);
         var (node, entry) = PcAgentFiles();
         if (entry is null) return null;
+        var gecko = Path.Combine(AppContext.BaseDirectory, "geckodriver.exe");
         var env = PcAgentHost.AgentEnvironment(
             ServerAddress.WebSocketUrl(Config.Server).ToString(),
             usable,
             Config.PcAgent.Apps,
             Config.PcAgent.Shell,
             folders.AgentBrowserDir(Config.Server, current.Username),
-            Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value, StringComparer.OrdinalIgnoreCase));
+            Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value, StringComparer.OrdinalIgnoreCase),
+            File.Exists(gecko) ? gecko : null,
+            Environment.GetEnvironmentVariable("MIMI_BROWSER_ENGINE"));
         return new PcAgentHost.Launch(node, entry, current.Token, env);
     }
 
@@ -1220,9 +1305,52 @@ public sealed partial class App : Application
     private void StartPcAgent()
     {
         if (current is null || !Config.PcAgent.Enabled) return;
+        EnsureBrowserLendingHost();
         pc.Start();
         RefreshTray();
     }
+
+    /// <summary>
+    /// Registers app.mimi.browser for Chrome, Edge and Firefox once, on the first connect. The
+    /// extension cannot talk to the PC agent until the browser can start its native messaging host.
+    /// A failed attempt leaves no wrapper behind, so the next connect tries again.
+    /// </summary>
+    private async void EnsureBrowserLendingHost()
+    {
+        var wrapper = BrowserLending.WrapperPath(home);
+        if (File.Exists(wrapper) || installingBrowserLendingHost) return;
+        var (node, entry) = PcAgentFiles();
+        var script = BrowserLending.InstallScript(entry);
+        if (script is null || !File.Exists(script)) return;
+        installingBrowserLendingHost = true;
+        try
+        {
+            // Keep the inherited environment: install.ts resolves reg.exe through PATH.
+            var start = new ProcessStartInfo(Programs.Resolve(node) ?? node, [script])
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Path.GetDirectoryName(script)!,
+            };
+            using var child = Process.Start(start)!;
+            var output = await Task.WhenAll(child.StandardOutput.ReadToEndAsync(), child.StandardError.ReadToEndAsync());
+            await child.WaitForExitAsync();
+            if (child.ExitCode == 0) ui.Post(() => toasts.Show(Loc.T("app.browser_lending_host_installed"), "", null));
+            else ui.Post(() => Win32.Tell(Loc.T("app.browser_lending_host_failed"), string.Join("\n", output).Trim(), error: true));
+        }
+        catch (Exception error)
+        {
+            ui.Post(() => Win32.Tell(Loc.T("app.browser_lending_host_failed"), error.Message, error: true));
+        }
+        finally
+        {
+            installingBrowserLendingHost = false;
+        }
+    }
+
+    private bool installingBrowserLendingHost;
 
     /// <summary>The PC agent asks before it changes something on this computer (one box at a time: ConsentQueue).</summary>
     private bool AskConsent(ConsentRequest request)

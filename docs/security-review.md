@@ -3,6 +3,8 @@
 ทบทวนจากโค้ดจริง ณ 2026-10-27 และอัปเดตสถานะ 0.7.9 เมื่อ 2026-11-01 ครอบคลุม gateway (บัญชี/session/2FA), การแยกข้อมูลระหว่างผู้ใช้, ค่าลับ, แอป Mac/Windows, เว็บ/PWA, PC agent, packs, OpenAPI import และ Cloudflare quick tunnel
 แต่ละข้อบอกว่า **แก้แล้ว** (มี test) หรือ **ยังเปิดอยู่** (พร้อมสิ่งที่แนะนำ)
 
+> **รอบที่ 23 (2026-12-05, สถานะ 0.10.0):** สำรวจซ้ำโดย AI agent พบช่องใหม่ และแก้พร้อม test ทั้งหมด — ดูหัวข้อ **15** ท้ายไฟล์
+
 ## สรุป
 
 | ระดับ | เรื่อง | สถานะ |
@@ -67,15 +69,18 @@
   สำเนาฐานข้อมูล (`accounts.ts backup`) ใช้ไม่ได้ถ้าไม่มี secret — เก็บ secret แยกจากสำเนา
 - token ของ core อยู่ในตัวแปรของ service นั้นเท่านั้น; คำสั่ง `add`/`rotate-core-token` แสดงครั้งเดียวบนจอของ admin
 - ใน core: `secrets.json`, `auth.json` mode 600 อยู่ใน volume ของคนนั้น; backup อัตโนมัติมีค่าลับด้วย (mode 600 อยู่ใน volume เดียวกัน)
+  · **หมายเหตุ 2026-12-05**: mode 600 มีผลเฉพาะ POSIX — บน Windows โค้ดปัจจุบันล็อกไฟล์ด้วย ACL ของเจ้าของไฟล์ผ่าน `icacls` แทน
+  (`app/file-perms.ts` ของ core และ `file-perms.ts` ของ pc-agent: ลบสิทธิ์ที่ inherit มา เหลือเจ้าของคนเดียว ตอนสร้างไฟล์ครั้งแรก)
 - แนะนำบน Railway: ตั้ง `MIMI_GATEWAY_SECRET` และ `MIMI_TOKEN` เป็น sealed variable, จำกัดสมาชิก workspace ที่เห็น variables
 - ข้อควรรู้: **admin ที่เข้า Railway ได้ อ่านข้อมูลของผู้ใช้ทุกคนได้** (volume, ตัวแปร) แจ้งผู้ใช้ไว้ในคู่มือแล้ว
 
 ## 4. เว็บ / PWA
 
 - ไม่พบจุดที่ข้อความจากโมเดลหรือผู้ใช้กลายเป็น HTML: render ด้วย `textContent`, ลิงก์เฉพาะ `http(s)` (innerHTML มีแค่ไอคอนคงที่)
-- แก้แล้ว: หน้าเว็บส่ง CSP (สคริปต์เฉพาะจาก server + import map ตาม hash, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`),
-  `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, HSTS (180 วัน) — ตรวจกับ Edge จริงแล้วทุกหน้า
-  รวม three.js/VRM ไม่มีการละเมิด CSP และเว็บอื่นฝังแอปใน iframe ไม่ได้
+- แก้แล้ว: หน้าเว็บส่ง CSP (สคริปต์เฉพาะจาก server + import map ตาม hash, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`)
+  · **แก้เอกสาร 2026-12-05**: core/gateway ปัจจุบันไม่เสิร์ฟ HTML เลย (`public-assets.ts` ตอบข้อความสั้น ๆ ให้ API เท่านั้น) —
+  `X-Frame-Options`/HSTS จึงไม่มีในโค้ดรอบนี้ และไม่จำเป็นที่ core: การกัน iframe ของ UI ทำที่ CSP `frame-ancestors 'none'`
+  ของโปรโตคอล `app://` ของแอป (`packages/desktop/ui-protocol.cjs`) ส่วนการเข้าผ่านเว็บ/เบราว์เซอร์ควรใช้ HTTPS จาก tunnel/reverse proxy ตามคู่มือ hosting อยู่แล้ว
 - ออกจากระบบ: เลิก push ของเครื่องนี้ทั้งที่เบราว์เซอร์และที่ core, ล้าง localStorage/sessionStorage (ทดสอบกับ Edge จริง)
 
 ## 5. แอป Mac
@@ -176,12 +181,57 @@
 - **Setup wizard**: ใช้ message ปกติทั้งหมด (`provider-connect`, `settings-save`, `agent-save`, `chat-create`) จึงไม่สร้างทางเขียนข้อมูลใหม่; preset มาจาก server และถูกตัดเหลือเฉพาะ tool ที่ build นี้มี; preset ที่อ่านเว็บ/อีเมลไม่มี shell; ค่า API key ที่ผู้ใช้กรอกไปทางเดียวกับการตั้งค่าเดิม (vault/secrets) และ `mimi.setupDone` เป็นเพียงธงว่าตั้งค่าเสร็จแล้ว
 - **Packs**: เป็นข้อมูล JSON ล้วน ไม่พก credential; ตรวจชื่อ agent/connector/tool/trigger กับของจริง, ห้ามชน id แพ็กในเครื่อง, ห้าม agent ที่ผสมเนื้อหาภายนอกกับ shell, workflow ถูกบันทึกแบบปิด; ติดตั้งไม่ทับของเดิมและบันทึกว่าใส่อะไรไว้ที่ `user/packs/<id>.json`
   - ถอนได้แล้ว: ลบเฉพาะ agent/connector/workflow ที่แพ็กสร้างและยังมีอยู่; ของที่ workflow/agent อื่นใช้อยู่จะถูกเก็บไว้; record ที่ติดตั้งก่อนมีระบบติดตามลบได้แต่ของยังอยู่ (แจ้งใน UI)
-  - remote catalog (`MIMI_PACK_CATALOG_URL`) มีแล้ว: จำกัด https, 5 วินาที, 4 MB และตรวจแพ็กทุกตัว; **ยังไม่มีลายเซ็น** — แพ็กจากคนอื่นจึงเทียบเท่าโค้ดที่กระทำการแทนผู้ใช้ได้ ต้องอ่าน prompt/เครื่องมือ/workflow ในหน้า preview ก่อนติดตั้ง
+  - remote catalog (`MIMI_PACK_CATALOG_URL`) มีแล้ว: จำกัด https, 5 วินาที, 4 MB และตรวจแพ็กทุกตัว; ตั้งแต่ 0.10 มี **ลายเซ็น Ed25519**
+    (`MIMI_PACK_CATALOG_KEY` — เซ็นกับไบต์ของ index ที่ `<url>.sig` พร้อม `serial` กัน replay ของ catalog เก่า; ไม่ตั้ง key = ไม่ได้เซ็น หน้าจอจะบอก) —
+    แพ็กจากคนอื่นที่ไม่มีลายเซ็นยังเทียบเท่าโค้ดที่กระทำการแทนผู้ใช้ได้ ต้องอ่าน prompt/เครื่องมือ/workflow ในหน้า preview ก่อนติดตั้ง
+    (รอบ 2026-12-05 เพิ่ม: catalog และ pack-by-URL ต้องเป็นที่อยู่สาธารณะ ผ่าน `assertPublicUrl`)
 - **OpenAPI import**: JSON เท่านั้น ไม่เกิน 2 MB, server ต้องเป็น https และไม่ใช่ LAN/local, ห้ามชน native key หรือชื่อ tool เดิม, สูงสุด 50 imported connectors / 200 operations; ทุก operation เป็น `untrustedInput`, risk ตาม method, ไม่มี trigger, ไม่ใช้ absolute URL หรือยืม Google token; ไฟล์ที่เสียถูกข้ามพร้อม log และลบ/แทนที่ได้จาก UI
   - pagination (page/cursor/nextPageToken) และ `x-mimi-rate-limit` ถูก derive แล้ว; **ยังเปิด**: trigger และ `itemsPath` นอก `x-mimi-items-path` ไม่ถูก derive และยังไม่ได้ทดสอบกับ spec จริงจำนวนมาก
 - **Cloudflare tunnel**: quick tunnel เปิด https ชั่วคราวให้ webhook/calendar push; named tunnel (`MIMI_CLOUDFLARED_TUNNEL` + URL/config) ให้ URL คงที่และเริ่มเองได้; ต้องมี `MIMI_TOKEN` ≥ 16 ตัว, ปฏิเสธเมื่อ core มี public address อยู่แล้ว, ปฏิเสธ ChatGPT plan ระหว่างเปิด, limiter นับ `cf-connecting-ip`, cloudflared ได้ environment ที่ไม่มี secret; ใครรู้ URL จะเห็นหน้าเข้าสู่ระบบแต่ยังต้องผ่านรหัสผ่าน/2FA
   - **ยังเปิด**: ไม่มี UI/Cloudflare Access ในตัว, named tunnel ต้องตั้ง env/config เอง, cloudflared เป็น binary ที่ผู้ใช้ติดตั้งเอง (supply chain ของเครื่องนั้น) และยังไม่ได้ทดสอบกับ Cloudflare จริงในรอบนี้
 - **2FA และรหัสผ่าน**: recovery codes 10 รหัสถูกเก็บแบบ SHA-256 และใช้ได้ครั้งละรหัส; การสร้างชุดใหม่ต้องใช้รหัสผ่านและทำให้รหัสเก่าที่เหลือใช้ไม่ได้; หน้าเปลี่ยนรหัสผ่านเพิกถอน session อื่น; gateway ส่ง `security-alert` ไปยังอุปกรณ์อื่นที่เปิดอยู่เมื่อมี session ใหม่ (ไม่มีประวัติ/อีเมล) — UI smoke ของการเปิด/ปิด 2FA, recovery codes และ alert ยังไม่ได้ทำ
+
+## 15. รอบสำรวจซ้ำ 2026-12-05 (0.10.0) — ช่องที่พบใหม่และแก่นของรอบนี้
+
+สำรวจครอบทั้ง core server, PC agent, extension, web client, secrets และ sandbox โดยเทียบกับเอกสารนี้;
+สิ่งที่เอกสารอ้างไว้ตรงกับโค้ดจริง (ตรวจจุดสำคัญแล้ว) ยกเว้นข้อ §3/§4 ที่แก้ไขด้านบน
+
+**แก้แล้วในรอบนี้ (มี regression test ทุกข้อ):**
+
+- **สูง–กลาง · DNS rebinding ใน SSRF guard**: `safeFetch` เดิม resolve ชื่อเพื่อตรวจว่าเป็น IP สาธารณะ แล้วส่ง *URL*
+  ต่อให้ `fetch` ซึ่ง resolve DNS **ใหม่** — ผู้คุม DNS ของชื่อสาธารณะตอบ IP ปลอดภัยตอนเช็ค แต่ตอบ `127.0.0.1`/metadata/LAN ตอนเชื่อมต่อจริง
+  ตอนนี้เมื่อไม่มี `fetchFn` ที่ถูก inject (production) คำขอรันบน http/https request ของโมดูลเอง พร้อม `lookup` ที่ **pin** ไปที่ IP
+  ที่ตรวจแล้วเท่านั้น — Host header, TLS SNI และการตรวจ certificate ยึดชื่อที่ผู้ใช้ระบุเหมือนเดิม และยังเช็คใหม่ทุก hop ของ redirect
+  (`workflows/net-guard.ts`; `tools/media-tools.ts` ที่เคยวน redirect เองก็เข้ามาในกติกาเดียวกัน;
+  test ใน `connector-security.test.ts` ใช้ transport seam พิสูจน์ว่า lookup ที่ transport ได้รับคือชุด address ที่ตรวจแล้วเท่านั้น)
+  ยังเหลือ: caller ที่ inject `fetchFn` จริงโดยไม่ส่ง `lookup` จะปิด guard (กติกาเดิมที่ test ใช้อยู่ — บอกไว้ใน doc comment แล้ว)
+- **สูง–กลาง · shell hook template injection**: `{{summary}}`/`{{result}}`/`{{input}}` ฯลฯ (ค่าที่โมเดล/เนื้อหาภายนอกมีอิทธิพล)
+  เคยถูกแทนลง command ก่อนรันผ่าน shell จริง ตอนนี้ schema ของ hooks ปฏิเสธ placeholder เหล่านั้นใน `command` ตั้งแต่อ่าน/บันทึกไฟล์
+  ให้อ่านจากตัวแปร `MIMI_*` หรือ JSON บน stdin แทน; ที่ยังใช้ใน command ได้คือค่าที่ server สร้างเอง: `{{event}}` `{{thread}}`
+  `{{chatId}}` `{{sessionId}}` `{{traceId}}` (`hooks/hooks.ts`; test ใน `hooks.test.ts` + `server.test.ts`)
+- **กลาง · extension: selector injection ที่ secret field**: `ref` เคยถูกแทนเข้า CSS selector โดยไม่ escape —
+  ref ที่ถูกออกแบบสามารถ match ไปยัง field ที่ snapshot ปิดไว้ได้ ตอนนี้ `borrowClick`/`borrowType` รับเฉพาะ `^e\d+$`
+  เหมือน schema ฝั่ง PC (`extension/background.js`; test แยก source แล้วรันใน vm ที่ `injected.test.ts`)
+- **ต่ำ · `POST /mcp` และ `POST /app/<action>` ไม่ผ่าน limiter** — ตอนนี้เข้า `AuthLimiter` เดียวกับ `/api` และ WS
+  (ผิดเกินจะโดน 429/401 ตาม route) และ `MIMI_MCP_TOKEN` ต่ำกว่า 16 ตัวถูกปฏิเสธตั้งแต่ startup (`server.ts`, `config.ts`; test ใน `security.test.ts`)
+- **ต่ำ · webhook `?secret=` บน POST/PUT** — secret ใน query จะไปโผล่ใน access log ของ proxy; ตอนนี้ query ใช้ได้เฉพาะ GET
+  (ที่ทั้ง URL เป็น credential อยู่แล้วตามดีไซน์) ส่วน POST/PUT ต้องใช้ header `x-mimi-secret` (`http-api.ts`; test ใน `security.test.ts`)
+- **ต่ำ · CSV injection (DDE) ในส่งออกแชต**: ข้อความที่ขึ้นต้นด้วย `=` `+` `-` `@` tab CR จะถูก Excel ตีความเป็นสูตร —
+  ตอนนี้ขยายด้วย `'` นำหน้าให้เป็นข้อความ (`chat/chat-export.ts`; test ใน `storage-policy.test.ts`)
+- **ต่ำ · dialog ยืนยันบนเครื่อง (PowerShell/osascript/zenity) เคยรับ `...process.env` เต็มชุด** รวม `MIMI_TOKEN` —
+  ตอนนี้ใช้ `sanitizedEnv()` เดียวกับคำสั่งของผู้ใช้ + ตัวแปร `MIMI_CONSENT_*` (`pc-agent/local-consent.ts`, `dialogEnv`; test ใน `file-perms.test.ts`)
+- **ต่ำ · `/api/calendar/push` เคยตอบ raw error message** ให้ผู้ไม่ผ่าน auth — ตอนนี้ตอบคำเดียว เหตุผลอยู่ใน log ของ server (`calendar/push.ts`)
+- **ต่ำ · pack URL ไม่ผ่าน private-address check** — `MIMI_PACK_CATALOG_URL` และ pack-by-URL ตอนนี้ตรวจด้วย `assertPublicUrl`
+  เหมือน `web_fetch` (`packs/packs.ts`, `packs/remote-catalog.ts`)
+- **ต่ำ · relay ของ browser lending เทียบ token แบบไม่ timing-safe** — เปลี่ยนเป็น `timingSafeEqual` (`pc-agent/browser-lending/relay.ts`)
+
+**ยังเปิด (ยอมรับไว้โดยชัดเจน):**
+
+- ไฟล์ secrets บน POSIX ใช้ mode 600; บน Windows ใช้ ACL ผ่าน `icacls` ตอนสร้างไฟล์ — ถ้า `icacls` ล้ม จะปล่อยผ่านเงียบ ๆ
+  (โปรไฟล์ผู้ใช้ยังกันคนอื่นอยู่) ไม่มีการใช้ DPAPI
+- hook ชนิด http ใช้ `fetch` ตรง ๆ ไม่ผ่าน `safeFetch` — เป็นค่าที่ผู้ใช้เขียนเองจึงยอมรับได้ แต่ไม่สอดคล้องกับกติกาของ custom tool
+- respond node ของ workflow ตั้ง response header ได้เกือบอิสระบน origin ของ core (Node ป้องกัน CRLF แล้ว; ผู้เขียน workflow เท่านั้นที่ทำได้)
+- ทางหนีทั้งหมดของ `safeFetch` แบบ inject `fetchFn` ไม่ pin — ใช้กับ test และ connector runtime ที่เจาะจงเท่านั้น
 
 ## สิ่งที่ยังไม่ได้ตรวจ
 

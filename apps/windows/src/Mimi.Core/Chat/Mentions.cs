@@ -37,4 +37,30 @@ public static partial class Mentions
         var written = $"{text[..start]}{name} {text[caret..]}";
         return (written, start + name.Length + 1);
     }
+
+    /// <summary>
+    /// คำสั่งลัด "/ชื่อสกิล" ที่พิมพ์อยู่: ต้องอยู่ต้นข้อความเท่านั้น (app.js renderMention) —
+    /// คืน null เมื่อ caret ไม่ได้อยู่ในคำสั่งลัด
+    /// </summary>
+    public static string? SlashTyping(string text, int caret)
+    {
+        if (caret < 0 || caret > text.Length) return null;
+        var match = SlashTypingPattern().Match(text[..caret]);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    /// <summary>สกิลที่เข้ากับคำที่พิมพ์ (ตัวพิมพ์เล็ก/ใหญ่ไม่สำคัญ) ตามลำดับที่ให้มา</summary>
+    public static IReadOnlyList<string> SlashOptions(IEnumerable<string> skills, string typed) =>
+        skills.Where(skill => skill.StartsWith(typed, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    /// <summary>ข้อความที่เติม "/ชื่อสกิล " ไว้ต้นข้อความ และตำแหน่ง caret ใหม่</summary>
+    public static (string Text, int Caret) SlashApply(string text, int caret, string name)
+    {
+        caret = Math.Clamp(caret, 0, text.Length);
+        var written = $"/{name} {text[caret..]}";
+        return (written, name.Length + 2);
+    }
+
+    [GeneratedRegex(@"^/([a-z0-9-]*)$")]
+    private static partial Regex SlashTypingPattern();
 }

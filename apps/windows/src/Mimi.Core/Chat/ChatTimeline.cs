@@ -134,8 +134,8 @@ public sealed record ChatTimeline(
         ServerFrame.ChatSession next => next.ChatId != ChatId ? this
             // An older session on screen stays there; the turn is in the newest one.
             : !Latest && Session is not null && next.Session.Id != Session.Id ? this
-            : Session is not null && next.Session.Id != Session.Id && next.Started ? this with { Session = next.Session, Messages = [], Live = null, Notes = [] }
-            : this with { Session = next.Session },
+            : Session is not null && next.Session.Id != Session.Id && next.Started ? this with { Session = next.Session, Messages = [], Live = null, Notes = [], Sessions = PutSession(next.Session) }
+            : this with { Session = next.Session, Sessions = PutSession(next.Session) },
         ServerFrame.SessionContext context => context.ChatId == ChatId && (Session is null || context.SessionId == Session.Id) ? this with { Context = context } : this,
         ServerFrame.MessageMarks marks => marks.ChatId != ChatId ? this : this with
         {
@@ -172,6 +172,16 @@ public sealed record ChatTimeline(
         HandoffTo = null,
         SubAgent = null,
     };
+
+    /// <summary>A session's flags changed (pin, chapter, unread…): keep the menu in step with the server.</summary>
+    private IReadOnlyList<SessionView> PutSession(SessionView next)
+    {
+        var list = SessionList.ToList();
+        var index = list.FindIndex(entry => entry.Id == next.Id);
+        if (index < 0) list.Insert(0, next);
+        else list[index] = next;
+        return list;
+    }
 
     private ChatTimeline OnHistory(ServerFrame.ChatHistory frame)
     {
@@ -300,6 +310,22 @@ public sealed record ChatTimeline(
         return this;
     }
 
+    /// <summary>A model change is always visible, with what happened and when the old one may return.</summary>
+    private Note SwitchNote(AgentEvent.ModelSwitch change)
+    {
+        var reset = change.ResetAt is { } until
+            ? Loc.T("chat.model_switch_back", ("time", DateTimeOffset.FromUnixTimeMilliseconds(until).ToLocalTime().ToString("HH:mm")))
+            : "";
+        return new Note(Loc.T("chat.model_switched", ("from", change.From), ("to", change.To), ("reason", change.Reason), ("code", change.Code), ("reset", reset)), false, LastMessageId ?? 0);
+    }
+
+    /// <summary>A peer's objection is shown in the room at once, with the reason and its source.</summary>
+    private Note ObjectionNote(AgentEvent.TeamObjection objection)
+    {
+        var evidence = objection.Evidence.Length > 0 ? $" ({objection.Evidence})" : "";
+        return new Note(Loc.T("chat.team_objection", ("reason", objection.Reason), ("evidence", evidence)), false, LastMessageId ?? 0);
+    }
+
     private ChatTimeline Apply(string agent, AgentEvent agentEvent)
     {
         switch (agentEvent)
@@ -358,9 +384,15 @@ public sealed record ChatTimeline(
                 {
                     AgentEvent.Permission inner => withHelper with { Permissions = AddPermission(PermissionList, [inner.Request]) },
                     AgentEvent.PermissionDecision inner => withHelper with { Permissions = PermissionList.Where(request => request.Id != inner.RequestId).ToList() },
+                    AgentEvent.TeamObjection inner => withHelper with { Notes = [.. NoteList, ObjectionNote(inner)] },
+                    AgentEvent.ModelSwitch inner => withHelper with { Notes = [.. NoteList, SwitchNote(inner)] },
                     _ => withHelper,
                 };
             }
+            case AgentEvent.TeamObjection objection:
+                return this with { Notes = [.. NoteList, ObjectionNote(objection)] };
+            case AgentEvent.ModelSwitch change:
+                return this with { Notes = [.. NoteList, SwitchNote(change)] };
             case AgentEvent.RunFinish finish:
             {
                 var bubble = Live ?? new LiveBubble(agent);

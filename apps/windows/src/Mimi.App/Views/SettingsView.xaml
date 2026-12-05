@@ -14,6 +14,7 @@
                 <ComboBox x:Name="AutoLock" tr:Tr.Header="common.automatic_sign_out" SelectionChanged="OnAutoLock" MinWidth="200" />
                 <ToggleSwitch x:Name="HideOnBlur" tr:Tr.Header="common.hide_when_clicking_elsewhere" Toggled="OnHideOnBlur" />
                 <ToggleSwitch x:Name="OnTop" tr:Tr.Header="common.always_on_top" Toggled="OnOnTop" />
+                <ToggleSwitch x:Name="KeepAwake" AutomationProperties.AutomationId="KeepAwake" tr:Tr.Header="settings.keep_awake" Toggled="OnKeepAwake" />
             </StackPanel>
 
             <StackPanel Spacing="6">

@@ -1,6 +1,6 @@
 {
   "name": "mimi",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "license": "AGPL-3.0-only",
   "private": true,
   "repository": "github:Nbcybg/Project-Mimi",
@@ -26,16 +26,21 @@
     "mcp": "node --env-file-if-exists=.env packages/core/src/cli/mcp.ts",
     "memory": "node --env-file-if-exists=.env packages/core/src/cli/memory.ts",
     "models": "node --env-file-if-exists=.env packages/core/src/cli/models.ts",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "test": "node --test --test-timeout=60000 \"packages/*/src/**/*.test.ts\"",
     "typecheck": "tsc -p packages/shared/tsconfig.json && tsc -p packages/pc-agent/tsconfig.json && tsc -p packages/core/tsconfig.json",
     "serve": "node --env-file-if-exists=.env packages/core/src/server/main.ts",
     "pc-agent": "node --env-file-if-exists=.env packages/pc-agent/src/main.ts",
+    "remote": "node --env-file-if-exists=.env packages/core/src/cli/remote.ts",
     "google-auth": "node --env-file-if-exists=.env packages/core/src/cli/google-auth.ts"
   },
   "devDependencies": {
     "@electron/fuses": "^2.1.3",
     "@types/node": "^24.19.2",
+    "eslint": "^9.39.5",
     "resedit": "^3.1.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0"
   }
 }

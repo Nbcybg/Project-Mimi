@@ -44,6 +44,25 @@ public sealed class MessageText : ContentControl
         set => SetValue(TextSizeProperty, value);
     }
 
+    /// <summary>The text the person highlighted in this message (code blocks included), for "copy selection".</summary>
+    public string SelectedText
+    {
+        get
+        {
+            if (Content is not Panel panel) return "";
+            foreach (var child in panel.Children)
+            {
+                switch (child)
+                {
+                    case RichTextBlock rich when rich.SelectedText.Length > 0: return rich.SelectedText;
+                    case TextBlock block when block.SelectedText.Length > 0: return block.SelectedText;
+                    case Border { Child: ScrollViewer { Content: TextBlock code } } when code.SelectedText.Length > 0: return code.SelectedText;
+                }
+            }
+            return "";
+        }
+    }
+
     public MessageText()
     {
         IsTabStop = false;

@@ -196,7 +196,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     userProfilePath: path.join(userDir, 'profile.json'),
     userProfileLocalPath: path.join(dataDir, 'profile-local.json'),
     pushKeysPath: path.join(dataDir, 'push-vapid.json'),
-    mcpToken: env.MIMI_MCP_TOKEN?.trim() || undefined,
+    // Short tokens are refused outright: this endpoint is reachable from wherever the core
+    // is, and unlike the app token there is no other layer in front of it.
+    mcpToken: (() => {
+      const token = env.MIMI_MCP_TOKEN?.trim() || undefined;
+      if (token !== undefined && token.length < 16) {
+        throw new Error('MIMI_MCP_TOKEN สั้นเกินไป: ใช้ค่าสุ่มยาวอย่างน้อย 16 ตัวอักษร (หรือไม่ตั้งค่าเพื่อปิด POST /mcp)');
+      }
+      return token;
+    })(),
     // Backups sit next to the data they save (the backup itself skips "backups/").
     backupsDir: env.MIMI_BACKUP_DIR
       ? path.resolve(rootDir, env.MIMI_BACKUP_DIR)

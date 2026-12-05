@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import type { WorkflowView } from '@mimi/shared';
 import { createCore } from '../core.ts';
 import { type ParkedRun, resumeWorkflow, runWorkflow, type WorkflowRunnerDeps, WorkflowState } from '../workflows/runner.ts';
+import { defineTool } from '../tools/registry.ts';
+import { z } from 'zod';
 import { testCoreParts } from './core-helpers.ts';
 import { FakeBroker } from './helpers.ts';
 
@@ -59,6 +61,68 @@ test('runner: an approval pauses the run as JSON; the answer picks the branch an
 
   const rejected = await resumeWorkflow(APPROVAL_FLOW, structuredClone(store[0]!), { kind: 'approval', decision: 'rejected' }, deps);
   assert.deepEqual(rejected.nodes.map((node) => node.title), ['เตรียม', 'ถาม', 'ไม่จ่าย']);
+  fs.rmSync(path.join(process.cwd(), `.tmp-state-${process.pid}.json`), { force: true });
+});
+
+test('runner: a workflow mail pauses as JSON; a yes sends once and a no sends nothing', async () => {
+  const store: ParkedRun[] = [];
+  let sent = 0;
+  const mailer = defineTool({
+    name: 'gmail_send',
+    description: 'fake Gmail sender',
+    risk: 'network',
+    target: 'core',
+    inputSchema: z.object({ to: z.string(), subject: z.string(), body: z.string() }),
+    summarize: (input) => `Send e-mail to ${input.to}`,
+    execute: async (input) => {
+      sent++;
+      return `Sent to ${input.to}`;
+    },
+  });
+  const deps = parkingDeps(store);
+  deps.tool = (name) => (name === 'gmail_send' ? mailer : undefined);
+  deps.permissions = { gmail_send: 'allow' };
+  const mailFlow = flow([
+    {
+      id: 'n1',
+      type: 'tool',
+      title: 'ส่งเมล',
+      config: { tool: 'gmail_send', allow: true, input: { to: 'a@b.c', subject: 'รายงาน', body: 'สวัสดี' } },
+      links: { main: ['n2'] },
+    },
+    { id: 'n2', type: 'set', title: 'ต่อ', config: { fields: { done: true } }, links: { main: [] } },
+  ]);
+
+  const paused = await runWorkflow(mailFlow, [{ json: {} }], deps);
+  assert.equal(paused.suspended!.kind, 'email');
+  assert.equal(paused.nodes.at(-1)!.status, 'waiting');
+  assert.equal(sent, 0, 'nothing is sent while it waits');
+  const wait = store[0]!.wait;
+  assert.equal(wait.kind, 'email');
+  if (wait.kind !== 'email') throw new Error('expected an e-mail wait');
+  assert.match(wait.text, /a@b\.c/);
+  assert.match(wait.text, /รายงาน/);
+  assert.equal(wait.timeoutMs, 60 * 60_000);
+  assert.equal(wait.calls.length, 1);
+
+  // Approved once: the tool runs once and the rest of the run goes on.
+  const approved = await resumeWorkflow(mailFlow, structuredClone(store[0]!), { kind: 'approval', decision: 'approved' }, deps);
+  assert.equal(approved.ok, true, approved.result);
+  assert.equal(sent, 1);
+  assert.equal(approved.nodes.at(-1)!.title, 'ต่อ');
+  assert.equal(approved.nodes.find((node) => node.id === 'n1')!.status, 'ok');
+
+  // A second resume of the same stored run would send again only if it were taken again;
+  // a rejected answer sends nothing at all.
+  sent = 0;
+  const rejected = await resumeWorkflow(mailFlow, structuredClone(store[0]!), { kind: 'approval', decision: 'rejected' }, deps);
+  assert.equal(rejected.ok, false);
+  assert.equal(sent, 0);
+  assert.match(rejected.nodes.find((node) => node.id === 'n1')!.error!, /ไม่ได้ส่งอีเมล/);
+
+  const timedOut = await resumeWorkflow(mailFlow, structuredClone(store[0]!), { kind: 'approval', decision: 'timeout' }, deps);
+  assert.equal(timedOut.ok, false);
+  assert.equal(sent, 0);
   fs.rmSync(path.join(process.cwd(), `.tmp-state-${process.pid}.json`), { force: true });
 });
 

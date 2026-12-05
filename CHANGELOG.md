@@ -1,5 +1,153 @@
 # Changelog
 
+## Unreleased
+
+## 0.10.1 - 2026-12-05
+
+- **The net guard now pins the connection to the address it checked (DNS rebinding).** `safeFetch` used to resolve a
+  host once to check it was public, then hand the URL to `fetch`, which resolves DNS again — a name under an
+  attacker's DNS could pass the check with a public address and connect to `127.0.0.1` or a metadata address. When
+  no test fetch is injected, the request now runs on the module's own http/https transport with a pinned `lookup`, so
+  the connection can only go to the checked addresses (Host header, TLS SNI and certificate checks still name the
+  site the caller asked for). Every redirect hop is still re-checked; `send_file`'s URL download follows the same
+  path now instead of its own redirect loop.
+- **A shell hook can no longer paste model-shaped values into the command line.** `{{summary}}`, `{{result}}`,
+  `{{input}}` and the like in a hook's `command` are refused at load/save time — pasting them into a shell line is a
+  command injection once a model or a web page shapes them. They are still there as `MIMI_*` environment variables
+  and as the JSON on stdin; only server-made placeholders (`{{event}}`, `{{thread}}`, `{{chatId}}`, `{{sessionId}}`,
+  `{{traceId}}`) may appear in a command.
+- **The lent-browser extension checks refs itself.** `borrowClick`/`borrowType` accept only `e<digits>`, so a crafted
+  ref can no longer turn the element selector into one that reaches a field the snapshot marked secret.
+- **`POST /mcp` and `POST /app/<action>` count wrong tokens.** They go through the same address limiter as `/api` and
+  the WebSocket (too many wrong ones and the address is refused for a while), and a `MIMI_MCP_TOKEN` shorter than 16
+  characters is refused at startup instead of quietly opening a guessable endpoint.
+- **A webhook's `?secret=` is only for GET.** On POST/PUT the per-workflow secret must come in the `x-mimi-secret`
+  header; a query string is what proxies and access logs keep.
+- **The chat CSV export marks formula-looking cells as text.** Cells starting with `=`, `+`, `-`, `@`, a tab or a
+  carriage return get a leading apostrophe, so a message shaped like a formula cannot run when the export is opened
+  in Excel.
+- **Consent dialogs run on a stripped environment.** The PowerShell, osascript and zenity prompts get the same
+  sanitized environment a user command gets (plus `MIMI_CONSENT_*`), never the agent's own `MIMI_TOKEN`.
+- **Secret files on Windows get an owner-only ACL.** `secrets.json`, `auth.json`, the gateway's accounts database,
+  the ChatGPT plan file and the browser-lending state file call `icacls` to drop inherited access when they are
+  created — Unix mode 0600 does nothing there.
+- **Smaller hardening.** The calendar push endpoint answers a plain “Bad request.” instead of the raw error; pack
+  URLs and the remote pack catalog must be public addresses like every other untrusted URL; the browser-lending
+  relay compares its token with `timingSafeEqual`.
+
+- **A scheduled workflow can no longer send mail without a person.** Every mail send from a `tool`, `mcp` or
+  `connector` node — Gmail/Outlook/SMTP/`send_email`-style names and connector operations such as
+  `sendgrid_send_email` — now pauses the run as a stored approval instead of running on the node's allow tick. The
+  question shows the real recipients, subject, body and other input fields (from the tool's own schema/summary), and
+  waiting survives a restart. Approved sends run exactly once and the run continues; a rejection or an unanswered
+  timeout fails the node with “ไม่ได้ส่งอีเมล” and sends nothing. One item means one confirmation; several items ask
+  once per send. A run with no way to ask (a sub-workflow or node test) fails closed, and a tool set to `deny` is
+  refused without asking. Other always-ask tools
+  (`browser_fill_secret`, money/`confirmPhrase`) still refuse to run unattended, as before.
+- **Model fallback can rest for the provider's own Retry-After.** When the failing error kept the response headers
+  (the AI SDK's `APICallError.responseHeaders`, a `Headers` object, or a wrapped `cause`), the rest time uses
+  `Retry-After` (seconds or HTTP date, capped at 24 h) instead of the fixed `fallback.cooldownSeconds`; without a
+  header the old cooldown still applies.
+- **Windows Hub → Team: “มอบหมายใหม่ / Reassign” works again.** The action now sends `assignee` (the core accepts
+  `message.assignee`), not `owner`, so the core no longer answers “Choose a new assignee”. The button and its
+  question were renamed (`team.reassign`, new key `team.new_assignee`; the unused `team.new_owner` was removed) in
+  Thai and English. A unit test checks the frame carries `assignee` and leaves `owner` alone.
+- **Lint cleanup from round 21.** Removed three unused bindings (`board.reconcile`'s `now`, `remote.ts`'s
+  `socketUrl` import, `remote-cli.test.ts`'s `ServerMessage`); `npm run lint` is now 0 errors / 45 warnings.
+
+- **Team board fixes (plan 2026-12-01, items 1 + 3).** An objection now really stops the work:
+  `agent_messages` gets its own `objected` status (schema 31), the board node reads `awaiting_user`, and the user's
+  Resume re-dispatches the original delegated task through the same path as `send_to` (the source stays in
+  `agent_messages`, so no duplicate task columns). Reassign moves the doer (`assignee`), not the owner; a new node
+  starts as `todo` and becomes `running` only when the assignee starts; tokens used are written back to the node;
+  startup pauses nodes left `running` and marks their messages failed. Resume pre-charges tokens already spent, but
+  not the old round/time budget.
+- **Model fallback audit and safety.** `agent_runs` / `usage_log` now name the model that actually ran, including a
+  switch made before the first call; image/PDF attachment support is read from that model, not the one that failed.
+  If every configured model is resting, the turn stops with a clear `E-RATE: no backup model is available` instead
+  of quietly retrying the resting one. `npm run chat` shows each switch (`from → to`, code, reason) like the remote
+  client.
+- **`npm run remote -- workflow …` is readable again.** Without `--json` it prints the workflow name, agent, status
+  and a trimmed result line; `--json` still prints the raw `WorkflowResult` for scripts.
+- **Team board in the web UI (`packages/ui`).** The new **ทีม** page lists delegated work as a tree (status, owner →
+  assignee, result, evidence, tokens/budget) with pause/resume/cancel/reassign. A `team-objection` event rises in the
+  chat as a card with its reason, evidence and the same actions; `model-switch` lines now appear in chat too. The
+  display rules live in `packages/ui/team-view.js` and are unit-tested. The C# Windows app's board is unchanged this
+  round.
+- **Windows app: `/skill` autocomplete and packs by file or https link.** Typing `/` at the start of the composer
+  offers the skills the chat's agents actually have (Tab/Enter/click fills it in), with a hint under the box; the
+  list comes from each agent's `skills` in the `agents` frame, the same domain `use_skill` runs. Hub → Packs now
+  installs or checks a pack from a picked `.json` file instead of a pasted JSON blob, and adds install/check/update
+  by https link with an optional SHA-256 (the core downloads and verifies it). Both are covered by unit tests;
+  neither was tried with the real UI yet.
+- **Lifecycle hooks have a management screen.** `hooks-list` / `hooks-save` read and replace `user/hooks.json`
+  as a whole (validated first; a wrong hook is refused and the file is left alone). The Windows app shows it in
+  Hub → Hook as one card per hook with shell/http/mcp fields that follow the chosen kind, matching
+  `docs/plugins.md` §9. The file is still re-read on change, so a hook applies without a restart. The screen and a
+  real hook run (shell/http/mcp) have not been tried in the app yet.
+- **OpenAPI and n8n/Make/Zapier imports pick a file.** The Hub no longer asks for a pasted JSON blob: the form
+  asks the few options (key/label/replace, or source/agent/save) and then opens a `.json` file picker. The core
+  still accepts JSON text only for these two imports, so there is no URL field.
+- **Search snippets no longer cut a Thai syllable in half.** The core cuts at grapheme boundaries always and at
+  Thai word boundaries when one is close, so a hit no longer starts with a lone vowel mark such as "…ั" and an
+  emoji is never split. Both clients get the same snippet from the core.
+- **NU1904 is gone.** The UI test project pins `System.Drawing.Common` 9.0.0 over the vulnerable 5.0.2 that FlaUI
+  pulls in transitively; the UiTests project restores and builds with no warnings.
+- **The Windows app's empty home shows a large orb above the four job cards**, with a short line inviting the
+  person to pick a job or type their own words (the layout chosen by the owner). English chat/settings/permission
+  strings were reviewed and two awkward sentences were rewritten; no Thai text is left in `en.json`.
+- **Sparse-package and WNS groundwork (not registered or tried).** `apps/windows/package/` holds a manifest
+  template and the Entra ID/certificate/end-to-end steps, and `scripts/windows-sparse-package.mjs` writes
+  `AppxManifest.xml` and can pack (MakeAppx `/nv`) and sign it. The normal build still ships unpackaged and no
+  Entra ID app or certificate has been used; WNS has not been tested end-to-end.
+- **Microsoft Teams groundwork.** `teams` joins the outside chat channel data model (protocol type, schema 29,
+  pairing/claim and the Windows Hub action), but there is deliberately no Teams transport yet: the hosted/billing
+  model is still undecided, so a Teams link reports that no transport is listening. Pairing itself is
+  transport-agnostic and covered by tests.
+- **Browser lending (code, not yet tried in a real browser).** An MV3 extension for Chrome/Edge/Firefox lets the
+  agent work in the browser the user is signed into. A native messaging host relays to a token-protected localhost
+  relay in the PC agent; the user presses Lend in the popup and can stop at any time; lending ends on reconnect.
+  The `browser_borrow_*` tools are always-ask, refuse password/OTP/card fields and cannot share an agent with a
+  shell. Install and load-unpacked instructions are in `extension/README.md`. Both desktop apps register the native
+  messaging host automatically on the first PC-agent connect, and retry after a failed registration. Enter in a
+  field now submits its form when the page did not handle the key. Real-browser verification and store publication
+  are still outstanding.
+- **Firefox for the agent browser (geckodriver).** With `MIMI_BROWSER_ENGINE=firefox`, the same 15 `browser_*`
+  tools drive Firefox through W3C WebDriver; geckodriver 0.37.1 is verified and bundled with the Windows apps.
+  Real-browser tests cover open/snapshot/type/click/tabs/screenshot. Full-page and JPEG capture remain CDP-only.
+- **ESLint in CI.** `npm run lint` (flat config, non-type-checked rules) runs on both CI platforms before the tests.
+  The initial pass reports existing unused bindings as warnings rather than failing the build; these can be cleaned
+  up incrementally.
+
+- **API key is now the recommended way to connect a provider.** The setup wizard opens with the API key form;
+  Claude / ChatGPT monthly plans are below a visible warning that their terms may not allow an external app and
+  can change without notice. Removed the unused legacy OAuth presets (`providers/subscriptions.ts`) from the public
+  repo. Monthly plans remain a personal-account-only choice; a shared/support inbox must use an API key.
+- **Team work board (first slice of the back-to-back team).** Work handed from one assistant to another is kept
+  as a durable tree: owner, assignee, status, result and evidence. The Windows app shows it in Hub → ทีม, where
+  the user can pause, continue, cancel or reassign a node. A helper given a check can call `object_to_owner` with
+  a reason and its source; the objection appears in the room at once and stops the work — the helper cannot cancel
+  or send by itself.
+- **Email is confirmed on every send.** Gmail, Outlook, SMTP and the usual connector tool names can no longer be
+  approved with "always allow"; the confirmation card shows the real recipient, subject, body and attachments.
+  An open team objection also blocks permission requests in that turn. A custom tool with another name or a shell
+  command is not recognised by name and is **not** covered by this rule yet.
+- **Model fallback (first slice).** Set an ordered list of backup models in Settings → General. When the chosen
+  chat model hits a rate limit, quota, 5xx, timeout or network error, the same round is retried once on the next
+  model in that list; nothing outside the list is used. A resting model returns after the configured cooldown.
+  Every switch (and recovery) appears in chat with the reason and code, and Hub → โมเดล → ประวัติโมเดลที่ใช้ shows
+  which model actually answered. A turn that already called a tool is never retried, so no side effect is repeated.
+  A CLI/Claude-plan model keeps its own tool loop and does not switch mid-turn. Switching can lose the prompt cache
+  and a different model may have a smaller context window.
+- **A CLI that is only a client of a running core** (`npm run remote -- …`). It speaks the WebSocket protocol and
+  never opens the database, creates a core or starts a scheduler, so a terminal on a PC cannot double-fire reminders
+  or workflows that the server already runs. Commands: `chat` (REPL with `/agents`, `/agent`, `/triggers`), `ask`
+  (one turn, `--json` for scripts), `status`, `workflow <agent> <name> --input JSON`. Connect with
+  `--server https://pi:8787 --token …` (or `MIMI_SERVER` / `MIMI_TOKEN`); plain http is allowed only for a local core.
+  Tool permission questions are prompted in the terminal; one-shot mode denies them unless `--approve` is given.
+- Not yet tried against a real model or a running Windows app. The board, confirmation and fallback need a server
+  built from this version. The remote CLI was tested against a local test core, not an actual Raspberry Pi.
+
 ## 0.10.0 - 2026-12-01
 
 - **Fix:** an agent file the core cannot read (an unknown field, for one) no longer shuts the server down. Only

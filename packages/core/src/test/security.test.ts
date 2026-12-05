@@ -7,9 +7,10 @@ import type { JsonValue, WorkflowView } from '@mimi/shared';
 import { z } from 'zod';
 import { UserProfileStore } from '../profile/user-profile.ts';
 import { AuthLimiter } from '../server/auth-limiter.ts';
+import { loadConfig } from '../config.ts';
 import { startServer } from '../server/server.ts';
 import { defineTool } from '../tools/registry.ts';
-import { assertPublicUrl, isPrivateAddress } from '../workflows/net-guard.ts';
+import { assertPublicUrl, isPrivateAddress, resolvePublicUrl } from '../workflows/net-guard.ts';
 import { sandbox } from '../workflows/sandbox.ts';
 import { runWorkflowNode, type WorkflowRunnerDeps, WorkflowState } from '../workflows/runner.ts';
 import { testCoreParts } from './core-helpers.ts';
@@ -72,6 +73,7 @@ test('net guard: private, loopback, link-local and metadata addresses are refuse
   }
   for (const address of ['8.8.8.8', '1.1.1.1', '2606:4700::1111', '172.32.0.1']) assert.equal(isPrivateAddress(address), false, address);
   const lookup = async (host: string) => (host === 'router.lan' ? ['192.168.1.1'] : ['93.184.216.34']);
+  assert.deepEqual(await resolvePublicUrl('https://api.example.com/x', lookup), ['93.184.216.34'], 'the checked addresses are kept for pinning');
   await assertPublicUrl('https://api.example.com/x', lookup);
   await assert.rejects(assertPublicUrl('http://router.lan/admin', lookup), /local network/);
   await assert.rejects(assertPublicUrl('http://localhost:8787/api', lookup), /local network/);
@@ -155,6 +157,10 @@ test('server: webhook secrets, and wrong tokens get the address blocked', async 
     assert.equal((await fetch(url, { method: 'POST', body: '{}' })).status, 401);
     assert.equal((await fetch(url, { method: 'POST', body: '{}', headers: { 'x-mimi-secret': 'nope' } })).status, 401);
     assert.equal((await fetch(url, { method: 'POST', body: '{}', headers: { 'x-mimi-secret': 's3cret-value' } })).status, 200);
+    // A GET webhook carries everything in its URL by design, so `?secret=` is accepted there…
+    assert.equal((await fetch(`${url}?secret=s3cret-value`)).status, 200);
+    // …but on POST the secret belongs in a header: a query string is what proxies log.
+    assert.equal((await fetch(`${url}?secret=s3cret-value`, { method: 'POST', body: '{}' })).status, 401);
 
     const api = `http://127.0.0.1:${server.port}/api/files/none`;
     for (let n = 0; n < 10; n++) assert.equal((await fetch(api, { headers: { authorization: 'Bearer wrong' } })).status, 401);
@@ -164,6 +170,38 @@ test('server: webhook secrets, and wrong tokens get the address blocked', async 
     await server.close();
     fs.rmSync(parts.root, { recursive: true, force: true });
   }
+});
+
+test('server: the MCP endpoint and the launcher endpoint count wrong tokens too', async () => {
+  const parts = testCoreParts();
+  const server = await startServer(
+    { ...parts.config, token: 'right-token', mcpToken: 'mcp-token-0123456789abcdef', host: '127.0.0.1', port: 0, localPcTools: false },
+    parts.coreOptions,
+  );
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+    const post = (path: string, token: string) => fetch(base + path, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: '{}' });
+    assert.equal((await post('/mcp', 'wrong')).status, 401);
+    assert.equal((await post('/app/show', 'wrong')).status, 401);
+    // Ten wrong ones block the address, even with the right token afterwards — the same
+    // rule as every other token surface.
+    for (let n = 0; n < 10; n++) {
+      await post('/mcp', 'wrong');
+      await post('/app/show', 'wrong');
+    }
+    assert.equal((await post('/app/show', 'right-token')).status, 401, 'the address is blocked, like the other token surfaces');
+    assert.equal((await post('/mcp', 'mcp-token-0123456789abcdef')).status, 429);
+  } finally {
+    await server.close();
+    fs.rmSync(parts.root, { recursive: true, force: true });
+  }
+});
+
+test('config: a short MIMI_MCP_TOKEN is refused instead of opening a guessable endpoint', () => {
+  const env: Record<string, string | undefined> = { ...process.env, MIMI_USER: path.join(tmp, 'user-mcp'), MIMI_MCP_TOKEN: 'short' };
+  assert.throws(() => loadConfig(env as NodeJS.ProcessEnv), /MIMI_MCP_TOKEN/);
+  env.MIMI_MCP_TOKEN = undefined;
+  assert.equal(loadConfig(env as NodeJS.ProcessEnv).mcpToken, undefined);
 });
 
 test('profile: "this machine only" values stay out of user/profile.json', () => {

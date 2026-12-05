@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { PcAgent } from '@mimi/pc-agent';
-import { API_VERSION, MIN_CLIENT_API, type AgentEvent, type ClientMessage, type ServerMessage, type WorkflowView } from '@mimi/shared';
+import { API_VERSION, MIN_CLIENT_API, type AgentEvent, type ClientMessage, type HookDefinitionView, type ServerMessage, type WorkflowView } from '@mimi/shared';
 import { WebSocket as WsClient } from 'ws';
 import { parse as parseYaml } from 'yaml';
 import { APP_VERSION, type MimiServer, startServer } from '../server/server.ts';
@@ -709,5 +709,53 @@ test('packs: removal deletes only what the pack created and previews it first', 
   } finally {
     await server.close();
     fs.rmSync(parts.root, { recursive: true, force: true });
+  }
+});
+
+test('hooks: the management screen reads, saves, refuses a wrong hook and reports a broken file', async () => {
+  const booted = await boot();
+  const client = await Client.open(booted.url);
+  const file = path.join(booted.root, 'user', 'hooks.json');
+  const hooks: HookDefinitionView[] = [
+    { name: 'log-edits', event: 'PreToolUse', matcher: 'write_file|edit_file', type: 'shell', command: 'node log.js "{{thread}}"' },
+    { event: 'TurnEnd', type: 'http', url: 'https://example.com/mimi-turn', method: 'POST' },
+  ];
+  try {
+    client.send({ type: 'hooks-list' });
+    const empty = await client.waitFor(isType('hooks'));
+    assert.deepEqual(empty.hooks, []);
+
+    client.send({ type: 'hooks-save', hooks });
+    const saved = await client.waitFor((message): message is Extract<ServerMessage, { type: 'hooks' }> => message.type === 'hooks' && message.saved === true);
+    assert.deepEqual(saved.hooks, hooks);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { hooks });
+
+    // A shell command cannot paste a model-shaped payload value into the command line.
+    client.send({ type: 'hooks-save', hooks: [{ name: 'leak', event: 'PreToolUse', type: 'shell', command: 'notify "mimi: {{summary}}"' }] });
+    const refusedSummary = await client.waitFor(
+      (message): message is Extract<ServerMessage, { type: 'error' }> =>
+        message.type === 'error' && message.requestType === 'hooks-save' && /cannot go into a shell command/.test(message.message),
+    );
+    assert.match(refusedSummary.message, /"\{\{summary\}\}" cannot go into a shell command/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { hooks });
+
+    // A wrong hook is refused, and the file keeps what was there.
+    client.send({ type: 'hooks-save', hooks: [{ event: 'PreToolUse', type: 'shell' } as HookDefinitionView] });
+    const refused = await client.waitFor(
+      (message): message is Extract<ServerMessage, { type: 'error' }> =>
+        message.type === 'error' && message.requestType === 'hooks-save' && /a shell hook needs "command"/.test(message.message),
+    );
+    assert.match(refused.message, /a shell hook needs "command"/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { hooks });
+
+    // A file edited by hand and broken is reported; the last good list stays on screen.
+    fs.writeFileSync(file, '{ not json');
+    client.send({ type: 'hooks-list' });
+    const broken = await client.waitFor((message): message is Extract<ServerMessage, { type: 'hooks' }> => message.type === 'hooks' && Boolean(message.broken));
+    assert.match(broken.broken ?? '', /^hooks: /);
+    assert.deepEqual(broken.hooks, hooks);
+    client.close();
+  } finally {
+    await booted.stop();
   }
 });

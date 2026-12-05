@@ -318,6 +318,8 @@
     skills: [],
     triggers: [],
     memory: [],
+    /** The durable team board: every delegated node the server has broadcast. */
+    teamTasks: [],
     chat: null,
     session: null,
     sessions: [],
@@ -1686,6 +1688,12 @@
         renderHeader();
         renderChatList();
         break;
+      case 'model-switch': {
+        const text = window.MimiTeamView?.modelSwitchText(event) || `model ${event.from} → ${event.to}: ${event.code} ${event.reason}`;
+        if (sub) subLine(sub, text);
+        else add(el('div', 'note', text));
+        break;
+      }
       case 'text-delta': {
         if (sub || !live) break;
         think(false);
@@ -1750,6 +1758,22 @@
       case 'permission-decision':
         resolveCard(event.requestId, event.decision);
         break;
+      case 'team-objection': {
+        // A helper's objection rises in the team room at once; only the user can decide.
+        const view = window.MimiTeamView;
+        const card = el('div', 'note bad');
+        card.append(el('div', '', view ? view.objectionText(event) : `คัดค้านจาก ${event.by}: ${event.reason}`));
+        const row = el('div');
+        row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px';
+        row.append(
+          button('btn ghost', 'ส่งต่อ', () => send({ type: 'team-action', taskId: event.taskId, action: 'resume' })),
+          button('btn ghost', 'พักไว้แก้', () => send({ type: 'team-action', taskId: event.taskId, action: 'pause' })),
+          button('btn ghost', 'ยกเลิก', () => send({ type: 'team-action', taskId: event.taskId, action: 'cancel' })),
+        );
+        card.append(row);
+        add(card);
+        break;
+      }
       case 'task-start':
         if (sub) {
           subLine(sub, `งาน: ${event.task.goal || event.task.recipe}`);
@@ -3700,13 +3724,17 @@
     state.view = view;
     applyTheme();
     setTimeout(() => reportPresence(), 0);
-    for (const name of ['chat', 'overseer', 'agents', 'hub', 'settings']) $(`view-${name}`).hidden = name !== view;
+    for (const name of ['chat', 'overseer', 'agents', 'team', 'hub', 'settings']) $(`view-${name}`).hidden = name !== view;
     for (const item of $('nav').children) item.classList.toggle('on', item.dataset.view === view);
     if (view === 'overseer') {
       window.MimiHooks?.overseer?.render?.();
       send({ type: 'overseer-get' });
     }
     if (view === 'agents') renderAgents();
+    if (view === 'team') {
+      renderTeam();
+      send({ type: 'team-board' });
+    }
     if (view === 'hub') renderHub();
     if (view === 'settings') renderSettings();
     if (view === 'chat' && !state.chat && !logInner.firstChild) emptyState();
@@ -3732,6 +3760,7 @@
         send({ type: 'tools-list' });
         send({ type: 'workflows-list' });
       }
+      if (item.dataset.view === 'team') send({ type: 'team-board' });
       if (item.dataset.view === 'settings') {
         send({ type: 'memory-list' });
       }
@@ -3746,6 +3775,47 @@
     row.append(back, el('h2', '', title));
     head.append(row, el('p', 'lead', lead));
     return head;
+  }
+
+  /** The team board: delegated work as a tree, with the actions only the user may take. */
+  function renderTeam() {
+    const page = $('view-team');
+    if (!page) return;
+    page.replaceChildren();
+    page.append(pageHead('ทีม', 'งานที่ agent มอบให้กัน ใครทำ ถึงไหน และใช้ไปเท่าไร — คัดค้านหรือพักไว้แล้วคุณเป็นคนตัดสิน'));
+    const view = window.MimiTeamView;
+    const tasks = state.teamTasks || [];
+    page.append(button('btn ghost', 'รีเฟรช', () => send({ type: 'team-board' })));
+    if (!view || tasks.length === 0) {
+      page.append(el('p', 'lead', 'ยังไม่มีงานในกระดาน'));
+      return;
+    }
+
+    const action = (task, label, name) => button('btn ghost', label, () => send({ type: 'team-action', taskId: task.id, action: name }));
+    const draw = (node, depth) => {
+      const task = node.task;
+      const card = el('div', 'team-task');
+      card.style.cssText = `margin:10px 0 10px ${depth * 18}px;padding:10px 12px;border:1px solid var(--line, #444);border-radius:10px`;
+      card.append(el('div', '', view.taskLine(task)));
+      if (task.evidence) card.append(el('div', 'note', task.evidence));
+      if (task.result) card.append(el('div', 'note', `ผล: ${task.result}`));
+      const row = el('div');
+      row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px';
+      const open = !['done', 'cancelled'].includes(task.status);
+      if (open) row.append(action(task, 'ส่งต่อ', 'resume'));
+      if (task.status === 'running') row.append(action(task, 'พัก', 'pause'));
+      if (open) row.append(action(task, 'ยกเลิก', 'cancel'));
+      if (open) {
+        row.append(button('btn ghost', 'มอบหมายใหม่', () => {
+          const name = prompt('ชื่อ agent ที่จะให้ทำงานนี้', task.assignee);
+          if (name && name.trim()) send({ type: 'team-action', taskId: task.id, action: 'reassign', assignee: name.trim() });
+        }));
+      }
+      if (row.childNodes.length > 0) card.append(row);
+      page.append(card);
+      for (const child of node.children) draw(child, depth + 1);
+    };
+    for (const root of view.buildTeamTree(tasks)) draw(root, 0);
   }
   function labelled(text, control) {
     const wrap = el('div');
@@ -6168,6 +6238,17 @@
         state.memory = message.entries;
         if (ui.memory && !state.memory.some((entry) => entry.path === ui.memory)) ui.memory = null;
         if (state.view === 'settings' && !same) rerender(renderSettings);
+        break;
+      }
+      case 'team-board':
+        state.teamTasks = message.tasks;
+        if (state.view === 'team') renderTeam();
+        break;
+      case 'team-task': {
+        const at = state.teamTasks.findIndex((task) => task.id === message.task.id);
+        if (at >= 0) state.teamTasks[at] = message.task;
+        else state.teamTasks.push(message.task);
+        if (state.view === 'team') renderTeam();
         break;
       }
       case 'google-auth-url':

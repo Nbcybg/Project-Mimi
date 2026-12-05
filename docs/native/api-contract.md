@@ -64,7 +64,7 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 ```
 
 - `text` ตอนอัปโหลดยังว่าง: เซิร์ฟเวอร์ถอดความ/อ่านไฟล์ตอน `chat-send` แล้วส่ง `text` ที่เติมแล้วมาใน `chat-message`
-- จากนั้นส่ง `{"type":"chat-send","chatId":…,"attachments":["<id>"]}` ทาง WS (สูงสุด 20 ไฟล์ต่อข้อความ)
+- จากนั้นส่ง `{"type":"chat-send","chatId":…,"attachments":["<id>"]}` ทาง WS (สูงสุด 100 ไฟล์ต่อข้อความ; เกิน = error ไม่ใช่ตัดทิ้ง)
 - เสียงพูด: โมเดลถอดเสียงรับ **WAV / MP3** — เว็บแปลงเสียงที่อัดเป็น WAV 16-bit mono ก่อนส่ง (`packages/core/src/server/web/feature-voice.js:64, 233`)
   ดู `media.md`
 
@@ -212,6 +212,7 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 | `chat-send {chatId, text, attachments?, replyTo?, clientId?, forward?}` | B `busy`, `chat-session`, `chat-message`, `chat-event`…, `chat-turn-messages` **[api 1]**, `chats`, `busy done` | `realtime.md` ข้อ 4 :440 |
 | `abort {chatId?}` | — | `server.ts:1176` |
 | `session-new {chatId}` | B `chat-session (started)` + R `chat-history` | :473 |
+| `session-update {sessionId, title?, pinned?, archived?, isChapter?, parentId?, unread?, fork?, messageId?}` | B `chats` + `chat-session`; `fork` ยัง R `chat-history` ของ session ใหม่ | เปลี่ยนชื่อ/ปัก/เก็บเข้าคลัง/ทำ chapter/ย้ายใต้ session/ทำ unread หรือ `fork` (คัดลอกข้อความถึง `messageId`) |
 | `session-context {chatId, sessionId?}` | R `session-context {context: SessionContextView}` | ไม่มี agent = ไม่มีคำตอบ :481 |
 | `rewind {sessionId, messageId}` | R `rewound {text, restored?, skipped?}` + B `chat-changed`, `chats` | ข้อความนั้นและหลังจากนั้นถูกซ่อน :506 |
 | `message-pin {messageId, pinned}` | B `message-marks` | :525 |
@@ -315,7 +316,8 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 | `tools-list` | R `tools` (`ToolPoolView`) |
 | `tool-save` / `tool-delete` / `tool-preset-save` / `tool-preset-delete` / `mcp-save` / `mcp-delete` / `mcp-refresh` | B `tools`, `agents` |
 | `connector-import-preview\|save {source, key?, label?, replace?, reqId?}` / `connector-import-delete {key}` | R `connector-import-report` (+ B `tools`) |
-| `packs-list` / `pack-preview\|pack-install {id?\|source?, reqId?}` / `pack-remove-preview\|pack-remove {id}` | R `packs` / `pack-report` / `pack-remove-report` |
+| `packs-list` / `pack-preview\|pack-install {id?\|source?\|url?+sha256?, reqId?}` / `pack-update-preview\|pack-update {id?\|source?\|url?+sha256?, digest?, reqId?}` / `pack-remove-preview\|pack-remove {id}` | R `packs` / `pack-report` / `pack-update-report` / `pack-remove-report` (ลิงก์ใช้ https เท่านั้น, ≤ 4 MB, ตรวจ sha256 ถ้าส่งมา) |
+| `hooks-list` / `hooks-save {hooks: HookDefinitionView[]}` | R/B `hooks {hooks, broken?, saved?}` — เขียน `user/hooks.json` ทั้งไฟล์; hook ผิด → `error.requestType=hooks-save` และไฟล์เดิมไม่เปลี่ยน (2026-12-05) |
 
 ### B.7 คลังความรู้, ตู้เสื้อผ้า, ฉาก, แกลเลอรี
 

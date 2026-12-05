@@ -179,6 +179,7 @@ async function signOut(reason, then = 'relaunch') {
 let pc = null;
 let pcStatus = 'ปิด';
 let pcRetryMs = 2000;
+let installingBrowserLendingHost = false;
 
 function pcAgentEntry() {
   // Packaged: Node 24 cannot strip TypeScript types under node_modules, so the build
@@ -189,6 +190,44 @@ function pcAgentEntry() {
 }
 
 /** Where the PC agent finds the built-in browser: this same program, in browser mode. */
+/** The native messaging host registration script, beside the PC agent's own entry. */
+function browserLendingInstallEntry() {
+  const packaged = path.join(path.dirname(pcAgentEntry()), 'browser-lending', 'install.ts');
+  if (fs.existsSync(packaged)) return packaged;
+  return path.join(path.dirname(require.resolve('@mimi/pc-agent')), 'browser-lending', 'install.ts');
+}
+
+/** Register app.mimi.browser once (the extension cannot connect until the browser can start it). */
+function ensureBrowserLendingHost() {
+  if (process.platform !== 'win32' || installingBrowserLendingHost) return;
+  const wrapper = path.join(home, '.mimi', 'browser-lending', 'app.mimi.browser.cmd');
+  if (fs.existsSync(wrapper)) return;
+  const script = browserLendingInstallEntry();
+  if (!fs.existsSync(script)) return;
+  installingBrowserLendingHost = true;
+  const child = spawn(process.execPath, [script], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => void (output += chunk));
+  child.stderr.on('data', (chunk) => void (output += chunk));
+  child.on('close', (code) => {
+    installingBrowserLendingHost = false;
+    if (!Notification.isSupported()) return;
+    const note = new Notification(
+      code === 0
+        ? { title: 'Mimi', body: 'ติดตั้งตัวเชื่อมเบราว์เซอร์สำหรับ Mimi แล้ว', icon: ICON }
+        : { title: 'Mimi', body: `ติดตั้งตัวเชื่อมเบราว์เซอร์ไม่ได้: ${output.trim().slice(0, 300)}`, icon: ICON },
+    );
+    note.show();
+  });
+  child.on('error', () => {
+    installingBrowserLendingHost = false;
+  });
+}
+
 function builtInBrowserEnv() {
   return {
     MIMI_BROWSER_PATH: process.execPath,
@@ -234,6 +273,7 @@ function startPcAgent() {
     return;
   }
   for (const dir of folders) fs.mkdirSync(dir, { recursive: true });
+  ensureBrowserLendingHost();
   // Only what a shell needs, plus where to connect. The token goes through stdin, not the
   // environment, which other programs of this OS account could read.
   const env = {
@@ -252,6 +292,8 @@ function startPcAgent() {
     MIMI_ALLOWED_APPS: (config.pcAgent.apps || []).join(';'),
     MIMI_BROWSER_PROFILE: lib.agentBrowserDir(where.cache, config.server, current.username),
     ...builtInBrowserEnv(),
+    ...(fs.existsSync(path.join(__dirname, 'geckodriver.exe')) ? { MIMI_GECKODRIVER_PATH: path.join(__dirname, 'geckodriver.exe') } : {}),
+    ...(process.env.MIMI_BROWSER_ENGINE ? { MIMI_BROWSER_ENGINE: process.env.MIMI_BROWSER_ENGINE } : {}),
     MIMI_PC_NAME: `${os.userInfo().username}@${os.hostname()}`,
   };
   const child = spawn(process.execPath, [pcAgentEntry()], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });

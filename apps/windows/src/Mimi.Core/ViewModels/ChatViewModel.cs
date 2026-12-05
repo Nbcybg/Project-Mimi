@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mimi.Core.Chat;
@@ -90,10 +92,19 @@ public sealed record NoteItem(string Key, string Text, bool Bad) : ChatItem(Key)
     public override string ToString() => Text;
 }
 
-public sealed record PermissionItem(string Key, PermissionRequest Request, string Who, string Detail) : ChatItem(Key)
+public sealed record PermissionItem(string Key, PermissionRequest Request, string Who, string DetailText) : ChatItem(Key)
 {
-    public bool CanGrant => !Request.NoGrant;
-    public string Title => Request.Summary.Length > 0 ? Request.Summary : Loc.T("chat.wants_to_use", ("tool", Request.Tool));
+    public bool CanGrant => !Request.NoGrant && !IsEmail;
+    /// <summary>Sending mail is confirmed from the draft, not from the tool's summary line.</summary>
+    public bool IsEmail => MailConfirmation.IsEmail(Request.Tool);
+    public string Title => IsEmail ? Loc.T("chat.confirm_send_mail") : Request.Summary.Length > 0 ? Request.Summary : Loc.T("chat.wants_to_use", ("tool", Request.Tool));
+    public string Detail => IsEmail ? $"{Loc.T("chat.mail_subject")}: {MailSubject}" : DetailText;
+    public string MailTo => IsEmail ? $"{Loc.T("chat.mail_to")}: {MailConfirmation.Text(Request.Input, "to", "toRecipients", "recipient")}" : "";
+    public string MailSubject => IsEmail ? MailConfirmation.Text(Request.Input, "subject") : "";
+    public string MailBody => IsEmail ? $"{Loc.T("chat.mail_body")}: {MailConfirmation.Text(Request.Input, "body", "message", "text")}" : "";
+    public string MailAttachments => IsEmail ? MailConfirmation.Attachments(Request.Input) is { Length: > 0 } names ? $"{Loc.T("chat.mail_attachments", ("list", names))}" : "" : "";
+    public string AllowLabel => IsEmail ? Loc.T("chat.confirm_send") : Loc.T("common.allow_once");
+    public string DenyLabel => IsEmail ? Loc.T("chat.cancel_send") : Loc.T("common.deny");
     public override string ToString() => $"{Who}: {Title}";
 }
 
@@ -726,9 +737,14 @@ public sealed partial class ChatViewModel : ObservableObject
         : "";
 
     /// <summary>The chat's sessions for the session menu: (id, "title · date").</summary>
-    public IReadOnlyList<(long Id, string Label, bool Current)> SessionChoices => timeline.SessionList
-        .Select(entry => (entry.Id, $"{(entry.Title.Length > 0 ? entry.Title : $"Session #{entry.Id}")} · {ChatListViewModel.When(entry.LastMessageAt.Length > 0 ? entry.LastMessageAt : entry.CreatedAt, DateTimeOffset.Now)}{(entry.Unread ? $" · {Loc.T("chat.new")}" : "")}",
-            entry.Id == timeline.Session?.Id))
+    public IReadOnlyList<(long Id, string Label, bool Current, bool Pinned, bool Chapter, bool Archived)> SessionChoices => timeline.SessionList
+        .Select(entry => (
+            entry.Id,
+            $"{(entry.ParentId is { } parent && parent != entry.Id ? "  ↳ " : "")}{(entry.Title.Length > 0 ? entry.Title : $"Session #{entry.Id}")} · {ChatListViewModel.When(entry.LastMessageAt.Length > 0 ? entry.LastMessageAt : entry.CreatedAt, DateTimeOffset.Now)}{(entry.Unread ? $" · {Loc.T("chat.new")}" : "")}{(entry.Pinned ? " 📌" : "")}{(entry.IsChapter ? " 📖" : "")}{(entry.Archived ? $" · {Loc.T("chat.session_archive")}" : "")}",
+            entry.Id == timeline.Session?.Id,
+            entry.Pinned,
+            entry.IsChapter,
+            entry.Archived))
         .ToList();
 
     /// <summary>Starts a new session by hand; the next message goes there.</summary>
@@ -746,6 +762,31 @@ public sealed partial class ChatViewModel : ObservableObject
         if (timeline.SessionList.Count > 0 && timeline.SessionList[0].Id == sessionId) Load(ChatId, null, null);
         else Load(ChatId, sessionId, null);
     }
+
+    /// <summary>The session on screen, for the menu's pin/chapter/nest state.</summary>
+    public SessionView? CurrentSession => timeline.Session;
+
+    private void SessionUpdate(Action<JsonObject> fill)
+    {
+        if (ChatId == 0 || timeline.Session is null) return;
+        var patch = new JsonObject { ["sessionId"] = timeline.Session.Id };
+        fill(patch);
+        session.Send(ClientFrames.Json("session-update", patch));
+    }
+
+    public void RenameSession(string title) => SessionUpdate(patch => patch["title"] = title);
+    public void PinSession(bool on) => SessionUpdate(patch => patch["pinned"] = on);
+    public void ChapterSession(bool on) => SessionUpdate(patch => patch["isChapter"] = on);
+    public void ArchiveSession(bool on) => SessionUpdate(patch => patch["archived"] = on);
+    public void MarkSessionUnread() => SessionUpdate(patch => patch["unread"] = true);
+    public void NestSession(long? parentId) => SessionUpdate(patch => patch["parentId"] = parentId is { } id ? JsonValue.Create(id) : null);
+
+    /// <summary>Copies the current session into a new one; with <paramref name="messageId"/> up to that message.</summary>
+    public void ForkSession(long? messageId = null) => SessionUpdate(patch =>
+    {
+        patch["fork"] = true;
+        if (messageId is { } id) patch["messageId"] = id;
+    });
 
     private void AskContext()
     {
@@ -768,6 +809,34 @@ public sealed partial class ChatViewModel : ObservableObject
         if (Chat is not { Kind: "group" } group || Mentions.At(text, caret) is not { } typing) return [];
         var members = group.AgentNames.Select(name => (name, session.Agents.TryGetValue(name, out var agent) ? agent.ShownName : name));
         return Mentions.Options(members, typing.Typed);
+    }
+
+    /// <summary>สกิลของ agent ในแชตนี้ (ใช้แสดงคำใบ้ "/ชื่อสกิล" ใต้ช่องพิมพ์)</summary>
+    public bool HasSkillCommands => ChatSkills().Count > 0;
+
+    /// <summary>
+    /// สกิลของ agent ที่เปิดแชตอยู่ เรียงตามที่ agent ระบุไว้ (app.js renderMention: เฉพาะสกิลที่
+    /// core จะรันคำสั่งให้จริง) — คืนรายการว่างเมื่อ caret ไม่ได้อยู่ต้นข้อความหลัง "/"
+    /// </summary>
+    public IReadOnlyList<string> SlashOptions(string text, int caret)
+    {
+        if (Chat is null || Mentions.SlashTyping(text, caret) is not { } typed) return [];
+        return Mentions.SlashOptions(ChatSkills(), typed);
+    }
+
+    private List<string> ChatSkills()
+    {
+        var names = new List<string>();
+        if (Chat is not { } chat) return names;
+        foreach (var agentName in chat.AgentNames)
+        {
+            if (!session.Agents.TryGetValue(agentName, out var agent) || agent.Skills is not { } skills) continue;
+            foreach (var skill in skills)
+            {
+                if (skill.Length > 0 && !names.Contains(skill)) names.Add(skill);
+            }
+        }
+        return names;
     }
 
     public void UpdateChat(string? title, IReadOnlyList<string>? agents)
@@ -805,6 +874,20 @@ public sealed partial class ChatViewModel : ObservableObject
     public void Speak(long id)
     {
         if (Message(id) is { } message) SpeakRequested?.Invoke(TextOf(id), message.Speech ?? Speech.Parse(message.Text).Speech);
+    }
+
+    /// <summary>
+    /// When on (the default), Ctrl+Enter queues a message behind the current answer; when off, Enter queues
+    /// and Ctrl+Enter is just a new line. Shared by the account (<c>mimi.ctrlEnterQueue</c>).
+    /// </summary>
+    public bool CtrlEnterQueues
+    {
+        get => session.UiValue("mimi.ctrlEnterQueue") != "0";
+        set
+        {
+            session.SetUi("mimi.ctrlEnterQueue", value ? "1" : "0");
+            OnPropertyChanged();
+        }
     }
 
     /// <summary>Scrolls to a message once it is on the page, loading older pages for it (up to <see cref="JumpPages"/>).</summary>

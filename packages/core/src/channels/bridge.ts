@@ -21,6 +21,8 @@ const MAX_AGE_MS = 60 * 60 * 1000;
 const MAX_TEXT = 8000;
 /** No 0/O, 1/I/L: the code is typed on a phone. */
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+/** Pairing works, but there is no Teams transport until the hosted/billing decision is made. */
+export const TEAMS_PENDING = 'Teams chat transport is not enabled yet (hosted/billing decision pending).';
 
 interface Row {
   id: number;
@@ -97,7 +99,7 @@ export class ChannelBridge {
     const now = this.now().toISOString();
     return this.rows().map((row) => {
       const linked = row.external_user !== null;
-      const error = this.errors.get(row.token_secret) ?? (row.app_secret ? this.errors.get(row.app_secret) : undefined);
+      const error = this.errors.get(row.token_secret) ?? (row.app_secret ? this.errors.get(row.app_secret) : undefined) ?? (row.kind === 'teams' ? TEAMS_PENDING : undefined);
       return {
         id: row.id,
         kind: row.kind,
@@ -129,7 +131,7 @@ export class ChannelBridge {
   }
 
   create(input: { kind: ChannelKind; chatId: number; tokenSecret: string; appSecret?: string }): { id: number; code: string; expiresAt: string } {
-    if (input.kind !== 'telegram' && input.kind !== 'slack') throw new Error('A channel is "telegram" or "slack".');
+    if (input.kind !== 'telegram' && input.kind !== 'slack' && input.kind !== 'teams') throw new Error('A channel is "telegram", "slack" or "teams".');
     const name = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
     if (!name.test(input.tokenSecret)) throw new Error('Give the vault name of the bot token, e.g. TELEGRAM_BOT_TOKEN.');
     if (input.kind === 'slack' && !name.test(input.appSecret ?? '')) throw new Error('Slack also needs the vault name of the app-level token (xapp-…), e.g. SLACK_APP_TOKEN.');

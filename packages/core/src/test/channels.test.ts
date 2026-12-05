@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { type TestContext, test } from 'node:test';
 import type { ClientMessage, ServerMessage } from '@mimi/shared';
 import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
-import { ChannelBridge, type Incoming, PAIR_MINUTES } from '../channels/bridge.ts';
+import { ChannelBridge, type Incoming, PAIR_MINUTES, TEAMS_PENDING } from '../channels/bridge.ts';
 import { ChatStore } from '../chat/chat-store.ts';
 import { slackText } from '../channels/slack-socket.ts';
 import { openDb } from '../db/db.ts';
@@ -306,6 +306,27 @@ test('slack end to end over socket mode: ack, one answer per event, bots and cha
   // Slack asks for a new connection: it is opened again.
   slack.sockets.at(-1)!.send('{"type":"disconnect","reason":"refresh_requested"}');
   await until(() => slack.sockets.length === 2, 'the second socket');
+});
+
+test('teams groundwork: the schema and pairing accept it, but no transport listens yet', async () => {
+  const { channels, say, sent, submitted, db } = bridge();
+  const { code, id } = channels.create({ kind: 'teams', chatId: 1, tokenSecret: 'TEAMS_TOKEN' });
+  assert.equal(channels.views()[0]!.state, 'pairing');
+  assert.equal(channels.views()[0]!.error, TEAMS_PENDING);
+  assert.deepEqual(channels.listening('teams'), [{ tokenSecret: 'TEAMS_TOKEN' }], 'the data model is ready for a transport');
+  assert.deepEqual(channels.listening('telegram'), [], 'it does not join another service');
+
+  await say(`/pair ${code}`, { kind: 'teams', tokenSecret: 'TEAMS_TOKEN', externalChat: 'team:1', externalUser: 'u1', userLabel: 'Owner' });
+  assert.equal(channels.views()[0]!.state, 'linked');
+  assert.equal(channels.views()[0]!.externalLabel, 'Owner');
+  assert.match(sent.at(-1)![1], /เชื่อมกับแชต/);
+  await say('hello teams', { kind: 'teams', tokenSecret: 'TEAMS_TOKEN', externalChat: 'team:1', externalUser: 'u1' });
+  assert.deepEqual(submitted, [[1, 'hello teams', id]]);
+
+  // The rebuilt table keeps its old rows and its CHECK constraint.
+  const check = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channel_links'").get() as { sql: string };
+  assert.match(check.sql, /'teams'/);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM channel_links').get() as { n: number }).n, 1);
 });
 
 test('a bot token that is missing or refused is said on the channel', async (t) => {

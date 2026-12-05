@@ -88,6 +88,8 @@ export interface TestCoreOptions {
   /** The catalog's input modalities for the chat models. */
   inputs?: string[];
   media?: FakeModelsOptions['media'];
+  /** Connectors (and their triggers) call this instead of the net-guard transport. */
+  fetchFn?: typeof fetch;
 }
 
 export interface TestCore {
@@ -117,6 +119,7 @@ export function testCoreParts(options: TestCoreOptions = {}) {
   const coreOptions = {
     settings,
     catalog: new ModelCatalog(),
+    ...(options.fetchFn ? { connectorFetch: options.fetchFn } : {}),
     models: fakeModels({
       chat: scriptedModel([textStep('ok')]),
       small,

@@ -59,7 +59,8 @@ internal sealed partial class SetupWizard : UserControl
     // จากเซิร์ฟเวอร์) ใช้ธงนี้แปลงเป็นประโยคไทยแทนการโชว์ข้อความดิบ (งาน 2)
     private bool connecting;
     // พับ/กางของ Expander: Paint() วาดหน้าใหม่ทุกเฟรมที่เกี่ยวข้อง สถานะการพับต้องจำไว้เอง
-    private bool apiKeyOpen;
+    // ทางหลักตามแผน 2026-12-01: เปิดช่องใส่ API key ตั้งแต่เข้าขั้นผู้ให้บริการ
+    private bool apiKeyOpen = true;
     private bool advancedOpen;
 
     public SetupWizard(App app, MimiSession session, Lookups lookups)
@@ -299,43 +300,8 @@ internal sealed partial class SetupWizard : UserControl
             // ขั้น 0 บอกชัดว่ายังขาดอะไร แทนการรอให้กด "ถัดไป" แล้วเจอคำเตือน (งาน ease of use ของ step 0)
             panel.Children.Add(Ui.Pill(settings.ValueKind == JsonValueKind.Object ? Loc.T("setup.no_model_provider_connected_yet_choose") : Loc.T("setup.loading_settings"), "Todo"));
         }
-        // โมเดลที่รันอยู่ในเครื่องแล้ว: ทางที่สั้นที่สุด จึงขึ้นก่อน
-        foreach (var server in localServers.Where(server => server.B("running") && !server.B("connected") && server.A("models").Any()))
-        {
-            var id = server.S("id");
-            var name = server.S("name");
-            panel.Children.Add(ChoiceCard(Loc.T("setup.found_on_this_computer", ("name", name)), Loc.T("setup.model_s_usable_without_an_api", ("count", server.A("models").Count())),
-                Ui.Button(Loc.T("common.using", ("name", name)), () =>
-                {
-                    session.Send(ClientFrames.Json("local-connect", new JsonObject { ["id"] = id }));
-                    Note(Loc.T("setup.connecting", ("name", name)), "Muted");
-                    Later();
-                }, "pri", $"SetupLocal_{id}")));
-        }
-        // สองแผนรายเดือนขึ้นก่อน (งาน 2): ทางที่ไม่ต้องแปะคีย์เป็นสิ่งแรกที่เห็น
-        panel.Children.Add(ChoiceCard(Loc.T("setup.use_your_chatgpt_subscription"), Loc.T("setup.opens_openais_sign_in_page_in"),
-            Ui.Button(Loc.T("setup.connect_chatgpt"), () =>
-            {
-                connecting = true;
-                session.Send(ClientFrames.Simple("chatgpt-plan-connect"));
-                Note(Loc.T("setup.opening_the_sign_in_page_in"), "Muted");
-                // ทาง Claude ถาม settings ซ้ำรอบหนึ่งแล้ว ทางนี้ก็ต้องถามด้วย เผื่อ broadcast ตอนเชื่อมต่อสำเร็จมาไม่ถึง
-                Later();
-            }, "", "SetupChatgptPlan")));
-        // The disclosure stands on the card: pressing the button is the yes to the download.
-        panel.Children.Add(ChoiceCard(Loc.T("setup.use_your_claude_subscription"),
-            Loc.T("setup.uses_anthropics_component_not_open"),
-            Ui.Row(6,
-                Ui.Button(Loc.T("common.install_and_connect_claude"), () =>
-                {
-                    // Not the "connecting" flag: a failure here must show the server's own words (the sign-in command).
-                    connecting = false;
-                    session.Send(Catalog.InstallClaude());
-                    Note(Loc.T("setup.installing_and_connecting_the_first"), "Muted");
-                    Later();
-                }, "", "SetupClaudePlan"),
-                new HyperlinkButton { Content = Loc.T("setup.how_to"), FontSize = 12, Padding = new Thickness(4, 0, 0, 0), NavigateUri = new Uri(GuideUrl) })));
-        // ทาง API key พับไว้ (งาน 2): ไม่ยุ่งสายตาคนแรกเริ่ม แต่เดินทางเดิมได้ครบ
+        // แผน 2026-12-01: API key เป็นทางหลัก (เงื่อนไขชัดเจนและใช้กับทุกผู้ให้บริการ)
+        panel.Children.Add(Ui.Hint(Loc.T("setup.api_key_recommended")));
         var provider = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = Loc.T("setup.e_g_anthropic_openai_deepseek") };
         AutomationProperties.SetName(provider, Loc.T("setup.provider"));
         AutomationProperties.SetAutomationId(provider, "SetupProviderBox");
@@ -366,6 +332,45 @@ internal sealed partial class SetupWizard : UserControl
         fold.Collapsed += (_, _) => apiKeyOpen = false;
         AutomationProperties.SetAutomationId(fold, "SetupApiKey");
         panel.Children.Add(fold);
+
+        // โมเดลที่รันอยู่ในเครื่องแล้ว: ไม่ต้องมีคีย์และไม่มีเรื่องเงื่อนไขของบริการภายนอก
+        foreach (var server in localServers.Where(server => server.B("running") && !server.B("connected") && server.A("models").Any()))
+        {
+            var id = server.S("id");
+            var name = server.S("name");
+            panel.Children.Add(ChoiceCard(Loc.T("setup.found_on_this_computer", ("name", name)), Loc.T("setup.model_s_usable_without_an_api", ("count", server.A("models").Count())),
+                Ui.Button(Loc.T("common.using", ("name", name)), () =>
+                {
+                    session.Send(ClientFrames.Json("local-connect", new JsonObject { ["id"] = id }));
+                    Note(Loc.T("setup.connecting", ("name", name)), "Muted");
+                    Later();
+                }, "pri", $"SetupLocal_{id}")));
+        }
+
+        // แพ็กเกจรายเดือน: ใช้โควตาของผู้ใช้เอง มีความเสี่ยงด้านเงื่อนไขจึงอยู่หลังทางหลัก
+        panel.Children.Add(Ui.Hint(Loc.T("manage.monthly_plan_risk"), "Warn"));
+        panel.Children.Add(ChoiceCard(Loc.T("setup.use_your_chatgpt_subscription"), Loc.T("setup.opens_openais_sign_in_page_in"),
+            Ui.Button(Loc.T("setup.connect_chatgpt"), () =>
+            {
+                connecting = true;
+                session.Send(ClientFrames.Simple("chatgpt-plan-connect"));
+                Note(Loc.T("setup.opening_the_sign_in_page_in"), "Muted");
+                // ทาง Claude ถาม settings ซ้ำรอบหนึ่งแล้ว ทางนี้ก็ต้องถามด้วย เผื่อ broadcast ตอนเชื่อมต่อสำเร็จมาไม่ถึง
+                Later();
+            }, "", "SetupChatgptPlan")));
+        // The disclosure stands on the card: pressing the button is the yes to the download.
+        panel.Children.Add(ChoiceCard(Loc.T("setup.use_your_claude_subscription"),
+            Loc.T("setup.uses_anthropics_component_not_open"),
+            Ui.Row(6,
+                Ui.Button(Loc.T("common.install_and_connect_claude"), () =>
+                {
+                    // Not the "connecting" flag: a failure here must show the server's own words (the sign-in command).
+                    connecting = false;
+                    session.Send(Catalog.InstallClaude());
+                    Note(Loc.T("setup.installing_and_connecting_the_first"), "Muted");
+                    Later();
+                }, "", "SetupClaudePlan"),
+                new HyperlinkButton { Content = Loc.T("setup.how_to"), FontSize = 12, Padding = new Thickness(4, 0, 0, 0), NavigateUri = new Uri(GuideUrl) })));
     }
 
     /// <summary>การเชื่อมต่อใช้เวลาแป๊บ: ถาม settings ใหม่อีกรอบ</summary>

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PcAgent } from './client.ts';
 import { LineReader, LocalConsent, StdioConsentPrompt } from './local-consent.ts';
 import { closeBrowserSession } from './tools/browser.ts';
+import { startBorrowRelay, stopBorrowRelay } from './browser-lending/relay.ts';
 
 // npm run pc-agent
 //   MIMI_CORE_URL   WebSocket URL of the core (default ws://127.0.0.1:8787/ws)
@@ -65,6 +66,11 @@ const agent = new PcAgent({
   log: (line) => console.log(`[pc-agent] ${line}`),
 });
 agent.start();
+// The extension's native host connects here when the user lends their browser. Failure to
+// listen must not take the PC agent down: browser_borrow_* then reports "no lent browser".
+void startBorrowRelay()
+  .then((port) => console.log(`[pc-agent] browser lending relay on 127.0.0.1:${port}`))
+  .catch((error: Error) => console.error(`[pc-agent] browser lending relay: ${error.message}`));
 
 let stopping = false;
 const stop = async () => {
@@ -73,6 +79,7 @@ const stop = async () => {
   agent.stop();
   // The agents' browser goes too (its profile may be deleted next); a few seconds at most.
   await Promise.race([closeBrowserSession(), new Promise((resolve) => setTimeout(resolve, 3000))]);
+  await stopBorrowRelay().catch(() => {});
   process.exit(0);
 };
 process.on('SIGINT', () => void stop());

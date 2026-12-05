@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { type PcConsentOutcome, type RiskLevel, toolFamily } from '@mimi/shared';
+import { sanitizedEnv } from './process.ts';
 
 export interface ConsentRequest {
   id: string;
@@ -268,6 +269,15 @@ function question(request: ConsentRequest): string {
   return `Mimi ขอทำสิ่งนี้บนเครื่องนี้:\n\n${request.summary}\n\nเครื่องมือ: ${request.tool} (${request.risk})${who}`;
 }
 
+/**
+ * The environment a consent dialog runs on: the stripped set a user command gets, plus
+ * the question itself — never the agent's own token or any other MIMI_* setting, which
+ * `...process.env` would have handed to PowerShell, osascript and zenity alike.
+ */
+export function dialogEnv(platform: NodeJS.Platform, text: string, title: string): NodeJS.ProcessEnv {
+  return { ...sanitizedEnv({}, platform), MIMI_CONSENT_TEXT: text, MIMI_CONSENT_TITLE: title };
+}
+
 /** The native dialog used when the PC agent was not started by the desktop app. */
 export function osConsentPrompt(platform: NodeJS.Platform = process.platform): ConsentPrompt {
   return {
@@ -280,11 +290,7 @@ export function osConsentPrompt(platform: NodeJS.Platform = process.platform): C
           '$r=[System.Windows.Forms.MessageBox]::Show($env:MIMI_CONSENT_TEXT,$env:MIMI_CONSENT_TITLE,' +
           '[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning);' +
           "if ($r -eq 'Yes') { 'allow' } else { 'deny' }";
-        const answer = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Sta', '-WindowStyle', 'Hidden', '-Command', script], {
-          ...process.env,
-          MIMI_CONSENT_TEXT: text,
-          MIMI_CONSENT_TITLE: title,
-        }, signal);
+        const answer = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Sta', '-WindowStyle', 'Hidden', '-Command', script], dialogEnv(platform, text, title), signal);
         return /allow/i.test(answer);
       }
       if (platform === 'darwin') {
@@ -297,19 +303,15 @@ export function osConsentPrompt(platform: NodeJS.Platform = process.platform): C
           'on error number -128\n' +
           'return "deny"\n' +
           'end try';
-        const answer = await run('osascript', ['-e', script], {
-          ...process.env,
-          MIMI_CONSENT_TEXT: text,
-          MIMI_CONSENT_TITLE: title,
-        }, signal);
+        const answer = await run('osascript', ['-e', script], dialogEnv(platform, text, title), signal);
         return /allow/i.test(answer);
       }
       try {
-        await run('zenity', ['--question', '--title', title, '--text', text, '--ok-label', 'อนุญาต', '--cancel-label', 'ไม่อนุญาต'], process.env, signal);
+        await run('zenity', ['--question', '--title', title, '--text', text, '--ok-label', 'อนุญาต', '--cancel-label', 'ไม่อนุญาต'], sanitizedEnv({}, platform), signal);
         return true;
       } catch {
         try {
-          await run('kdialog', ['--title', title, '--yesno', text, '--yes-label', 'อนุญาต', '--no-label', 'ไม่อนุญาต'], process.env, signal);
+          await run('kdialog', ['--title', title, '--yesno', text, '--yes-label', 'อนุญาต', '--no-label', 'ไม่อนุญาต'], sanitizedEnv({}, platform), signal);
           return true;
         } catch {
           return false;

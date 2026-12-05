@@ -59,6 +59,8 @@ const toAttachment = (row: AttachmentRow): Attachment => ({
 });
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** Files one chat message may carry. The old cap of 20 silently dropped the rest. */
+export const MAX_CHAT_ATTACHMENTS = 100;
 /** Media older than this is removed from the disk; its chat row and caption stay. */
 export const MEDIA_RETENTION_DAYS = 7;
 const TEXT_FILE_LIMIT = 60_000;

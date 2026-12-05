@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import '@mimi/shared'; // turns off the lookup of programs in the current folder (Windows)
 import fs from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 
 /**
@@ -39,7 +40,7 @@ const HookSchema = z
     /** A regular expression matched against the tool name (PreToolUse / PostToolUse). Default: every tool. */
     matcher: z.string().max(200).optional(),
     type: z.enum(['shell', 'http', 'mcp']),
-    /** shell: the command to run. {{…}} placeholders from the payload are filled in. */
+    /** shell: the command to run. Only server-made placeholders ({{event}}, {{thread}}, {{chatId}}, {{sessionId}}, {{traceId}}) may go here; a value a model or a web page can shape never does, because pasted into a shell line it becomes a command of its own. */
     command: z.string().min(1).optional(),
     /** http: the URL to call (https or http — a hook is the user's own machine, like a custom tool). */
     url: z.string().url().optional(),
@@ -57,6 +58,54 @@ const HookSchema = z
   .strict();
 
 export interface HookDefinition extends z.infer<typeof HookSchema> {}
+
+/**
+ * The only placeholders a shell command may carry: values the server itself made. Everything
+ * else in the payload (tool, summary, input, result, reason, agent…) reaches a shell hook
+ * through the `MIMI_*` environment variables and the JSON on stdin — data, never a command.
+ */
+const SHELL_COMMAND_PLACEHOLDERS = new Set(['event', 'thread', 'chatId', 'sessionId', 'traceId']);
+
+/** ตรวจรายการ hook ทุกตัว: ต้องถูก schema และมีช่องที่ชนิดนั้นต้องใช้ (อ่าน/บันทึกผ่านหน้าจัดการ) */
+export function parseHookList(list: unknown[]): HookDefinition[] {
+  return list.map((entry, index) => {
+    const parsed = HookSchema.safeParse(entry);
+    if (!parsed.success) throw new Error(`hook #${index + 1}: ${z.prettifyError(parsed.error)}`);
+    const hook = parsed.data;
+    if (hook.type === 'shell' && !hook.command) throw new Error(`hook #${index + 1}: a shell hook needs "command"`);
+    if (hook.type === 'http' && !hook.url) throw new Error(`hook #${index + 1}: an http hook needs "url"`);
+    if (hook.type === 'mcp' && !hook.tool) throw new Error(`hook #${index + 1}: an mcp hook needs "tool"`);
+    if (hook.matcher !== undefined) void new RegExp(hook.matcher);
+    if (hook.type === 'shell' && hook.command !== undefined) {
+      for (const match of hook.command.matchAll(/\{\{\s*([a-zA-Z]+)\s*\}\}/g)) {
+        const key = match[1]!;
+        if (!SHELL_COMMAND_PLACEHOLDERS.has(key)) {
+          throw new Error(
+            `hook #${index + 1}: "{{${key}}}" cannot go into a shell command — the tool summary, input, result and the like can be shaped by a model or a web page, and pasting them into a shell line is a command injection. Read the MIMI_${key.toUpperCase()} environment variable (or the JSON on stdin) inside the command instead; only ${[...SHELL_COMMAND_PLACEHOLDERS].map((name) => `{{${name}}}`).join(', ')} may appear here`,
+          );
+        }
+      }
+    }
+    return hook;
+  });
+}
+
+/** อ่าน `user/hooks.json` (รับทั้ง `{hooks:[…]}` และ list ตรง ๆ) ตามที่ HookEngine ใช้ */
+export function readHooksFile(file: string): HookDefinition[] {
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+  const list = Array.isArray((raw as { hooks?: unknown }).hooks) ? (raw as { hooks: unknown[] }).hooks : raw;
+  if (!Array.isArray(list)) throw new Error('expected a list of hooks (or {"hooks": [...]})');
+  return parseHookList(list);
+}
+
+/** เขียน `user/hooks.json` ทั้งไฟล์ (ตรวจก่อนเขียน; เก็บรูปแบบ `{"hooks": […]}` แบบอ่านง่าย) */
+export function writeHooksFile(file: string, list: unknown[]): HookDefinition[] {
+  const hooks = parseHookList(list);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify({ hooks }, null, 2)}\n`, 'utf8');
+  return hooks;
+}
+
 
 /** What a hook is told. Shell hooks get it as JSON on stdin and as `MIMI_*` variables too. */
 export interface HookPayload {
@@ -132,19 +181,7 @@ export class HookEngine {
     try {
       if (stat.mtimeMs === this.mtimeMs) return;
       this.mtimeMs = stat.mtimeMs;
-      const raw = JSON.parse(fs.readFileSync(this.options.file, 'utf8')) as unknown;
-      const list = Array.isArray((raw as { hooks?: unknown }).hooks) ? (raw as { hooks: unknown[] }).hooks : raw;
-      if (!Array.isArray(list)) throw new Error('expected a list of hooks (or {"hooks": [...]})');
-      this.hooks = list.map((entry, index) => {
-        const parsed = HookSchema.safeParse(entry);
-        if (!parsed.success) throw new Error(`hook #${index + 1}: ${z.prettifyError(parsed.error)}`);
-        const hook = parsed.data;
-        if (hook.type === 'shell' && !hook.command) throw new Error(`hook #${index + 1}: a shell hook needs "command"`);
-        if (hook.type === 'http' && !hook.url) throw new Error(`hook #${index + 1}: an http hook needs "url"`);
-        if (hook.type === 'mcp' && !hook.tool) throw new Error(`hook #${index + 1}: an mcp hook needs "tool"`);
-        if (hook.matcher !== undefined) void new RegExp(hook.matcher);
-        return hook;
-      });
+      this.hooks = readHooksFile(this.options.file);
       this.broken = '';
     } catch (error) {
       const message = `hooks: ${(error as Error).message}`;
@@ -153,6 +190,20 @@ export class HookEngine {
         this.options.note?.(message);
       }
     }
+  }
+
+  /** What the management screen shows: the last good list, and why the file is broken (if it is). */
+  view(): { hooks: HookDefinition[]; broken: string } {
+    this.load();
+    return { hooks: this.hooks, broken: this.broken };
+  }
+
+  /** Writes the whole file (validating every entry first) and reloads it at once. */
+  save(hooks: unknown[]): HookDefinition[] {
+    const written = writeHooksFile(this.options.file, hooks);
+    this.mtimeMs = null;
+    this.load();
+    return written;
   }
 
   private hooksFor(event: HookEvent, tool?: string): HookDefinition[] {

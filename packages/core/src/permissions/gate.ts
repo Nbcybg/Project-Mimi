@@ -42,6 +42,8 @@ export interface PermissionGateOptions {
   alwaysSave?: (grants: Record<string, string[]>) => void;
   /** Test seam for grant expiry. */
   now?: () => number;
+  /** Set by the team board: an open objection pauses every request in that trace. */
+  blocked?: (traceId: string) => boolean;
 }
 
 export interface GrantOptions {
@@ -73,6 +75,7 @@ export type PermissionAsk = Omit<PermissionRequest, 'id' | 'timeoutMs' | 'create
 export class PermissionGate {
   private readonly broker: PermissionBroker;
   private readonly timeoutMs: number;
+  private readonly blocked?: (traceId: string) => boolean;
   private readonly policy: RiskPolicy;
   private readonly overrides: Record<string, ToolPermission>;
   private readonly grantTtlMs: number;
@@ -94,6 +97,7 @@ export class PermissionGate {
     this.overrides = options.overrides ?? {};
     this.grantTtlMs = options.grantTtlMs ?? DEFAULT_GRANT_TTL_MS;
     this.now = options.now ?? Date.now;
+    this.blocked = options.blocked;
     this.alwaysSave = options.alwaysSave;
     for (const [agent, families] of Object.entries(options.alwaysLoad?.() ?? {})) this.setAlways(agent, families);
   }
@@ -346,7 +350,15 @@ export class PermissionGate {
   }
 
   createRequest(ask: PermissionAsk): PermissionRequest {
-    return { ...ask, id: randomUUID(), timeoutMs: this.timeoutMs, createdAt: new Date().toISOString() };
+    // A grant would not be honoured for these tools, so the client must not offer it.
+    // For mail this is also the "confirm every send" rule from the 2026-12-01 decision.
+    return {
+      ...ask,
+      noGrant: ask.noGrant ?? isAlwaysAskTool(ask.tool),
+      id: randomUUID(),
+      timeoutMs: this.timeoutMs,
+      createdAt: new Date().toISOString(),
+    };
   }
 
   /**
@@ -359,6 +371,8 @@ export class PermissionGate {
       ...(request.thread ? { thread: request.thread } : {}),
       ...options,
     });
+    // The system stops a trace with an open objection; this is not prompt advice.
+    if (this.blocked?.(request.traceId)) return { allow: false, reason: 'denied' };
     if (mode === 'auto') return { allow: true, via: 'auto' };
     if (mode === 'deny') return { allow: false, reason: 'denied' };
     if (signal?.aborted) return { allow: false, reason: 'denied' };

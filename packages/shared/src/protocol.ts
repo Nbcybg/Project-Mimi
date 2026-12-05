@@ -5,6 +5,7 @@ import type { ConnectorConnectionInput, ConnectorConnectionView, OAuthAccountInp
 import type { ConnectorImportReportView, ConnectorView } from './connectors.ts';
 import type { AgentPermissionMode, PermissionDecision, PermissionRequest, PermissionScope } from './permissions.ts';
 import type { SpeechStyle } from './speech.ts';
+import type { TeamTaskView } from './team.ts';
 import type { CustomToolSpec, McpServerSpec, McpServerView, ToolPreset, ToolSettingField } from './tools.ts';
 
 /**
@@ -184,6 +185,12 @@ export interface SessionView {
   readAt: string | null;
   /** True when messages arrived after `readAt` (a "ใหม่" badge in the list). */
   unread: boolean;
+  pinned?: boolean;
+  archived?: boolean;
+  /** A session the user marked as a chapter of the chat. */
+  isChapter?: boolean;
+  /** Parent session when nested under one. */
+  parentId?: number | null;
 }
 
 /** How full a session is: what the header meter and the "Context ของ session" panel show. */
@@ -504,7 +511,7 @@ export interface PackReportView {
   warnings: string[];
 }
 
-export type ChannelKind = 'telegram' | 'slack';
+export type ChannelKind = 'telegram' | 'slack' | 'teams';
 
 /** An outside messenger joined to a chat. */
 export interface ChannelLinkView {
@@ -806,6 +813,10 @@ export interface SettingsView {
   sessionMaxTokens: number;
   /** Most agent turns one message may set off in a group chat. */
   groupMaxTurns: number;
+  /** Ordered models tried after the chosen one hits a limit or fails (never silently added to). */
+  fallbackModels: string[];
+  /** How long a failed model rests before it is tried again, in seconds. */
+  fallbackCooldownSeconds: number;
   /** Share of the context window at which older messages are summarized automatically (0..1). */
   compactAt: number;
   /** False until an agent exists and its chat model's provider is connected. */
@@ -939,6 +950,20 @@ export interface SettingsChange {
   session?: { idleMinutes?: number; maxTokens?: number };
   /** IANA time zone for agent times and schedules; an empty value restores MIMI_TIMEZONE. */
   timezone?: string;
+  /** Ordered fallback models. Only these are used; an empty list turns switching off. */
+  fallback?: { models?: string[]; cooldownSeconds?: number };
+}
+
+/** One model call from the usage log, for the "which model actually answered" audit. */
+export interface ModelUsageView {
+  id: number;
+  createdAt: string;
+  agent: string;
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
 }
 
 export interface MemoryView {
@@ -947,6 +972,24 @@ export interface MemoryView {
   description: string;
   content: string;
   updatedAt: string;
+}
+
+/** One lifecycle hook of `user/hooks.json` (docs/plugins.md 9). */
+export interface HookDefinitionView {
+  name?: string;
+  event: 'PreToolUse' | 'PostToolUse' | 'SessionStart' | 'TurnEnd';
+  /** Regular expression matched against the tool name (Pre/PostToolUse). */
+  matcher?: string;
+  type: 'shell' | 'http' | 'mcp';
+  command?: string;
+  url?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  tool?: string;
+  input?: Record<string, unknown>;
+  timeoutMs?: number;
+  enabled?: boolean;
 }
 
 /** Sent by UI clients. */
@@ -962,6 +1005,10 @@ export type ClientMessage =
   | { type: 'permission-revoke'; tool: string; agent?: string }
   /** Stops a running task, or resumes one paused between steps. */
   | { type: 'task-control'; taskId: string; action: 'pause' | 'resume' | 'cancel' }
+  /** Asks for the whole persistent team board (one frame follows). */
+  | { type: 'team-board' }
+  /** The user's decision on a team task: stop it, continue it, or give it to another agent. */
+  | { type: 'team-action'; taskId: number; action: 'pause' | 'resume' | 'cancel' | 'reassign'; assignee?: string }
   /** Restores the files a finished task moved, from its journal. */
   | { type: 'task-undo'; taskId: string }
   /** The global kill switch: stop every running task. */
@@ -969,6 +1016,8 @@ export type ClientMessage =
   | { type: 'history'; beforeId?: number; limit?: number }
   /** Asks for the active triggers so the device can set its own alarms. */
   | { type: 'triggers-sync' }
+  /** Asks for the recent model calls, to see which model actually answered. */
+  | { type: 'model-usage'; limit?: number }
   | { type: 'settings-get' }
   | ({ type: 'settings-save' } & SettingsChange)
   | ({ type: 'provider-connect' } & ProviderConnect)
@@ -1012,6 +1061,10 @@ export type ClientMessage =
   | { type: 'tunnel-stop' }
   /** The pack catalog and the installed packs; answered with `packs`. */
   | { type: 'packs-list' }
+  /** The lifecycle hooks in `user/hooks.json`; answered with `hooks`. */
+  | { type: 'hooks-list' }
+  /** Replaces the whole hooks file; answered with `hooks` (errors when a hook is wrong). */
+  | { type: 'hooks-save'; hooks: HookDefinitionView[] }
   /** What giving this agent its own folder would change; answered with `workspace-preview`. */
   | { type: 'workspace-preview'; name: string; shell?: 'off' | 'ask' | 'normal'; sharedFolderRead?: boolean; folders?: FolderGrant[] }
   /** Copies the chosen files (from the preview's list) and switches the agent; answered with `workspace-migrated`. */
@@ -1077,6 +1130,22 @@ export type ClientMessage =
   | { type: 'chat-send'; chatId: number; text: string; attachments?: string[]; replyTo?: number; clientId?: string; forward?: { from: string; chat: string } }
   /** Starts a new session by hand; the next message goes there. */
   | { type: 'session-new'; chatId: number }
+  /**
+   * Organises a session: rename / pin / archive / chapter / nest / mark unread, or `fork` it
+   * (copying its messages into a new session, optionally up to `messageId`).
+   */
+  | {
+      type: 'session-update';
+      sessionId: number;
+      title?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      isChapter?: boolean;
+      parentId?: number | null;
+      unread?: boolean;
+      fork?: boolean;
+      messageId?: number;
+    }
   /** Asks for the size, cache hit and cost of a session (the latest by default). */
   | { type: 'session-context'; chatId: number; sessionId?: number }
   /** Pins a message (or removes the pin). */
@@ -1300,6 +1369,10 @@ export type ServerMessage =
     }
   /** Shared screen settings that changed on another device (null: removed). */
   | { type: 'ui'; values: Record<string, string | null> }
+  /** One node of the team board changed; clients keep the last view of each id. */
+  | { type: 'team-task'; task: TeamTaskView }
+  /** The answer to `team-board`: every node, oldest first. */
+  | { type: 'team-board'; tasks: TeamTaskView[] }
   | { type: 'event'; event: AgentEvent }
   /** A turn started by one client, echoed so every client shows it. */
   | { type: 'user-message'; text: string; agent: string }
@@ -1307,6 +1380,8 @@ export type ServerMessage =
   | { type: 'permission-resolved'; requestId: string; decision: PermissionDecision }
   | { type: 'notification'; notification: Notification }
   | { type: 'triggers'; triggers: TriggerInfo[] }
+  /** The answer to `model-usage`, newest call first. */
+  | { type: 'model-usage'; rows: ModelUsageView[] }
   | { type: 'pc-status'; online: boolean; name?: string }
   /** The PC agent is waiting for an answer on the computer itself; shown in every chat. */
   | { type: 'pc-consent'; request: PcConsentView }
@@ -1333,6 +1408,8 @@ export type ServerMessage =
   | { type: 'connector-test-result'; ok: boolean; message: string }
   | { type: 'agent-presets'; presets: AgentPresetView[] }
   | { type: 'packs'; catalog: PackSummaryView[]; installed: PackSummaryView[]; remote?: PackCatalogStatus }
+  /** The hooks in `user/hooks.json`; `broken` says why the file could not be read (the list is then the last good one). */
+  | { type: 'hooks'; hooks: HookDefinitionView[]; broken?: string; saved?: boolean }
   | { type: 'pack-update-report'; reqId?: number; action: 'preview' | 'update'; ok: boolean; report?: PackUpdateView; errors: string[] }
   | { type: 'pack-try'; id: string; agent: string; chatId: number; text: string }
   | { type: 'channels'; links: ChannelLinkView[] }

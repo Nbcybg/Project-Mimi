@@ -107,7 +107,32 @@ export function toolFamily(tool: string): string {
 // `cli_switch_mode`: a CLI agent changing mode can turn its own permission questions off.
 const ALWAYS_ASK_TOOLS = new Set(['browser_fill_secret', 'cli_switch_mode']);
 const MONEY_TOOLS = /_(refund_payment|create_payment_link|create_payout|transfer|send_payment)$/;
+/** Lending the user's own signed-in browser is always a fresh "allow once", for every call. */
+const BORROW_TOOLS = /^browser_borrow_/;
+/**
+ * Sending mail is confirmed every single time (owner decision 2026-12-01), even with an
+ * "always allow" grant. Covers the built-in Gmail / Outlook / SMTP tools, connectors and
+ * imported tools with the usual names. A custom tool or shell command with another name
+ * cannot be recognised here and is out of scope until it declares what it sends.
+ */
+const EMAIL_SEND_TOOLS = new Set([
+  'gmail_send',
+  'gmail_reply',
+  'outlook_send',
+  'outlook_reply',
+  'smtp_send',
+  'smtp_reply',
+  'send_email',
+  'send_mail',
+  'sendgrid_send_email',
+]);
+const EMAIL_SEND_PATTERN = /^(?:[a-z0-9]+_)?send_(?:email|mail)$/;
 
 export function isAlwaysAskTool(tool: string): boolean {
-  return ALWAYS_ASK_TOOLS.has(tool) || MONEY_TOOLS.test(tool);
+  return ALWAYS_ASK_TOOLS.has(tool) || BORROW_TOOLS.test(tool) || MONEY_TOOLS.test(tool) || EMAIL_SEND_TOOLS.has(tool) || EMAIL_SEND_PATTERN.test(tool);
+}
+
+/** True when the confirmation must show the real recipient, subject, body and attachments. */
+export function isEmailSendTool(tool: string): boolean {
+  return EMAIL_SEND_TOOLS.has(tool) || EMAIL_SEND_PATTERN.test(tool);
 }

@@ -28,6 +28,11 @@ export class TraceBudget {
     this.rounds += 1;
   }
 
+  /** Tokens already spent before this router got the trace back (a resume after a restart). */
+  precharge(tokens: number): void {
+    this.tokens += Math.max(0, tokens);
+  }
+
   /** Why the trace must stop, or null while there is budget left. */
   exhausted(): string | null {
     if (this.tokens >= this.limits.maxTokens) {

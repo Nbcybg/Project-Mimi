@@ -441,7 +441,7 @@ public sealed partial class ChatView
         else
         {
             var sessions = new StackPanel { Spacing = 3 };
-            foreach (var (id, label, current) in choices.Take(50))
+            foreach (var (id, label, current, _, _, _) in choices.Take(50))
             {
                 var row = new Button
                 {
@@ -458,6 +458,31 @@ public sealed partial class ChatView
                 sessions.Children.Add(row);
             }
             panel.Children.Add(sessions);
+        }
+
+        // Chapters: sessions the person pinned as landmarks of this chat.
+        panel.Children.Add(Ui.Section(Loc.T("chat.chapters")));
+        var chapters = choices.Where(choice => choice.Chapter).ToList();
+        if (chapters.Count == 0) panel.Children.Add(Ui.Hint(Loc.T("chat.no_chapters_yet")));
+        else
+        {
+            var list = new StackPanel { Spacing = 3 };
+            foreach (var (id, label, current, _, _, _) in chapters)
+            {
+                var jump = new Button
+                {
+                    Content = label,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    FontSize = 12,
+                    Padding = new Thickness(8, 4, 8, 4),
+                    BorderThickness = new Thickness(0),
+                    Background = current ? Theme.Brush("AccentSoft") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                };
+                jump.Click += (_, _) => ViewModel.OpenSession(id);
+                list.Children.Add(jump);
+            }
+            panel.Children.Add(list);
         }
 
         panel.Children.Add(Ui.Section(Loc.T("chat.context_tokens")));

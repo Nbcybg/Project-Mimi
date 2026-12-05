@@ -5,6 +5,7 @@ import { packCore } from './pack-core.mjs';
 import { packPcAgent, copyPcAgentPackages } from './pack-pc-agent.mjs';
 import { signWindows } from './signing.mjs';
 import { copyLicenseFiles, copyNodeLicense } from './license-files.mjs';
+import { fetchGeckodriver } from './fetch-geckodriver.mjs';
 
 // Builds the native Windows app (apps/windows, WinUI 3 — no Electron, no WebView) into the same
 // shapes the Electron build hands out, so its updater and installer work the same way:
@@ -68,6 +69,10 @@ log('app published');
 // 2. The PC agent beside the app (the same layout as the Electron build: pc-agent/, shared/, node_modules/),
 // and the Node that runs it. Node 24+ runs its TypeScript directly.
 packPcAgent(ROOT, STAGE);
+// The browser extension is loaded unpacked by the user; ship its sources with the app.
+fs.cpSync(path.join(ROOT, 'extension'), path.join(STAGE, 'browser-extension'), { recursive: true });
+// Firefox's agent browser needs its WebDriver binary beside the PC agent.
+fs.copyFileSync(await fetchGeckodriver(ROOT), path.join(STAGE, 'geckodriver.exe'));
 copyPcAgentPackages(ROOT, STAGE);
 if (ARCH === (process.arch === 'arm64' ? 'arm64' : 'x64')) {
   fs.mkdirSync(path.join(STAGE, 'node'), { recursive: true });

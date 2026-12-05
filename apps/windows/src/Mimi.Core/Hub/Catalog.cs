@@ -240,7 +240,7 @@ public static class Catalog
         ]));
     public static EntityDef McpSkills => wordsMcpSkills.Value;
 
-    /// <summary>Telegram and Slack as places to talk to a chat. A link is claimed with a one-time code, in a private conversation.</summary>
+    /// <summary>Telegram, Slack and Teams as places to talk to a chat. A link is claimed with a one-time code, in a private conversation. Teams has no transport yet (hosted/billing decision pending).</summary>
     private static readonly PerLanguage<EntityDef> wordsChannels = new(() => new(
         "channels", Loc.T("manage.external_chat_channels"),
         Loc.T("manage.talk_to_an_agent_over_telegram"),
@@ -265,6 +265,9 @@ public static class Catalog
             new(Loc.T("manage.connect_slack_socket_mode"), (_, input) => F("channel-create", ("kind", N("slack")), ("agent", input["agent"]?.DeepClone()), ("tokenSecret", N(input.Str("tokenSecret"))), ("appSecret", N(input.Str("appSecret")))),
                 Ask: [new("agent", Loc.T("manage.agent_to_talk_to"), FieldKind.Choice, OptionsFrom: "agents"), new("tokenSecret", Loc.T("manage.secret_name_of_the_xoxb_bot")), new("appSecret", Loc.T("manage.secret_name_of_the_xapp_app"))],
                 Reply: "channel-pairing", ForItem: false),
+            new(Loc.T("manage.connect_teams_pending"), (_, input) => F("channel-create", ("kind", N("teams")), ("agent", input["agent"]?.DeepClone()), ("tokenSecret", N(input.Str("tokenSecret")))),
+                Ask: [new("agent", Loc.T("manage.agent_to_talk_to"), FieldKind.Choice, OptionsFrom: "agents"), new("tokenSecret", Loc.T("manage.bot_token_secret_name_empty_telegram"))],
+                Reply: "channel-pairing", ForItem: false),
             new(Loc.T("manage.new_code_unlinks_the_current_person"), (link, _) => F("channel-code", ("id", JsonValue.Create(link.At("id").GetInt32()))), Reply: "channel-pairing",
                 Confirm: Loc.T("manage.create_a_new_code_the_linked")),
             new(Loc.T("manage.turn_the_channel_off_for_now"), (link, _) => F("channel-update", ("id", JsonValue.Create(link.At("id").GetInt32())), ("enabled", JsonValue.Create(false))),
@@ -274,7 +277,54 @@ public static class Catalog
         ]));
     public static EntityDef Channels => wordsChannels.Value;
 
-    private static string ChannelName(string kind) => kind == "slack" ? "Slack" : "Telegram";
+    private static string TeamStatus(string status) => status switch
+    {
+        "todo" => Loc.T("team.status_todo"),
+        "running" => Loc.T("team.status_running"),
+        "awaiting_peer" => Loc.T("team.status_awaiting_peer"),
+        "objected" => Loc.T("team.status_objected"),
+        "awaiting_user" => Loc.T("team.status_awaiting_user"),
+        "paused" => Loc.T("team.status_paused"),
+        "done" => Loc.T("team.status_done"),
+        "failed" => Loc.T("team.status_failed"),
+        "cancelled" => Loc.T("team.status_cancelled"),
+        _ => status,
+    };
+
+    private static readonly PerLanguage<EntityDef> wordsTeam = new(() => new(
+        "team", Loc.T("manage.team_work_board"), Loc.T("manage.work_handed_between_assistants"),
+        F("team-board"), "team-board",
+        reply => reply.A("tasks"),
+        task => task.At("id").GetRawText(),
+        task => task.S("title") is { Length: > 0 } title ? title : Loc.T("team.title"),
+        task => $"{task.S("owner")} → {task.S("assignee")} · {TeamStatus(task.S("status"))}",
+        Fields:
+        [
+            new("title", Loc.T("team.title"), FieldKind.ReadOnly),
+            new("owner", Loc.T("team.owner"), FieldKind.ReadOnly),
+            new("assignee", Loc.T("team.assignee"), FieldKind.ReadOnly),
+            new("status", Loc.T("chat.status_session"), FieldKind.ReadOnly),
+            new("result", Loc.T("team.result"), FieldKind.ReadOnly),
+            new("evidence", Loc.T("team.evidence"), FieldKind.Multiline),
+            new("tokens", Loc.T("team.tokens"), FieldKind.ReadOnly),
+        ],
+        Actions:
+        [
+            new(Loc.T("team.pause"), (task, _) => F("team-action", ("taskId", JsonValue.Create(task.At("id").GetInt32())), ("action", N("pause"))),
+                When: task => task.S("status") is "todo" or "running" or "awaiting_peer"),
+            new(Loc.T("team.resume"), (task, _) => F("team-action", ("taskId", JsonValue.Create(task.At("id").GetInt32())), ("action", N("resume"))),
+                When: task => task.S("status") is "objected" or "awaiting_user" or "paused"),
+            new(Loc.T("team.cancel"), (task, _) => F("team-action", ("taskId", JsonValue.Create(task.At("id").GetInt32())), ("action", N("cancel"))),
+                Confirm: Loc.T("team.cancel_confirm"),
+                When: task => task.S("status") is not ("done" or "cancelled" or "failed")),
+            new(Loc.T("team.reassign"), (task, input) => F("team-action", ("taskId", JsonValue.Create(task.At("id").GetInt32())), ("action", N("reassign")), ("assignee", input["assignee"]?.DeepClone())),
+                Ask: [new("assignee", Loc.T("team.new_assignee"), FieldKind.Choice, OptionsFrom: "agents")]),
+        ],
+        Requests: ["team-action"],
+        ReloadOn: ["team-task"]));
+    public static EntityDef Team => wordsTeam.Value;
+
+    private static string ChannelName(string kind) => kind switch { "slack" => "Slack", "teams" => "Teams", _ => "Telegram" };
 
     private static string ChannelState(string state) => state switch
     {
@@ -391,10 +441,10 @@ public static class Catalog
         Actions:
         [
             new(Loc.T("manage.check_an_openapi_file_not_saved"), (_, input) => F("connector-import-preview", ("source", input["source"]?.DeepClone()), ("key", input["key"]?.DeepClone()), ("label", input["label"]?.DeepClone())),
-                Ask: [new("source", Loc.T("manage.openapi_3_x_content_json"), FieldKind.Multiline), new("key", Loc.T("manage.key_optional")), new("label", Loc.T("manage.name_optional"))], Reply: "connector-import-report", ForItem: false),
+                Ask: [new("key", Loc.T("manage.key_optional")), new("label", Loc.T("manage.name_optional"))], Reply: "connector-import-report", ForItem: false, PickFile: ".json"),
             new(Loc.T("manage.import_openapi"), (_, input) => F("connector-import-save", ("source", input["source"]?.DeepClone()), ("key", input["key"]?.DeepClone()), ("label", input["label"]?.DeepClone()), ("replace", input["replace"]?.DeepClone())),
-                Ask: [new("source", Loc.T("manage.openapi_3_x_content_json"), FieldKind.Multiline), new("key", Loc.T("manage.key_optional")), new("label", Loc.T("manage.name_optional")), new("replace", Loc.T("manage.overwrite_the_existing_one_with_the"), FieldKind.Bool)],
-                Reply: "connector-import-report", ForItem: false),
+                Ask: [new("key", Loc.T("manage.key_optional")), new("label", Loc.T("manage.name_optional")), new("replace", Loc.T("manage.overwrite_the_existing_one_with_the"), FieldKind.Bool)],
+                Reply: "connector-import-report", ForItem: false, PickFile: ".json"),
         ]));
     public static EntityDef ImportedConnectors => wordsImportedConnectors.Value;
 
@@ -742,6 +792,93 @@ public static class Catalog
         ]));
     public static EntityDef Backgrounds => wordsBackgrounds.Value;
 
+    /// <summary>
+    /// ชีวิตของ hook (docs/plugins.md 9): ไฟล์ user/hooks.json ทั้งไฟล์เป็นการ์ดต่อรายการ —
+    /// ส่งเฉพาะช่องที่ชนิดนั้นใช้ และตัดช่องว่างออก (core ตรวจ schema แบบ strict)
+    /// </summary>
+    private static readonly PerLanguage<EntityDef> wordsHooks = new(() => new(
+        "hooks", Loc.T("manage.hooks"), Loc.T("manage.hooks_lead"),
+        F("hooks-list"), "hooks",
+        reply => reply.ValueKind == JsonValueKind.Object ? [reply] : [],
+        _ => "hooks",
+        _ => Loc.T("manage.hooks"),
+        Save: (item, _) => SaveHooks(item),
+        Fields:
+        [
+            new("hooks", Loc.T("manage.hook_list"), FieldKind.Rows, Hint: Loc.T("manage.hook_list_hint"),
+                NewRow: _ => J.O(("name", N("")), ("event", N("PreToolUse")), ("type", N("shell")),
+                    ("command", N("")), ("enabled", JsonValue.Create(true))),
+                Children:
+                [
+                    new("name", Loc.T("manage.hook_name")),
+                    new("event", Loc.T("manage.hook_event"), FieldKind.Choice,
+                        Options: [("PreToolUse", "PreToolUse"), ("PostToolUse", "PostToolUse"), ("SessionStart", "SessionStart"), ("TurnEnd", "TurnEnd")]),
+                    new("matcher", Loc.T("manage.hook_matcher"), Hint: Loc.T("manage.hook_matcher_hint"),
+                        ShowWhen: hook => hook.Str("event") is "PreToolUse" or "PostToolUse"),
+                    new("type", Loc.T("manage.hook_type"), FieldKind.Choice,
+                        Options: [("shell", "shell"), ("http", "http"), ("mcp", "mcp")]),
+                    new("enabled", Loc.T("manage.enabled"), FieldKind.Bool),
+                    new("command", Loc.T("manage.hook_command"), Hint: Loc.T("manage.hook_command_hint"),
+                        ShowWhen: hook => hook.Str("type") == "shell"),
+                    new("url", Loc.T("manage.hook_url"), Hint: Loc.T("manage.hook_url_hint"), Placeholder: "https://…",
+                        ShowWhen: hook => hook.Str("type") == "http"),
+                    new("method", Loc.T("manage.hook_method"), FieldKind.Choice,
+                        Options: [("GET", "GET"), ("POST", "POST"), ("PUT", "PUT"), ("PATCH", "PATCH"), ("DELETE", "DELETE"), ("HEAD", "HEAD")],
+                        ShowWhen: hook => hook.Str("type") == "http"),
+                    new("headers", Loc.T("manage.hook_headers"), FieldKind.KeyValue, Hint: Loc.T("manage.hook_headers_hint"),
+                        ShowWhen: hook => hook.Str("type") == "http"),
+                    new("body", Loc.T("manage.hook_body"), FieldKind.Multiline, Hint: Loc.T("manage.hook_body_hint"),
+                        ShowWhen: hook => hook.Str("type") == "http"),
+                    new("tool", Loc.T("manage.hook_tool"), Hint: Loc.T("manage.hook_tool_hint"),
+                        ShowWhen: hook => hook.Str("type") == "mcp"),
+                    new("input", Loc.T("manage.hook_input"), FieldKind.KeyValue, Hint: Loc.T("manage.hook_input_hint"),
+                        ShowWhen: hook => hook.Str("type") == "mcp"),
+                    new("timeoutMs", Loc.T("manage.hook_timeout_ms"), FieldKind.Number, Hint: Loc.T("manage.hook_timeout_hint")),
+                ]),
+        ],
+        Requests: ["hooks-save", "hooks-list"],
+        ReplyNote: reply => reply.S("broken"),
+        Single: true));
+    public static EntityDef Hooks => wordsHooks.Value;
+
+    /// <summary>แถวของ hook ที่สะอาดพอให้ core รับ: ตัดช่องว่าง/ช่องที่ไม่ใช้ของชนิดนั้นออก</summary>
+    private static string SaveHooks(JsonObject item)
+    {
+        var hooks = new JsonArray();
+        foreach (var entry in item["hooks"] as JsonArray ?? [])
+        {
+            if (entry is not JsonObject hook) continue;
+            var type = hook.Str("type") is { Length: > 0 } kind ? kind : "shell";
+            var clean = new JsonObject
+            {
+                ["event"] = N(hook.Str("event") is { Length: > 0 } value ? value : "PreToolUse"),
+                ["type"] = N(type),
+                ["enabled"] = JsonValue.Create(hook["enabled"] is JsonValue on && on.TryGetValue<bool>(out var enabled) ? enabled : true),
+            };
+            if (hook.Str("name") is { Length: > 0 } name) clean["name"] = name;
+            if ((clean.Str("event") is "PreToolUse" or "PostToolUse") && hook.Str("matcher") is { Length: > 0 } matcher) clean["matcher"] = matcher;
+            if (hook["timeoutMs"] is JsonValue timeout && timeout.TryGetValue<long>(out var ms) && ms >= 100) clean["timeoutMs"] = ms;
+            switch (type)
+            {
+                case "shell":
+                    if (hook.Str("command") is { Length: > 0 } command) clean["command"] = command;
+                    break;
+                case "http":
+                    if (hook.Str("url") is { Length: > 0 } url) clean["url"] = url;
+                    if (hook.Str("method") is { Length: > 0 } method) clean["method"] = method;
+                    if (hook["headers"] is JsonObject { Count: > 0 } headers) clean["headers"] = headers.DeepClone();
+                    if (hook.Str("body") is { Length: > 0 } body) clean["body"] = body;
+                    break;
+                case "mcp":
+                    if (hook.Str("tool") is { Length: > 0 } tool) clean["tool"] = tool;
+                    if (hook["input"] is JsonObject { Count: > 0 } input) clean["input"] = input.DeepClone();
+                    break;
+            }
+            hooks.Add(clean);
+        }
+        return F("hooks-save", ("hooks", hooks));
+    }
+
     private static readonly PerLanguage<EntityDef> wordsPacks = new(() => new(
         "packs", Loc.T("manage.packs"), Loc.T("manage.ready_made_sets_agents_connectors"),
         F("packs-list"), "packs",
@@ -761,13 +898,20 @@ public static class Catalog
             new(Loc.T("manage.install"), (pack, _) => F("pack-install", ("id", N(pack.S("id")))), Reply: "pack-report", Confirm: Loc.T("manage.install_this_pack_every_workflow_is")),
             new(Loc.T("manage.preview_before_removing"), (pack, _) => F("pack-remove-preview", ("id", N(pack.S("id")))), Reply: "pack-remove-report", When: pack => pack.S("installedAt").Length > 0),
             new(Loc.T("manage.uninstall"), (pack, _) => F("pack-remove", ("id", N(pack.S("id")))), Reply: "pack-remove-report", Confirm: Loc.T("manage.remove_this_pack_only_items_the"), When: pack => pack.S("installedAt").Length > 0),
-            new(Loc.T("manage.install_from_a_pack_file_json"), (_, input) => F("pack-install", ("source", input["source"]?.DeepClone())), Ask: [new("source", Loc.T("manage.pack_file_content_json"), FieldKind.Multiline)], Reply: "pack-report", ForItem: false),
-            new(Loc.T("manage.check_a_pack_file_json"), (_, input) => F("pack-preview", ("source", input["source"]?.DeepClone())), Ask: [new("source", Loc.T("manage.pack_file_content_json"), FieldKind.Multiline)], Reply: "pack-report", ForItem: false),
+            new(Loc.T("manage.install_from_a_pack_file_json"), (_, input) => F("pack-install", ("source", input["source"]?.DeepClone())), Reply: "pack-report", ForItem: false, PickFile: ".json"),
+            new(Loc.T("manage.check_a_pack_file_json"), (_, input) => F("pack-preview", ("source", input["source"]?.DeepClone())), Reply: "pack-report", ForItem: false, PickFile: ".json"),
+            // แพ็กจากลิงก์: core ดาวน์โหลดเอง (https เท่านั้น, ≤ 4 MB) แล้วตรวจ sha256 ให้ถ้าระบุมา
+            new(Loc.T("manage.install_from_a_link_https"), (_, input) => PackFromLink("pack-install", input),
+                Ask: PackLinkFields(), Reply: "pack-report", ForItem: false),
+            new(Loc.T("manage.check_a_link_https"), (_, input) => PackFromLink("pack-preview", input),
+                Ask: PackLinkFields(), Reply: "pack-report", ForItem: false),
             // The report comes first; applying it is a button on that report (it carries the digest of what was shown).
             new(Loc.T("manage.update_preview_the_changes_first"), (pack, _) => F("pack-update-preview", ("id", N(pack.S("id")))), Reply: "pack-update-report",
                 When: pack => pack.S("updateVersion").Length > 0),
             new(Loc.T("manage.update_from_a_newer_pack_file"), (_, input) => F("pack-update-preview", ("source", input["source"]?.DeepClone())),
-                Ask: [new("source", Loc.T("manage.newer_pack_file_content_json"), FieldKind.Multiline)], Reply: "pack-update-report", ForItem: false),
+                Reply: "pack-update-report", ForItem: false, PickFile: ".json"),
+            new(Loc.T("manage.update_from_a_link_https"), (_, input) => PackFromLink("pack-update-preview", input),
+                Ask: PackLinkFields(), Reply: "pack-update-report", ForItem: false),
             new(Loc.T("manage.try_this_pack_opens_a_chat"), (pack, input) => F("pack-try", ("id", N(pack.S("id"))), ("example", input["example"]?.DeepClone())),
                 Ask: [new("example", Loc.T("manage.example_number_empty_the_first"), FieldKind.Number)], Reply: "pack-try",
                 When: pack => pack.S("installedAt").Length > 0 && pack.A("examples").Any()),
@@ -784,9 +928,19 @@ public static class Catalog
         return remote.B("signed") ? Loc.T("manage.external_catalog_signature_valid_serial", ("host", host), ("serial", remote.S("serial"))) : Loc.T("manage.external_catalog_not_signed_set_mimi", ("host", host));
     }
 
+    /// <summary>ลิงก์แพ็ก (https) กับ sha256 ถ้าระบุ — core เป็นผู้ดาวน์โหลดและตรวจเอง</summary>
+    private static string PackFromLink(string type, JsonObject input) =>
+        F(type, ("url", input["url"]?.DeepClone()), ("sha256", input.Str("sha256") is { Length: > 0 } hash ? N(hash) : null));
+
+    /// <summary>ช่องของ action ที่ติดตั้ง/ตรวจแพ็กจากลิงก์ (URL + sha256 ไม่บังคับ)</summary>
+    private static IReadOnlyList<FieldSpec> PackLinkFields() =>
+    [
+        new("url", Loc.T("manage.pack_link"), Hint: Loc.T("manage.pack_link_hint"), Placeholder: "https://…"),
+        new("sha256", Loc.T("manage.pack_sha256"), Hint: Loc.T("manage.pack_sha256_hint")),
+    ];
+
     /// <summary>The frame that applies a previewed update: the same release, with the digest that was shown.</summary>
-    public static string? ApplyPackUpdate(string previewFrame, JsonElement report)
-    {
+    public static string? ApplyPackUpdate(string previewFrame, JsonElement report)    {
         if (!report.B("ok") || report.S("action") != "preview" || report.S("report.digest") is not { Length: > 0 } digest) return null;
         var frame = (JsonObject)JsonNode.Parse(previewFrame)!;
         frame["type"] = "pack-update";
@@ -838,9 +992,8 @@ public static class Catalog
                 [
                     new("source", Loc.T("manage.from"), FieldKind.Choice, Options: [("n8n", "n8n"), ("make", "Make"), ("zapier", "Zapier")]),
                     new("agent", Loc.T("manage.for_agent"), FieldKind.Choice, OptionsFrom: "agents"),
-                    new("json", Loc.T("manage.export_file_json"), FieldKind.Multiline),
                     new("save", Loc.T("manage.save_now_switched_off_unticked_see"), FieldKind.Bool),
-                ], Reply: "workflow-import", ForItem: false),
+                ], Reply: "workflow-import", ForItem: false, PickFile: ".json", PickInto: "json"),
         ]));
     public static EntityDef Workflows => wordsWorkflows.Value;
 
@@ -887,7 +1040,7 @@ public static class Catalog
         Requests: ["provider-connect", "provider-update", "provider-remove", "chatgpt-plan-connect"],
         Actions:
         [
-            new(Loc.T("manage.connect_a_chatgpt_monthly_plan"), (_, _) => F("chatgpt-plan-connect"), Reply: "provider-auth-url", ForItem: false),
+            new(Loc.T("manage.connect_a_chatgpt_monthly_plan"), (_, _) => F("chatgpt-plan-connect"), Reply: "provider-auth-url", ForItem: false, Confirm: Loc.T("manage.monthly_plan_risk")),
             new(Loc.T("manage.install_and_connect_a_claude_monthly"), (_, _) => InstallClaude(), ForItem: false, Confirm: ClaudeDisclosure),
             new(Loc.T("manage.fetch_the_model_list_again"), (provider, _) => F("provider-connect", ("id", N(provider.S("id"))))),
         ]));
@@ -900,7 +1053,7 @@ public static class Catalog
 
     /// <summary>What the person agrees to before it is downloaded.</summary>
     public static string ClaudeDisclosure =>
-        Loc.T("manage.anthropics_component_not_open_source");
+        Loc.T("manage.monthly_plan_risk") + "\n\n" + Loc.T("manage.anthropics_component_not_open_source");
 
     /// <summary>One click: install if it is missing, then connect.</summary>
     public static string InstallClaude() => F("runtime-install", ("id", N(ClaudeComponentId)), ("connect", JsonValue.Create(true)));
@@ -985,6 +1138,27 @@ public static class Catalog
         ReloadOn: ["settings"]));
     public static EntityDef LocalServers => wordsLocalServers.Value;
 
+    private static readonly PerLanguage<EntityDef> wordsModelUsage = new(() => new(
+        "model-usage", Loc.T("manage.model_usage_audit"), Loc.T("manage.which_model_actually_answered"),
+        F("model-usage", ("limit", JsonValue.Create(50))), "model-usage",
+        reply => reply.A("rows"),
+        row => row.At("id").GetRawText(),
+        row => $"{row.S("provider")}/{row.S("model")}",
+        row => $"{row.S("agent")} · {row.S("createdAt")} · {Loc.T("manage.usage_tokens", ("input", row.At("inputTokens").GetRawText()), ("output", row.At("outputTokens").GetRawText()))}",
+
+        Fields:
+        [
+            new("createdAt", Loc.T("manage.when"), FieldKind.ReadOnly),
+            new("agent", Loc.T("manage.which_agent"), FieldKind.ReadOnly),
+            new("provider", Loc.T("manage.provider_id"), FieldKind.ReadOnly),
+            new("model", Loc.T("manage.model"), FieldKind.ReadOnly),
+            new("inputTokens", Loc.T("manage.input_tokens"), FieldKind.ReadOnly),
+            new("outputTokens", Loc.T("manage.output_tokens"), FieldKind.ReadOnly),
+            new("costUsd", Loc.T("manage.cost_usd"), FieldKind.ReadOnly),
+        ],
+        Requests: ["model-usage"]));
+    public static EntityDef ModelUsage => wordsModelUsage.Value;
+
     /// <summary>The "แอปและระบบ" form: what settings-save accepts, read from the settings view.</summary>
     private static readonly PerLanguage<EntityDef> wordsGeneral = new(() => new(
         "general", Loc.T("manage.default_models_space_and_sessions"), Loc.T("manage.used_by_agents_that_choose_nothing"),
@@ -999,6 +1173,8 @@ public static class Catalog
                     ("chatQuotaMb", settings.At("storage.chat.quotaBytes").ValueKind == JsonValueKind.Number ? settings.At("storage.chat.quotaBytes").GetInt64() / 1048576 : 0))),
                 ("allowedDirs", Arr(settings.Strings("allowedDirs"))),
                 ("projectRoots", Arr(settings.Strings("projectRoots"))),
+                ("fallback", J.O(("models", Arr(settings.Strings("fallbackModels"))),
+                    ("cooldownSeconds", settings.At("fallbackCooldownSeconds").ValueKind == JsonValueKind.Number ? settings.At("fallbackCooldownSeconds").GetInt32() : 60))),
                 ("used", N(Loc.T("manage.chat_media_your_pictures_models_messages", ("chatMedia", Mb(settings.At("storage.media.usedBytes"))), ("userMedia", Mb(settings.At("storage.userMedia.usedBytes"))), ("messages", Mb(settings.At("storage.chat.usedBytes"))), ("spentTodayUsd", settings.S("spentTodayUsd")))))
               ).ToJsonString()).RootElement.Clone()]
             : [],
@@ -1006,7 +1182,8 @@ public static class Catalog
         _ => Loc.T("manage.default_models_and_system"),
         item => item.S("used"),
         Save: (form, _) => F("settings-save", ("defaults", form["defaults"]?.DeepClone()), ("timezone", form["timezone"]?.DeepClone()), ("session", form["session"]?.DeepClone()),
-            ("storage", form["storage"]?.DeepClone()), ("allowedDirs", form["allowedDirs"]?.DeepClone()), ("projectRoots", form["projectRoots"]?.DeepClone())),
+            ("storage", form["storage"]?.DeepClone()), ("allowedDirs", form["allowedDirs"]?.DeepClone()), ("projectRoots", form["projectRoots"]?.DeepClone()),
+            ("fallback", form["fallback"]?.DeepClone())),
         Fields:
         [
             new("used", Loc.T("manage.used_so_far"), FieldKind.ReadOnly),
@@ -1025,6 +1202,8 @@ public static class Catalog
             new("storage.chatQuotaMb", Loc.T("manage.message_quota_mb"), FieldKind.Number),
             new("allowedDirs", Loc.T("manage.folders_agents_can_reach_on_the"), FieldKind.List),
             new("projectRoots", Loc.T("manage.project_folders_where_commands_may_run"), FieldKind.List),
+            new("fallback.models", Loc.T("manage.fallback_models_in_order"), FieldKind.List, Loc.T("manage.fallback_models_hint"), OptionsFrom: "models"),
+            new("fallback.cooldownSeconds", Loc.T("manage.fallback_cooldown_seconds"), FieldKind.Number, Loc.T("manage.fallback_cooldown_hint")),
         ],
         Requests: ["settings-save"],
         Single: true));
@@ -1180,9 +1359,11 @@ public static class Catalog
 
     private static readonly PerLanguage<IReadOnlyList<PageTab>> wordsHubTabs = new(() =>
     [
-        new("models", Loc.T("manage.model_stack"), Presets.Lead, [Presets]),
+        new("models", Loc.T("manage.model_stack"), Presets.Lead, [Presets, ModelUsage]),
         new("skills", "Skill", Skills.Lead, [Skills, McpSkills]),
+        new("hooks", Loc.T("manage.hooks"), Hooks.Lead, [Hooks]),
         new("channels", Loc.T("manage.chat_channels"), Channels.Lead, [Channels]),
+        new("team", Loc.T("manage.team_work_board"), Team.Lead, [Team]),
         new("nodes", Loc.T("manage.nodes_tools"), Loc.T("manage.everything_you_can_place_in_a"), [ToolPresets, CustomTools, McpServers, ImportedConnectors, Tools]),
         new("triggers", "Trigger", Triggers.Lead, [Triggers, TriggerPool]),
         new("accounts", Loc.T("common.accounts"), Loc.T("manage.accounts_mimi_uses_on_your_behalf"), [OAuthAccounts, MailAccounts, Connections, Calendar, ToolKeys]),

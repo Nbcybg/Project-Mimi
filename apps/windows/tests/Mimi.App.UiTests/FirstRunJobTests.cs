@@ -157,9 +157,10 @@ public sealed partial class FirstRunJobTests : IDisposable
             ById(window, "EmptySetupButton").AsButton().Invoke();
             ById(window, "setup-step-0", 30);
 
-            // ต่อผู้ให้บริการด้วย API key ทางที่พับไว้ (งาน 2) — แผนรายเดือนสองการ์ดอยู่ข้างบน
+            // ต่อผู้ให้บริการด้วย API key (ทางหลัก) — แผนรายเดือนอยู่ด้านล่างและมีคำเตือน
             var fold = ById(window, "SetupApiKey", 30);
-            if (fold.Patterns.ExpandCollapse.IsSupported) fold.Patterns.ExpandCollapse.Pattern.Expand();
+            if (fold.Patterns.ExpandCollapse.IsSupported && fold.Patterns.ExpandCollapse.Pattern.ExpandCollapseState != FlaUI.Core.Definitions.ExpandCollapseState.Expanded)
+                fold.Patterns.ExpandCollapse.Pattern.Expand();
             // the catalog (models.dev) is offline: click the combo like a person and type the id — reading the
             // box back makes sure the keystrokes landed (an open popup or a lost focus would eat them)
             window.SetForeground();

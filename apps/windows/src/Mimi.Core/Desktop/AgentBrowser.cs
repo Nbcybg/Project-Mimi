@@ -26,6 +26,14 @@ public static class AgentBrowser
         return Candidates(env).FirstOrDefault(exists);
     }
 
+    /// <summary>With MIMI_BROWSER_ENGINE=firefox the hand-opened window is Firefox, started by geckodriver.</summary>
+    public static string? Find(string engine, Func<string, string?> env, Func<string, bool> exists) =>
+        engine == "firefox" ? HumanBrowser.Find("firefox", env, exists) : Find(env, exists);
+
+    /// <summary>Firefox flags, or the launcher's CDP flags (browserArguments, not headless) for this profile.</summary>
+    public static IReadOnlyList<string> Arguments(string engine, string profile) =>
+        engine == "firefox" ? ["-profile", profile, "-no-remote", "about:blank"] : Arguments(profile);
+
     /// <summary>The launcher's flags (browserArguments, not headless) for this profile.</summary>
     public static IReadOnlyList<string> Arguments(string profile) =>
     [

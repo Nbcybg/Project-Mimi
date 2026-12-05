@@ -7,6 +7,9 @@ export const LICENSE_FILES = ['LICENSE', 'LICENSING.md', 'THIRD-PARTY-NOTICES.md
 export function copyLicenseFiles(root, target) {
   fs.mkdirSync(target, { recursive: true });
   for (const file of LICENSE_FILES) fs.copyFileSync(path.join(root, file), path.join(target, file));
+  // Bundled binaries: the Kanit font (OFL), Node.js, and geckodriver (MPL 2.0).
+  const extras = path.join(root, 'licenses');
+  if (fs.existsSync(extras)) fs.cpSync(extras, path.join(target, 'licenses'), { recursive: true });
 }
 
 /**

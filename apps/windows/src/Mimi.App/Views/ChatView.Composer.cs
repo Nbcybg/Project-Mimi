@@ -49,6 +49,7 @@ public sealed partial class ChatView
         };
         ViewModel.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName == nameof(ChatViewModel.Title)) RefreshComposerHint();
             if (args.PropertyName != nameof(ChatViewModel.Draft)) return;
             if (string.Equals(Composer.Text, ViewModel.Draft, StringComparison.Ordinal)) return;
             Composer.Text = ViewModel.Draft;
@@ -63,9 +64,10 @@ public sealed partial class ChatView
         Composer.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             // A click on a name moves the focus there first; the list goes once the focus is elsewhere.
-            if (FocusManager.GetFocusedElement(XamlRoot) is not Button { Tag: "mention" }) HideMention();
+            if (FocusManager.GetFocusedElement(XamlRoot) is not Button { Tag: "mention" or "slash" }) HideMention();
         });
         Composer.Paste += OnComposerPaste;
+        RefreshComposerHint();
     }
 
     /// <summary>
@@ -92,34 +94,50 @@ public sealed partial class ChatView
     private void RenderMention()
     {
         if (mentionList is null || mentionBox is null) return;
-        var options = ViewModel.MentionOptions(Composer.Text, Composer.SelectionStart);
+        RefreshComposerHint();
+        // "/ชื่อสกิล" ต้นข้อความมาแทนรายการ @ชื่อ เมื่ออยู่ในโหมดคำสั่งลัด (app.js renderMention)
+        var slash = ViewModel.SlashOptions(Composer.Text, Composer.SelectionStart);
+        IReadOnlyList<(string Name, string Shown)> options = slash.Count > 0 ? [] : ViewModel.MentionOptions(Composer.Text, Composer.SelectionStart);
         mentionList.Children.Clear();
+        foreach (var name in slash)
+        {
+            var row = Row("slash", $"/{name}", "", $"/{name}");
+            row.Click += (_, _) => PickSlash(name);
+            mentionList.Children.Add(row);
+        }
         foreach (var (name, shown) in options)
         {
-            var row = new Button
-            {
-                Tag = "mention",
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = mentionList.Children.Count == 0 ? (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MimiAccentSoftBrush"] : null,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(8, 4, 8, 4),
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children =
-                    {
-                        new TextBlock { Text = shown, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MimiInkBrush"] },
-                        new TextBlock { Text = $"@{name}", FontSize = 12, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MimiFaintBrush"], VerticalAlignment = VerticalAlignment.Center },
-                    },
-                },
-            };
-            AutomationProperties.SetName(row, $"{shown} @{name}");
+            var row = Row("mention", shown, $"@{name}", $"{shown} @{name}");
             row.Click += (_, _) => PickMention(name);
             mentionList.Children.Add(row);
         }
-        mentionBox.Visibility = options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        mentionBox.Visibility = slash.Count > 0 || options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>แถวหนึ่งของรายการเหนือช่องพิมพ์: ชื่อที่เห็น และคำใบ้จาง ๆ (สกิลหรือ @ชื่อ)</summary>
+    private Button Row(string tag, string shown, string faint, string name)
+    {
+        var row = new Button
+        {
+            Tag = tag,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Background = mentionList!.Children.Count == 0 ? (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MimiAccentSoftBrush"] : null,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(8, 4, 8, 4),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = shown, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MimiInkBrush"] },
+                    new TextBlock { Text = faint, FontSize = 12, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MimiFaintBrush"], VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+        };
+        AutomationProperties.SetName(row, name);
+        return row;
     }
 
     private void PickMention(string name)
@@ -132,13 +150,38 @@ public sealed partial class ChatView
         Composer.Focus(FocusState.Programmatic);
     }
 
+    /// <summary>เติม "/ชื่อสกิล " ไว้ต้นข้อความ (สกิลของ agent ที่เปิดแชตอยู่)</summary>
+    private void PickSlash(string name)
+    {
+        var (text, caret) = Mentions.SlashApply(Composer.Text, Composer.SelectionStart, name);
+        Composer.Text = text;
+        Composer.Select(caret, 0);
+        HideMention();
+        Composer.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>คำใบ้ใต้ช่องพิมพ์: บอกว่าพิมพ์ "/ชื่อสกิล" ได้เมื่อ agent ในแชตนี้มีสกิล (เหมือนเว็บ)</summary>
+    private void RefreshComposerHint()
+    {
+        var hint = Loc.T("chat.enter_to_send_while_replying_enter");
+        ComposerHint.Text = ViewModel.HasSkillCommands ? $"{hint} · {Loc.T("chat.type_slash_skill_name_to_run_the")}" : hint;
+    }
+
     /// <summary>Keys the composer handles before the text box: Tab/Enter pick the first name of the list, Esc closes it or stops the reply.</summary>
     private bool ComposerKey(KeyRoutedEventArgs e)
     {
-        if (MentionShown && e.Key is VirtualKey.Tab or VirtualKey.Enter && ViewModel.MentionOptions(Composer.Text, Composer.SelectionStart) is [var first, ..])
+        if (MentionShown && e.Key is VirtualKey.Tab or VirtualKey.Enter)
         {
-            PickMention(first.Name);
-            return true;
+            if (ViewModel.SlashOptions(Composer.Text, Composer.SelectionStart) is [var skill, ..])
+            {
+                PickSlash(skill);
+                return true;
+            }
+            if (ViewModel.MentionOptions(Composer.Text, Composer.SelectionStart) is [var first, ..])
+            {
+                PickMention(first.Name);
+                return true;
+            }
         }
         if (e.Key != VirtualKey.Escape) return false;
         if (MentionShown)

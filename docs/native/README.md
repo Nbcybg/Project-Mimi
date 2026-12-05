@@ -20,6 +20,7 @@
 | [api-versioning.md](api-versioning.md) | เช็กเวอร์ชันแอป/เซิร์ฟเวอร์ และนโยบายเลิกรองรับ |
 | [server-gaps.md](server-gaps.md) | สิ่งที่เซิร์ฟเวอร์ต้องแก้ พร้อมสถานะหลัง Phase 1 |
 | [windows-stack.md](windows-stack.md) | เหตุผลที่เลือก stack ของ Windows |
+| [windows-qa-checklist.md](windows-qa-checklist.md) | ขั้นตรวจด้วยตา/มือของแอป Windows (4.1, 5.1, 5.2) ที่ยังไม่ได้รัน |
 
 ## สถานะ
 

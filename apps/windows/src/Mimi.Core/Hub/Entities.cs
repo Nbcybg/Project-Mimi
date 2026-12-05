@@ -155,7 +155,11 @@ public sealed record EntityAction(
     /// <summary>Instead of a frame: GET this path and show what comes back.</summary>
     string? GetPath = null,
     /// <summary>Instead of a frame: a native view of the item ("graph" = the workflow diagram).</summary>
-    string? View = null);
+    string? View = null,
+    /// <summary>Before building the frame: pick one file of this filter (".json"), read it as text into the answer "source".</summary>
+    string? PickFile = null,
+    /// <summary>The answer the picked file's text goes into (default "source"; workflow import uses "json").</summary>
+    string? PickInto = null);
 
 /// <summary>
 /// One list of things on a management page — the agents, the skills, the triggers… — and how to read

@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, sc
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { restrictFileToOwner } from '../app/file-perms.ts';
 import { newTotpSecret, totpUri, verifyTotp } from './totp.ts';
 
 /**
@@ -152,8 +153,12 @@ export class AccountStore {
     if (secret.length < 32) throw new AccountError('MIMI_GATEWAY_SECRET must be at least 32 characters.');
     if (file !== ':memory:') {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      // Created owner-only; better-sqlite3 keeps the mode of an existing file.
-      if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, 'a', 0o600));
+      // Created owner-only; better-sqlite3 keeps the mode of an existing file. On Windows
+      // the mode is a no-op, so the new database also gets an owner-only ACL.
+      if (!fs.existsSync(file)) {
+        fs.closeSync(fs.openSync(file, 'a', 0o600));
+        restrictFileToOwner(file);
+      }
     }
     this.db = new Database(file);
     this.db.pragma('journal_mode = WAL');

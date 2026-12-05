@@ -2,6 +2,7 @@ import { createHash, createPublicKey, type KeyObject, verify } from 'node:crypto
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PackCatalogStatus } from '@mimi/shared';
+import { assertPublicUrl } from '../workflows/net-guard.ts';
 import { type MimiPack, parsePackList } from './packs.ts';
 
 /**
@@ -76,6 +77,14 @@ export async function loadRemoteCatalog(
   try {
     const url = new URL(address);
     if (url.protocol !== 'https:') throw new Error('MIMI_PACK_CATALOG_URL must use https');
+    // The catalog is fetched on the real transport: its address must be public, like a pack URL.
+    if (!options.fetch) {
+      try {
+        await assertPublicUrl(url.toString());
+      } catch {
+        throw new Error('MIMI_PACK_CATALOG_URL must be on the public internet, not this machine\'s network');
+      }
+    }
     status.host = url.host;
     const key = keyText ? catalogKey(keyText) : undefined;
     const bytes = await download(url, MAX_CATALOG_BYTES, fetchFn);

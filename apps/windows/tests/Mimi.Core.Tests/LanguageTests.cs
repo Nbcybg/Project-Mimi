@@ -55,6 +55,24 @@ public sealed partial class LanguageTests : IDisposable
     public void A_wrong_catalog_says_what_is_wrong(string json, string reason) =>
         Assert.Contains(reason, Assert.Throws<FormatException>(() => LanguageCatalog.Parse("x", json)).Message);
 
+    /// <summary>Plan 2026-12-01: an API key is the main route; monthly plans carry a visible terms risk.</summary>
+    [Fact]
+    public void Provider_choice_recommends_api_key_and_warns_about_monthly_plans()
+    {
+        foreach (var code in Loc.Languages.Select(language => language.Code))
+        {
+            Loc.Set(code);
+            var risk = Loc.T("manage.monthly_plan_risk");
+            Assert.Contains("API key", risk);
+            Assert.Contains("API key", Loc.T("setup.api_key_recommended"));
+            Assert.Contains("API key", Loc.T("setup.choose_how_mimi_talks_to_a"));
+            Assert.Contains(risk, Catalog.ClaudeDisclosure);
+            Assert.Contains(code == "th" ? "มีความเสี่ยง" : "risk", Loc.T("setup.use_your_claude_subscription"));
+        }
+        Loc.Set("th");
+        Assert.Contains("แพ็กเกจรายเดือน", Loc.T("manage.monthly_plan_risk"));
+    }
+
     [Fact]
     public void Placeholders_are_filled_by_name_and_double_braces_are_left_alone()
     {

@@ -5,9 +5,10 @@ using Mimi.Core.Protocol;
 
 namespace Mimi.Core.ViewModels;
 
-public sealed record ChatRow(long Id, string Title, string Preview, string When, bool Unread, bool Busy, bool Group, string? Avatar, string Initial)
+public sealed record ChatRow(long Id, string Title, string Preview, string When, bool Unread, bool Busy, bool Group, string? Avatar, string Initial,
+    string Section = "", bool IsHeader = false)
 {
-    public override string ToString() => $"{Title}{(Unread ? $" — {Loc.T("common.unread")}" : "")}{(Busy ? $" — {Loc.T("common.replying")}" : "")}";
+    public override string ToString() => IsHeader ? Section : $"{Title}{(Unread ? $" — {Loc.T("common.unread")}" : "")}{(Busy ? $" — {Loc.T("common.replying")}" : "")}";
 }
 
 public sealed record AgentChoice(string Name, string Shown, string Description)
@@ -103,6 +104,10 @@ public sealed partial class ChatListViewModel : ObservableObject
             {
                 var agent = chat.AgentNames.Count > 0 && session.Agents.TryGetValue(chat.AgentNames[0], out var found) ? found : null;
                 var title = session.ChatTitle(chat);
+                var folder = agent?.WorkingFolder.Trim() ?? "";
+                var section = folder.Length > 0
+                    ? $"{Loc.T("chatlist.section_project")}: {Path.GetFileName(folder.TrimEnd('\\', '/'))}"
+                    : Loc.T("chatlist.section_other");
                 return new ChatRow(
                     chat.Id,
                     title,
@@ -112,9 +117,28 @@ public sealed partial class ChatListViewModel : ObservableObject
                     session.BusyChats.Contains(chat.Id),
                     chat.Kind == "group",
                     agent?.Avatar is { } stamp ? Net.MimiApi.AgentImagePath(agent.Name, "avatar", stamp) : null,
-                    MessageFormat.Initial(title));
+                    MessageFormat.Initial(title),
+                    section);
             })
+            .OrderBy(row => row.Section)
             .ToList();
+        // Headers are rows too, so the ListView keeps one ItemsSource and its scroll position.
+        // One section only: no header (the list stays exactly as it was before grouping).
+        if (rows.Select(row => row.Section).Distinct().Count() > 1)
+        {
+            var grouped = new List<ChatRow>();
+            string? sectionNow = null;
+            foreach (var row in rows)
+            {
+                if (row.Section != sectionNow)
+                {
+                    grouped.Add(new ChatRow(0, row.Section, "", "", false, false, false, null, "", row.Section, true));
+                    sectionNow = row.Section;
+                }
+                grouped.Add(row);
+            }
+            rows = grouped;
+        }
         // Replace in place so the list keeps its scroll and selection.
         for (var i = 0; i < rows.Count; i++)
         {

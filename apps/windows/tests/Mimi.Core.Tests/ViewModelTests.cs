@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Mimi.Core.Net;
 using Mimi.Core.Protocol;
 using Mimi.Core.ViewModels;
+using Mimi.Core.Chat;
 
 namespace Mimi.Core.Tests;
 
@@ -374,6 +375,33 @@ public class ChatViewModelTests
 
         chat.BubbleLevel = 0;
         Assert.Empty(chat.Items);
+        session.End();
+    }
+
+    [Fact]
+    public async Task Slash_at_the_start_offers_only_the_skills_the_chats_agents_have()
+    {
+        var (session, socket) = await Online();
+        socket.Push("""{"type":"agents","agents":[{"name":"mimi","displayName":"มิมิ","skills":["summarize","translate"]},{"name":"milo","skills":["search"]}],"defaultAgent":"mimi"}""");
+        await Until(() => session.Agents.TryGetValue("mimi", out var agent) && agent.Skills is { Count: 2 });
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        socket.Push("""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[],"hasMore":false}""");
+        await Until(() => chat.Timeline.Loaded);
+        Assert.True(chat.HasSkillCommands);
+
+        Assert.Equal(["summarize"], chat.SlashOptions("/su", 3));
+        Assert.Equal(["translate"], chat.SlashOptions("/tr", 3));
+        Assert.Equal(["summarize", "translate"], chat.SlashOptions("/", 1));
+        Assert.Empty(chat.SlashOptions("/sea", 4)); // สกิลของ agent ที่ไม่ได้อยู่ในแชตนี้
+        Assert.Empty(chat.SlashOptions("hello /su", 9)); // ต้องอยู่ต้นข้อความ
+        Assert.Empty(chat.SlashOptions("/su mehr", 8)); // พิมพ์อาร์กิวเมนต์แล้ว = ไม่ใช่รายการอีก
+        var (text, caret) = Mentions.SlashApply("", 0, "summarize");
+        Assert.Equal("/summarize ", text);
+        Assert.Equal(11, caret);
+        var (filled, at) = Mentions.SlashApply("/su now", 3, "summarize");
+        Assert.Equal("/summarize  now", filled);
+        Assert.Equal(11, at);
         session.End();
     }
 }

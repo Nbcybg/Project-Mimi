@@ -80,6 +80,8 @@ internal static class SettingsSections
                     app.LookChanged();
                 }, "character")));
             panel.Children.Add(Ui.Card(
+                SharedToggle(app, "mimi.suggestReplies", Loc.T("settings.suggested_replies"), true)));
+            panel.Children.Add(Ui.Card(
                 Ui.Section(Loc.T("settings.sound")),
                 SharedToggle(app, "mimi.autoSpeak", Loc.T("settings.read_replies_aloud_automatically"), false),
                 SharedToggle(app, "mimi.chatSound", Loc.T("settings.sounds_when_messages_are_sent_or"), true),
@@ -273,10 +275,36 @@ internal static class SettingsSections
     /// Google, Microsoft, mail and the search keys are set in one place, the Hub's accounts (several at once);
     /// the settings only point there, as the web's do.
     /// </summary>
-    public static FrameworkElement HubShortcut(App app) => Ui.Card(
-        Ui.Section(Loc.T("settings.accounts_and_outside_service_keys")),
-        Ui.Hint(Loc.T("settings.gmail_outlook_calendars_search_keys_and")),
-        Ui.Button(Loc.T("settings.go_to_hub_accounts"), () => app.ShowHub("accounts"), "ghost", "goto-hub-accounts"));
+    public static FrameworkElement HubShortcut(App app)
+    {
+        var list = new StackPanel { Spacing = 3 };
+        void Paint()
+        {
+            list.Children.Clear();
+            foreach (var (id, label) in app.ConnectorLookups.Get("connectors").Take(10))
+            {
+                var used = app.ConnectorLookups.Get($"connections:{id}").Count > 0;
+                list.Children.Add(new TextBlock
+                {
+                    Text = $"{label} — {(used ? Loc.T("common.connected") : Loc.T("manage.not_connected"))}",
+                    FontSize = 12,
+                    Foreground = Theme.Brush(used ? "Ok" : "Muted"),
+                    TextTrimming = Microsoft.UI.Xaml.TextTrimming.CharacterEllipsis,
+                });
+            }
+            if (list.Children.Count == 0) list.Children.Add(Ui.Hint(Loc.T("flow.no_connector_installed_yet")));
+        }
+        Paint();
+        app.ConnectorLookups.Changed += Paint;
+        return new StackPanel { Spacing = 10, Children =
+        {
+            Ui.Card(
+                Ui.Section(Loc.T("settings.accounts_and_outside_service_keys")),
+                Ui.Hint(Loc.T("settings.gmail_outlook_calendars_search_keys_and")),
+                Ui.Button(Loc.T("settings.go_to_hub_accounts"), () => app.ShowHub("accounts"), "ghost", "goto-hub-accounts")),
+            Ui.Card(Ui.Section(Loc.T("settings.connectors_in_use")), list),
+        } };
+    }
 
     /// <summary>A switch for a screen setting shared by the account's devices (ui-set, "1"/"0").</summary>
     private static ToggleSwitch SharedToggle(App app, string key, string label, bool fallback)

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { restrictFileToOwner } from './file-perms.ts';
 
 const SECRET_NAME = /^[A-Za-z0-9._-]{1,80}$/;
 
@@ -32,7 +33,10 @@ export class SecretStore {
 
   private persist(): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const existed = fs.existsSync(this.file);
     fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2), { mode: 0o600 });
+    // On Windows mode 0600 is a no-op; lock the new file down with an ACL instead.
+    if (!existed) restrictFileToOwner(this.file);
   }
 
   names(): string[] {

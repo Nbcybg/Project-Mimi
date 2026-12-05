@@ -41,13 +41,27 @@ const MIGRATIONS = [
 
 function migrate(db: Db): void {
   const current = db.pragma('user_version', { simple: true }) as number;
-  for (let version = current; version < MIGRATIONS.length; version++) {
-    const file = MIGRATIONS[version]!;
-    const sql = fs.readFileSync(path.join(import.meta.dirname, file), 'utf8');
-    db.transaction(() => {
-      db.exec(sql);
-      db.pragma(`user_version = ${version + 1}`);
-    })();
+  if (current >= MIGRATIONS.length) return;
+  // SQLite's way to rebuild a table (copy, DROP, RENAME): foreign keys are switched off for the
+  // migration (the pragma does nothing inside a transaction), the result is checked, then they
+  // come back on. With them on, DROP TABLE of a table that has rows pointing at each other
+  // (agent_messages.reply_to) fails on a real database although it passes on an empty one.
+  db.pragma('foreign_keys = OFF');
+  try {
+    for (let version = current; version < MIGRATIONS.length; version++) {
+      const file = MIGRATIONS[version]!;
+      const sql = fs.readFileSync(path.join(import.meta.dirname, file), 'utf8');
+      db.transaction(() => {
+        // Rows that were already orphaned before this migration are not its doing: only more of them fail it.
+        const before = (db.pragma('foreign_key_check') as unknown[]).length;
+        db.exec(sql);
+        const after = (db.pragma('foreign_key_check') as unknown[]).length;
+        if (after > before) throw new Error(`Migration ${file} left ${after - before} broken foreign key(s)`);
+        db.pragma(`user_version = ${version + 1}`);
+      })();
+    }
+  } finally {
+    db.pragma('foreign_keys = ON');
   }
 }
 

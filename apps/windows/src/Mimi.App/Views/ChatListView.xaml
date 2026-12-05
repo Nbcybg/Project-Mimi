@@ -6,6 +6,30 @@
     xmlns:controls="using:Mimi.App.Controls"
     xmlns:vm="using:Mimi.Core.ViewModels"
     xmlns:local="using:Mimi.App.Views">
+    <UserControl.Resources>
+        <!-- The chat list's two row shapes. ChatListView.xaml.cs looks them up by name for the ChatRowSelector, so they
+             have to be resources here: a template written inline inside the ListView is not found by that lookup. -->
+        <DataTemplate x:Key="ChatSectionTemplate" x:DataType="vm:ChatRow">
+            <TextBlock Text="{x:Bind Section}" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60"
+                       Foreground="{StaticResource MimiAccentTextBrush}" Margin="4,8,4,2" />
+        </DataTemplate>
+        <DataTemplate x:Key="ChatRowTemplate" x:DataType="vm:ChatRow">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Padding="12,11" CornerRadius="22" Background="{StaticResource MimiPanelBrush}"
+                  BorderBrush="{StaticResource MimiLineSoftBrush}" BorderThickness="1" AutomationProperties.Name="{x:Bind Title}">
+                <local:Avatar Path="{x:Bind Avatar}" Initial="{x:Bind Initial}" Size="46" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                    <TextBlock Text="{x:Bind Title}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource MimiInkBrush}" />
+                    <TextBlock tr:Tr.Text="common.replying" Foreground="{StaticResource MimiAccentTextBrush}" FontSize="12" Visibility="{x:Bind Busy}" />
+                    <TextBlock Text="{x:Bind Preview}" Foreground="{StaticResource MimiMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" MaxLines="1"
+                               Visibility="{x:Bind local:ChatListView.Not(Busy)}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" VerticalAlignment="Top" HorizontalAlignment="Right" Spacing="4" Padding="0,2,0,0">
+                    <TextBlock Text="{x:Bind When}" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" HorizontalAlignment="Right" />
+                    <Ellipse Width="10" Height="10" Fill="{StaticResource MimiAccentBrush}" HorizontalAlignment="Right" Visibility="{x:Bind Unread}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
     <!-- The web app's side panel (index.html aside.side): hello, search, chats with their tabs, the pages, the PC agent. -->
     <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Padding="14,0,16,8">
@@ -76,30 +100,6 @@
                     <Setter Property="CornerRadius" Value="22" />
                 </Style>
             </ListView.ItemContainerStyle>
-            <ListView.Resources>
-                <DataTemplate x:Key="ChatSectionTemplate" x:DataType="vm:ChatRow">
-                    <TextBlock Text="{x:Bind Section}" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60"
-                               Foreground="{StaticResource MimiAccentTextBrush}" Margin="4,8,4,2" />
-                </DataTemplate>
-            </ListView.Resources>
-            <ListView.ItemTemplate>
-                <DataTemplate x:Key="ChatRowTemplate" x:DataType="vm:ChatRow">
-                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Padding="12,11" CornerRadius="22" Background="{StaticResource MimiPanelBrush}"
-                          BorderBrush="{StaticResource MimiLineSoftBrush}" BorderThickness="1" AutomationProperties.Name="{x:Bind Title}">
-                        <local:Avatar Path="{x:Bind Avatar}" Initial="{x:Bind Initial}" Size="46" />
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                            <TextBlock Text="{x:Bind Title}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource MimiInkBrush}" />
-                            <TextBlock tr:Tr.Text="common.replying" Foreground="{StaticResource MimiAccentTextBrush}" FontSize="12" Visibility="{x:Bind Busy}" />
-                            <TextBlock Text="{x:Bind Preview}" Foreground="{StaticResource MimiMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" MaxLines="1"
-                                       Visibility="{x:Bind local:ChatListView.Not(Busy)}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2" VerticalAlignment="Top" HorizontalAlignment="Right" Spacing="4" Padding="0,2,0,0">
-                            <TextBlock Text="{x:Bind When}" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" HorizontalAlignment="Right" />
-                            <Ellipse Width="10" Height="10" Fill="{StaticResource MimiAccentBrush}" HorizontalAlignment="Right" Visibility="{x:Bind Unread}" />
-                        </StackPanel>
-                    </Grid>
-                </DataTemplate>
-            </ListView.ItemTemplate>
         </ListView>
 
         <!-- แชตว่าง: งานแรกสี่การ์ด (FirstJobs) กับทางไปตัวช่วยตั้งค่า — ไม่ใช่ทางตัน (งาน 5) การ์ดวาดในโค้ด -->

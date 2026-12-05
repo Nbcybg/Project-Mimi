@@ -113,8 +113,6 @@ public sealed partial class App : Application
         // Started by a push while it was not running: into the tray, like a start with Windows.
         background = args.Contains("--background") || IsPushStart();
         InitializeComponent();
-        // Events cannot be set in Application XAML; the shared text menu is hooked here instead.
-        (Resources["MimiTextMenu"] as MenuFlyout)?.Opening += OnTextMenuOpening;
         UnhandledException += (_, e) =>
         {
             Trace.WriteLine(e.Exception);
@@ -156,6 +154,9 @@ public sealed partial class App : Application
 
     private void Launch()
     {
+        // Events cannot be set in Application XAML; the shared text menu is hooked here instead. Not in the
+        // constructor: reading the Application's resources there fails (E_UNEXPECTED) before the app has launched.
+        (Resources["MimiTextMenu"] as MenuFlyout)?.Opening += OnTextMenuOpening;
         ui = new WinUiDispatcher(DispatcherQueue.GetForCurrentThread());
         // WebView2 (Workspace browser, 3D character, terminal) keeps its profile with the app's other local data,
         // which signing out wipes — not beside Mimi.exe.

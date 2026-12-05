@@ -27,8 +27,34 @@ public static class Program
         Application.Start(callback =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            _ = new App(instance, args);
+            try
+            {
+                _ = new App(instance, args);
+            }
+            catch (Exception error)
+            {
+                // The page markup is read here: a mistake in it ends the process before any other handler runs,
+                // and the window never opens. Leave the reason where whoever looks can find it.
+                WriteStartError(error);
+                throw;
+            }
         });
         return 0;
+    }
+
+    private static void WriteStartError(Exception error)
+    {
+        try
+        {
+            var folder = Path.Combine(Environment.GetEnvironmentVariable("MIMI_WINDOWS_HOME") is { Length: > 0 } custom ? custom : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mimi");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "start-error.txt"), $"{DateTime.Now:O} Mimi {typeof(Program).Assembly.GetName().Version}\n{error}\n");
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 }

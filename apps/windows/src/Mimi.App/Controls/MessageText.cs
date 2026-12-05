@@ -69,6 +69,46 @@ public sealed class MessageText : ContentControl
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
     }
 
+    private Action<MenuFlyout, string>? fillMenu;
+
+    /// <summary>
+    /// Fills the right-click menu of the words (and, as the second argument, what is highlighted). Without it the
+    /// words keep the app's plain Copy / Select all menu; with it a message's text opens the message's own actions.
+    /// </summary>
+    public Action<MenuFlyout, string>? FillMenu
+    {
+        get => fillMenu;
+        set
+        {
+            fillMenu = value;
+            if (Content is Panel panel) ApplyMenu(panel);
+        }
+    }
+
+    private void ApplyMenu(Panel panel)
+    {
+        if (fillMenu is null) return;
+        foreach (var child in panel.Children)
+        {
+            switch (child)
+            {
+                case RichTextBlock rich: rich.ContextFlyout = MessageMenu(); break;
+                case Border { Child: ScrollViewer { Content: TextBlock code } }: code.ContextFlyout = MessageMenu(); break;
+            }
+        }
+    }
+
+    private MenuFlyout MessageMenu()
+    {
+        var flyout = new MenuFlyout();
+        flyout.Opening += (_, _) =>
+        {
+            flyout.Items.Clear();
+            fillMenu?.Invoke(flyout, SelectedText);
+        };
+        return flyout;
+    }
+
     private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
 
     private Brush Ink => TextBrush ?? Brush("MimiInkBrush");
@@ -134,5 +174,6 @@ public sealed class MessageText : ContentControl
             panel.Children.Add(text);
         }
         Content = panel;
+        ApplyMenu(panel);
     }
 }

@@ -379,6 +379,28 @@ public class ChatViewModelTests
     }
 
     [Fact]
+    public async Task The_two_newest_blocks_do_not_count_a_message_that_is_only_tool_lines()
+    {
+        var (session, socket) = await Online();
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        // The agent's last stored message is tool lines only: with the prompt hidden it draws nothing, so counting it
+        // used to leave a single bubble on the character screen.
+        socket.Push("""
+{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[
+            {"id":1,"role":"user","text":"หนึ่ง","createdAt":"x"},
+            {"id":2,"role":"assistant","agent":"mimi","text":"ตอบหนึ่ง","createdAt":"x"},
+            {"id":3,"role":"user","text":"สอง","createdAt":"x"},
+            {"id":4,"role":"assistant","agent":"mimi","text":"","tools":[{"name":"web_search","summary":"ข่าว"}],"createdAt":"x"}],"hasMore":false}
+""");
+        await Until(() => chat.Timeline.Loaded);
+
+        chat.BubbleLevel = 1;
+        Assert.Equal(new long[] { 2L, 3L }, chat.Items.OfType<MessageItem>().Select(item => item.Id));
+        session.End();
+    }
+
+    [Fact]
     public async Task Slash_at_the_start_offers_only_the_skills_the_chats_agents_have()
     {
         var (session, socket) = await Online();

@@ -78,6 +78,33 @@ public sealed partial class ManagePage
         return stack;
     }
 
+    private sealed record ToolOption(string Name, string Label, bool Quick);
+
+    /// <summary>
+    /// Repaints a form card when the lists change, but only while it is on screen and once for a burst of frames (opening
+    /// a form asks the core for six lists, and each answer says "changed"). A card that was closed stops listening on its own.
+    /// </summary>
+    private void KeepFresh(FrameworkElement card, Action paint)
+    {
+        var queued = false;
+        void OnChanged()
+        {
+            if (queued) return;
+            queued = true;
+            card.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                queued = false;
+                if (card.IsLoaded) paint();
+            });
+        }
+        card.Loaded += (_, _) =>
+        {
+            lookups.Changed -= OnChanged;
+            lookups.Changed += OnChanged;
+        };
+        card.Unloaded += (_, _) => lookups.Changed -= OnChanged;
+    }
+
     // ---------- tools / Quick Work ----------
 
     private FrameworkElement AgentTools(JsonObject agent)
@@ -126,9 +153,29 @@ public sealed partial class ManagePage
         body.Children.Add(Ui.Hint(Loc.T("page.on_this_agent_gets_the_overseers")));
         var search = new TextBox { PlaceholderText = Loc.T("page.filter_by_tool_name"), FontSize = 12 };
         body.Children.Add(search);
-        var list = new StackPanel { Spacing = 2 };
+        // The core offers hundreds of tools: the repeater makes only the rows on screen (a StackPanel of CheckBoxes made them all,
+        // each time the lists changed — the form took seconds to open and slower every time).
+        var list = new ItemsRepeater
+        {
+            Layout = new StackLayout { Spacing = 2 },
+            ItemTemplate = new RowFactory(item =>
+            {
+                var option = (ToolOption)item;
+                var check = new CheckBox { Content = option.Quick ? $"⚡ {option.Label}" : option.Label, IsChecked = selected.Contains(option.Name), FontSize = 12, MinHeight = 0 };
+                // Click, not Checked: setting IsChecked while the row is made must not write the agent.
+                check.Click += (_, _) =>
+                {
+                    if (check.IsChecked == true) selected.Add(option.Name);
+                    else selected.Remove(option.Name);
+                    Store();
+                };
+                return check;
+            }),
+        };
+        var none = Ui.Hint(Loc.T("page.no_tool_matches_the_search"));
         var scroller = new ScrollViewer { Content = list, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         body.Children.Add(scroller);
+        body.Children.Add(none);
 
         void Store()
         {
@@ -137,29 +184,23 @@ public sealed partial class ManagePage
         void Paint()
         {
             var presets = lookups.Get("presets");
-            var available = presets.Select(entry => (Name: entry.Value, Label: entry.Label, Quick: true))
-                .Concat(lookups.Get("tools").Select(entry => (Name: entry.Value, Label: entry.Label, Quick: false)))
-                .GroupBy(entry => entry.Name).Select(group => group.First())
-                .Concat(selected.Where(value => !presets.Any(entry => entry.Value == value) && !lookups.Get("tools").Any(entry => entry.Value == value))
-                    .Select(value => (Name: value, Label: value, Quick: false)))
-                .OrderByDescending(entry => entry.Quick).ThenBy(entry => entry.Name, StringComparer.Ordinal)
-                .ToList();
-            list.Children.Clear();
+            var tools = lookups.Get("tools");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var available = new List<ToolOption>();
+            foreach (var entry in presets) if (seen.Add(entry.Value)) available.Add(new ToolOption(entry.Value, entry.Label, true));
+            foreach (var entry in tools) if (seen.Add(entry.Value)) available.Add(new ToolOption(entry.Value, entry.Label, false));
+            foreach (var value in selected) if (seen.Add(value)) available.Add(new ToolOption(value, value, false));
             var query = search.Text.Trim().ToLowerInvariant();
-            foreach (var (tool, label, quick) in available)
-            {
-                if (query.Length > 0 && !tool.ToLowerInvariant().Contains(query) && !label.ToLowerInvariant().Contains(query)) continue;
-                var check = new CheckBox { Content = quick ? $"⚡ {label}" : label, IsChecked = selected.Contains(tool), FontSize = 12, Tag = tool };
-                check.Checked += (_, _) => { selected.Add(tool); Store(); };
-                check.Unchecked += (_, _) => { selected.Remove(tool); Store(); };
-                list.Children.Add(check);
-            }
-            if (list.Children.Count == 0) list.Children.Add(Ui.Hint(Loc.T("page.no_tool_matches_the_search")));
+            var shown = available
+                .Where(option => query.Length == 0 || option.Name.ToLowerInvariant().Contains(query) || option.Label.ToLowerInvariant().Contains(query))
+                .OrderByDescending(option => option.Quick).ThenBy(option => option.Name, StringComparer.Ordinal)
+                .ToList();
+            list.ItemsSource = shown;
+            none.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         search.TextChanged += (_, _) => Paint();
         Paint();
-        lookups.Changed += Paint;
-        card.Unloaded += (_, _) => lookups.Changed -= Paint;
+        KeepFresh(card, Paint);
         card.Child = body;
         return card;
     }
@@ -203,8 +244,7 @@ public sealed partial class ManagePage
             }
         }
         Paint();
-        lookups.Changed += Paint;
-        card.Unloaded += (_, _) => lookups.Changed -= Paint;
+        KeepFresh(card, Paint);
         body.Children.Add(list);
         body.Children.Add(Ui.Button(Loc.T("page.open_the_workflow_page"), () => App.Instance?.ShowManage(Page.Workflows), "ghost"));
         card.Child = body;
@@ -255,8 +295,7 @@ public sealed partial class ManagePage
             preview.Text = lines.Count > 0 ? string.Join("\n", lines) : Loc.T("page.this_agent_sees_no_user_details");
         }
         Paint();
-        lookups.Changed += Paint;
-        card.Unloaded += (_, _) => lookups.Changed -= Paint;
+        KeepFresh(card, Paint);
         card.Child = body;
         return card;
     }
@@ -533,15 +572,13 @@ public sealed partial class ManagePage
         {
             var filter = new TextBox { PlaceholderText = Loc.T("page.filter_tools"), FontSize = 12 };
             body.Children.Add(filter);
-            var rows = new StackPanel { Spacing = 4 };
-            body.Children.Add(rows);
-            void Paint()
+            // One ComboBox per tool, and an agent can hold hundreds: the repeater makes the ones in view.
+            var rows = new ItemsRepeater
             {
-                rows.Children.Clear();
-                var query = filter.Text.Trim().ToLowerInvariant();
-                foreach (var name in names)
+                Layout = new StackLayout { Spacing = 4 },
+                ItemTemplate = new RowFactory(item =>
                 {
-                    if (query.Length > 0 && !name.ToLowerInvariant().Contains(query)) continue;
+                    var name = (string)item;
                     var row = new Grid { ColumnSpacing = 8 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -559,8 +596,14 @@ public sealed partial class ManagePage
                     };
                     Grid.SetColumn(select, 1);
                     row.Children.Add(select);
-                    rows.Children.Add(row);
-                }
+                    return row;
+                }),
+            };
+            body.Children.Add(new ScrollViewer { Content = rows, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            void Paint()
+            {
+                var query = filter.Text.Trim().ToLowerInvariant();
+                rows.ItemsSource = names.Where(name => query.Length == 0 || name.ToLowerInvariant().Contains(query)).ToList();
             }
             filter.TextChanged += (_, _) => Paint();
             Paint();

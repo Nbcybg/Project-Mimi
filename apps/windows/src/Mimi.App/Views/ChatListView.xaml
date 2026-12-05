@@ -33,10 +33,14 @@
     <!-- The web app's side panel (index.html aside.side): hello, search, chats with their tabs, the pages, the PC agent. -->
     <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Padding="14,0,16,8">
-            <controls:OrnamentView Kind="Orb" Width="58" Height="58" />
+            <!-- Mimi's head beside the hello. Until pictures are put in Assets/MimiHeads the orb stands in (HeadPicture stays hidden). -->
+            <Grid Width="58" Height="58" VerticalAlignment="Center">
+                <controls:OrnamentView x:Name="HeadOrb" Kind="Orb" Width="58" Height="58" />
+                <Image x:Name="HeadPicture" Width="58" Height="58" Stretch="UniformToFill" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
+            </Grid>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                 <TextBlock x:Name="HelloText" FontSize="24" FontWeight="Bold" Foreground="{StaticResource MimiInkBrush}" TextWrapping="Wrap" />
-                <TextBlock tr:Tr.Text="chatlist.what_can_mimi_help_with" FontSize="13" Foreground="{StaticResource MimiMutedBrush}" TextWrapping="Wrap" />
+                <TextBlock x:Name="HelloLine" FontSize="13" Foreground="{StaticResource MimiMutedBrush}" TextWrapping="Wrap" />
             </StackPanel>
         </Grid>
 
@@ -108,8 +112,10 @@
         <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Visibility="{x:Bind ViewModel.ShowJobs, Mode=OneWay}">
             <StackPanel Spacing="6" Padding="12,2,12,6" MaxWidth="430">
                 <!-- ลูกแก้วใหญ่กลางพื้นที่ว่าง แล้วคำแนะนำสั้น ๆ + การ์ดงาน 2×2 (เจ้าของเลือก layout นี้ 2026-12-05) -->
-                <controls:OrnamentView Kind="Orb" Width="116" Height="116" HorizontalAlignment="Center" Margin="0,4,0,4"
-                                        AutomationProperties.AutomationId="EmptyOrb" />
+                <Grid Width="116" Height="116" HorizontalAlignment="Center" Margin="0,4,0,4">
+                    <controls:OrnamentView x:Name="EmptyHeadOrb" Kind="Orb" Width="116" Height="116" AutomationProperties.AutomationId="EmptyOrb" />
+                    <Image x:Name="EmptyHeadPicture" Width="116" Height="116" Stretch="UniformToFill" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
+                </Grid>
                 <TextBlock x:Name="EmptyTitle" tr:Tr.Text="chatlist.start_with_a_job_you_want" Style="{StaticResource MimiSectionTitle}" HorizontalAlignment="Center" Margin="0" />
                 <TextBlock tr:Tr.Text="chatlist.choose_a_job_or_type" Style="{StaticResource MimiCaption}" HorizontalAlignment="Center"
                            TextAlignment="Center" TextWrapping="Wrap" MaxWidth="360" Margin="0,0,0,4" />

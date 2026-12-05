@@ -628,13 +628,24 @@ public sealed partial class ChatViewModel : ObservableObject
             if (bubbleLevel == 0) rows = cards;
             else
             {
-                var messages = rows.Where(row => row is MessageItem or PendingItem or LiveItem).ToList();
+                // Only blocks with something to read count: an agent message that is just tool lines (or a streamed
+                // answer with nothing but tool rows) draws nothing, and counting it left one lone bubble on screen.
+                var messages = rows.Where(CountsAsNewest).ToList();
                 rows = [.. cards, .. messages.Skip(Math.Max(0, messages.Count - 2))];
             }
         }
         Apply(rows);
         if (jumpTo is { } target && timeline.Loaded) Jump(target);
     }
+
+    /// <summary>A row that is one of "the newest two message blocks": it has words, a file, a quote or an approval to show.</summary>
+    internal static bool CountsAsNewest(ChatItem row) => row switch
+    {
+        MessageItem message => message.IsUser || message.HasText || message.HasFiles || message.HasApproval || message.HasQuote || message.HasForwarded,
+        PendingItem => true,
+        LiveItem live => live.Thinking || live.Parts.Any(part => part is not ToolRow),
+        _ => false,
+    };
 
     private string Who(ChatMessageView message) => message.Role == "user" ? Loc.T("common.you") : session.AgentName(message.Agent);
 

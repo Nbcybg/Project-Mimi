@@ -306,34 +306,54 @@ public sealed partial class ChatView : UserControl
     private void OnSessionsOpening(object sender, object e)
     {
         SessionsMenu.Items.Clear();
-        SessionsMenu.Items.Add(Item(Loc.T("chat.new_session_2"), ViewModel.NewSession));
+        FillSessions(SessionsMenu.Items);
+    }
+
+    /// <summary>
+    /// The sessions of this chat: new, pin, chapter, rename, fork, nest, archive and the list. The header's menu and the
+    /// character screen's ⋯ menu both build from here — the character screen has no header, and used to lose all of it.
+    /// </summary>
+    private void FillSessions(IList<MenuFlyoutItemBase> items)
+    {
+        items.Add(Item(Loc.T("chat.new_session_2"), ViewModel.NewSession));
         var current = ViewModel.CurrentSession;
         if (current is not null)
         {
-            SessionsMenu.Items.Add(new MenuFlyoutSeparator());
+            items.Add(new MenuFlyoutSeparator());
             var pin = new ToggleMenuFlyoutItem { Text = Loc.T(current.Pinned ? "chat.session_unpin" : "chat.session_pin"), IsChecked = current.Pinned };
             pin.Click += (_, _) => ViewModel.PinSession(!current.Pinned);
-            SessionsMenu.Items.Add(pin);
+            items.Add(pin);
             var chapter = new ToggleMenuFlyoutItem { Text = Loc.T(current.IsChapter ? "chat.session_unchapter" : "chat.session_chapter"), IsChecked = current.IsChapter };
             chapter.Click += (_, _) => ViewModel.ChapterSession(!current.IsChapter);
-            SessionsMenu.Items.Add(chapter);
-            SessionsMenu.Items.Add(Item(Loc.T("chat.session_mark_unread"), ViewModel.MarkSessionUnread));
-            SessionsMenu.Items.Add(Item(Loc.T("chat.session_rename"), () => _ = RenameSession()));
-            SessionsMenu.Items.Add(Item(Loc.T("chat.session_fork"), () => ViewModel.ForkSession()));
+            items.Add(chapter);
+            items.Add(Item(Loc.T("chat.session_mark_unread"), ViewModel.MarkSessionUnread));
+            items.Add(Item(Loc.T("chat.session_rename"), () => _ = RenameSession()));
+            items.Add(Item(Loc.T("chat.session_fork"), () => ViewModel.ForkSession()));
             var nest = new MenuFlyoutSubItem { Text = Loc.T("chat.session_nest") };
             nest.Items.Add(Item(Loc.T("chat.session_root"), () => ViewModel.NestSession(null)));
             foreach (var (id, label, _, _, _, _) in ViewModel.SessionChoices.Where(choice => choice.Id != current.Id).Take(20))
                 nest.Items.Add(Item(label, () => ViewModel.NestSession(id)));
-            SessionsMenu.Items.Add(nest);
-            SessionsMenu.Items.Add(Item(Loc.T(current.Archived ? "chat.session_unarchive" : "chat.session_archive"), () => ViewModel.ArchiveSession(!current.Archived)));
+            items.Add(nest);
+            items.Add(Item(Loc.T(current.Archived ? "chat.session_unarchive" : "chat.session_archive"), () => ViewModel.ArchiveSession(!current.Archived)));
         }
-        if (ViewModel.SessionChoices.Count > 0) SessionsMenu.Items.Add(new MenuFlyoutSeparator());
+        if (ViewModel.SessionChoices.Count > 0) items.Add(new MenuFlyoutSeparator());
         foreach (var (id, label, selected, _, _, _) in ViewModel.SessionChoices.Take(40))
         {
             var entry = new ToggleMenuFlyoutItem { Text = label, IsChecked = selected };
             entry.Click += (_, _) => ViewModel.OpenSession(id);
-            SessionsMenu.Items.Add(entry);
+            items.Add(entry);
         }
+    }
+
+    /// <summary>The ⋯ of the character screen: the sessions, and the chat's own menu under "chat options".</summary>
+    private void OnSoloMenuOpening(object sender, object e)
+    {
+        SoloMenu.Items.Clear();
+        FillSessions(SoloMenu.Items);
+        SoloMenu.Items.Add(new MenuFlyoutSeparator());
+        var chat = new MenuFlyoutSubItem { Text = Loc.T("chat.chat_options") };
+        FillChat(chat.Items);
+        SoloMenu.Items.Add(chat);
     }
 
     private async Task RenameSession()
@@ -380,13 +400,18 @@ public sealed partial class ChatView : UserControl
     private void OnChatMenuOpening(object sender, object e)
     {
         ChatMenu.Items.Clear();
+        FillChat(ChatMenu.Items);
+    }
+
+    private void FillChat(IList<MenuFlyoutItemBase> items)
+    {
         var speak = new ToggleMenuFlyoutItem { Text = Loc.T("chat.read_new_answers_aloud"), IsChecked = ViewModel.AutoSpeak };
         speak.Click += (_, _) => ViewModel.AutoSpeak = speak.IsChecked;
-        ChatMenu.Items.Add(speak);
-        ChatMenu.Items.Add(Item(Loc.T(ViewModel.Chat?.Kind == "group" ? "chat.rename_and_members" : "chat.rename_chat"), () => _ = EditChat()));
-        ChatMenu.Items.Add(Item(Loc.T("chat.download_this_chat_csv"), () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv")));
-        ChatMenu.Items.Add(new MenuFlyoutSeparator());
-        ChatMenu.Items.Add(Item(Loc.T("chat.delete_this_chat"), () => _ = DeleteChat()));
+        items.Add(speak);
+        items.Add(Item(Loc.T(ViewModel.Chat?.Kind == "group" ? "chat.rename_and_members" : "chat.rename_chat"), () => _ = EditChat()));
+        items.Add(Item(Loc.T("chat.download_this_chat_csv"), () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv")));
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(Item(Loc.T("chat.delete_this_chat"), () => _ = DeleteChat()));
     }
 
     private async Task EditChat()
@@ -487,6 +512,32 @@ public sealed partial class ChatView : UserControl
     private MenuFlyout MessageMenu(MessageItem message, string selected = "")
     {
         var menu = new MenuFlyout();
+        FillMessageMenu(menu, message, selected);
+        return menu;
+    }
+
+    /// <summary>
+    /// The message text is selectable, and a selectable text block answers a right-click itself (App.xaml's text menu) —
+    /// the bubble's own ContextRequested never saw it. So the text blocks of a message carry this menu as their flyout.
+    /// </summary>
+    private void OnMessageTextLoaded(object sender, RoutedEventArgs e)
+    {
+        var text = (Controls.MessageText)sender;
+        text.FillMenu = (menu, selected) =>
+        {
+            for (DependencyObject? node = text; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is FrameworkElement { Tag: MessageItem message })
+                {
+                    FillMessageMenu(menu, message, selected);
+                    return;
+                }
+            }
+        };
+    }
+
+    private void FillMessageMenu(MenuFlyout menu, MessageItem message, string selected)
+    {
         MenuFlyoutItem Item(string text, Action act)
         {
             var item = new MenuFlyoutItem { Text = text };
@@ -525,7 +576,6 @@ public sealed partial class ChatView : UserControl
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(Item($"⟲ {Loc.T("chat.rewind_and_edit")}", () => _ = AskRewind(message.Id)));
         }
-        return menu;
     }
 
     private void Copy(string text)

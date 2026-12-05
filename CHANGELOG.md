@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 0.10.2 - 2026-12-06
+
+- **Windows app: an agent's settings form no longer gets slower every time it is opened.** The tools card made a CheckBox
+  for every tool the core offers (about 400) and the permissions card a ComboBox for every chosen tool, and every answer
+  of the core ("agents", "tools", "settings"… six when a form opens) drew them all again — including the cards of forms
+  already closed. Opening a form with many tools took seconds and grew to 11 s after a dozen opens, until the app stopped
+  answering. Both lists now make only the rows on screen (`ItemsRepeater`), a card repaints once per burst of frames and
+  only while it is on screen. Measured on a test core with 401 tools: about 110 ms per open, flat, instead of 1 s → 11 s.
+- **Windows app: right-click on a message works again, and the character screen has its sessions menu back.** The shared
+  text menu added to every `TextBlock`/`RichTextBlock` on 2026-12-03 answered the right-click first, so the message
+  menu (love, react, reply, forward, copy, pin, **fork from here**, rewind) never opened over the words — only in the
+  gaps of the bubble. A message's own text now carries that menu as its flyout (with "copy / quote / attach selection"
+  when words are highlighted), and its name, time, quote and tool labels no longer take the click. On the character
+  screen the header is hidden, which took the sessions menu with it (**fork this session, nest under…**, pin, chapter,
+  rename, archive, the session list) and the chat's menu: a ⋯ button next to ⚙ brings both back.
+- **Windows app: "2 latest messages" no longer shows one.** An agent message that is only tool lines draws nothing when
+  the prompt is hidden, yet it counted as one of the two — leaving a single bubble. Only blocks with something to read
+  (words, a file, a quote, an approval, a streaming answer) are counted now.
+- **Windows app: the chat list greets in Mimi's voice.** Twelve hellos (three per part of the day), each a title and a
+  small line under it, picked by the day so they stay put for the day. Mimi's head replaces the orb beside it: drop
+  pictures named for a mood (`happy.png`, `sleepy-2.webp` …) in `Assets/MimiHeads`; with none there the orb stays.
+
 ## 0.10.1 - 2026-12-05
 
 - **The net guard now pins the connection to the address it checked (DNS rebinding).** `safeFetch` used to resolve a

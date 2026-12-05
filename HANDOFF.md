@@ -3,6 +3,29 @@
 > **หมายเหตุ 2026-11-11:** แอป Android native (Kotlin, `android/`) ถูกถอดออกแล้ว Android = Tauri + Rust ดู [`docs/android.md`](docs/android.md)
 > ส่วนที่พูดถึง `android/` ด้านล่างเป็นประวัติ (โค้ดเดิมอยู่ที่ git tag `kotlin-android-final`)
 
+## รอบที่ 24 (2026-12-06) — UI แอป Windows: เมนูคลิกขวา/fork/nest กลับมา, "2 ข้อความล่าสุด", คำทักทายของมิมิ · **ยังไม่ commit / push / deploy**
+
+ตามคำขอเจ้าของ 4 ข้อจากภาพหน้า chat list:
+- **คลิกขวา/fork/nest หาย** — สาเหตุ 2 ข้อ: (1) 2026-12-03 ใส่ `MenuFlyout` ร่วมใน `App.xaml` ให้ทุก `TextBlock`/`RichTextBlock`
+  (`App.OnTextMenuOpening`) เมนูนั้นรับคลิกขวาก่อน → `ContextRequested` ของ bubble ไม่ถูกเรียกเมื่อคลิกบนตัวหนังสือ (เมนูข้อความที่มี
+  "แยก session จากข้อความนี้" เลยเปิดไม่ได้) แก้: `MessageText.FillMenu` ตั้ง flyout ของตัวหนังสือในข้อความให้เป็นเมนูข้อความ
+  (`ChatView.OnMessageTextLoaded` → `FillMessageMenu`) และ label ใน bubble (ชื่อ/เวลา/quote/tools) ตั้ง `ContextFlyout="{x:Null}"`
+  (2) หน้าจอตัวละคร (solo) ซ่อน `ChatHeader` ซึ่งมีเมนู session (fork / อยู่ใต้ session…) กับเมนูแชต → เพิ่มปุ่ม ⋯ (`SoloMore`)
+  ข้าง ⚙ เรียก `FillSessions` + `FillChat` ชุดเดียวกับ header
+- **"2 ข้อความล่าสุด" เหลือข้อความเดียว** — `ChatViewModel.Render` นับข้อความ agent ที่มีแต่ tool (ไม่วาดอะไรเมื่อปิด "แสดง prompt")
+  เป็น 1 ใน 2 → เพิ่ม `CountsAsNewest` + เทสต์
+- **คำทักทาย** — `Greeting.For(hour, day)` คืน `Hello(Title, Line, Mood)` 12 ชุด (th/en) เลือกตามวัน; หัวมิมิแทนลูกแก้วที่
+  `Assets/MimiHeads` (`MimiHeads.Pick`; ยังไม่มีรูป → ลูกแก้วเดิม) ดู README.txt ในโฟลเดอร์
+- **ฟอร์ม agent ช้าจนแอปล้ม (เจ้าของเจอ 2026-12-06)** — ทำซ้ำได้: agent ที่มี 401 tool เปิดฟอร์มครั้งที่ 1 ≈1 วิ → ครั้งที่ 12 ≈11 วิ → timeout
+  สาเหตุ `ManagePage.Agent.cs`: การ์ด tools สร้าง CheckBox ทุก tool, การ์ด permissions สร้าง ComboBox ทุก tool ที่เลือก, และทุกเฟรม
+  `lookups.Changed` (เปิดฟอร์มส่ง `lookups.Refresh()` = 6 เฟรม) วาดใหม่หมด รวมการ์ดของฟอร์มที่ปิดแล้ว แก้: `ItemsRepeater` + `Controls/RowFactory.cs`
+  (สร้างเฉพาะแถวที่เห็น), `KeepFresh` (วาดซ้ำครั้งเดียวต่อชุดเฟรม และเฉพาะเมื่อการ์ดอยู่บนจอ) ผล ≈110 ms คงที่ · เทสต์ใหม่
+  `AgentFormSpeedTests.cs` (ต้องให้ agent `test` ของ core ทดสอบมี `tools:` หลายตัว)
+- เทสต์: `Mimi.Core.Tests` 414/414 · build App x64 Debug ผ่าน · UI tests (FlaUI) ผ่านทั้งชุดเมื่อแยกรัน; `StatusSyncTests` "mood updated" ยังล้ม (เดิม),
+  และ SignIn ล้มถ้าแป้นพิมพ์อยู่ภาษาไทยตอนเทสต์พิมพ์ token
+- **ยังไม่ได้ลองด้วยมือ**: คลิกขวาบนข้อความจริงและปุ่ม ⋯ ในหน้าจอตัวละคร (build + unit test เท่านั้น); รูปหัวมิมิยังไม่มี
+  จึงยังไม่เห็น `HeadPicture` ทำงานจริง; `ConnectView` ยังใช้ลูกแก้วอยู่
+
 ## รอบที่ 23 (2026-12-05) — สำรวจความปลอดภัยซ้ำ (AI agent) + แก้ MEDIUM/LOW ทั้งชุด · **ยังไม่ commit / push / deploy**
 
 ตามคำขอเจ้าของ: "เช็คโครงการครบมั้ย มี bug มั้ย ลองสำรวจความปลอดภัย" — ผู้ช่วย (opencode/GLM) สำรวจโค้ดจริงทั้ง core

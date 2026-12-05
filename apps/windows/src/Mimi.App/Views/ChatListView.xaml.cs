@@ -21,6 +21,21 @@ public sealed class ChatRowSelector : DataTemplateSelector
 
 public sealed partial class ChatListView : UserControl
 {
+    // Mimi's head pictures (Assets/MimiHeads): read once. With none there, the screen keeps its orb.
+    private static readonly Lazy<IReadOnlyList<string>> Heads = new(() => Mimi.Core.Desktop.MimiHeads.In(Path.Combine(AppContext.BaseDirectory, "Assets", "MimiHeads")));
+
+    /// <summary>The face that goes with the hello, in place of the orb — or the orb itself when no picture is there yet.</summary>
+    private void ShowHead(string mood, int seed)
+    {
+        var file = Mimi.Core.Desktop.MimiHeads.Pick(Heads.Value, mood, seed);
+        foreach (var (picture, orb) in new[] { (HeadPicture, (UIElement)HeadOrb), (EmptyHeadPicture, EmptyHeadOrb) })
+        {
+            picture.Source = file is null ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(file));
+            picture.Visibility = file is null ? Visibility.Collapsed : Visibility.Visible;
+            orb.Visibility = file is null ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     /// <summary>เมนูหน้า (nav): (key, label) — key ไปที่ <see cref="Navigate"/> และ automation id ไม่เปลี่ยน งาน 7 เปลี่ยนแค่คำบนปุ่มเป็นภาษางาน</summary>
     private static readonly (string Key, TextKey Label)[] Pages =
     [
@@ -114,7 +129,14 @@ public sealed partial class ChatListView : UserControl
             Grid.SetRow(card, index / 2);
             JobCards.Children.Add(card);
         }
-        void Hello() => HelloText.Text = Loc.T(Mimi.Core.Desktop.Greeting.For(DateTime.Now.Hour));
+        void Hello()
+        {
+            var now = DateTime.Now;
+            var hello = Mimi.Core.Desktop.Greeting.For(now.Hour, now.DayOfYear);
+            HelloText.Text = Loc.T(hello.Title);
+            HelloLine.Text = Loc.T(hello.Line);
+            ShowHead(hello.Mood, now.DayOfYear);
+        }
         Loaded += (_, _) => Hello();
         // The list is the home page: each return to it says the hello of that hour.
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => Hello());

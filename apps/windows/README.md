@@ -198,8 +198,9 @@ $env:MIMI_WINDOWS_HOME = "$env:TEMP\mimi-win-test"; .\apps\windows\src\Mimi.App\
 
 1. `node apps/windows/tests/tools/mock-llm.cjs`
 2. โฟลเดอร์ทดสอบ (เช่น `%TEMP%\mimi-core-test`) มี `mimi.json` ที่ `model` = `mock/mock-chat` และ provider `mock`
-   (`npm: @ai-sdk/openai-compatible`, `api: http://127.0.0.1:9911/v1`, `env: ["MOCK_API_KEY"]`) และ `user/agents/mimi/agent.md`
-   (frontmatter `name: mimi`, `tools: []`, `can_message: []`)
+   (`npm: @ai-sdk/openai-compatible`, `api: http://127.0.0.1:9911/v1`, `env: ["MOCK_API_KEY"]`) และ `user/agents/test/agent.md`
+   (frontmatter `name: test`, `tools: []`, `can_message: []`; ตั้ง `default_agent` เป็น `test` ด้วย — เทสต์สถานะ
+   `StatusSyncTests` ส่งสถานะไปที่ agent ชื่อ `test` ถ้าใช้ชื่ออื่นแผงจะไม่อัปเดตและเทสต์ล้ม)
 3. core: `MIMI_ROOT=<โฟลเดอร์ทดสอบ> MIMI_USER=user MIMI_TOKEN=<token ยาว> MOCK_API_KEY=x MIMI_MODELS_OFFLINE=1 MIMI_CALENDAR_SYNC=0 npm run serve`
 
 ไม่ตั้งตัวแปรด้านล่าง = ข้ามเทสต์นี้:

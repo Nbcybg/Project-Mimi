@@ -145,6 +145,29 @@ public class ChatActionsTests
     }
 
     [Fact]
+    public async Task Moving_a_session_back_to_the_top_level_sends_an_explicit_null_parent()
+    {
+        var (session, socket) = await Connect();
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        socket.Push(History);
+        await Until(() => chat.Items.Count == 3);
+
+        chat.NestSession(4);
+        Assert.Equal(4L, Last(socket, "session-update").GetProperty("parentId").GetInt64());
+        chat.NestSession(null);
+        var unnest = Last(socket, "session-update");
+        Assert.Equal(5L, unnest.GetProperty("sessionId").GetInt64());
+        Assert.True(unnest.TryGetProperty("parentId", out var parent) && parent.ValueKind == JsonValueKind.Null, "null clears the parent; a missing field would leave it");
+
+        // The other changes still send only what they change.
+        chat.PinSession(true);
+        var pin = Last(socket, "session-update");
+        Assert.True(pin.GetProperty("pinned").GetBoolean());
+        Assert.False(pin.TryGetProperty("parentId", out _));
+    }
+
+    [Fact]
     public async Task Rewind_waits_for_the_turn_and_brings_the_text_back()
     {
         var (session, socket) = await Connect();

@@ -78,7 +78,9 @@ public sealed record AttachmentView(
     public bool IsImage => Kind == "image" && DeletedAt is null;
 }
 
-public sealed record ToolSummary(string Name, string Summary = "");
+/// <param name="Id">With <paramref name="Input"/>, <paramref name="Ok"/> and <paramref name="Output"/>, sent for Code sessions only.</param>
+/// <param name="Ok">Null while there is no result.</param>
+public sealed record ToolSummary(string Name, string Summary = "", string Id = "", bool? Ok = null, string Output = "", JsonElement Input = default);
 
 public sealed record QuotedMessage(long Id, string Role, string Agent = "", string Text = "");
 
@@ -86,6 +88,12 @@ public sealed record ApprovalView(long Id, string Status, string Workflow = "", 
 
 /// <summary>Who a forwarded message came from: the writer, and the chat it was in.</summary>
 public sealed record ForwardedFrom(string From, string Chat = "");
+
+/// <summary>
+/// A component shown with a message (packages/shared/src/cards.ts): plain data that the app draws from its own catalog
+/// by <c>Type</c>. A type this app does not know, or data of the wrong shape, is drawn from <c>Fallback</c> (markdown).
+/// </summary>
+public sealed record CardView(string Type = "", string Fallback = "", JsonElement Data = default);
 
 public sealed record ChatMessageView(
     long Id,
@@ -101,8 +109,10 @@ public sealed record ChatMessageView(
     ApprovalView? Approval = null,
     bool Pinned = false,
     ForwardedFrom? ForwardedFrom = null,
-    IReadOnlyList<string>? Reactions = null)
+    IReadOnlyList<string>? Reactions = null,
+    IReadOnlyList<CardView>? Cards = null)
 {
+    public IReadOnlyList<CardView> CardList => Cards ?? [];
     public IReadOnlyList<AttachmentView> Files => Attachments ?? [];
     public IReadOnlyList<ToolSummary> ToolList => Tools ?? [];
     public IReadOnlyList<string> ReactionList => Reactions ?? [];
@@ -161,6 +171,67 @@ public sealed record SessionView(
     bool IsChapter = false,
     long? ParentId = null);
 
+/// <summary>A coding session of the Workspace window (protocol.ts CodeSessionView). Not a chat.</summary>
+public sealed record CodeSessionView(
+    long Id,
+    string Title = "",
+    string Folder = "",
+    string Mode = "build",
+    string Model = "",
+    string Effort = "",
+    bool Pinned = false,
+    bool Archived = false,
+    long? ParentId = null,
+    bool Unread = false,
+    string CreatedAt = "",
+    string LastMessageAt = "",
+    /// <summary>A turn of the session is running now.</summary>
+    bool Running = false,
+    /// <summary>The agent waits for the user to answer a permission question.</summary>
+    bool Waiting = false,
+    /// <summary>The user's own section of the list; empty = under its project folder.</summary>
+    string Section = "");
+
+/// <summary>An unattended coding job (protocol.ts CodeJobView): code, check, review, fix, until the checks pass.</summary>
+public sealed record CodeJobView(
+    string Id,
+    string Title = "",
+    string Folder = "",
+    /// <summary>waiting (for the question on the PC's screen) | running | paused | done | stopped</summary>
+    string State = "",
+    /// <summary>code | check | review</summary>
+    string Phase = "",
+    /// <summary>Why it paused.</summary>
+    string Reason = "",
+    int Round = 1,
+    long Tokens = 0,
+    long MaxTokens = 0,
+    double CostUsd = 0,
+    double MaxUsd = 0,
+    long CodeId = 0)
+{
+    /// <summary>Not over: it can still be stopped.</summary>
+    public bool IsOpen => State is "waiting" or "running" or "paused";
+
+    /// <summary>What "go on" adds to a job that stopped on its cap: half again of what was approved.</summary>
+    public (long Tokens, double Usd) More => Reason == "budget" ? (MaxTokens / 2, Math.Round(MaxUsd / 2, 2)) : (0, 0);
+}
+
+/// <summary>A plan file a coding session saved (protocol.ts CodePlanView).</summary>
+public sealed record CodePlanView(string File, string Title = "", string CreatedAt = "", string UpdatedAt = "");
+
+/// <summary>What a coding session's model calls have used so far (protocol.ts CodeUsageView).</summary>
+public sealed record CodeUsageView(long Tokens = 0, double CostUsd = 0);
+
+/// <summary>A command the agent of a coding session started in the background (protocol.ts CodeTaskView).</summary>
+public sealed record CodeTaskView(long Pid, bool Running = false, long? ExitCode = null, string StartedAt = "", string Cwd = "", string Command = "");
+
+/// <summary>One tool call of a coding session's agent (protocol.ts CodeActivityView).</summary>
+public sealed record CodeActivityView(string At, string Tool, string Risk = "", bool Ok = true, long DurationMs = 0, string? Error = null, string? Input = null);
+
+/// <summary>A line of the activity that is not a tool call: a question and its answer, or a change of mode (protocol.ts CodeEventView).</summary>
+public sealed record CodeEventView(string At, string Kind, string Summary = "", string? Detail = null);
+
 public sealed record PermissionRequest(
     string Id,
     string Tool,
@@ -201,7 +272,8 @@ public sealed record LiveTurnView(
     SpeechStyle? Speech = null,
     IReadOnlyList<LiveTool>? Tools = null,
     IReadOnlyList<AttachmentView>? Attachments = null,
-    IReadOnlyList<PermissionRequest>? PendingPermissions = null);
+    IReadOnlyList<PermissionRequest>? PendingPermissions = null,
+    IReadOnlyList<CardView>? Cards = null);
 
 public sealed record AgentSummary(string Name, string? DisplayName = null, string Description = "");
 

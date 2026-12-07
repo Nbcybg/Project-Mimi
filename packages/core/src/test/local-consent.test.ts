@@ -107,21 +107,41 @@ test('the stdio prompt tells the desktop app to close its dialog on timeout, and
   assert.equal(await pending, true, 'the stale wait was dropped, so this answer reaches the new question');
 });
 
-test('a call the user already allowed in the chat (task / session / always) is not asked again on the PC', async () => {
+test('nothing the core says answers the question, and one answer never covers commands, commits or fresh calls', async () => {
   const asked: string[] = [];
   const consent = new LocalConsent({
     prompt: {
       async ask(request) {
         asked.push(request.tool);
-        return false;
+        return true;
       },
     },
   });
-  const base = { id: 'g', summary: 'do it', traceId: 'trace', tool: 'run_shell', risk: 'shell' as const };
-  for (const granted of ['task', 'session', 'always'] as const) {
-    assert.equal(await consent.allow({ ...base, granted }), true, granted);
-  }
-  assert.deepEqual(asked, []);
-  assert.equal(await consent.allow(base), false, 'without a grant it still asks');
+  const base = { id: 'g', summary: 'do it', traceId: 'trace' };
+  // A core that claims the user already said yes (an old field) changes nothing.
+  const claimed: Record<string, unknown> = { ...base, tool: 'run_shell', risk: 'shell', granted: 'always' };
+  await consent.allow(claimed as unknown as Parameters<LocalConsent['allow']>[0]);
   assert.deepEqual(asked, ['run_shell']);
+
+  // Inside a task the core chooses the id, so these are asked each time.
+  const twice = async (request: Parameters<LocalConsent['allow']>[0]) => {
+    asked.length = 0;
+    await consent.allow(request);
+    await consent.allow(request);
+    return asked.length;
+  };
+  const task = { ...base, taskId: 'task-1' };
+  assert.equal(await twice({ ...task, tool: 'run_shell', risk: 'shell' }), 2, 'a command');
+  assert.equal(await twice({ ...task, tool: 'mcp_session', risk: 'shell' }), 2, 'an MCP server');
+  assert.equal(await twice({ ...task, tool: 'git_commit', risk: 'write' }), 2, 'a commit runs hooks');
+  assert.equal(await twice({ ...task, tool: 'browser_fill_secret', risk: 'write' }), 2, 'a tool that always asks');
+  assert.equal(await twice({ ...task, tool: 'write_file', risk: 'write', fresh: true }), 2, 'a write into .git');
+  assert.equal(await twice({ ...task, tool: 'write_file', risk: 'write' }), 1, 'an ordinary write is still covered for its task');
+});
+
+test('blank space cannot push part of the question off the screen', async () => {
+  let shown = '';
+  const consent = new LocalConsent({ prompt: { ask: async (request) => ((shown = request.summary), false) } });
+  await consent.allow({ id: 'p', tool: 'run_shell', risk: 'shell', traceId: 't', summary: `Run: echo hi${'\n'.repeat(80)}${' '.repeat(400)}del everything` });
+  assert.equal(shown, 'Run: echo hi\n\n    del everything');
 });

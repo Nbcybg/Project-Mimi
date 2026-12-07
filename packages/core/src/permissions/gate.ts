@@ -3,6 +3,15 @@ import { type AgentPermissionMode, type PermissionDecision, type PermissionReque
 
 export type RiskPolicy = Record<RiskLevel, 'auto' | 'ask'>;
 
+/** The five ways a Code session may act (see `CodeSessionMode`); the gate only needs the names. */
+export type SessionMode = 'plan' | 'manual' | 'auto' | 'build' | 'bypass';
+
+/** The one tool a `plan` session may write with: it saves the plan file and touches nothing else. */
+export const PLAN_WRITE_TOOL = 'plan_write';
+
+/** What `auto` approves by itself besides reading: editing files (the tools keep to the allowed folders). */
+const AUTO_EDIT_TOOLS: ReadonlySet<string> = new Set(['write_file', 'edit_file', 'apply_patch', 'make_dir']);
+
 /** Read-only runs on its own; anything with side effects needs the user. */
 export const DEFAULT_POLICY: RiskPolicy = {
   read: 'auto',
@@ -15,8 +24,6 @@ export const DEFAULT_POLICY: RiskPolicy = {
 /** Assistant work waits for a person to read the summary; two minutes was too short. */
 const DEFAULT_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_GRANT_TTL_MS = 30 * 60_000;
-/** "Allow this once" is for the one call it was given for; if that call never runs, it fades fast. */
-const ONCE_TTL_MS = 60_000;
 
 /**
  * Puts a permission request in front of the user. The CLI implements this with a
@@ -44,6 +51,8 @@ export interface PermissionGateOptions {
   now?: () => number;
   /** Set by the team board: an open objection pauses every request in that trace. */
   blocked?: (traceId: string) => boolean;
+  /** The mode of the Code session that owns a thread, or undefined for any other thread. */
+  sessionMode?: (thread: string) => SessionMode | undefined;
 }
 
 export interface GrantOptions {
@@ -58,6 +67,8 @@ export interface GrantOptions {
 }
 
 export interface ModeOptions {
+  /** The user already said yes to this call (an extension of theirs); only a coding session uses it. */
+  preapproved?: boolean;
   /** Per-agent allow / ask / deny policy; it beats the global policy and grants. */
   overrides?: Record<string, ToolPermission>;
   /** The session thread, for "allow for this session" grants. */
@@ -76,6 +87,7 @@ export class PermissionGate {
   private readonly broker: PermissionBroker;
   private readonly timeoutMs: number;
   private readonly blocked?: (traceId: string) => boolean;
+  private readonly sessionMode?: (thread: string) => SessionMode | undefined;
   private readonly policy: RiskPolicy;
   private readonly overrides: Record<string, ToolPermission>;
   private readonly grantTtlMs: number;
@@ -88,7 +100,6 @@ export class PermissionGate {
   /** Agent -> tool families allowed forever. `*` is the old, global list. */
   private readonly alwaysGrants = new Map<string, Set<string>>();
   /** `${traceId}\0${agent}\0${toolFamily}` -> epoch ms: "allow this once", consumed by the call itself. */
-  private readonly onceAllowed = new Map<string, number>();
 
   constructor(broker: PermissionBroker, options: PermissionGateOptions = {}) {
     this.broker = broker;
@@ -98,6 +109,7 @@ export class PermissionGate {
     this.grantTtlMs = options.grantTtlMs ?? DEFAULT_GRANT_TTL_MS;
     this.now = options.now ?? Date.now;
     this.blocked = options.blocked;
+    this.sessionMode = options.sessionMode;
     this.alwaysSave = options.alwaysSave;
     for (const [agent, families] of Object.entries(options.alwaysLoad?.() ?? {})) this.setAlways(agent, families);
   }
@@ -181,39 +193,6 @@ export class PermissionGate {
     if (thread === undefined) return false;
     if (this.sessionGrants.has(this.sessionKey(thread, tool, agent))) return true;
     return agent !== undefined && this.sessionGrants.has(this.sessionKey(thread, tool));
-  }
-
-  /**
-   * "Allow this once" in the chat: the one call it was given for then carries the approval
-   * to the PC agent too, so the machine does not ask a second time for a call the user just
-   * approved. Consumed by the first matching call, and never offered for always-ask tools.
-   */
-  markOnce(traceId: string | undefined, tool: string, agent?: string): void {
-    if (!traceId || this.overrides[tool] === 'deny' || isAlwaysAskTool(tool)) return;
-    this.prune();
-    this.onceAllowed.set(this.key(traceId, tool, agent), this.now() + ONCE_TTL_MS);
-  }
-
-  /**
-   * Which kind of approval the user already gave for this call, widest first, or undefined.
-   * The PC agent asks again on its own screen; this lets it honour what the user chose in the chat.
-   */
-  grantScopeFor(tool: string, traceId: string | undefined, thread?: string, agent?: string): 'always' | 'session' | 'task' | undefined {
-    if (isAlwaysAskTool(tool) || this.overrides[tool] === 'deny') return undefined;
-    if (this.alwaysFor(agent).has(toolFamily(tool))) return 'always';
-    if (this.grantedFor(tool, thread, agent)) return 'session';
-    if (traceId && this.granted(traceId, tool, agent)) return 'task';
-    if (traceId && this.onceAllowed.size > 0) {
-      const keyed = this.key(traceId, tool, agent);
-      const loose = this.key(traceId, tool);
-      if (this.onceAllowed.has(keyed) || (agent !== undefined && this.onceAllowed.has(loose))) {
-        // One approval, one call: used up by the call it was given for.
-        this.onceAllowed.delete(keyed);
-        this.onceAllowed.delete(loose);
-        return 'task';
-      }
-    }
-    return undefined;
   }
 
   /** Tool families the user allowed forever for one agent (and the old global list). */
@@ -306,9 +285,6 @@ export class PermissionGate {
     for (const [key, expiresAt] of this.grants) {
       if (expiresAt <= now) this.grants.delete(key);
     }
-    for (const [key, expiresAt] of this.onceAllowed) {
-      if (expiresAt <= now) this.onceAllowed.delete(key);
-    }
   }
 
   /** How a call to `tool` is handled: run it, ask the user first, or refuse outright. */
@@ -316,6 +292,9 @@ export class PermissionGate {
     if (options.everyTime) {
       return this.modeFor(tool, risk, traceId, { ...options, everyTime: false }) === 'deny' ? 'deny' : 'ask';
     }
+    // A Code session has its own five modes; they replace the agent's mode (a session has no agent of its own to choose).
+    const sessionMode = options.thread ? this.sessionMode?.(options.thread) : undefined;
+    if (sessionMode) return this.sessionModeFor(sessionMode, tool, risk, traceId, options);
     const explicit = options.overrides?.[tool];
     const mode = options.mode;
     if (mode === 'deny') {
@@ -330,6 +309,36 @@ export class PermissionGate {
     // "Do not ask": the agent's mode beats the global policy, but not a per-tool "ask" and not a tool that always asks.
     if (mode === 'allow' && base === 'ask' && explicit !== 'ask' && !isAlwaysAskTool(tool)) return 'auto';
     return base;
+  }
+
+  /**
+   * The five modes of a Code session, strictest first. Whatever the mode, a tool the user denied (in the
+   * settings or the agent) stays denied, and a tool that always asks (a vault secret, mail, money) still
+   * asks: the folder limits and the network guard are in the tools themselves, so no mode reaches them.
+   */
+  private sessionModeFor(sessionMode: SessionMode, tool: string, risk: RiskLevel, traceId: string | undefined, options: ModeOptions): 'auto' | 'ask' | 'deny' {
+    const base = this.baseModeFor(tool, risk, traceId, options);
+    if (base === 'deny') return 'deny';
+    // Saving the plan writes one file into the plan folder and nothing of the project: no mode asks about it.
+    if (tool === PLAN_WRITE_TOOL) return 'auto';
+    // The user's own "ask" for this very tool: build and auto keep it, bypass does not.
+    const askedByUser = options.overrides?.[tool] === 'ask' || this.overrides[tool] === 'ask';
+    const canWaive = base === 'ask' && !isAlwaysAskTool(tool);
+    // An extension the user added or approved runs without a question in every mode but plan; their own "ask" still holds.
+    if (options.preapproved && canWaive && !askedByUser && sessionMode !== 'plan') return 'auto';
+    switch (sessionMode) {
+      case 'plan':
+        // Read-only: nothing that changes anything runs, whatever a grant or an "allow" rule says.
+        return risk === 'read' ? base : 'deny';
+      case 'manual':
+        return base;
+      case 'auto':
+        return canWaive && risk === 'write' && AUTO_EDIT_TOOLS.has(tool) && !askedByUser ? 'auto' : base;
+      case 'build':
+        return canWaive && !askedByUser ? 'auto' : base;
+      case 'bypass':
+        return canWaive ? 'auto' : base;
+    }
   }
 
   private baseModeFor(tool: string, risk: RiskLevel, traceId?: string, options: ModeOptions = {}): 'auto' | 'ask' | 'deny' {

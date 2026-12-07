@@ -30,9 +30,22 @@
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(document.getElementById('term'));
+  // The pane is resized while it is dragged, hidden (a dock tab) and shown again. A hidden page is 0 wide and
+  // fitting it would shrink the shell to a couple of columns, so a size that is too small is skipped; the size is
+  // sent when it settles and only when it changed. The window sends "fit" when the tab comes back.
+  let sent = '';
+  let timer = 0;
   const resize = () => {
-    try { fit.fit(); } catch { /* not laid out yet */ }
-    post({ type: 'resize', cols: term.cols, rows: term.rows });
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const box = document.getElementById('term');
+      if (!box || box.clientWidth < 40 || box.clientHeight < 40) return;
+      try { fit.fit(); } catch { /* not laid out yet */ }
+      const size = term.cols + 'x' + term.rows;
+      if (size === sent) return;
+      sent = size;
+      post({ type: 'resize', cols: term.cols, rows: term.rows });
+    }, 80);
   };
   window.addEventListener('resize', resize);
   term.onData((data) => post({ type: 'input', data }));
@@ -41,9 +54,11 @@
     if (message.type === 'output') term.write(message.data);
     else if (message.type === 'clear') term.clear();
     else if (message.type === 'focus') term.focus();
+    else if (message.type === 'fit') resize();
     else if (message.type === 'theme') term.options.theme = { ...term.options.theme, ...message.theme };
   });
-  resize();
+  try { fit.fit(); } catch { /* not laid out yet */ }
+  sent = term.cols + 'x' + term.rows;
   post({ type: 'ready', cols: term.cols, rows: term.rows });
   term.focus();
 </script>

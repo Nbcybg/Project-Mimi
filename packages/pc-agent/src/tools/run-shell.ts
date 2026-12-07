@@ -26,6 +26,7 @@ export const runShellTool = defineTool({
       const job = await startBackground(input.command, {
         cwd,
         ...(input.timeout_ms ? { timeoutMs: input.timeout_ms } : {}),
+        ...(context.jobId ? { owner: context.jobId } : {}),
       });
       return `Started in background: pid ${job.pid}\nlog: ${job.logFile}\nRead it with shell_output (pid ${job.pid}); stop it with shell_stop.`;
     }

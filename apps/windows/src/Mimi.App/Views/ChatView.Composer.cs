@@ -163,7 +163,8 @@ public sealed partial class ChatView
     /// <summary>คำใบ้ใต้ช่องพิมพ์: บอกว่าพิมพ์ "/ชื่อสกิล" ได้เมื่อ agent ในแชตนี้มีสกิล (เหมือนเว็บ)</summary>
     private void RefreshComposerHint()
     {
-        var hint = Loc.T("chat.enter_to_send_while_replying_enter");
+        QueueToggle.IsChecked = ViewModel.CtrlEnterQueues;
+        var hint = ViewModel.EnterHint;
         ComposerHint.Text = ViewModel.HasSkillCommands ? $"{hint} · {Loc.T("chat.type_slash_skill_name_to_run_the")}" : hint;
     }
 

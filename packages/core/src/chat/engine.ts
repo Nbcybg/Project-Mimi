@@ -67,6 +67,8 @@ export interface ChatEngineDeps {
   usage: UsageLogger;
   /** The language of the app, so recordings are transcribed in it. */
   language?: () => string | undefined;
+  /** The model the user picked for this chat only: a preset's name or "provider/model". */
+  modelFor?: (chatId: number) => string | undefined;
   /** A new session starts by itself after this much silence. */
   idleMs: number;
   /** ... or once a session's conversation is this long (0 = no limit). */
@@ -160,10 +162,14 @@ export class ChatEngine {
     this.deps = deps;
   }
 
-  /** Members of a chat that still exist as agents. */
+  /** Members of a chat that still exist as agents, answering with the chat's own model if one was picked. */
   members(chat: Chat): AgentDefinition[] {
     const known = new Set(this.deps.agents.names());
-    return chat.agents.filter((name) => known.has(name)).map((name) => this.deps.agents.get(name));
+    const model = this.deps.modelFor?.(chat.id)?.trim();
+    return chat.agents
+      .filter((name) => known.has(name))
+      .map((name) => this.deps.agents.get(name))
+      .map((agent) => (model ? { ...agent, models: { ...agent.models, model } } : agent));
   }
 
   async *runTurn(input: ChatTurnInput): AsyncGenerator<ChatTurnEvent> {

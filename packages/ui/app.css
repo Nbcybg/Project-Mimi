@@ -193,6 +193,32 @@ html[data-mode="mobile"] .solo #back[data-unread]::after { top: -2px; right: -2p
 .tx code, .user code { font: 12.5px var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
 .tx pre { margin: 6px 0; padding: 8px 10px; background: var(--code-bg); border-radius: 7px; font: 12px/1.55 var(--mono); overflow-x: auto; white-space: pre; }
 .tx a { color: var(--info); }
+.tx mark, .user mark { background: rgba(59,130,246,.35); color: inherit; border-radius: 3px; padding: 0 2px; }
+.tx .hd { font-weight: 600; line-height: 1.35; margin: 8px 0 4px; white-space: normal; }
+.tx .hd1 { font-size: 1.28em; } .tx .hd2 { font-size: 1.16em; } .tx .hd3 { font-size: 1.08em; }
+.tx ul, .tx ol { margin: 4px 0; padding-left: 1.4em; white-space: normal; }
+.tx li { margin: 2px 0; }
+.tx .tbl { margin: 6px 0; overflow-x: auto; white-space: normal; }
+.tx table { border-collapse: collapse; font-size: .95em; }
+.tx th, .tx td { border-bottom: 1px solid var(--line-soft); padding: 5px 9px; text-align: left; vertical-align: top; }
+.tx th { background: var(--code-bg); font-weight: 600; }
+/* Cards (feature-cards.js): components an agent shows under its message. */
+.cards { width: 100%; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 4px 0; max-width: 100%; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; max-width: min(760px, 100%); overflow: hidden; }
+.cmp-scroll { overflow-x: auto; }
+.cmp-table { border-collapse: collapse; font-size: 13.5px; width: 100%; table-layout: fixed; }
+.cmp-table th, .cmp-table td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.cmp-table tr:last-child th, .cmp-table tr:last-child td { border-bottom: 0; }
+.cmp-table .cmp-corner, .cmp-table .cmp-label { width: 84px; color: var(--muted); font-weight: 500; font-size: 12.5px; background: var(--raised); }
+.cmp-table .cmp-item { font-weight: 400; padding-top: 12px; padding-bottom: 12px; }
+.cmp-pic { width: 100%; max-width: 160px; aspect-ratio: 1; margin-bottom: 8px; background: var(--code-bg); border-radius: 8px; display: grid; place-items: center; overflow: hidden; }
+.cmp-pic img { width: 100%; height: 100%; object-fit: contain; }
+.cmp-pic.gone { border: 1px dashed var(--line); background: transparent; }
+.cmp-pic.gone::after { content: "🖼"; opacity: .35; font-size: 22px; }
+.cmp-name { font-weight: 600; line-height: 1.35; }
+.cmp-price { color: var(--accent-text); font-weight: 600; margin-top: 3px; }
+.cmp-stars { color: var(--warn); font-size: 12.5px; margin-top: 2px; }
+@media (max-width: 520px) { .cmp-table th, .cmp-table td { padding: 7px 9px; } .cmp-pic { max-width: 120px; } }
 .dots { display: inline-flex; gap: 4px; padding: 4px 2px; }
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
 .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }

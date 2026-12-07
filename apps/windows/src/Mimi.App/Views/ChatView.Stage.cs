@@ -74,7 +74,7 @@ public sealed partial class ChatView
         {
             // The chat's kind and agent arrive with chat-open: the character screen follows.
             if (e.PropertyName == nameof(ChatViewModel.ChatId)) DispatcherQueue.TryEnqueue(ApplyLook);
-            if (e.PropertyName == nameof(ChatViewModel.ContextLabel)) Meter();
+            if (e.PropertyName is nameof(ChatViewModel.ContextLabel) or nameof(ChatViewModel.ModelOverride)) Meter();
         };
         Theme.Changed += PaintChatBrushes;
         Theme.Changed += () => { if (stageFade is not null) stageFade.Background = FadeBrush(); };
@@ -200,7 +200,11 @@ public sealed partial class ChatView
         var items = Messages.ItemsSource;
         Messages.ItemsSource = null;
         Messages.ItemsSource = items;
-        DispatcherQueue.TryEnqueue(ScrollDown);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            follow.Follow();
+            ScrollDown();
+        });
         QueueBubbleFade();
     }
 
@@ -209,7 +213,14 @@ public sealed partial class ChatView
         if (messagesScroll is not null) return;
         messagesScroll = FindDescendant<ScrollViewer>(Messages);
         if (messagesScroll is null) return;
-        messagesScroll.ViewChanged += (_, _) => QueueBubbleFade();
+        var scroll = messagesScroll;
+        scroll.ViewChanged += (_, _) =>
+        {
+            follow.Moved(scroll.VerticalOffset, scroll.ScrollableHeight);
+            if (!follow.Following && scroll.VerticalOffset < 80) ViewModel.LoadOlderByScroll();
+            UpdateJump();
+            QueueBubbleFade();
+        };
         QueueBubbleFade();
     }
 
@@ -321,6 +332,9 @@ public sealed partial class ChatView
         ContextMeter.Visibility = context is { WindowTokens: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         if (context is { WindowTokens: > 0 }) ContextMeter.Value = Math.Min(100, 100.0 * context.UsedTokens / context.WindowTokens);
         ContextPct.Text = context is { WindowTokens: > 0 } ? $"{Math.Round(ContextMeter.Value)}%" : "";
+        var model = ViewModel.ModelOverride;
+        ModelButton.Visibility = ViewModel.CanPickModel ? Visibility.Visible : Visibility.Collapsed;
+        ModelButton.Content = model.Length > 0 ? $"{MessageFormat.Preview(model[(model.LastIndexOf('/') + 1)..], 28)} ▾" : $"{Loc.T("chat.model")} ▾";
     }
 
     private void RefreshStage()
@@ -370,13 +384,18 @@ public sealed partial class ChatView
     private void OnRail(object sender, RoutedEventArgs e)
     {
         if (app is null || ViewModel.ChatId == 0) return;
+        if (ActualWidth < SettingsPageBelow)
+        {
+            OpenSettingsPage();
+            return;
+        }
         var body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var tab = "status";
         var flyout = new Flyout { Placement = Controls.LayoutDirection.TrailingEdge };
         void Paint()
         {
             // The panel fits the window: two tiles of 140px plus their spacing never overflow the frame.
-            var panel = new StackPanel { Spacing = 14, Width = Math.Min(330, Math.Max(272, ActualWidth - 24)) };
+            var panel = new StackPanel { Spacing = 14, Width = 346, Padding = new Thickness(0, 0, 16, 0) };
             panel.Children.Add(Ui.Seg<string>([("status", Loc.T("chat.status_session")), ("look", Loc.T("chat.look")), ("info", Loc.T("chat.info_settings"))], tab, next =>
             {
                 tab = next;
@@ -429,11 +448,26 @@ public sealed partial class ChatView
     /// <summary>The web's status tab: search, sessions, context/token, and the agent's live status.</summary>
     private void StatusPanel(StackPanel panel)
     {
+        SessionPanel(panel);
+        ContextPanel(panel);
+        CurrentStatusPanel(panel);
+    }
+
+    private void SessionPanel(StackPanel panel)
+    {
         var chat = ViewModel.Chat;
         if (chat is null) return;
         panel.Children.Add(Ui.Row(6,
-            Ui.Button(Loc.T("chat.search_this_chat"), () => App.Instance?.ShowSearch(), "ghost", "rail-search"),
-            Ui.Button(Loc.T("chat.new_session"), () => ViewModel.NewSession(), "ghost", "rail-new-session")));
+            Ui.Button(Loc.T("chat.search_this_chat"), () =>
+            {
+                CloseSettings();
+                App.Instance?.ShowSearch();
+            }, "ghost", "rail-search"),
+            Ui.Button(Loc.T("chat.new_session"), () =>
+            {
+                CloseSettings();
+                ViewModel.NewSession();
+            }, "ghost", "rail-new-session")));
 
         panel.Children.Add(Ui.Section(Loc.T("chat.session_section")));
         var choices = ViewModel.SessionChoices;
@@ -454,7 +488,11 @@ public sealed partial class ChatView
                     Background = current ? Theme.Brush("AccentSoft") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                     Tag = id,
                 };
-                row.Click += (_, _) => ViewModel.OpenSession((long)row.Tag);
+                row.Click += (_, _) =>
+                {
+                    CloseSettings();
+                    ViewModel.OpenSession((long)row.Tag);
+                };
                 sessions.Children.Add(row);
             }
             panel.Children.Add(sessions);
@@ -479,12 +517,20 @@ public sealed partial class ChatView
                     BorderThickness = new Thickness(0),
                     Background = current ? Theme.Brush("AccentSoft") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 };
-                jump.Click += (_, _) => ViewModel.OpenSession(id);
+                jump.Click += (_, _) =>
+                {
+                    CloseSettings();
+                    ViewModel.OpenSession(id);
+                };
                 list.Children.Add(jump);
             }
             panel.Children.Add(list);
         }
 
+    }
+
+    private void ContextPanel(StackPanel panel)
+    {
         panel.Children.Add(Ui.Section(Loc.T("chat.context_tokens")));
         var context = ViewModel.Timeline.Context;
         if (context is { WindowTokens: > 0 })
@@ -500,7 +546,10 @@ public sealed partial class ChatView
             panel.Children.Add(detail);
         }
         else panel.Children.Add(Ui.Hint(Loc.T("chat.no_context_information_for_this_session")));
+    }
 
+    private void CurrentStatusPanel(StackPanel panel)
+    {
         if (DirectAgent() is not { } name || stage?.Agent(name) is not { } agent) return;
         panel.Children.Add(Ui.Section(Loc.T("chat.current_status")));
         var grid = new Grid { ColumnSpacing = 10, RowSpacing = 6 };
@@ -556,7 +605,7 @@ public sealed partial class ChatView
     }
 
     /// <summary>The web's info tab: who the chat is with, the prompt switch, CSV and delete — all centred.</summary>
-    private void InfoPanel(StackPanel panel)
+    private void InfoPanel(StackPanel panel, bool withDelete = true)
     {
         var chat = ViewModel.Chat;
         if (chat is null) return;
@@ -624,6 +673,7 @@ public sealed partial class ChatView
         var csv = Ui.Button(Loc.T("chat.download_chat_as_csv"), () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv"), "ghost");
         csv.HorizontalAlignment = HorizontalAlignment.Center;
         panel.Children.Add(csv);
+        if (!withDelete) return;
         var delete = Ui.Button(Loc.T("chat.delete_chat"), () => _ = DeleteChat(), "ghost");
         delete.HorizontalAlignment = HorizontalAlignment.Center;
         panel.Children.Add(delete);
@@ -634,12 +684,19 @@ public sealed partial class ChatView
 
     private void LookPanel(StackPanel panel, Action repaint)
     {
-        var look = Look;
         void Changed()
         {
             app!.LookChanged();
             repaint();
         }
+        TextThemePanel(panel, Changed);
+        CharacterPanel(panel, Changed);
+        BackgroundPanel(panel, Changed);
+    }
+
+    private void TextThemePanel(StackPanel panel, Action Changed)
+    {
+        var look = Look;
         panel.Children.Add(Ui.Hint(Loc.T("chat.this_chats_look_is_remembered_separately")));
         panel.Children.Add(Ui.Section(Loc.T("chat.text_size")));
         panel.Children.Add(Ui.Seg<int>([(0, Loc.T("common.small")), (1, Loc.T("common.normal")), (2, Loc.T("common.large"))], look.TextSize ?? app!.Config.TextSize, size =>
@@ -653,6 +710,19 @@ public sealed partial class ChatView
             EditLook().Theme = theme.Length == 0 ? null : theme;
             Changed();
         }, "chat-theme"));
+        if (!look.IsEmpty)
+        {
+            panel.Children.Add(Ui.Button(Loc.T("chat.use_the_apps_values_clear_this"), () =>
+            {
+                app!.Config.ForgetLook(ViewModel.ChatId);
+                Changed();
+            }, "ghost"));
+        }
+    }
+
+    private void CharacterPanel(StackPanel panel, Action Changed)
+    {
+        var look = Look;
         if (DirectAgent() is not null)
         {
             panel.Children.Add(Ui.Section(Loc.T("chat.character")));
@@ -705,15 +775,6 @@ public sealed partial class ChatView
                     }, "ghost", "chat-view-reset"));
                 }
             }
-        }
-        BackgroundPanel(panel, Changed);
-        if (!look.IsEmpty)
-        {
-            panel.Children.Add(Ui.Button(Loc.T("chat.use_the_apps_values_clear_this"), () =>
-            {
-                app!.Config.ForgetLook(ViewModel.ChatId);
-                Changed();
-            }, "ghost"));
         }
     }
 

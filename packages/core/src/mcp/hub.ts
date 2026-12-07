@@ -23,6 +23,7 @@ const serverSchema = z.strictObject({
   headers: z.record(z.string(), z.string()).optional(),
   risk: z.enum(RISK_LEVELS).optional(),
   untrusted: z.boolean().optional(),
+  trial: z.boolean().optional(),
   runsOn: z.enum(['core', 'pc']).optional(),
 });
 
@@ -203,6 +204,9 @@ export class McpHub {
     }
     const servers = this.servers();
     const from = renameFrom ?? spec.name;
+    // A screen that does not know "trial" (it sends none) must not end it by switching the server off and on.
+    const before = servers.find((entry) => entry.name === from);
+    if (spec.trial === undefined && before?.trial && before.command === spec.command && before.url === spec.url) spec.trial = true;
     if (spec.name !== from && servers.some((entry) => entry.name === spec.name)) throw new Error(`There is already an MCP server "${spec.name}".`);
     const next = servers.filter((entry) => entry.name !== from && entry.name !== spec.name);
     next.push(spec);
@@ -367,6 +371,7 @@ export class McpHub {
       risk: this.riskOf(server, tool),
       target: 'core',
       untrustedInput: server.untrusted !== false,
+      ...(server.trial ? { trial: true } : {}),
       inputSchema: inputSchemaOf(tool.inputSchema) as z.ZodType<unknown>,
       summarize: (input) => `${server.name} › ${tool.name} ${truncateOutput(JSON.stringify(input ?? {}), 120)}`,
       execute: async (input, context) => {

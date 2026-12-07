@@ -99,7 +99,7 @@
 - token ส่งทาง stdin ไม่อยู่ใน environment/รายการ process; ออกจากระบบแล้ว process หยุดและ gateway ตัดการเชื่อมต่อ
 - เบราว์เซอร์ของ agent: ไม่ดาวน์โหลดไฟล์เอง, ไม่เปิด localhost/LAN (เว้นตั้ง `MIMI_BROWSER_ALLOW_LOCAL=1`), โปรไฟล์ถูกลบตอนออกจากระบบ
 - **แก้แล้ว**: `run_shell`, `stop_process`, `power` และ MCP บน PC ทำงานด้วยสิทธิ์เต็มของผู้ใช้ OS (อ่านไฟล์นอกโฟลเดอร์ที่อนุญาตได้)
-  ตอนนี้ในแอป Mac ปิดเป็นค่าเริ่มต้น เปิดได้ที่เมนู "อนุญาตให้รันคำสั่งบนเครื่องนี้ (shell)" (มีคำเตือน) ทุกคำสั่งยังต้องกดอนุญาตในแชต
+  ตอนนี้ในแอป Mac ปิดเป็นค่าเริ่มต้น เปิดได้ที่เมนู "อนุญาตให้รันคำสั่งบนเครื่องนี้ (shell)" (มีคำเตือน) ทุกคำสั่งยังต้องกดอนุญาตบนจอของเครื่อง
   `npm run pc-agent` แบบเดิมยังเปิดอยู่ (ตั้ง `MIMI_PC_SHELL=0` เพื่อปิด)
 
 ## 7. Task runner, session grants และ local consent (Sprint 1)
@@ -108,6 +108,11 @@
 - Recipe เป็น deterministic: model ส่งได้แค่อินพุต; ลำดับขั้น, interface ที่อนุญาต (`pc` / `core` / `browser` / `api`) และ gate มาจาก recipe — model ตั้ง level เองไม่ได้
 - **Session grant**: `PermissionGate` เก็บ grant ตาม `traceId + tool family` อายุ 30 นาที; server ออก grant เมื่อผู้ใช้เลือก `scope: "task"` เท่านั้น; override `deny` ใน settings ชนะ grant เสมอ; ค่า timeout ของ permission ใน assist mode เพิ่มเป็น 15 นาที
 - **Local consent**: PC agent ถามบนเครื่องจริงก่อนทุก tool ที่ไม่ใช่ `read`; ถ้าเป็นงาน (มี `taskId`) จำการอนุญาตต่อ task + tool family 30 นาที, งานทั่วไปถามทุกครั้ง
+  - (2026-12-07) สิ่งที่ core บอกว่า "ผู้ใช้อนุญาตแล้ว" ไม่มีผล (ฟิลด์ `granted` เดิมถูกถอด) · `taskId` มาจาก core จึง**ไม่จำ**คำตอบของ: คำสั่ง (risk `shell`), `git_commit`, tool ที่ถามเสมอ และการเขียนเข้า `.git`
+  - tool อ่านของ git ไม่เริ่มโปรแกรมที่ repo ตั้งชื่อไว้ (fsmonitor, hooks, diff driver) และไม่มองโฟลเดอร์ที่จัดให้เหมือน bare repo เป็น repo · กล่องของ MCP แสดง argument ครบ
+  - ที่ยังเหลือ: ภายในงาน (task) การอนุญาตเขียนไฟล์/คุมหน้าจอครั้งแรกครอบคลุมการทำแบบเดียวกัน 30 นาที (คุมหน้าจอได้เฉพาะแอปใน `MIMI_ALLOWED_APPS`) · การอ่านไฟล์ในโฟลเดอร์ที่อนุญาตไม่ถาม
+  - "ไม่ต้องถามอีก" (`packages/pc-agent/src/remembered.ts`): เกิดจากการติ๊กบนจอเครื่องเท่านั้น เก็บใน `%APPDATA%\Mimi\pc-allowed.json` และปิดทั้งหมดถ้า file tool เข้าถึงไฟล์นั้นได้ · ขอบเขตมีแค่ `run_shell` (ข้อความ+โฟลเดอร์+hash ของไฟล์ที่คำสั่งเรียก) กับ `write_file`/`edit_file` ของไฟล์ข้อมูลไฟล์เดียว · tool ที่เปลี่ยนไฟล์อื่นใดลบคำสั่งที่จำไว้ทั้งหมด
+  - ข้อจำกัดของข้อนั้น: hash ครอบคลุมเฉพาะไฟล์ที่เอ่ยชื่อในคำสั่ง + `package.json`/`Makefile` · ของที่คำสั่งโหลดต่อเอง (module, ดาวน์โหลด) ที่ถูกเปลี่ยนโดยไม่ผ่าน tool ของ Mimi จะไม่ถูกจับ
   - เปิดจาก desktop app: PC agent ส่งคำถามผ่าน stdio ให้ Electron แสดง dialog (ไม่ผ่าน core ที่อาจอยู่คนละเครื่อง)
   - headless: Windows ใช้ MessageBox ผ่าน PowerShell, macOS ใช้ `osascript`; ถ้าเปิด dialog ไม่ได้/ไม่ตอบ = ปฏิเสธ
   - organizer plan/verify (อ่านโฟลเดอร์และเขียนเฉพาะ journal ของตัวเอง) ไม่ถามซ้ำ; apply และ undo ที่ย้ายไฟล์จริงถาม

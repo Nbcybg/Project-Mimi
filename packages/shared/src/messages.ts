@@ -1,3 +1,4 @@
+import type { CardView } from './cards.ts';
 import type { SpeechStyle } from './speech.ts';
 
 export const CAPABILITIES = ['chat', 'vision', 'transcript', 'summarize', 'image', 'speech', 'video'] as const;
@@ -29,5 +30,7 @@ export interface StoredMessage {
   pinnedAt?: string;
   /** Emoji the user reacted with. */
   reactions?: string[];
+  /** Cards shown with this reply (a product comparison). */
+  cards?: CardView[];
   createdAt: string;
 }

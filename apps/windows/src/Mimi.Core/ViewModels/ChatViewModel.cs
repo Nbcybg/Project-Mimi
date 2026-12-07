@@ -30,11 +30,30 @@ public sealed record MessageItem(
     /// <summary>"↪ ส่งต่อจาก …" when it was forwarded.</summary>
     string? Forwarded = null,
     IReadOnlyList<string>? Reactions = null,
-    bool Pinned = false) : ChatItem(Key)
+    bool Pinned = false,
+    /// <summary>Components the agent showed with this step (a product comparison).</summary>
+    IReadOnlyList<CardView>? Cards = null,
+    /// <summary>"วันนี้", "เมื่อวาน" or a date, on the first message of a day.</summary>
+    string? Day = null,
+    /// <summary>The message <see cref="Quote"/> shows.</summary>
+    long? QuoteId = null,
+    /// <summary>Whose face and first letter stand beside the name (a group, or an agent that is a guest here).</summary>
+    string? Face = null,
+    string? FaceLetter = null,
+    /// <summary>"ตอบ X" when an agent answers the agent before it.</summary>
+    string? Answers = null,
+    /// <summary>The newest answer of the newest session: it can be asked for again.</summary>
+    bool CanRegenerate = false) : ChatItem(Key)
 {
+    public bool HasDay => Day is not null;
+    public bool HasFace => FaceLetter is not null;
+    public bool HasAnswers => Answers is not null;
+    public string FaceText => FaceLetter ?? "";
     public bool HasText => Text.Length > 0;
     public bool HasTools => Tools.Length > 0;
     public bool HasFiles => Files.Count > 0;
+    public IReadOnlyList<CardView> CardList => Cards ?? [];
+    public bool HasCards => CardList.Count > 0;
     public bool HasApproval => Approval is not null;
     public bool WaitsForApproval => Approval is { Status: "pending" };
     public bool HasQuote => Quote is not null;
@@ -48,7 +67,8 @@ public sealed record MessageItem(
     public bool Equals(MessageItem? other) =>
         other is not null && Key == other.Key && Text == other.Text && Who == other.Who && Mood == other.Mood && Tools == other.Tools && Time == other.Time
         && Approval == other.Approval && Files.SequenceEqual(other.Files) && Quote == other.Quote && Forwarded == other.Forwarded
-        && Pinned == other.Pinned && ReactionList.SequenceEqual(other.ReactionList);
+        && Pinned == other.Pinned && ReactionList.SequenceEqual(other.ReactionList) && CardList.SequenceEqual(other.CardList)
+        && Day == other.Day && QuoteId == other.QuoteId && Face == other.Face && FaceLetter == other.FaceLetter && Answers == other.Answers && CanRegenerate == other.CanRegenerate;
     public override int GetHashCode() => HashCode.Combine(Key, Text);
 }
 
@@ -72,12 +92,15 @@ public readonly record struct AttachTarget(long ChatId, int SignIn);
 public sealed record PendingItem(string Key, string Text, string Files, string Status, bool Failed) : ChatItem(Key)
 {
     public bool HasFailed => Failed;
+    public string ClientId => Key["p:".Length..];
     public override string ToString() => $"{Loc.T("common.you")}: {(Text.Length > 0 ? Text : Files)} — {Status}";
 }
 
 /// <summary>A tool row in a streaming answer: name, what it was given, and ✓ / ✗ when done.</summary>
-public sealed record ToolRow(string Name, string Arg, string? Risk, bool? Ok, string Output)
+public sealed record ToolRow(string Name, string Arg, string? Risk, bool? Ok, string Output, string Id = "")
 {
+    /// <summary>A plan or to-do list is there to be read while the work runs, also with "show prompt" off.</summary>
+    public bool IsChecklist => Name is "todo_write" or "todo_read" or "plan_set" or "plan_read";
     public string Mark => Ok switch { true => "✓", false => "✗", null => "…" };
 }
 
@@ -87,13 +110,17 @@ public sealed record LiveItem(string Key, string Who, IReadOnlyList<object> Part
     public override string ToString() => $"{Who}: {(Thinking ? Loc.T("common.replying") : string.Join(" ", Parts.OfType<string>()))}";
 }
 
-public sealed record NoteItem(string Key, string Text, bool Bad) : ChatItem(Key)
+public sealed record NoteItem(string Key, string Text, bool Bad, bool Detail = false) : ChatItem(Key)
 {
     public override string ToString() => Text;
 }
 
 public sealed record PermissionItem(string Key, PermissionRequest Request, string Who, string DetailText) : ChatItem(Key)
 {
+    /// <summary>The line under the question. The coding tools say it all in the question; their input is not repeated raw.</summary>
+    public static string DetailOf(PermissionRequest request) =>
+        request.Tool.StartsWith("code_", StringComparison.Ordinal) ? "" : $"{request.Tool} ({request.Risk}) {ChatTimeline.PreviewOf(request.Input)}";
+
     public bool CanGrant => !Request.NoGrant && !IsEmail;
     /// <summary>Sending mail is confirmed from the draft, not from the tool's summary line.</summary>
     public bool IsEmail => MailConfirmation.IsEmail(Request.Tool);
@@ -321,6 +348,8 @@ public sealed partial class ChatViewModel : ObservableObject
     public event Action? Grew;
     /// <summary>The screen scrolls to this row (a pin, a search hit).</summary>
     public event Action<string>? JumpRequested;
+    /// <summary>The person sent something: the screen goes to it, wherever they were reading.</summary>
+    public event Action? Sent;
 
     /// <summary>
     /// Opens a chat: its newest session, or <paramref name="sessionId"/> scrolled to <paramref name="messageId"/>
@@ -343,6 +372,7 @@ public sealed partial class ChatViewModel : ObservableObject
         timeline = new ChatTimeline(id, Busy: session.BusyChats.Contains(id), Pins: same ? timeline.PinList : null, Pending: waiting);
         jumpTo = messageId;
         jumpPages = 0;
+        olderAsked = 0;
         if (!same)
         {
             Unpark(id);
@@ -489,6 +519,13 @@ public sealed partial class ChatViewModel : ObservableObject
     private void OnFrame(ServerFrame frame)
     {
         SettleParked(frame);
+        if (frame is ServerFrame.Error { RequestType: "rewind" }) again = null;
+        // "Answer again" for a chat that is not on screen any more: the rewind happened, so the question goes out.
+        if (frame is ServerFrame.Rewound away && again is { } waits && waits.ChatId == away.ChatId && away.ChatId != ChatId)
+        {
+            again = null;
+            session.Send(ClientFrames.ChatSend(waits.ChatId, waits.Text, waits.Files.Select(file => file.Id).ToList(), NewClientId(), waits.ReplyTo));
+        }
         if (ChatId == 0) return;
         var before = timeline;
         timeline = timeline.Reduce(frame);
@@ -525,9 +562,19 @@ public sealed partial class ChatViewModel : ObservableObject
                 Error = error.Code is null ? error.Message : $"[{error.Code}] {error.Message}";
                 break;
             case ServerFrame.Rewound rewound when rewound.ChatId == ChatId:
-                // The message comes back into the composer to edit and send again (app.js 'rewound').
-                Draft = rewound.Text;
-                Replying = null;
+                timeline = timeline.Without(rewindAsked);
+                if (again is { } repeat && repeat.ChatId == ChatId)
+                {
+                    // Answer again: the same words go back out; what is in the box stays there.
+                    again = null;
+                    Deliver(repeat.Text, repeat.Files, repeat.ReplyTo, queued: false);
+                }
+                else
+                {
+                    // The message comes back into the composer to edit and send again (app.js 'rewound').
+                    Draft = rewound.Text;
+                    Replying = null;
+                }
                 Info = rewound.Restored.Count > 0 ? Loc.T("chat.put_back_file_s", ("n", rewound.Restored.Count), ("files", string.Join(", ", rewound.Restored))) : "";
                 Error = rewound.Skipped.Count > 0 ? Loc.T("chat.some_files_could_not_be_put", ("files", string.Join(", ", rewound.Skipped))) : "";
                 break;
@@ -559,7 +606,12 @@ public sealed partial class ChatViewModel : ObservableObject
         var rows = new List<ChatItem>();
         // A note ("stopped", an error) goes above the first thing the person said after it; the rest sit at the end.
         var placed = new bool[timeline.NoteList.Count];
-        NoteItem NoteRow(int i) => new($"n:{i}", timeline.NoteList[i].Text, timeline.NoteList[i].Bad);
+        NoteItem NoteRow(int i) => new($"n:{i}", timeline.NoteList[i].Text, timeline.NoteList[i].Bad, timeline.NoteList[i].Detail);
+        var room = Chat;
+        var group = room?.Kind == "group";
+        var regenerate = RegenerateTarget() is not null ? timeline.MessageList[^1].Id : 0;
+        string? speaker = null; // the agent who spoke last since the person did
+        DateOnly? lastDay = null;
         foreach (var message in timeline.MessageList)
         {
             var user = message.Role == "user";
@@ -570,7 +622,7 @@ public sealed partial class ChatViewModel : ObservableObject
                 rows.Add(NoteRow(i));
             }
             var parsed = user ? new ParsedSpeech(message.Text, null) : Speech.Parse(message.Text);
-            rows.Add(new MessageItem(
+            var item = new MessageItem(
                 $"m:{message.Id}",
                 message.Id,
                 user,
@@ -586,7 +638,36 @@ public sealed partial class ChatViewModel : ObservableObject
                     : null,
                 message.ForwardedFrom is { } from ? $"↪ {Loc.T("chat.forwarded_from", ("who", from.From))}{(from.Chat.Length > 0 ? $" · {from.Chat}" : "")}" : null,
                 message.ReactionList,
-                message.Pinned));
+                message.Pinned,
+                message.CardList,
+                QuoteId: message.ReplyTo?.Id,
+                CanRegenerate: message.Id == regenerate && !user);
+            // A message that draws nothing carries neither the day nor a face.
+            if (CountsAsNewest(item))
+            {
+                if (DateTimeOffset.TryParse(message.CreatedAt, out var at) && DateOnly.FromDateTime(at.ToLocalTime().DateTime) is var day && day != lastDay)
+                {
+                    lastDay = day;
+                    item = item with { Day = DayLabel(day, DateOnly.FromDateTime(DateTime.Now)) };
+                }
+                if (user) speaker = null;
+                else
+                {
+                    var guest = group || (room?.AgentNames.Count > 0 && message.Agent != room.AgentNames[0]);
+                    if (guest && message.Agent != speaker)
+                    {
+                        var agent = session.Agents.GetValueOrDefault(message.Agent);
+                        item = item with
+                        {
+                            Face = agent?.Avatar is { } stamp ? MimiApi.AgentImagePath(agent.Name, "avatar", stamp) : null,
+                            FaceLetter = MessageFormat.Initial(session.AgentName(message.Agent)),
+                            Answers = speaker is null ? null : Loc.T("chat.answers_who", ("who", session.AgentName(speaker))),
+                        };
+                    }
+                    speaker = message.Agent;
+                }
+            }
+            rows.Add(item);
         }
         foreach (var pending in timeline.PendingList)
         {
@@ -599,8 +680,9 @@ public sealed partial class ChatViewModel : ObservableObject
             var parts = bubble.Segments.Select(segment => segment switch
             {
                 LiveSegment.Text text => (object)text.Shown,
-                LiveSegment.Tool tool => new ToolRow(tool.Name, tool.Arg, tool.Risk, tool.Ok, tool.Output),
+                LiveSegment.Tool tool => new ToolRow(tool.Name, tool.Arg, tool.Risk, tool.Ok, tool.Output, tool.Id),
                 LiveSegment.File file => File(file.Attachment),
+                LiveSegment.Card card => card.View,
                 _ => "",
             }).Where(part => part is not string text || text.Length > 0).ToList();
             rows.Add(new LiveItem($"live:{i}", session.AgentName(bubble.Agent), parts, bubble.Helper, bubble.Finished, liveVersion));
@@ -611,7 +693,7 @@ public sealed partial class ChatViewModel : ObservableObject
         }
         foreach (var request in timeline.PermissionList)
         {
-            rows.Add(new PermissionItem($"perm:{request.Id}", request, session.AgentName(request.Agent), $"{request.Tool} ({request.Risk}) {ChatTimeline.PreviewOf(request.Input)}"));
+            rows.Add(new PermissionItem($"perm:{request.Id}", request, session.AgentName(request.Agent), PermissionItem.DetailOf(request)));
         }
         foreach (var task in timeline.TaskList) rows.Add(TaskRow(task));
         if (!ReferenceEquals(timeline.Context, before.Context) || !ReferenceEquals(timeline.Session, before.Session) || !ReferenceEquals(timeline.SessionList, before.SessionList))
@@ -641,11 +723,17 @@ public sealed partial class ChatViewModel : ObservableObject
     /// <summary>A row that is one of "the newest two message blocks": it has words, a file, a quote or an approval to show.</summary>
     internal static bool CountsAsNewest(ChatItem row) => row switch
     {
-        MessageItem message => message.IsUser || message.HasText || message.HasFiles || message.HasApproval || message.HasQuote || message.HasForwarded,
+        MessageItem message => message.IsUser || message.HasText || message.HasFiles || message.HasCards || message.HasApproval || message.HasQuote || message.HasForwarded,
         PendingItem => true,
-        LiveItem live => live.Thinking || live.Parts.Any(part => part is not ToolRow),
+        LiveItem live => live.Thinking || live.Parts.Any(part => part is not ToolRow { IsChecklist: false }),
         _ => false,
     };
+
+    internal static string DayLabel(DateOnly day, DateOnly today) =>
+        day == today ? Loc.T("chat.day_today")
+        : day == today.AddDays(-1) ? Loc.T("chat.day_yesterday")
+        : day.Year == today.Year ? day.ToString("ddd d MMM", Loc.Culture)
+        : day.ToString("d MMM yyyy", Loc.Culture);
 
     private string Who(ChatMessageView message) => message.Role == "user" ? Loc.T("common.you") : session.AgentName(message.Agent);
 
@@ -782,7 +870,7 @@ public sealed partial class ChatViewModel : ObservableObject
         if (ChatId == 0 || timeline.Session is null) return;
         var patch = new JsonObject { ["sessionId"] = timeline.Session.Id };
         fill(patch);
-        session.Send(ClientFrames.Json("session-update", patch));
+        session.Send(ClientFrames.JsonKeepingNulls("session-update", patch));
     }
 
     public void RenameSession(string title) => SessionUpdate(patch => patch["title"] = title);
@@ -863,6 +951,7 @@ public sealed partial class ChatViewModel : ObservableObject
         if (ChatId == 0) return;
         ClearComposer(); // nothing to keep for a chat that goes
         unsent.Remove(ChatId);
+        if (ModelOverride.Length > 0) session.SetUi(ModelKey, null); // a later chat may get this number
         session.Send(ClientFrames.Json("chat-delete", new System.Text.Json.Nodes.JsonObject { ["chatId"] = ChatId }));
     }
 
@@ -887,9 +976,29 @@ public sealed partial class ChatViewModel : ObservableObject
         if (Message(id) is { } message) SpeakRequested?.Invoke(TextOf(id), message.Speech ?? Speech.Parse(message.Text).Speech);
     }
 
+    /// <summary>The line under the message box: what the keys do with the switch as it is.</summary>
+    public string EnterHint => CtrlEnterQueues ? Loc.T("chat.enter_hint_queue") : Loc.T("chat.enter_hint_insert");
+
+    // ---------- a model for this chat only ----------
+
+    private string ModelKey => $"mimi.chat.{ChatId}.model";
+
+    public bool CanPickModel => session.ChatModel && ChatId != 0;
+
+    /// <summary>"provider/model" or a preset's name; "" = each agent's own model.</summary>
+    public string ModelOverride => ChatId == 0 ? "" : session.UiValue(ModelKey) ?? "";
+
+    public void PickModel(string reference)
+    {
+        if (ChatId == 0) return;
+        session.SetUi(ModelKey, reference.Length > 0 ? reference : null);
+        OnPropertyChanged(nameof(ModelOverride));
+        AskContext(); // the context window follows the model
+    }
+
     /// <summary>
-    /// When on (the default), Ctrl+Enter queues a message behind the current answer; when off, Enter queues
-    /// and Ctrl+Enter is just a new line. Shared by the account (<c>mimi.ctrlEnterQueue</c>).
+    /// When on (the default), Enter interrupts a running answer and Ctrl+Enter queues behind it; when off, the
+    /// other way round. Shared by the account (<c>mimi.ctrlEnterQueue</c>).
     /// </summary>
     public bool CtrlEnterQueues
     {
@@ -975,13 +1084,25 @@ public sealed partial class ChatViewModel : ObservableObject
     {
         var text = Draft.Trim();
         if ((text.Length == 0 && Staged.Count == 0) || ChatId == 0 || Uploading) return;
-        var clientId = $"w-{Environment.TickCount64:x}-{++sent}";
         var files = Staged.ToList();
+        var replyTo = Replying?.Id;
         if (!timeline.Latest)
         {
             // The message goes into the newest session: show that one, then send.
             Load(ChatId, null, null);
         }
+        Draft = "";
+        Replying = null;
+        Staged.Clear();
+        OnPropertyChanged(nameof(CanSend));
+        Deliver(text, files, replyTo, queued);
+    }
+
+    private string NewClientId() => $"w-{Environment.TickCount64:x}-{++sent}";
+
+    private void Deliver(string text, IReadOnlyList<AttachmentView> files, long? replyTo, bool queued)
+    {
+        var clientId = NewClientId();
         var before = timeline;
         var interrupt = !queued && timeline.Busy;
         timeline = timeline.AddPending(new PendingMessage(
@@ -991,22 +1112,104 @@ public sealed partial class ChatViewModel : ObservableObject
             null,
             files.Select(file => file.Kind).ToList(),
             DateTimeOffset.UtcNow.ToString("o"),
-            queued && timeline.Busy));
-        session.Send(ClientFrames.ChatSend(ChatId, text, files.Select(file => file.Id).ToList(), clientId, Replying?.Id));
+            queued && timeline.Busy,
+            files,
+            replyTo));
+        session.Send(ClientFrames.ChatSend(ChatId, text, files.Select(file => file.Id).ToList(), clientId, replyTo));
         // แทรก: ข้อความเข้าคิวฝั่ง core ไปแล้ว คำสั่งหยุดจะปิด turn ปัจจุบัน แล้วคิวเริ่ม turn ของเราทันที
         if (interrupt) Stop();
-        Draft = "";
-        Replying = null;
-        Staged.Clear();
-        OnPropertyChanged(nameof(CanSend));
         Sound?.Invoke("sent");
+        Sent?.Invoke();
         Render(before);
+    }
+
+    // ---------- a send the core refused ----------
+
+    private PendingMessage? Refused(string clientId) => timeline.PendingList.FirstOrDefault(entry => entry.ClientId == clientId && entry.Failed is not null);
+
+    /// <summary>
+    /// Sends a refused message again, under a new id: the core may have taken the old one before it failed,
+    /// and would answer a repeat of it with "already here".
+    /// </summary>
+    public void RetryPending(string clientId)
+    {
+        if (Refused(clientId) is not { } failed) return;
+        timeline = timeline.ReplacePending(clientId, null);
+        Deliver(failed.Text, failed.Files ?? [], failed.ReplyTo, queued: timeline.Busy);
+    }
+
+    /// <summary>Takes a refused message away; its words and files go back to the box, so nothing is lost.</summary>
+    public void DiscardPending(string clientId)
+    {
+        if (Refused(clientId) is not { } failed) return;
+        var before = timeline;
+        timeline = timeline.ReplacePending(clientId, null);
+        if (failed.Text.Length > 0) Draft = Draft.Trim().Length == 0 ? failed.Text : $"{Draft.TrimEnd()}\n{failed.Text}";
+        foreach (var file in failed.Files ?? [])
+        {
+            if (Staged.All(staged => staged.Id != file.Id)) Staged.Add(file);
+        }
+        if (failed.ReplyTo is { } answered && Replying is null) ReplyTo(answered);
+        OnPropertyChanged(nameof(CanSend));
+        Render(before);
+    }
+
+    // ---------- answer again ----------
+
+    private sealed record Again(long ChatId, string Text, IReadOnlyList<AttachmentView> Files, long? ReplyTo);
+
+    private Again? again;
+    private long rewindAsked;
+
+    /// <summary>The message whose answer is the newest thing in the chat, or null when there is nothing to redo.</summary>
+    private ChatMessageView? RegenerateTarget()
+    {
+        if (!timeline.Latest || timeline.Busy || timeline.PendingList.Count > 0 || timeline.Live is { Finished: false }) return null;
+        if (timeline.MessageList.Count == 0 || timeline.MessageList[^1].Role == "user") return null;
+        return timeline.MessageList.LastOrDefault(message => message.Role == "user");
+    }
+
+    /// <summary>
+    /// Asks the newest question again: the conversation goes back to before it (files the agents changed are put
+    /// back, as with a rewind — the caller says so first), then the same words and files are sent.
+    /// </summary>
+    public void Regenerate()
+    {
+        if (RegenerateTarget() is not { } question) return;
+        if (RewindProblem(question.Id) is { } problem)
+        {
+            Error = problem;
+            return;
+        }
+        again = new Again(ChatId, question.Text, question.Files.Where(file => file.DeletedAt is null).ToList(), question.ReplyTo?.Id);
+        Error = "";
+        rewindAsked = question.Id;
+        session.Send(ClientFrames.Rewind(timeline.Session!.Id, question.Id));
     }
 
     [RelayCommand]
     public void Stop()
     {
         if (ChatId != 0) session.Send(ClientFrames.Abort(ChatId));
+    }
+
+    private long olderAsked;
+
+    /// <summary>The list reached its top: the page before is asked for, once.</summary>
+    public void LoadOlderByScroll()
+    {
+        if (!HasMore || timeline.MessageList.Count == 0 || timeline.MessageList[0].Id == olderAsked) return;
+        olderAsked = timeline.MessageList[0].Id;
+        LoadOlder();
+    }
+
+    /// <summary>The original of a quoted message: scrolls there, loading older pages for it.</summary>
+    public void GoToMessage(long id)
+    {
+        jumpTo = id;
+        jumpPages = 0;
+        jumpWaiting = false;
+        Jump(id);
     }
 
     [RelayCommand]
@@ -1078,6 +1281,8 @@ public sealed partial class ChatViewModel : ObservableObject
             return;
         }
         Error = "";
+        again = null;
+        rewindAsked = id;
         session.Send(ClientFrames.Rewind(timeline.Session!.Id, id));
     }
 

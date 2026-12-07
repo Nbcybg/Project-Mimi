@@ -104,6 +104,14 @@ public sealed class ElectronParityTests
         var edge = Path.Combine(@"C:\PF86", "Microsoft", "Edge", "Application", "msedge.exe");
         Assert.Equal(edge, AgentBrowser.Find(Env, _ => true)); // Edge first, as the PC agent tries it
         Assert.Null(AgentBrowser.Find(Env, _ => false));
+
+        // The agent's own browser is Firefox when geckodriver and Firefox are both there; a choice in the environment wins; else Edge or Chrome.
+        Assert.Equal("firefox", AgentBrowser.Engine(null, true, Env, _ => true));
+        Assert.Equal("", AgentBrowser.Engine("", false, Env, _ => true));
+        Assert.Equal("", AgentBrowser.Engine(null, true, Env, _ => false));
+        Assert.Equal("chromium", AgentBrowser.Engine("chromium", true, Env, _ => true));
+        env["MIMI_BROWSER_PATH"] = @"C:\mine\chrome.exe";
+        Assert.Equal("", AgentBrowser.Engine(null, true, Env, _ => true));
         env["MIMI_BROWSER_PATH"] = @"D:\brave.exe";
         Assert.Equal(@"D:\brave.exe", AgentBrowser.Find(Env, _ => true));
         Assert.Null(AgentBrowser.Find(Env, file => file != @"D:\brave.exe"));
@@ -120,7 +128,7 @@ public sealed class ElectronParityTests
     }
 
     [Fact]
-    public void The_workspace_browser_pane_can_open_a_real_firefox_edge_or_chrome_window()
+    public void The_workspace_browser_pane_opens_a_real_firefox_window_and_only_firefox()
     {
         var env = new Dictionary<string, string?> { ["ProgramFiles(x86)"] = @"C:\PF86", ["ProgramFiles"] = @"C:\PF", ["LOCALAPPDATA"] = @"C:\Users\x\AppData\Local" };
         string? Env(string name) => env.GetValueOrDefault(name);
@@ -128,21 +136,20 @@ public sealed class ElectronParityTests
         var firefox = Path.Combine(@"C:\PF", "Mozilla Firefox", "firefox.exe");
         Assert.Equal(firefox, HumanBrowser.Find("firefox", Env, file => file == firefox));
         Assert.Null(HumanBrowser.Find("firefox", Env, _ => false));
-        Assert.Null(HumanBrowser.Find("webview2", Env, _ => true)); // the embedded pane has no executable
+        // No other engine has an executable: the pane no longer offers WebView2, Edge or Chrome.
+        Assert.Null(HumanBrowser.Find("webview2", Env, _ => true));
+        Assert.Null(HumanBrowser.Find("edge", Env, _ => true));
         env["MIMI_BROWSER_PATH"] = @"D:\custom.exe";
-        Assert.Equal(@"D:\custom.exe", HumanBrowser.Find("edge", Env, _ => true));
+        Assert.Equal(@"D:\custom.exe", HumanBrowser.Find("firefox", Env, _ => true));
+        Assert.Null(HumanBrowser.Find("chrome", Env, _ => true));
 
-        // Firefox runs with its own profile and -no-remote; a Chromium engine with --user-data-dir.
-        var ff = HumanBrowser.Arguments("firefox", @"C:\prof", "https://mimi.app");
-        Assert.Equal(["-profile", @"C:\prof", "-no-remote", "https://mimi.app"], ff);
-        var edge = HumanBrowser.Arguments("edge", @"C:\prof", "about:blank");
-        Assert.Contains(@"--user-data-dir=C:\prof", edge);
-        Assert.Contains("about:blank", edge);
-        // The workspace window is the person's, not the agent's: no driving port.
-        Assert.DoesNotContain(edge, arg => arg.StartsWith("--remote-debugging-port", StringComparison.Ordinal));
+        // The first start has a profile of its own and -no-remote; a later address goes to the open window as a new tab.
+        Assert.Equal(["-profile", @"C:\prof", "-no-remote", "https://mimi.app"], HumanBrowser.Arguments(@"C:\prof", "https://mimi.app", running: false));
+        Assert.Equal(["-profile", @"C:\prof", "-new-tab", "https://mimi.app"], HumanBrowser.Arguments(@"C:\prof", "https://mimi.app", running: true));
 
-        // Only known engines load from config.
+        // Only Firefox loads from config.
         Assert.True(HumanBrowser.Known("firefox"));
+        Assert.False(HumanBrowser.Known("edge"));
         Assert.False(HumanBrowser.Known("netscape"));
     }
 

@@ -68,6 +68,10 @@ export function buildInstructions(agent: AgentDefinition, workingDir: string | u
     '',
     '## Voice',
     '- A reply that should be spoken with a particular feeling may begin with one direction line: [emotion: …][tone: …][voice: …][speed: 0.5-2]. Use only these tags, only on the first line; the app hides the line and uses it for text-to-speech. Do not put square-bracket tags anywhere else in a reply.',
+    '',
+    '## Formatting',
+    '- The chat shows a small markdown subset: **bold**, `code`, ``` code blocks, links, # headings, - and 1. lists, and | pipe | tables (header row, then a |---|---| line). Never use HTML.',
+    '- Use a table only to compare several items on the same attributes; keep ordinary replies as plain sentences. Use ==double equals== at most once or twice per reply, to mark the one sentence the reader must not miss.',
   );
   if (has('status_set')) {
     rules.push(

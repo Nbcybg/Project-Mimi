@@ -67,20 +67,24 @@ public sealed partial class SignInChatMusicTests
             ById(window, "BackButton").AsButton().Invoke();
             ById(window, "setcard-account");
 
-            // A chat: its own look (light theme, large text) through the ข้อมูล panel.
+            // A chat: its own look (light theme, large text) through its settings page (the window is upright).
             ById(window, "BackButton").AsButton().Invoke();
             OpenAChat(window);
             ById(window, "RailButton").AsButton().Invoke();
-            // The web's status tab: search, new session and the session/context area.
+            // The sessions row: search, new session and the list.
+            Press(Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("rail-sessions"))).FirstOrDefault(found => found is not null), "the sessions row"));
             Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("rail-search"))).FirstOrDefault(found => found is not null), "the chat search button", 30);
             Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("rail-new-session"))).FirstOrDefault(found => found is not null), "the new-session button", 30);
-            var lookTab = Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("rail-look"))).FirstOrDefault(found => found is not null), "the look tab");
-            lookTab!.Click();
-            // The text-size control and the character's size slider (the web's 2D size, 0.1–10×).
+            ById(window, "SettingsPageBack").AsButton().Invoke();
+            Press(Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("rail-look"))).FirstOrDefault(found => found is not null), "the look row"));
+            // The text-size control.
             Press(Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("chat-size-2"))).FirstOrDefault(found => found is not null), "the chat's text size"));
             Thread.Sleep(1200);
             Shot(window, "tour-chat-look");
-            // The background picker (preview, type tabs, preset thumbnails) further down the panel.
+            // The background picker (preview, type tabs, preset thumbnails) has a page of its own.
+            ById(window, "SettingsPageBack").AsButton().Invoke();
+            Press(Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("rail-background"))).FirstOrDefault(found => found is not null), "the background row"));
+            Thread.Sleep(500);
             var railScroll = Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("rail-scroll"))).FirstOrDefault(found => found is not null), "the rail scroll");
             if (railScroll.Patterns.Scroll.IsSupported) railScroll.Patterns.Scroll.Pattern.SetScrollPercent(-1, 100);
             Thread.Sleep(500);
@@ -91,8 +95,9 @@ public sealed partial class SignInChatMusicTests
             if (railScrollAgain.Patterns.Scroll.IsSupported) railScrollAgain.Patterns.Scroll.Pattern.SetScrollPercent(-1, 100);
             Thread.Sleep(500);
             Shot(window, "tour-chat-bg");
-            window.SetForeground();
-            FlaUI.Core.Input.Keyboard.Press(FlaUI.Core.WindowsAPI.VirtualKeyShort.ESCAPE);
+            // Back to the rows, then out of the settings to the chat.
+            ById(window, "SettingsPageBack").AsButton().Invoke();
+            ById(window, "SettingsPageBack").AsButton().Invoke();
             Thread.Sleep(400);
 
             // The character screen has only its glass buttons; back to the list for the rest.
@@ -120,12 +125,14 @@ public sealed partial class SignInChatMusicTests
             ById(window, "add-workflows").AsButton().Invoke();
             ById(window, "SaveWorkflow");
             var cards = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Where(element => (element.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("node-", StringComparison.Ordinal)).ToList() is { Count: 3 } found ? found : null, "the new workflow's three nodes");
+            // The workflow's own settings are behind the gear.
+            ById(window, "WorkflowSettings").AsButton().Invoke();
             Type(DialogField(window, "ชื่อไฟล์ (a-z, 0-9, -)"), "uitest-" + DateTime.Now.ToString("HHmmss"));
             Thread.Sleep(500); // WinUI raises TextChanged a moment later
             ById(window, "SaveWorkflow").AsButton().Invoke();
             Retry(() => TextContaining(window, "บันทึกแล้ว"), "saved", 30);
             // The "set" node: no model needed to test it.
-            ById(window, "AddNode").Patterns.ExpandCollapse.Pattern.Expand();
+            ById(window, "AddNode").AsButton().Invoke();
             var group = Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByName("ข้อมูล").And(cf.ByControlType(ControlType.MenuItem)))).FirstOrDefault(found => found is not null), "the ข้อมูล menu");
             if (group!.Patterns.ExpandCollapse.IsSupported) group.Patterns.ExpandCollapse.Pattern.Expand();
             else group.Click();
@@ -176,6 +183,8 @@ public sealed partial class SignInChatMusicTests
             ById(window, "MoreButton").AsButton().Invoke();
             MenuItem(window, "ไฟล์และเบราว์เซอร์");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
+            // The dock opens on the files tab; the terminal is a tab of it now.
+            Press(ById(workspace, "WorkspaceTab-terminal"));
             // xterm.js is up when its input is (UI Automation does not reach the labels beside a WebView2 reliably).
             Retry(() => workspace.FindFirstDescendant(cf => cf.ByName("Terminal input")), "the terminal", 30);
             Thread.Sleep(3000);

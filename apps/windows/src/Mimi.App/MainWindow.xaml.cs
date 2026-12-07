@@ -197,7 +197,8 @@ public sealed partial class MainWindow : Window
     }
 
     private void UpdateHeader() =>
-        Header.Visibility = CurrentPage is Page.Connect or Page.Setup || (CurrentPage == Page.Chat && chatSolo)
+        // The workflow editor has its own back button and name: the header would only take height from the canvas.
+        Header.Visibility = CurrentPage is Page.Connect or Page.Setup or Page.WorkflowEditor || (CurrentPage == Page.Chat && chatSolo)
             ? Visibility.Collapsed
             : Visibility.Visible;
 

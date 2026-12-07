@@ -1,4 +1,4 @@
-import type { MessageRole, SpeechStyle, StoredMessage } from '@mimi/shared';
+import { type CardView, MAX_CARDS_PER_MESSAGE, type MessageRole, type SpeechStyle, type StoredMessage } from '@mimi/shared';
 import type { Db } from './db.ts';
 
 export interface NewMessage {
@@ -29,7 +29,23 @@ interface MessageRow {
   forward_chat: string | null;
   pinned_at: string | null;
   reactions: string | null;
+  cards: string | null;
   created_at: string;
+}
+
+/** Cards as stored; a value that does not read back as a list of cards is ignored, never thrown. */
+function parseCards(raw: string | null): CardView[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const list = JSON.parse(raw) as unknown;
+    if (!Array.isArray(list)) return undefined;
+    const cards = list.filter(
+      (card): card is CardView => typeof card === 'object' && card !== null && typeof (card as CardView).type === 'string' && typeof (card as CardView).fallback === 'string',
+    );
+    return cards.length > 0 ? cards : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function toMessage(row: MessageRow): StoredMessage {
@@ -48,6 +64,7 @@ function toMessage(row: MessageRow): StoredMessage {
     forwardChat: row.forward_chat ?? undefined,
     pinnedAt: row.pinned_at ?? undefined,
     reactions: row.reactions ? (JSON.parse(row.reactions) as string[]) : undefined,
+    cards: parseCards(row.cards),
     createdAt: row.created_at,
   };
 }
@@ -101,6 +118,16 @@ export class MessagesRepo {
         forwardFrom: meta.forwardFrom ?? null,
         forwardChat: meta.forwardChat ?? null,
       });
+  }
+
+  /** Adds a card to a stored message (the assistant step that called the tool). False when the message is gone or has too many cards. */
+  addCard(id: number, card: CardView): boolean {
+    const row = this.db.prepare(`SELECT cards FROM messages WHERE id = ?`).get(id) as { cards: string | null } | undefined;
+    if (!row) return false;
+    const current = parseCards(row.cards) ?? [];
+    if (current.length >= MAX_CARDS_PER_MESSAGE) return false;
+    this.db.prepare(`UPDATE messages SET cards = ? WHERE id = ?`).run(JSON.stringify([...current, card]), id);
+    return true;
   }
 
   /** Pins a message or removes the pin. */
@@ -200,6 +227,14 @@ export class MessagesRepo {
           ORDER BY id LIMIT ?`,
       )
       .all(thread, afterId, limit) as MessageRow[];
+    return rows.map(toMessage);
+  }
+
+  /** The tool results of a thread stored between two messages (`timeline` leaves them out), oldest first. */
+  toolResults(thread: string, afterId: number, beforeId?: number): StoredMessage[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM messages WHERE thread = ? AND role = 'tool' AND id > ? AND id < ? AND hidden_at IS NULL ORDER BY id`)
+      .all(thread, afterId, beforeId ?? Number.MAX_SAFE_INTEGER) as MessageRow[];
     return rows.map(toMessage);
   }
 

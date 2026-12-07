@@ -6,10 +6,13 @@ namespace Mimi.Core.Chat;
 
 /// <param name="CreatedAt">เวลาที่พิมพ์ส่ง (ISO) — ใช้เทียบกับข้อความใน log ตอน reload</param>
 /// <param name="Queued">ส่งตอน AI กำลังตอบแบบ "เข้าคิว": รอคำตอบปัจจุบันจบก่อนแล้วค่อยถามต่อ</param>
-public sealed record PendingMessage(string ClientId, string Text, IReadOnlyList<string> AttachmentNames, string? Failed = null, IReadOnlyList<string>? AttachmentKinds = null, string? CreatedAt = null, bool Queued = false);
+/// <param name="Files">The uploaded files and the answered message, kept so a refused send can be tried again.</param>
+public sealed record PendingMessage(string ClientId, string Text, IReadOnlyList<string> AttachmentNames, string? Failed = null, IReadOnlyList<string>? AttachmentKinds = null, string? CreatedAt = null, bool Queued = false,
+    IReadOnlyList<AttachmentView>? Files = null, long? ReplyTo = null);
 
 /// <param name="After">The newest message when it happened: the note stays above anything the person says later.</param>
-public sealed record Note(string Text, bool Bad, long After = 0);
+/// <param name="Detail">Working detail (tokens, cost): shown only with "show prompt" on.</param>
+public sealed record Note(string Text, bool Bad, long After = 0, bool Detail = false);
 
 /// <summary>A task of this chat as its card shows it (the TaskView JSON, updated by the task events).</summary>
 public sealed record TaskCard(string Id, JsonElement Task)
@@ -28,6 +31,8 @@ public abstract record LiveSegment
     public sealed record Tool(string Id, string Name, string Arg, string? Risk, bool? Ok = null, string Output = "") : LiveSegment;
 
     public sealed record File(AttachmentView Attachment) : LiveSegment;
+
+    public sealed record Card(CardView View) : LiveSegment;
 }
 
 public sealed record LiveBubble(
@@ -98,6 +103,20 @@ public sealed record ChatTimeline(
             ? this with { Pending = PendingList.Where(sent => sent.Failed is not null || !clientIds.Contains(sent.ClientId)).ToList() }
             : this;
 
+    public ChatTimeline ReplacePending(string clientId, PendingMessage? next) => this with
+    {
+        Pending = PendingList.Select(sent => sent.ClientId == clientId ? next : sent).OfType<PendingMessage>().ToList(),
+    };
+
+    /// <summary>A rewind took this message and everything after it out of the conversation.</summary>
+    public ChatTimeline Without(long fromId) => fromId <= 0 || MessageList.All(message => message.Id < fromId) ? this : this with
+    {
+        Messages = MessageList.Where(message => message.Id < fromId).ToList(),
+        Live = null,
+        Earlier = [],
+        Notes = NoteList.Where(note => note.After < fromId).ToList(),
+    };
+
     private static IReadOnlyList<ChatMessageView> MergeById(IReadOnlyList<ChatMessageView> a, IReadOnlyList<ChatMessageView> b)
     {
         var byId = new Dictionary<long, ChatMessageView>();
@@ -121,6 +140,7 @@ public sealed record ChatTimeline(
         var segments = new List<LiveSegment>();
         foreach (var tool in live.Tools ?? []) segments.Add(new LiveSegment.Tool(tool.Id, tool.Name, tool.Arg, tool.Risk, tool.Ok, tool.Output));
         foreach (var file in live.Attachments ?? []) segments.Add(new LiveSegment.File(file));
+        foreach (var card in live.Cards ?? []) segments.Add(new LiveSegment.Card(card));
         if (live.Text.Length > 0) segments.Add(new LiveSegment.Text(live.Text));
         return new LiveBubble(live.Agent, segments, live.Speech);
     }
@@ -222,7 +242,7 @@ public sealed record ChatTimeline(
     }
 
     /// <summary>Whether a full-reload page already contains the message a pending bubble stands for.</summary>
-    private static bool ConfirmedBy(IReadOnlyList<ChatMessageView> messages, PendingMessage sent)
+    internal static bool ConfirmedBy(IReadOnlyList<ChatMessageView> messages, PendingMessage sent)
     {
         foreach (var message in messages)
         {
@@ -310,6 +330,14 @@ public sealed record ChatTimeline(
         return this;
     }
 
+    /// <summary>What the turn used, as the web's line under an answer.</summary>
+    private Note UsageNote(int rounds, TurnUsage usage)
+    {
+        var cache = usage.InputTokens > 0 ? Math.Round(100.0 * usage.CachedTokens / usage.InputTokens) : 0;
+        var cost = usage.CostUsd.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture);
+        return new Note(Loc.T("chat.turn_usage", ("rounds", rounds), ("input", usage.InputTokens), ("cache", cache), ("output", usage.OutputTokens), ("cost", cost)), false, LastMessageId ?? 0, Detail: true);
+    }
+
     /// <summary>A model change is always visible, with what happened and when the old one may return.</summary>
     private Note SwitchNote(AgentEvent.ModelSwitch change)
     {
@@ -369,6 +397,11 @@ public sealed record ChatTimeline(
                 var bubble = Live ?? new LiveBubble(agent);
                 return this with { Live = bubble with { Segments = [.. bubble.Segments, new LiveSegment.File(file.File)] } };
             }
+            case AgentEvent.Card card:
+            {
+                var bubble = Live ?? new LiveBubble(agent);
+                return this with { Live = bubble with { Segments = [.. bubble.Segments, new LiveSegment.Card(card.View)] } };
+            }
             case AgentEvent.Permission permission:
                 return this with { Permissions = AddPermission(PermissionList, [permission.Request]) };
             case AgentEvent.Task task:
@@ -417,10 +450,12 @@ public sealed record ChatTimeline(
                     _ => new Note($"{Loc.T("chat.stopped")}: {finish.Reason}", true),
                 };
                 var handingOff = finish.Reason == "handoff" && finish.HandoffTo is not null;
+                var notes = note is null ? NoteList : [.. NoteList, note with { After = LastMessageId ?? 0 }];
+                if (finish.Usage is { } usage && usage.InputTokens + usage.OutputTokens > 0) notes = [.. notes, UsageNote(finish.Rounds, usage)];
                 return this with
                 {
                     Live = bubble with { Segments = segments, Speech = finish.Speech ?? bubble.Speech, Finished = true },
-                    Notes = note is null ? NoteList : [.. NoteList, note with { After = LastMessageId ?? 0 }],
+                    Notes = notes,
                     HandoffFrom = handingOff ? bubble.Agent : null,
                     HandoffTo = handingOff ? finish.HandoffTo : null,
                     SubAgent = null,

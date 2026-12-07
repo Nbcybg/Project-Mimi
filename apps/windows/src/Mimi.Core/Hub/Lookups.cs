@@ -72,6 +72,15 @@ public sealed class Lookups
             .ToList();
     }
 
+    private readonly Dictionary<string, bool> reasoning = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a model has a reasoning mode (<c>provider/model</c>); null when the catalog does not say, and for "" the core's default model.</summary>
+    public bool? Reasoning(string modelRef)
+    {
+        if (modelRef.Length == 0 && Settings.ValueKind == JsonValueKind.Object) modelRef = Settings.At("defaults").S("model");
+        return reasoning.TryGetValue(modelRef, out var has) ? has : null;
+    }
+
     private void Set(string name, IEnumerable<(string, string)> entries) => lists[name] = entries.ToList();
 
     private void Connectors(JsonElement json)
@@ -90,6 +99,9 @@ public sealed class Lookups
                 var presets = json.A("settings.presets").Select(preset => (preset.S("name"), $"🎛 {preset.S("name")} → {preset.S("model")}")).ToList();
                 Set("presets", presets);
                 Set("models-only", models);
+                reasoning.Clear();
+                foreach (var model in json.A("settings.models"))
+                    if (model.At("reasoning").ValueKind is JsonValueKind.True or JsonValueKind.False) reasoning[model.S("ref")] = model.B("reasoning");
                 Set("models", presets.Concat(models));
                 Set("catalog", json.A("settings.catalog").Select(entry => (entry.S("id"), $"{entry.S("name")} ({entry.S("id")})")));
                 break;
@@ -105,10 +117,12 @@ public sealed class Lookups
                 break;
             case "skills":
                 Set("skills", json.A("skills").Select(skill => (skill.S("name"), skill.S("name"))));
+                Keep("skills", json, "skills");
                 break;
             case "tools":
                 Set("tools", json.A("tools").Select(tool => (tool.S("name"), $"{tool.S("name")} — {tool.S("risk")}")));
                 Keep("tools", json, "tools");
+                Keep("mcp", json, "mcp");
                 if (json.At("connectors").ValueKind == JsonValueKind.Array) Connectors(json);
                 Keep("connections", json, "connections");
                 break;

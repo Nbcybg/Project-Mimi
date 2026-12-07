@@ -8,6 +8,7 @@ import type {
   AgentView,
   PackUpdateView,
   AttachmentView,
+  CardView,
   LiveTurnView,
   ModelChoice,
   ClientMessage,
@@ -25,7 +26,7 @@ import type {
   WorkflowNode,
   WorkflowView,
 } from '@mimi/shared';
-import { API_VERSION, CLOSE_CLIENT_TOO_OLD, MIN_CLIENT_API, NODE_TYPES, AGENT_PERMISSION_MODES, type AgentPermissionMode, type PcConsentOutcome, type PcConsentView, type PermissionScope } from '@mimi/shared';
+import { API_VERSION, CLOSE_CLIENT_TOO_OLD, MAX_CARDS_PER_MESSAGE, MIN_CLIENT_API, NODE_TYPES, AGENT_PERMISSION_MODES, type AgentPermissionMode, type PcConsentOutcome, type PcConsentView, type PermissionScope } from '@mimi/shared';
 import { WebSocket, WebSocketServer } from 'ws';
 import { type AgentDefinition, deleteAgent, newBrowserProfileId, saveAgent, type ShellPolicy, shellPolicyOf, withoutRetiredTools } from '../agents/loader.ts';
 import { checkGrant, copyPathTool, fileInfoTool } from '@mimi/pc-agent';
@@ -168,7 +169,12 @@ export async function startServer(
   };
 
   const broker = new WsBroker();
-  const pc = new PcHub((online, name) => broadcast({ type: 'pc-status', online, name }));
+  const pc = new PcHub((online, name) => {
+    broadcast({ type: 'pc-status', online, name });
+    // A job pauses the moment its PC is gone, and carries on when it is back with the grant.
+    jobsPcStatus(online);
+  });
+  let jobsPcStatus: (online: boolean) => void = () => {};
   const appSettings = AppSettings.load(config.appSettingsPath);
   // The zone chosen in the app wins over MIMI_TIMEZONE; every part of the core reads it
   // through config, so changing it in Settings needs no restart.
@@ -181,7 +187,10 @@ export async function startServer(
     pc,
   });
   // "Allow for this task / session / always" chosen in the chat also covers the PC agent's own question.
-  pc.grantFor = (tool, context) => core.deps.gate.grantScopeFor(tool, context.traceId, context.thread, context.agent);
+  // Calls of an unattended job carry its id; whether that is worth anything is for the PC to decide.
+  pc.jobFor = (context) => core.codeJobs.jobFor(context.thread);
+  pc.onJobEnded = (jobId, reason) => core.codeJobs.pcEnded(jobId, reason);
+  jobsPcStatus = (online) => core.codeJobs.pcStatus(online);
   /** Node types as the editor sees them: the plugin node names the user's custom nodes. */
   const nodeTypesView = () => {
     const nodes = core.customNodes.list();
@@ -813,6 +822,7 @@ export async function startServer(
             ...(model.inputs ? { input: model.inputs } : {}),
             ...(model.outputs ? { output: model.outputs } : {}),
             ...(model.outputLimit ? { outputLimit: model.outputLimit } : {}),
+            ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
           };
         }),
       ),
@@ -853,6 +863,7 @@ export async function startServer(
       compactAt: core.settings.compaction.threshold,
       fallbackModels: appSettings.fallback.models,
       fallbackCooldownSeconds: appSettings.fallback.cooldownSeconds,
+      coding: appSettings.coding,
       tunnel: tunnelUnavailable ? { state: 'off', unavailable: tunnelUnavailable } : tunnel.status(),
       ready: (() => {
         try {
@@ -1046,6 +1057,11 @@ export async function startServer(
     if (change.session) {
       appSettings.setSession(change.session);
     }
+    if (change.coding) {
+      // A favourite that names no model here would only mislead whoever picks from the list.
+      for (const item of change.coding.models ?? []) core.registry.info(modelRef(String(item.model)));
+      appSettings.setCoding(change.coding);
+    }
     if (change.fallback) {
       const models = change.fallback.models?.map((name) => String(name).trim()).filter(Boolean) ?? appSettings.fallback.models;
       for (const name of models) checkModels({ model: name });
@@ -1211,6 +1227,7 @@ export async function startServer(
       usage: UsageSnapshot;
       tools: Map<string, LiveTurnView['tools'][number]>;
       attachments: AttachmentView[];
+      cards: CardView[];
       perms: Map<string, PermissionRequest>;
     }
   >();
@@ -1286,6 +1303,9 @@ export async function startServer(
       return;
     }
     broadcast({ type: 'pc-consent', request: view });
+    // A coding session a chat started: that chat hears it is stopped at the PC's own screen.
+    core.code.asking(event.request.thread, 'pc', view.summary || view.tool);
+    core.codeJobs.asking(event.request.thread, 'pc', view.summary || view.tool);
     const tell = () => {
       const { where } = consentLine(view);
       const minutes = Math.max(1, Math.round((event.request.expiresAt - event.request.askedAt) / 60_000));
@@ -1324,6 +1344,7 @@ export async function startServer(
           usage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 },
           tools: new Map(),
           attachments: [],
+          cards: [],
           perms: new Map(),
         });
         break;
@@ -1344,6 +1365,9 @@ export async function startServer(
         break;
       case 'attachment':
         if (live) live.attachments.push(event.attachment);
+        break;
+      case 'card':
+        if (live && live.cards.length < MAX_CARDS_PER_MESSAGE) live.cards.push(event.card);
         break;
       case 'usage':
         if (live) {
@@ -1381,6 +1405,7 @@ export async function startServer(
       usage: live.usage,
       tools: [...live.tools.values()],
       attachments: live.attachments,
+      ...(live.cards.length > 0 ? { cards: live.cards } : {}),
       pendingPermissions: [...live.perms.values()].map((request) => ({ ...request, chatId })),
     };
   };
@@ -1432,6 +1457,8 @@ export async function startServer(
         broadcast({ type: 'permission-resolved', requestId: decided.requestId, decision: decided.decision });
       }
     },
+    waitingThreads: () => new Set(broker.pending().flatMap((request) => (request.thread ? [request.thread] : []))),
+    chatBusy: (chatId) => busyChatIds().includes(chatId),
     settingsChanged: () => broadcast({ type: 'settings', settings: settingsView(), saved: true }),
     agentsChanged: () => broadcast(agentsMessage()),
     submitTurn: (chatId, turn) => {
@@ -1597,13 +1624,10 @@ export async function startServer(
         });
       }
     }
-    if (allow && (scope === 'once' || !scope)) {
-      // "This once" has to reach the PC agent for the very call it was given for, or the
-      // machine asks a second time about a call the user just approved.
-      const request = broker.pending().find((entry) => entry.id === requestId);
-      if (request) core.deps.gate.markOnce(request.traceId, request.tool, request.agent);
-    }
-    return broker.respond(requestId, allow);
+    const answered = broker.respond(requestId, allow);
+    // The coding list stops showing "waiting" for the session whose question this was.
+    if (answered) broadcast(chatApi.codeSessionsMessage());
+    return answered;
   };
 
   const handleClient = (socket: WebSocket, message: ClientMessage) => {
@@ -3196,6 +3220,7 @@ export async function startServer(
                 return chatId === undefined ? request : { ...request, chatId };
               }),
               ui: appSettings.ui,
+              chatModel: true,
               version: APP_VERSION,
               api: API_VERSION,
               minClientApi: MIN_CLIENT_API,
@@ -3212,6 +3237,10 @@ export async function startServer(
 
       if (role === 'pc') {
         if (message.type === 'tool-result') pc.handleResult(message as Extract<PcMessage, { type: 'tool-result' }>);
+        else if (message.type === 'job-ended') {
+          const ended = message as Extract<PcMessage, { type: 'job-ended' }>;
+          pc.onJobEnded(String(ended.jobId), ended.reason === 'expired' || ended.reason === 'closed' ? ended.reason : 'stopped');
+        }
         else if (message.type === 'consent-pending') pc.consentPending(message as Extract<PcMessage, { type: 'consent-pending' }>);
         else if (message.type === 'consent-resolved') {
           const done = message as Extract<PcMessage, { type: 'consent-resolved' }>;
@@ -3292,6 +3321,8 @@ export async function startServer(
       clearInterval(backupTimer);
       clearTimeout(firstBackup);
       for (const controller of activeByChat.values()) controller.abort();
+      // Before the sockets go: closing down is not the PC going away.
+      core.codeJobs.shutdown();
       for (const socket of wss.clients) socket.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => server.close(() => resolve()));

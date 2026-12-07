@@ -23,6 +23,7 @@
   (session/url/execute/actions/window/screenshot/element value) และ `FirefoxSession` ที่มี method ชุดเดียวกับ
   `BrowserSession` ทุกตัว · `SNAPSHOT_SCRIPT` ถูก export มาใช้ร่วมกัน (ต้องใส่ `return` ให้ W3C Execute Script
   และเรียก arrow ด้วย `arguments`)
+- แอป Windows เลือก Firefox เองเมื่อมี `geckodriver.exe` ข้าง Mimi.exe และติดตั้ง Firefox ไว้ (ไม่ได้ตั้ง `MIMI_BROWSER_ENGINE` หรือ `MIMI_BROWSER_PATH`); ไม่งั้นใช้ Edge/Chrome ตามเดิม (`AgentBrowser.Engine`)
 - เลือก engine: `MIMI_BROWSER_ENGINE=firefox` ใน env ของ PC agent · `MIMI_GECKODRIVER_PATH` ชี้ binary
   (ถ้าไม่ตั้งหา `geckodriver` บน PATH) · `MIMI_GECKODRIVER_PORT` กำหนดพอร์ต (default 4444) ·
   session ถูกบันทึกไว้ในโปรไฟล์เพื่อให้ attach ใหม่ได้

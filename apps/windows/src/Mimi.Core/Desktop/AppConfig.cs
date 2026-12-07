@@ -110,8 +110,10 @@ public sealed class AppConfig
     public bool LocalServer { get; set; }
     /// <summary>The Workspace window's folder.</summary>
     public string WorkspaceRoot { get; set; } = "";
-    /// <summary>The Workspace browser pane's engine: "webview2" (embedded, the default), "firefox", "edge" or "chrome".</summary>
-    public string WorkspaceBrowser { get; set; } = "webview2";
+    /// <summary>The Workspace browser pane's engine. Always "firefox" now; an older config that says "webview2", "edge" or "chrome" reads as Firefox.</summary>
+    public string WorkspaceBrowser { get; set; } = HumanBrowser.Engine;
+    /// <summary>The Workspace window's three zones: which side zones are open, their widths and the dock's tab.</summary>
+    public WorkspaceLayoutState WorkspaceLayout { get; set; } = new();
     /// <summary>Keep the computer awake while Mimi is open (Win32 SetThreadExecutionState).</summary>
     public bool KeepAwake { get; set; }
 
@@ -185,7 +187,8 @@ public sealed class AppConfig
             config.TextSize = mine["textSize"] is null ? 1 : Math.Clamp(Int(mine["textSize"]), 0, 2);
             config.Character = mine["character"] is null || Bool(mine["character"]);
             config.WorkspaceRoot = Text(mine["workspaceRoot"]);
-            config.WorkspaceBrowser = HumanBrowser.Known(Text(mine["workspaceBrowser"])) ? Text(mine["workspaceBrowser"]) : "webview2";
+            config.WorkspaceBrowser = HumanBrowser.Engine;
+            config.WorkspaceLayout = WorkspaceLayoutState.FromJson(mine["workspaceLayout"]);
             if (mine["looks"] is JsonObject looks)
             {
                 foreach (var (id, look) in looks)
@@ -222,6 +225,7 @@ public sealed class AppConfig
             ["character"] = Character,
             ["workspaceRoot"] = WorkspaceRoot,
             ["workspaceBrowser"] = WorkspaceBrowser,
+            ["workspaceLayout"] = WorkspaceLayout.ToJson(),
             ["looks"] = JsonSerializer.SerializeToNode(Looks.Where(entry => !entry.Value.IsEmpty).ToDictionary(), Options),
         };
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);

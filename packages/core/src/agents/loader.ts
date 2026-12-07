@@ -111,6 +111,8 @@ export interface AgentDefinition {
   tools: string[];
   /** Only tool_search is sent up front; matching tools are added to the run on demand. */
   lazyTools?: boolean;
+  /** A coding session's MCP servers (`mcp_<server>`), custom tools and plugins (`plugin_<name>`); no agent file has it. */
+  extensions?: string[];
   /** Tool name (or preset name) -> allow / ask / deny for this agent. */
   permissions?: Record<string, 'allow' | 'ask' | 'deny'>;
   /** ask (default) | allow (never ask) | deny (never do) | plan (say what you will do, then ask). */

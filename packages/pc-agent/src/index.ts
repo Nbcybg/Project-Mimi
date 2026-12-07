@@ -23,8 +23,13 @@ import { browserFillSecretTool } from './tools/secret-fill.ts';
 import { pcInternalTools as mcpInternalTools } from './tools/mcp-session.ts';
 import { browserProfileForgetTool } from './tools/browser.ts';
 import { shareTools } from './tools/share.ts';
+import { workFolderTools } from './tools/work-folder.ts';
 
 export { PcAgent, type PcAgentOptions } from './client.ts';
+export { JOB_TOOLS, JobGrants, type JobEndReason, type JobGrant, DEFAULT_JOB_MINUTES, MAX_JOB_MINUTES } from './job-grants.ts';
+export { programOverlap } from './program-folder.ts';
+export { isDataFile, type Remembered, type RememberKind, type RememberOffer, RememberStore } from './remembered.ts';
+export { folderCheckTool, folderPrepareTool, type WorkFolderState } from './tools/work-folder.ts';
 export {
   type ConsentObserver,
   type ConsentPrompt,
@@ -59,7 +64,7 @@ export {
 } from './mcp/client.ts';
 export { closeMcpSessions, type McpRunSpec, mcpSessionTool } from './tools/mcp-session.ts';
 /** Internal tools the core calls itself; agents never see their schemas. */
-export const pcInternalTools = [...mcpInternalTools, browserFillSecretTool, browserProfileForgetTool, ...shareTools];
+export const pcInternalTools = [...mcpInternalTools, browserFillSecretTool, browserProfileForgetTool, ...shareTools, ...workFolderTools];
 export { browserProfileForgetTool };
 export { closeBrowserSession } from './tools/browser.ts';
 export { browserFillSecretTool } from './tools/secret-fill.ts';

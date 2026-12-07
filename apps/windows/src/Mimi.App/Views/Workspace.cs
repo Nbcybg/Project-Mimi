@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -16,6 +17,8 @@ using Mimi.App.Native;
 using Mimi.App.Services;
 using Mimi.Core;
 using Mimi.Core.Desktop;
+using Mimi.Core.Hub;
+using Mimi.Core.Protocol;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
@@ -25,8 +28,10 @@ namespace Mimi.App.Views;
 
 /// <summary>
 /// Mimi Workspace (packages/desktop/workspace.*): a window of its own with the files of a folder (tree + a
-/// text editor), a browser (WebView2, with drawing on a picture of the page) and a terminal (ConPTY + xterm.js).
-/// Everything stays on this computer; the folder is remembered in config.json.
+/// text editor), a browser (a Firefox window of Mimi's own profile, with drawing on a picture of it) and a terminal (ConPTY + xterm.js).
+/// Three zones, sessions | chat | dock: the two outer ones open and close and have a bar to drag; the dock shows one
+/// tab at a time (Changes, Browser, Files, Terminal, then three empty ones). Everything stays on this computer; the
+/// folder and the layout are remembered in config.json.
 /// </summary>
 internal sealed partial class Workspace : Window
 {
@@ -35,18 +40,15 @@ internal sealed partial class Workspace : Window
     private readonly AppConfig config;
     private readonly Action save;
     private readonly TextBlock rootText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock chatFolder = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TreeView tree = new() { SelectionMode = TreeViewSelectionMode.None, CanDragItems = false, CanReorderItems = false };
     private readonly TextBox filter = new() { PlaceholderText = Loc.T("workspace.filter_file_names"), FontSize = 12, MinWidth = 90 };
     private readonly TextBlock fileName = new() { Text = Loc.T("workspace.the_opened_file_appears_here"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBox editor = new() { FlowDirection = FlowDirection.LeftToRight, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsSpellCheckEnabled = false, Visibility = Visibility.Collapsed };
     private readonly TextBlock saved = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-    private readonly WebView2 browser = new() { FlowDirection = FlowDirection.LeftToRight };
     private readonly TextBox url = new() { FlowDirection = FlowDirection.LeftToRight, PlaceholderText = Loc.T("workspace.type_a_url_or_search_words"), IsSpellCheckEnabled = false };
-    /// <summary>The browser pane's two faces: the embedded WebView2, and the placeholder shown when a real browser window (Firefox/Edge/Chrome) is the engine.</summary>
     private readonly Grid browserView = new();
     private readonly TextBlock externalStatus = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
-    private System.Diagnostics.Process? externalBrowser;
-    private Control[] navigationButtons = [];
     private readonly Func<string>? browserProfile;
     private readonly WebView2 terminal = new() { FlowDirection = FlowDirection.LeftToRight };
     private readonly TextBlock termStatus = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
@@ -60,6 +62,30 @@ internal sealed partial class Workspace : Window
     };
     private Border? terminalPane;
     private Border? changesPane;
+    // ---- the three zones: sessions | chat | dock (Mimi.Core WorkspaceLayout does the arithmetic) ----
+    private readonly WorkspaceLayoutState layout;
+    /// <summary>The zone the person opened last: the first to give way when the window is too narrow for both.</summary>
+    private WorkspaceSide lastOpened = WorkspaceSide.Right;
+    private double bodyWidth;
+    private readonly ColumnDefinition sessionsColumn = new(), sessionsBarColumn = new(), chatColumn = new() { Width = new GridLength(1, GridUnitType.Star) }, dockBarColumn = new(), dockColumn = new();
+    private FrameworkElement? sessionsZone, dockZone;
+    private PaneSplitter? sessionsBar, dockBar;
+    private Button? sessionsToggle, dockToggle;
+    /// <summary>Transparent cover over every zone while a bar is dragged, so no web page under the pointer takes the drag.</summary>
+    private readonly Grid shield = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Visibility = Visibility.Collapsed };
+    private readonly Dictionary<string, FrameworkElement> dockPanes = [];
+    private readonly Dictionary<string, ToggleButton> dockTabs = [];
+    private readonly Dictionary<string, Button> dockTabClose = [];
+    private StackPanel? tabStrip;
+    private Button? addTab;
+    private MenuFlyout? addMenu;
+    private Button? moreTabs;
+    private Flyout? moreFlyout;
+    private StackPanel? morePanel;
+    private List<string> hiddenTabs = [];
+    private bool fitPending;
+    private double dockWidth;
+    private readonly TextBlock changesBadge = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Accent"), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     private readonly Grid annotate = new() { Visibility = Visibility.Collapsed };
     private readonly Image shot = new() { Stretch = Stretch.Uniform };
     private readonly Canvas ink = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
@@ -74,23 +100,34 @@ internal sealed partial class Workspace : Window
 
     private readonly Func<byte[], string, Task<bool>>? sendToChat;
 
-    public Workspace(AppConfig config, Action save, Func<byte[], string, Task<bool>>? sendToChat = null, Func<string>? browserProfile = null)
+    public Workspace(AppConfig config, Action save, Func<byte[], string, Task<bool>>? sendToChat = null, Func<string>? browserProfile = null, Lookups? lookups = null, Action<string>? showHub = null, CodeSessionBoard? board = null, CodeChat? code = null)
     {
+        this.lookups = lookups;
+        this.board = board;
+        this.code = code;
         this.config = config;
+
         this.save = save;
+        layout = config.WorkspaceLayout;
+        if (code is not null)
+        {
+            code.Style = layout.OutputStyle;
+            // The same list the extensions menu switches, so a change counts from the next message.
+            code.Off = layout.OffExtensions;
+        }
         this.sendToChat = sendToChat;
         this.browserProfile = browserProfile;
+        this.showHub = showHub;
         Title = "Mimi Workspace";
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Mimi.ico"));
         var area = DisplayArea.Primary.WorkArea;
         AppWindow.Resize(new SizeInt32(Math.Min(1380, area.Width - 40), Math.Min(860, area.Height - 40)));
-        AppWindow.TitleBar.PreferredTheme = Theme.Current == "light" ? TitleBarTheme.Light : TitleBarTheme.Dark;
 
         var top = new Grid { Padding = new Thickness(12, 8, 12, 8), ColumnSpacing = 10, Background = Theme.Brush("Panel"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) top.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        // In a right-to-left window the sessions zone is on the right, so its button wears the other half-filled square.
+        sessionsToggle = Ui.Button(Loc.IsRightToLeft ? "◨" : "◧", () => ToggleZone(WorkspaceSide.Left), "ghost", "WorkspaceToggleSessions", Loc.T("workspace.toggle_sessions"));
+        dockToggle = Ui.Button(Loc.IsRightToLeft ? "◧" : "◨", () => ToggleZone(WorkspaceSide.Right), "ghost", "WorkspaceToggleDock", Loc.T("workspace.toggle_dock"));
         var brand = Ui.Row(8, new Border
         {
             Width = 24,
@@ -98,43 +135,44 @@ internal sealed partial class Workspace : Window
             CornerRadius = new CornerRadius(7),
             Background = Theme.Brush("Accent"),
             Child = new TextBlock { Text = "M", Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        }, new TextBlock { Text = "Mimi Workspace", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        top.Children.Add(brand);
+        }, new TextBlock { Text = "Mimi Workspace", FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), VerticalAlignment = VerticalAlignment.Center });
         var choose = Ui.Button(Loc.T("workspace.choose_folder"), () => _ = ChooseRoot(), "ghost", "WorkspaceRoot");
-        Grid.SetColumn(choose, 1);
-        var changesToggle = Ui.Button(Loc.T("workspace.changes"), ToggleChanges, "ghost", "WorkspaceChanges");
-        Grid.SetColumn(changesToggle, 2);
-        Grid.SetColumn(rootText, 3);
+        var changesToggle = Ui.Button(Loc.T("workspace.changes"), () => SelectTab(DockTabs.Changes), "ghost", "WorkspaceChanges");
         rootText.Foreground = Theme.Brush("Muted");
-        top.Children.Add(choose);
-        top.Children.Add(changesToggle);
-        top.Children.Add(rootText);
+        UIElement[] bar = [sessionsToggle, brand, choose, changesToggle, rootText, dockToggle];
+        for (var i = 0; i < bar.Length; i++)
+        {
+            Grid.SetColumn((FrameworkElement)bar[i], i);
+            top.Children.Add(bar[i]);
+        }
 
-        var layout = new Grid { ColumnSpacing = 0 };
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 220 });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 320 });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star), MinWidth = 260 });
-        var files = FilesPane();
-        var web = BrowserPane();
-        terminalPane = TerminalPane();
-        changesPane = ChangesPane();
-        changesPane.Visibility = Visibility.Collapsed;
-        Grid.SetColumn(web, 1);
-        Grid.SetColumn(terminalPane, 2);
-        Grid.SetColumn(changesPane, 2);
-        layout.Children.Add(files);
-        layout.Children.Add(web);
-        layout.Children.Add(terminalPane);
-        layout.Children.Add(changesPane);
+        var body = BuildBody();
 
-        var page = new Grid { Background = Theme.Brush("Bg"), RequestedTheme = Theme.Element };
+        var page = new Grid { Background = Theme.Brush("Bg") };
+        // The Mimi brushes recolour by themselves; Fluent's own text, boxes and menus need to be told, now and at every switch.
+        void FollowTheme()
+        {
+            page.RequestedTheme = Theme.Element;
+            AppWindow.TitleBar.PreferredTheme = Theme.Current == "light" ? TitleBarTheme.Light : TitleBarTheme.Dark;
+        }
+        FollowTheme();
+        Theme.Changed += FollowTheme;
+        Closed += (_, _) => Theme.Changed -= FollowTheme;
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(layout, 1);
+        Grid.SetRow(body, 1);
         page.Children.Add(top);
-        page.Children.Add(layout);
+        page.Children.Add(body);
         page.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden; // or "Ctrl+S" floats over the whole window
         page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.S, () => _ = SaveFile()));
+        page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.O, () => _ = ChooseRoot()));
+        page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.B, () => ToggleZone(WorkspaceSide.Left)));
+        page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.B, () => ToggleZone(WorkspaceSide.Right), Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift));
+        for (var i = 0; i < DockTabs.All.Count; i++)
+        {
+            var id = DockTabs.All[i];
+            page.KeyboardAccelerators.Add(Accelerator((Windows.System.VirtualKey)((int)Windows.System.VirtualKey.Number1 + i), () => SelectTab(id)));
+        }
         // The ContentControl is only for the font: plain text inherits it from here (App.xaml, MimiFont).
         Content = new ContentControl
         {
@@ -152,14 +190,19 @@ internal sealed partial class Workspace : Window
         };
         root = Directory.Exists(config.WorkspaceRoot) ? config.WorkspaceRoot : config.PcAgent.Folders.FirstOrDefault(Directory.Exists) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         ShowRoot();
-        _ = StartBrowser();
-        PaintEngine();
+        PaintComposer();
+        // The lists (models, skills, MCP servers) are asked when a connection comes up; this window may open long after.
+        lookups?.Refresh();
+        _ = RefreshFirefox();
         _ = StartTerminal();
+        ShowTab(layout.DockTab);
+        _ = RefreshChangesBadge();
+        ConnectSessions();
     }
 
-    private static KeyboardAccelerator Accelerator(Windows.System.VirtualKey key, Action act)
+    private static KeyboardAccelerator Accelerator(Windows.System.VirtualKey key, Action act, Windows.System.VirtualKeyModifiers modifiers = Windows.System.VirtualKeyModifiers.Control)
     {
-        var accelerator = new KeyboardAccelerator { Key = key, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
         accelerator.Invoked += (_, args) =>
         {
             args.Handled = true;
@@ -215,7 +258,7 @@ internal sealed partial class Workspace : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(fileName);
-        var actions = Ui.Row(4, saved, Ui.Button(Loc.T("common.save"), () => _ = SaveFile(), "pri", "WorkspaceSave", Loc.T("workspace.save_ctrl_s")), Ui.Button("×", CloseFile, "ghost", tip: Loc.T("workspace.close_file")));
+        var actions = Ui.Row(4, saved, Ui.Button(Loc.T("common.save"), () => _ = SaveFile(), "pri", "WorkspaceSave", Loc.T("workspace.save_ctrl_s")), Ui.Button("×", CloseFile, "ghost", tip: Loc.T("workspace.close_file")), FileMenuButton());
         Grid.SetColumn(actions, 1);
         head.Children.Add(actions);
         var preview = new Grid();
@@ -235,7 +278,7 @@ internal sealed partial class Workspace : Window
         preview.Children.Add(editor);
         Grid.SetRow(preview, 1);
         body.Children.Add(preview);
-        return Pane("FILES", Ui.Row(4, filter, refresh), body, "WorkspaceFiles");
+        return Pane("FILES", Ui.Row(4, filter, refresh, OpenInButton()), body, "WorkspaceFiles");
     }
 
     private sealed record Entry(string Name, string Path, bool Dir, long Size)
@@ -259,6 +302,7 @@ internal sealed partial class Workspace : Window
     {
         rootText.Text = root;
         ToolTipService.SetToolTip(rootText, root);
+        chatFolder.Text = System.IO.Path.GetFileName(root.TrimEnd('\\')) is { Length: > 0 } folderName ? folderName : root;
         tree.RootNodes.Clear();
         var top = new TreeViewNode { Content = new Entry(System.IO.Path.GetFileName(root.TrimEnd('\\')) is { Length: > 0 } name ? name : root, root, true, 0), HasUnrealizedChildren = true };
         tree.RootNodes.Add(top);
@@ -296,11 +340,21 @@ internal sealed partial class Workspace : Window
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         var folder = await picker.PickSingleFolderAsync();
         if (folder is null) return;
-        root = folder.Path;
+        SwitchRoot(folder.Path);
+    }
+
+    /// <summary>The Workspace works in another folder: its files, its changes, its terminal and the composer's project follow.</summary>
+    private void SwitchRoot(string folder)
+    {
+        if (!Directory.Exists(folder)) return;
+        root = folder;
         config.WorkspaceRoot = root;
+        RecentList.Touch(layout.RecentFolders, root, RecentList.MaxFolders);
         save();
         CloseFile();
         ShowRoot();
+        PaintComposer();
+        _ = RefreshChangesBadge();
         // The terminal starts again in the new folder.
         shell?.Dispose();
         shell = null;
@@ -356,313 +410,614 @@ internal sealed partial class Workspace : Window
         saved.Text = "";
     }
 
-    // ---------- the browser ----------
-
-    private Border BrowserPane()
-    {
-        var bar = new Grid { Padding = new Thickness(6), ColumnSpacing = 4 };
-        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) bar.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-        var items = new UIElement[]
-        {
-            Ui.Button("←", () => { if (browser.CanGoBack) browser.GoBack(); }, "ghost", tip: Loc.T("common.back")),
-            Ui.Button("→", () => { if (browser.CanGoForward) browser.GoForward(); }, "ghost", tip: Loc.T("workspace.forward")),
-            Ui.Button("⟳", () => browser.Reload(), "ghost", tip: Loc.T("common.reload")),
-            Ui.Button("✎", () => _ = Annotate(), "ghost", "WorkspaceAnnotate", Loc.T("workspace.draw_mark_up_the_web_page")),
-            url,
-            Ui.Button(Loc.T("workspace.go"), Go, "pri", "WorkspaceGo"),
-        };
-        for (var i = 0; i < items.Length; i++)
-        {
-            Grid.SetColumn((FrameworkElement)items[i], i);
-            bar.Children.Add(items[i]);
-        }
-        navigationButtons = [.. items.Take(4).Cast<Control>()];
-        AutomationProperties.SetAutomationId(url, "WorkspaceUrl");
-        url.KeyDown += (_, e) =>
-        {
-            if (e.Key != Windows.System.VirtualKey.Enter) return;
-            e.Handled = true;
-            Go();
-        };
-        AutomationProperties.SetAutomationId(browser, "WorkspaceBrowser");
-        var body = new Grid();
-        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        browserView.Children.Add(browser);
-        browserView.Children.Add(AnnotateLayer());
-        Grid.SetRow(browserView, 1);
-        body.Children.Add(bar);
-        body.Children.Add(browserView);
-        // The engine picker of the pane header: the embedded WebView2, or a real window of
-        // Firefox / Edge / Chrome with a profile of its own (Gecko cannot be embedded in WinUI).
-        var engine = Ui.Seg(HumanBrowser.Engines.Select(entry => (entry.Engine, entry.Label)).ToList(), EngineOf(), PickEngine, "WorkspaceEngine");
-        return Pane("BROWSER", engine, body, "WorkspaceBrowserPane");
-    }
-
-    private string EngineOf() => HumanBrowser.Known(config.WorkspaceBrowser) ? config.WorkspaceBrowser : "webview2";
-
-    private void PickEngine(string engine)
-    {
-        if (engine == EngineOf()) return;
-        config.WorkspaceBrowser = engine;
-        save();
-        PaintEngine();
-    }
-
-    /// <summary>Pane header hint of the engine: where the window is, or that it is embedded.</summary>
-    private FrameworkElement EnginePanel()
-    {
-        var engine = EngineOf();
-        var stack = new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center };
-        var label = HumanBrowser.Engines.First(entry => entry.Engine == engine).Label;
-        stack.Children.Add(new TextBlock { Text = $"🪟 {label}", FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
-        stack.Children.Add(Ui.Hint(
-            engine == "webview2"
-                ? Loc.T("workspace.the_web_page_shows_in_this")
-                : Loc.T("workspace.the_real_browser_opens_as_a"),
-            "Muted"));
-        if (engine != "webview2") stack.Children.Add(Ui.Button(Loc.T("workspace.open_window", ("label", label)), () => _ = OpenExternal(), "pri", "WorkspaceOpenExternal"));
-        stack.Children.Add(externalStatus);
-        var panel = new Grid { Background = Theme.Brush("Bg") };
-        panel.Children.Add(new Border { Child = stack, Padding = new Thickness(24), MaxWidth = 420, CornerRadius = new CornerRadius(12), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1) });
-        panel.SizeChanged += (_, _) => stack.Margin = new Thickness(0, Math.Max(12, panel.ActualHeight / 2 - 110), 0, 0);
-        return panel;
-    }
-
-    private FrameworkElement? externalPanel;
-
-    private async Task OpenExternal()
-    {
-        var engine = EngineOf();
-        var label = HumanBrowser.Engines.First(entry => entry.Engine == engine).Label;
-        if (externalBrowser is { HasExited: false })
-        {
-            externalStatus.Text = Loc.T("workspace.the_window_is_already_open_close", ("label", label));
-            return;
-        }
-        var path = HumanBrowser.Find(engine, Environment.GetEnvironmentVariable, File.Exists);
-        if (path is null)
-        {
-            externalStatus.Text = Loc.T("workspace.was_not_found_on_this_computer", ("label", label));
-            return;
-        }
-        var profile = browserProfile?.Invoke() ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mimi-workspace-browser");
-        Directory.CreateDirectory(profile);
-        var address = url.Text.Trim().Length > 0 ? Address(url.Text) : "about:blank";
-        var start = new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false };
-        foreach (var argument in HumanBrowser.Arguments(engine, profile, address)) start.ArgumentList.Add(argument);
-        try
-        {
-            externalBrowser = System.Diagnostics.Process.Start(start);
-        }
-        catch (System.ComponentModel.Win32Exception error)
-        {
-            externalStatus.Text = Loc.T("workspace.could_not_open", ("message", error.Message));
-            return;
-        }
-        if (externalBrowser is null) return;
-        externalStatus.Text = Loc.T("workspace.the_window_is_open_use_it", ("label", label));
-        try
-        {
-            externalBrowser.EnableRaisingEvents = true;
-            externalBrowser.Exited += (_, _) => DispatcherQueue.TryEnqueue(() =>
-            {
-                externalStatus.Text = Loc.T("workspace.the_window_is_closed_type_an", ("label", label), ("label2", label));
-            });
-        }
-        catch (Exception)
-        {
-            // Some engines hand the window to an already-running process; the status line stays as it is.
-        }
-    }
-
-    /// <summary>Shows the embedded pane or the external-window placeholder of the engine now chosen.</summary>
-    private void PaintEngine()
-    {
-        var embedded = EngineOf() == "webview2";
-        browserView.Visibility = embedded ? Visibility.Visible : Visibility.Collapsed;
-        if (embedded)
-        {
-            if (externalPanel is not null) browserView.Children.Remove(externalPanel);
-            externalPanel = null;
-        }
-        else
-        {
-            externalPanel ??= EnginePanel();
-            if (!browserView.Children.Contains(externalPanel)) browserView.Children.Add(externalPanel);
-        }
-        foreach (var button in navigationButtons) button.IsEnabled = embedded;
-        // The embedded pane that failed to start (no WebView2 runtime) keeps its disabled box; a real window takes addresses.
-        if (!embedded) url.IsEnabled = true;
-    }
-
-    private void Go()
-    {
-        if (url.Text.Trim().Length == 0) return;
-        if (EngineOf() == "webview2")
-        {
-            if (browser.CoreWebView2 is null) return;
-            browser.CoreWebView2.Navigate(Address(url.Text));
-        }
-        else
-        {
-            _ = OpenExternal();
-        }
-    }
-
-    private async Task StartBrowser()
-    {
-        try
-        {
-            await browser.EnsureCoreWebView2Async();
-            var core = browser.CoreWebView2;
-            WebContextMenu.Browser(core);
-            core.Settings.IsPasswordAutosaveEnabled = false;
-            core.Settings.IsGeneralAutofillEnabled = false;
-            core.SourceChanged += (_, _) => url.Text = core.Source == "about:blank" ? "" : core.Source;
-            // Links that open a new window open in this pane.
-            core.NewWindowRequested += (_, args) =>
-            {
-                args.Handled = true;
-                core.Navigate(args.Uri);
-            };
-            core.NavigateToString($"<html><body style=\"background:#171215;color:#a48b97;font:14px Segoe UI;display:grid;place-items:center;height:90vh\"><div style=\"text-align:center\"><div style=\"font-size:34px\">◍</div><b style=\"color:#f2e7ec\">{System.Net.WebUtility.HtmlEncode(Loc.T("workspace.browse_the_web"))}</b><br>{System.Net.WebUtility.HtmlEncode(Loc.T("workspace.type_a_url_above"))}</div></body></html>");
-        }
-        catch (Exception error)
-        {
-            url.PlaceholderText = Loc.T("workspace.the_browser_is_unavailable_it_needs", ("message", error.Message));
-            url.IsEnabled = false;
-        }
-    }
-
-    /// <summary>A typed address: a URL as is, a host gets https://, anything else is a search.</summary>
-    public static string Address(string typed)
-    {
-        typed = typed.Trim();
-        if (Uri.TryCreate(typed, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "file") return uri.ToString();
-        if (!typed.Contains(' ') && typed.Contains('.') && Uri.TryCreate($"https://{typed}", UriKind.Absolute, out var host)) return host.ToString();
-        if (typed.StartsWith("localhost", StringComparison.OrdinalIgnoreCase)) return $"http://{typed}";
-        return $"https://www.bing.com/search?q={Uri.EscapeDataString(typed)}";
-    }
-
-    // ---------- drawing on a picture of the page (workspace-annotate.js) ----------
-
-    private Grid AnnotateLayer()
-    {
-        annotate.Background = Theme.Brush("Bg");
-        picture.Children.Add(shot);
-        picture.Children.Add(ink);
-        annotate.Children.Add(picture);
-        ink.PointerPressed += (_, e) =>
-        {
-            stroke = new Polyline { Stroke = new SolidColorBrush(pen), StrokeThickness = 4, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
-            stroke.Points.Add(e.GetCurrentPoint(ink).Position);
-            ink.Children.Add(stroke);
-            ink.CapturePointer(e.Pointer);
-        };
-        ink.PointerMoved += (_, e) => stroke?.Points.Add(e.GetCurrentPoint(ink).Position);
-        ink.PointerReleased += (_, e) =>
-        {
-            stroke = null;
-            ink.ReleasePointerCapture(e.Pointer);
-        };
-        var colors = new[] { (240, 70, 110), (255, 196, 0), (70, 200, 120), (80, 160, 255), (255, 255, 255) };
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(8, 6, 8, 6), Background = Theme.Brush("Glass"), CornerRadius = new CornerRadius(10) };
-        AutomationProperties.SetName(tools, Loc.T("workspace.drawing_tools"));
-        foreach (var (r, g, b) in colors)
-        {
-            var color = Windows.UI.Color.FromArgb(255, (byte)r, (byte)g, (byte)b);
-            var swatch = new Button { Width = 24, Height = 24, MinWidth = 0, Padding = new Thickness(0), CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(color) };
-            swatch.Click += (_, _) => pen = color;
-            tools.Children.Add(swatch);
-        }
-        tools.Children.Add(Ui.Button(Loc.T("common.clear"), () => ink.Children.Clear(), "ghost"));
-        if (sendToChat is not null) tools.Children.Add(Ui.Button(Loc.T("common.send_to_chat"), () => _ = SendDrawing(), "ghost", "AnnotateSend", Loc.T("workspace.attach_this_picture_in_the_open")));
-        tools.Children.Add(Ui.Button(Loc.T("workspace.copy"), () => _ = CopyDrawing(), "ghost", "AnnotateCopy"));
-        tools.Children.Add(Ui.Button(Loc.T("workspace.save_png"), () => _ = SaveDrawing(), "ghost"));
-        tools.Children.Add(Ui.Button(Loc.T("common.close"), () => annotate.Visibility = Visibility.Collapsed, "pri"));
-        annotate.Children.Add(tools);
-        return annotate;
-    }
-
-    private async Task Annotate()
-    {
-        if (browser.CoreWebView2 is null) return;
-        var stream = new InMemoryRandomAccessStream();
-        await browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
-        stream.Seek(0);
-        var bitmap = new BitmapImage();
-        await bitmap.SetSourceAsync(stream);
-        shot.Source = bitmap;
-        ink.Children.Clear();
-        annotate.Visibility = Visibility.Visible;
-    }
-
-    private async Task<byte[]> Drawing()
-    {
-        var target = new RenderTargetBitmap();
-        await target.RenderAsync(picture);
-        var pixels = await target.GetPixelsAsync();
-        var stream = new InMemoryRandomAccessStream();
-        var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
-        encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
-            (uint)target.PixelWidth, (uint)target.PixelHeight, 96, 96, WindowsRuntimeBufferExtensions.ToArray(pixels));
-        await encoder.FlushAsync();
-        var bytes = new byte[stream.Size];
-        stream.Seek(0);
-        await stream.ReadAsync(bytes.AsBuffer(), (uint)bytes.Length, InputStreamOptions.None);
-        return bytes;
-    }
-
-    private async Task CopyDrawing()
-    {
-        var bytes = await Drawing();
-        var stream = new InMemoryRandomAccessStream();
-        await stream.WriteAsync(bytes.AsBuffer());
-        stream.Seek(0);
-        var package = new DataPackage();
-        package.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
-        Clipboard.SetContent(package);
-    }
-
-    private async Task SendDrawing()
-    {
-        if (sendToChat is null) return;
-        var name = $"workspace-{DateTime.Now:yyyyMMdd-HHmmss}.png";
-        if (await sendToChat(await Drawing(), name))
-        {
-            annotate.Visibility = Visibility.Collapsed;
-            return;
-        }
-        await new ContentDialog
-        {
-            FlowDirection = LayoutDirection.Flow,
-            XamlRoot = Content.XamlRoot,
-            RequestedTheme = Theme.Element,
-            Title = Loc.T("workspace.no_chat_is_open"),
-            Content = Loc.T("workspace.open_a_chat_in_mimis_main"),
-            CloseButtonText = Loc.T("common.close"),
-        }.ShowAsync();
-    }
-
-    private async Task SaveDrawing()
-    {
-        var picker = new FileSavePicker { SuggestedFileName = $"workspace-{DateTime.Now:yyyyMMdd-HHmmss}" };
-        picker.FileTypeChoices.Add("PNG", [".png"]);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var file = await picker.PickSaveFileAsync();
-        if (file is not null) await File.WriteAllBytesAsync(file.Path, await Drawing());
-    }
-
     // ---------- changed files (like opencode's changed-files review) ----------
 
-    private void ToggleChanges()
+    // ---------- the zones and the dock ----------
+
+    /// <summary>Sessions (left) | chat (middle, cannot be closed) | dock (right, one tab at a time).</summary>
+    private Grid BuildBody()
     {
-        if (terminalPane is null || changesPane is null) return;
-        var show = changesPane.Visibility != Visibility.Visible;
-        changesPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        terminalPane.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-        if (show) RefreshChanges();
+        var body = new Grid { ColumnSpacing = 0 };
+        foreach (var column in new[] { sessionsColumn, sessionsBarColumn, chatColumn, dockBarColumn, dockColumn }) body.ColumnDefinitions.Add(column);
+        sessionsZone = BuildSessionsZone();
+        var chat = ChatZone();
+        dockZone = BuildDock();
+        sessionsBar = new PaneSplitter(Loc.T("workspace.resize_sessions"), "WorkspaceSessionsBar");
+        dockBar = new PaneSplitter(Loc.T("workspace.resize_dock"), "WorkspaceDockBar");
+        WireBar(sessionsBar, WorkspaceSide.Left);
+        WireBar(dockBar, WorkspaceSide.Right);
+        UIElement[] zones = [sessionsZone, sessionsBar, chat, dockBar, dockZone];
+        for (var i = 0; i < zones.Length; i++)
+        {
+            Grid.SetColumn((FrameworkElement)zones[i], i);
+            body.Children.Add(zones[i]);
+        }
+        Grid.SetColumnSpan(shield, zones.Length);
+        body.Children.Add(shield);
+        body.SizeChanged += (_, e) =>
+        {
+            bodyWidth = e.NewSize.Width;
+            ApplyLayout();
+        };
+        return body;
+    }
+
+    /// <summary>
+    /// The middle zone: a header like Claude Code's (folder / session title, then a "…" button with the session's menu)
+    /// over the chat, which is still a placeholder. There is no session yet, so the menu items that act on one are
+    /// shown but off; "Open in" works on the folder.
+    /// </summary>
+    private Border ChatZone()
+    {
+        var more = new Button
+        {
+            Content = new FontIcon { Glyph = "", FontSize = 14 },
+            Width = 30,
+            Height = 28,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Theme.Brush("Muted"),
+            Flyout = ChatMenu(),
+        };
+        AutomationProperties.SetAutomationId(more, "WorkspaceChatMenu");
+        AutomationProperties.SetName(more, Loc.T("workspace.chat_menu"));
+        ToolTipService.SetToolTip(more, Loc.T("workspace.chat_menu"));
+        chatFolder.Foreground = Theme.Brush("Ink");
+        var title = chatTitle;
+        title.Text = Loc.T("workspace.session_untitled");
+        title.Foreground = Theme.Brush("Ink");
+        AutomationProperties.SetAutomationId(title, "WorkspaceChatTitle");
+        var slash = new TextBlock { Text = "/", FontSize = 13, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center };
+        var head = new Grid { Padding = new Thickness(14, 6, 8, 6), ColumnSpacing = 8, BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
+        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) head.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        var folderIcon = new FontIcon { Glyph = "", FontSize = 14, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center };
+        var folderRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, MaxWidth = 220, Children = { folderIcon, chatFolder } };
+        head.Children.Add(folderRow);
+        Grid.SetColumn(slash, 1);
+        head.Children.Add(slash);
+        Grid.SetColumn(title, 2);
+        head.Children.Add(title);
+        var usage = UsageChip();
+        Grid.SetColumn(usage, 3);
+        head.Children.Add(usage);
+        Grid.SetColumn(more, 4);
+        head.Children.Add(more);
+
+        codeProblem.Foreground = Theme.Brush("Bad");
+        AutomationProperties.SetAutomationId(codeProblem, "WorkspaceCodeProblem");
+        var middle = new Grid();
+        middle.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        middle.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        middle.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        middle.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var timeline = BuildTimeline();
+        Grid.SetRow(timeline, 2);
+        Grid.SetRow(todoBox, 3);
+        AutomationProperties.SetAutomationId(todoBox, "WorkspaceTodos");
+        Grid.SetRow(jobStrip, 1);
+        middle.Children.Add(jobStrip);
+        middle.Children.Add(codeProblem);
+        middle.Children.Add(timeline);
+        middle.Children.Add(todoBox);
+        Grid.SetRow(middle, 1);
+        var composerBlock = ChatComposer();
+        composerBlock.VerticalAlignment = VerticalAlignment.Bottom;
+        Grid.SetRow(composerBlock, 2);
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.Children.Add(head);
+        grid.Children.Add(middle);
+        grid.Children.Add(composerBlock);
+        var zone = new Border { Child = grid, Background = Theme.Brush("Panel") };
+        AutomationProperties.SetAutomationId(zone, "WorkspaceChat");
+        AutomationProperties.SetName(zone, Loc.T("workspace.zone_chat"));
+        return zone;
+    }
+
+    /// <summary>The "…" menu of a session, in the order of the design. It is built when it opens, from the session that is open.</summary>
+    private MenuFlyout ChatMenu()
+    {
+        var menu = new MenuFlyout { MenuFlyoutPresenterStyle = PopupStyle(typeof(MenuFlyoutPresenter)), Placement = FlyoutPlacementMode.Bottom };
+        menu.Opening += (_, _) => FillChatMenu(menu);
+        return menu;
+    }
+
+    private void FillChatMenu(MenuFlyout menu)
+    {
+        menu.Items.Clear();
+        var session = OpenSessionView;
+
+        // A choice that acts on the session: it works when one is open, and says so when none is.
+        MenuFlyoutItem Item(string text, string id, Action<CodeSessionView>? act, string? keys = null)
+        {
+            var item = new MenuFlyoutItem { Text = text, Foreground = Theme.Brush("Ink") };
+            if (keys is not null) item.KeyboardAcceleratorTextOverride = keys;
+            AutomationProperties.SetAutomationId(item, id);
+            item.Click += (_, _) =>
+            {
+                if (act is null) _ = NotBuilt(text);
+                else if (OpenSessionView is { } open) act(open);
+                else _ = NeedsSession(text);
+            };
+            return item;
+        }
+
+        var openIn = new MenuFlyoutSubItem { Text = Loc.T("workspace.menu_open_in"), Foreground = Theme.Brush("Ink") };
+        AutomationProperties.SetAutomationId(openIn, "WorkspaceChatMenu-open-in");
+        var explorer = new MenuFlyoutItem { Text = Loc.T("workspace.menu_open_explorer"), Foreground = Theme.Brush("Ink"), Icon = new FontIcon { Glyph = "" } };
+        AutomationProperties.SetAutomationId(explorer, "WorkspaceChatMenu-explorer");
+        explorer.Click += (_, _) =>
+        {
+            if (Directory.Exists(root)) Process.Start(new ProcessStartInfo("explorer.exe", $"\"{root}\"") { UseShellExecute = true });
+        };
+        openIn.Items.Add(explorer);
+        foreach (var id in new[] { DockTabs.Files, DockTabs.Terminal, DockTabs.Browser })
+        {
+            var tab = new MenuFlyoutItem { Text = TabLabel(id), Icon = new FontIcon { Glyph = TabGlyph(id) }, Foreground = Theme.Brush("Ink") };
+            AutomationProperties.SetAutomationId(tab, $"WorkspaceChatMenu-open-{id}");
+            tab.Click += (_, _) => SelectTab(id);
+            openIn.Items.Add(tab);
+        }
+        menu.Items.Add(openIn);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item(Loc.T(session is { Pinned: true } ? "workspace.menu_unpin" : "workspace.menu_pin"), "WorkspaceChatMenu-pin", open => board?.Pin(open.Id, !open.Pinned), "P"));
+        menu.Items.Add(Item(Loc.T("workspace.menu_unread"), "WorkspaceChatMenu-unread", open => board?.MarkUnread(open.Id), "U"));
+        menu.Items.Add(Item(Loc.T("workspace.menu_rename"), "WorkspaceChatMenu-rename", open => _ = RenameSession(open), "R"));
+        menu.Items.Add(Item(Loc.T("workspace.menu_fork"), "WorkspaceChatMenu-fork", ForkSession, "F"));
+        menu.Items.Add(Item(Loc.T("workspace.menu_share"), "WorkspaceChatMenu-share", open => _ = ShareTranscript(open)));
+        menu.Items.Add(Item(Loc.T("workspace.menu_feedback"), "WorkspaceChatMenu-feedback", _ => SendFeedback()));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(session is null ? Item(Loc.T("workspace.menu_section"), "WorkspaceChatMenu-section", _ => { }) : SectionMenu(session, "WorkspaceChatMenu-section"));
+        menu.Items.Add(session is null ? Item(Loc.T("workspace.menu_move_under"), "WorkspaceChatMenu-move", _ => { }) : MoveMenu(session, "WorkspaceChatMenu-move"));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(TranscriptItem());
+        menu.Items.Add(StyleMenu());
+        menu.Items.Add(KeepAwakeItem());
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item(Loc.T(session is { Archived: true } ? "workspace.menu_unarchive" : "workspace.menu_archive"), "WorkspaceChatMenu-archive", open =>
+        {
+            board?.Archive(open.Id, !open.Archived);
+            if (!open.Archived && code?.OpenId == open.Id) code.Close();
+            PaintChat();
+        }, "A"));
+        var delete = Item(Loc.T("workspace.menu_delete"), "WorkspaceChatMenu-delete", open => _ = DeleteSession(open), "D");
+        delete.Foreground = Theme.Brush("Bad");
+        menu.Items.Add(delete);
+    }
+
+    private static Border Placeholder(string title, string hint, string id)
+    {
+        var text = Ui.Hint(hint, "Faint");
+        text.HorizontalAlignment = HorizontalAlignment.Center;
+        text.VerticalAlignment = VerticalAlignment.Center;
+        text.TextAlignment = TextAlignment.Center;
+        text.Margin = new Thickness(16);
+        var pane = Pane(title.ToUpperInvariant(), null, text, id);
+        pane.BorderThickness = new Thickness(0);
+        return pane;
+    }
+
+    private Grid BuildDock()
+    {
+        var dock = new Grid { Background = Theme.Brush("Panel") };
+        dock.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        dock.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var files = FilesPane();
+        var web = BrowserPane();
+        terminalPane = TerminalPane();
+        changesPane = ChangesPane();
+        dockPanes[DockTabs.Changes] = changesPane;
+        dockPanes[DockTabs.Browser] = web;
+        dockPanes[DockTabs.Files] = files;
+        dockPanes[DockTabs.Terminal] = terminalPane;
+        dockPanes[DockTabs.Tasks] = TasksPane();
+        dockPanes[DockTabs.Plan] = PlanPane();
+        dockPanes[DockTabs.Activity] = ActivityPane();
+
+        // One line like a browser's: the tabs that are open (icon + name, the chosen one lifted and outlined), then a "+" that
+        // opens the others. Closing a tab only takes it out of the strip: what it holds (the shell, the page, unsaved text) stays.
+        tabStrip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        foreach (var id in DockTabs.All) dockTabs[id] = MakeTab(id);
+        addMenu = new MenuFlyout();
+        addMenu.Opening += (_, _) =>
+        {
+            addMenu.Items.Clear();
+            foreach (var id in DockTabs.All.Where(id => !layout.OpenTabs.Contains(id)))
+            {
+                var item = new MenuFlyoutItem { Text = TabLabel(id), Icon = new FontIcon { Glyph = TabGlyph(id) } };
+                item.Click += (_, _) => SelectTab(id);
+                addMenu.Items.Add(item);
+            }
+        };
+        addTab = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE710", FontSize = 13 },
+            Width = 32,
+            Height = 32,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Flyout = addMenu,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetAutomationId(addTab, "WorkspaceTabAdd");
+        AutomationProperties.SetName(addTab, Loc.T("workspace.add_tab"));
+        ToolTipService.SetToolTip(addTab, Loc.T("workspace.add_tab"));
+        // Tabs that do not fit the width go into a menu behind a chevron (FitTabs); the chosen tab always stays in the strip.
+        moreTabs = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE70D", FontSize = 11 },
+            Width = 32,
+            Height = 32,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(moreTabs, "WorkspaceTabMore");
+        AutomationProperties.SetName(moreTabs, Loc.T("workspace.more_tabs"));
+        ToolTipService.SetToolTip(moreTabs, Loc.T("workspace.more_tabs"));
+        morePanel = new StackPanel { Spacing = 2, MinWidth = 200 };
+        moreFlyout = new Flyout { Content = morePanel, Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
+        moreFlyout.Opening += (_, _) => FillMoreTabs();
+        moreFlyout.FlyoutPresenterStyle = PopupStyle(typeof(FlyoutPresenter));
+        addMenu.MenuFlyoutPresenterStyle = PopupStyle(typeof(MenuFlyoutPresenter));
+        moreTabs.Flyout = moreFlyout;
+        var strip = new Grid { ColumnSpacing = 2 };
+        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star) }) strip.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        tabStrip.HorizontalAlignment = HorizontalAlignment.Left;
+        strip.Children.Add(tabStrip);
+        Grid.SetColumn(moreTabs, 1);
+        strip.Children.Add(moreTabs);
+        Grid.SetColumn(addTab, 2);
+        strip.Children.Add(addTab);
+        var tabBar = new Border
+        {
+            Child = strip,
+            Padding = new Thickness(6, 4, 6, 4),
+            BorderBrush = Theme.Brush("Line"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+        };
+        AutomationProperties.SetName(tabBar, Loc.T("workspace.dock_tabs"));
+        dock.Children.Add(tabBar);
+        // All the panes live in the one cell and are only shown or hidden: a hidden pane keeps its shell, its page and its unsaved text.
+        foreach (var pane in dockPanes.Values)
+        {
+            if (pane is Border border) border.BorderThickness = new Thickness(0);
+            pane.Visibility = Visibility.Collapsed;
+            Grid.SetRow(pane, 1);
+            dock.Children.Add(pane);
+        }
+        RebuildTabs();
+        return dock;
+    }
+
+    /// <summary>A popup is not under the window's content, so it takes the window's theme and colours itself.</summary>
+    private static Style PopupStyle(Type presenter)
+    {
+        var style = new Style(presenter);
+        style.Setters.Add(new Setter(Control.BackgroundProperty, Theme.Brush("Panel")));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.Brush("Line")));
+        return style;
+    }
+
+    private ToggleButton MakeTab(string id)
+    {
+        var close = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 9 },
+            Width = 20,
+            Height = 20,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(close, $"WorkspaceTabClose-{id}");
+        AutomationProperties.SetName(close, Loc.T("workspace.close_tab"));
+        ToolTipService.SetToolTip(close, Loc.T("workspace.close_tab"));
+        close.Click += (_, _) => CloseTab(id);
+        dockTabClose[id] = close;
+        var row = Ui.Row(7, new FontIcon { Glyph = TabGlyph(id), FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
+            new TextBlock { Text = TabLabel(id), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
+        // The changes tab counts the files git says changed.
+        if (id == DockTabs.Changes) row.Children.Add(changesBadge);
+        row.Children.Add(close);
+        var tab = new ToggleButton
+        {
+            Content = row,
+            Padding = new Thickness(10, 4, 6, 4),
+            MinHeight = 32,
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            IsChecked = id == layout.DockTab,
+            ContextFlyout = TabMenu(id),
+        };
+        // Not chosen: flat. Chosen: lifted and outlined (the default style would fill it with the accent).
+        var none = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (var state in new[] { "", "PointerOver", "Pressed" })
+        {
+            tab.Resources[$"ToggleButtonBackground{state}"] = state == "" ? none : Theme.Brush("Raised");
+            tab.Resources[$"ToggleButtonBorderBrush{state}"] = none;
+            tab.Resources[$"ToggleButtonForeground{state}"] = Theme.Brush("Muted");
+            tab.Resources[$"ToggleButtonBackgroundChecked{state}"] = Theme.Brush("Raised");
+            tab.Resources[$"ToggleButtonBorderBrushChecked{state}"] = Theme.Brush("Line");
+            tab.Resources[$"ToggleButtonForegroundChecked{state}"] = Theme.Brush("Ink");
+        }
+        AutomationProperties.SetAutomationId(tab, $"WorkspaceTab-{id}");
+        AutomationProperties.SetName(tab, TabLabel(id));
+        ToolTipService.SetToolTip(tab, Loc.T("workspace.tab_tip", ("label", TabLabel(id)), ("number", DockTabs.All.ToList().IndexOf(id) + 1)));
+        // A one-of-several strip: clicking the chosen tab again keeps it chosen.
+        tab.Click += (_, _) => SelectTab(id);
+        return tab;
+    }
+
+    /// <summary>Segoe Fluent Icons / MDL2 glyphs of the tabs.</summary>
+    private static string TabGlyph(string id) => id switch
+    {
+        DockTabs.Changes => "\uE8AB",
+        DockTabs.Browser => "\uE774",
+        DockTabs.Files => "\uE8B7",
+        DockTabs.Terminal => "\uE756",
+        DockTabs.Tasks => "\uE121",
+        DockTabs.Plan => "\uE7C3",
+        _ => "\uE81C",
+    };
+
+    /// <summary>The strip shows the open tabs in order; the "+" has something to offer while one is closed.</summary>
+    private void RebuildTabs()
+    {
+        if (tabStrip is null) return;
+        tabStrip.Children.Clear();
+        foreach (var id in layout.OpenTabs) tabStrip.Children.Add(dockTabs[id]);
+        if (addTab is not null) addTab.IsEnabled = layout.OpenTabs.Count < DockTabs.All.Count;
+        FitTabs();
+    }
+
+    /// <summary>
+    /// Fits the open tabs to the dock's width: every tab is shown and measured, then, when they do not all fit beside the
+    /// "+", the chosen tab is kept and the others are added in order while there is room; the rest go to the chevron menu.
+    /// Deferred to after the layout that asked for it.
+    /// </summary>
+    private void FitTabs()
+    {
+        if (fitPending) return;
+        fitPending = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            fitPending = false;
+            if (tabStrip is null || addTab is null || moreTabs is null || !tabStrip.IsLoaded || dockWidth <= 12) return;
+            foreach (var id in layout.OpenTabs) dockTabs[id].Visibility = Visibility.Visible;
+            tabStrip.UpdateLayout();
+            const double room = 32 + 2; // one small button and its gap
+            double Of(string id) => dockTabs[id].ActualWidth + 2;
+            var all = layout.OpenTabs.Sum(Of);
+            // The dock's width less the strip's padding: the strip itself is as wide as its tabs want, so it cannot say.
+            var available = dockWidth - 12 - room; // beside the "+"
+            hiddenTabs = [];
+            if (all > available)
+            {
+                available -= room; // and beside the chevron
+                var kept = new HashSet<string> { layout.DockTab };
+                var used = Of(layout.DockTab);
+                foreach (var id in layout.OpenTabs.Where(id => id != layout.DockTab))
+                {
+                    if (used + Of(id) > available) continue;
+                    kept.Add(id);
+                    used += Of(id);
+                }
+                hiddenTabs = [.. layout.OpenTabs.Where(id => !kept.Contains(id))];
+            }
+            foreach (var id in layout.OpenTabs) dockTabs[id].Visibility = hiddenTabs.Contains(id) ? Visibility.Collapsed : Visibility.Visible;
+            moreTabs.Visibility = hiddenTabs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        });
+    }
+
+    /// <summary>The chevron's menu: the tabs that did not fit, each to pick or to close.</summary>
+    private void FillMoreTabs()
+    {
+        if (morePanel is null) return;
+        morePanel.Children.Clear();
+        foreach (var id in hiddenTabs)
+        {
+            var pick = new Button
+            {
+                Content = Ui.Row(10, new FontIcon { Glyph = TabGlyph(id), FontSize = 13 }, new TextBlock { Text = TabLabel(id), FontSize = 12.5 }),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Foreground = Theme.Brush("Ink"),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(10, 6, 10, 6),
+            };
+            AutomationProperties.SetAutomationId(pick, $"WorkspaceTabMenu-{id}");
+            AutomationProperties.SetName(pick, TabLabel(id));
+            pick.Click += (_, _) =>
+            {
+                moreFlyout?.Hide();
+                SelectTab(id);
+            };
+            var close = new Button
+            {
+                Content = new FontIcon { Glyph = "\uE711", FontSize = 10 },
+                Width = 28,
+                Height = 28,
+                MinWidth = 0,
+                Padding = new Thickness(0),
+                Foreground = Theme.Brush("Muted"),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+            };
+            AutomationProperties.SetAutomationId(close, $"WorkspaceTabMenuClose-{id}");
+            AutomationProperties.SetName(close, Loc.T("workspace.close_tab"));
+            ToolTipService.SetToolTip(close, Loc.T("workspace.close_tab"));
+            close.Click += (_, _) =>
+            {
+                CloseTab(id);
+                hiddenTabs.Remove(id);
+                if (hiddenTabs.Count == 0) moreFlyout?.Hide();
+                else FillMoreTabs();
+            };
+            var row = new Grid { ColumnSpacing = 4 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(close, 1);
+            row.Children.Add(pick);
+            row.Children.Add(close);
+            morePanel.Children.Add(row);
+        }
+    }
+
+    private void CloseTab(string id)
+    {
+        if (!layout.CloseTab(id)) return;
+        RebuildTabs();
+        ShowTab(layout.DockTab);
+        save();
+    }
+
+    private static string TabLabel(string id) => id switch
+    {
+        DockTabs.Changes => Loc.T("workspace.changes"),
+        DockTabs.Browser => Loc.T("workspace.tab_browser"),
+        DockTabs.Files => Loc.T("workspace.tab_files"),
+        DockTabs.Terminal => Loc.T("workspace.tab_terminal"),
+        DockTabs.Tasks => Loc.T("workspace.tab_tasks"),
+        DockTabs.Plan => Loc.T("workspace.tab_plan"),
+        _ => Loc.T("workspace.tab_activity"),
+    };
+
+    /// <summary>Puts the widths from the saved state and this window's size on the columns.</summary>
+    private void ApplyLayout()
+    {
+        if (bodyWidth <= 0 || sessionsZone is null || dockZone is null || sessionsBar is null || dockBar is null) return;
+        var zones = WorkspaceLayout.Compute(layout, bodyWidth, lastOpened);
+        sessionsColumn.Width = new GridLength(zones.Left);
+        sessionsBarColumn.Width = new GridLength(zones.LeftSplitter);
+        dockBarColumn.Width = new GridLength(zones.RightSplitter);
+        dockColumn.Width = new GridLength(zones.Right);
+        if (Math.Abs(dockWidth - zones.Right) > 0.5)
+        {
+            dockWidth = zones.Right;
+            FitTabs();
+        }
+        // A closed zone is collapsed, not just 0 wide: its web pages must not stay as a rectangle over the others.
+        sessionsZone.Visibility = sessionsBar.Visibility = zones.LeftShown ? Visibility.Visible : Visibility.Collapsed;
+        dockZone.Visibility = dockBar.Visibility = zones.RightShown ? Visibility.Visible : Visibility.Collapsed;
+        if (sessionsToggle is not null) sessionsToggle.Foreground = Theme.Brush(layout.LeftVisible ? "Accent" : "Muted");
+        if (dockToggle is not null) dockToggle.Foreground = Theme.Brush(layout.RightVisible ? "Accent" : "Muted");
+    }
+
+    private void ToggleZone(WorkspaceSide side)
+    {
+        var open = !layout.Visible(side);
+        if (side == WorkspaceSide.Left) layout.LeftVisible = open;
+        else layout.RightVisible = open;
+        if (open) lastOpened = side;
+        ApplyLayout();
+        save();
+        if (open && side == WorkspaceSide.Right && layout.DockTab == DockTabs.Terminal) PostTerminal(new JsonObject { ["type"] = "focus" });
+    }
+
+    /// <summary>A drag, an arrow key or a double click on a bar. The sessions bar grows its zone toward the end of the line, the dock bar shrinks its zone that way.</summary>
+    private void WireBar(PaneSplitter bar, WorkspaceSide side)
+    {
+        var grow = side == WorkspaceSide.Left ? 1 : -1;
+        double start = 0;
+        double Now() => WorkspaceLayout.Compute(layout, bodyWidth, lastOpened).Width(side);
+        bar.Started += () =>
+        {
+            start = Now();
+            shield.Visibility = Visibility.Visible;
+        };
+        bar.Moved += total =>
+        {
+            WorkspaceLayout.Resize(layout, side, start + grow * total, bodyWidth, lastOpened);
+            ApplyLayout();
+        };
+        bar.Completed += () =>
+        {
+            shield.Visibility = Visibility.Collapsed;
+            save();
+        };
+        bar.Nudged += step =>
+        {
+            WorkspaceLayout.Resize(layout, side, Now() + grow * step, bodyWidth, lastOpened);
+            ApplyLayout();
+            save();
+        };
+        bar.ResetRequested += () =>
+        {
+            WorkspaceLayout.Reset(layout, side);
+            ApplyLayout();
+            save();
+        };
+    }
+
+    /// <summary>The person picks a tab (strip, shortcut or the Changes button): the dock opens if it was closed.</summary>
+    private void SelectTab(string id)
+    {
+        id = DockTabs.Normalize(id);
+        layout.OpenTab(id);
+        RebuildTabs();
+        if (!layout.RightVisible)
+        {
+            layout.RightVisible = true;
+            lastOpened = WorkspaceSide.Right;
+        }
+        ShowTab(id);
+        ApplyLayout();
+        save();
+    }
+
+    /// <summary>Shows one pane of the dock and hides the others (hiding only: nothing is closed or stopped).</summary>
+    private void ShowTab(string id)
+    {
+        foreach (var (key, pane) in dockPanes) pane.Visibility = key == id ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (key, tab) in dockTabs) tab.IsChecked = key == id;
+        // The chosen tab shows its close button (the last open tab has none to close).
+        foreach (var (key, close) in dockTabClose) close.Visibility = key == id && layout.OpenTabs.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        FitTabs();
+        if (id == DockTabs.Plan) code?.SeenPlan();
+        if (id == DockTabs.Tasks) code?.RefreshTasks();
+        if (id == DockTabs.Changes) _ = RefreshChanges();
+        if (id == DockTabs.Browser) _ = RefreshFirefox();
+        if (id == DockTabs.Terminal)
+        {
+            PostTerminal(new JsonObject { ["type"] = "fit" });
+            PostTerminal(new JsonObject { ["type"] = "focus" });
+        }
+    }
+
+    private async Task RefreshChangesBadge()
+    {
+        var count = await Task.Run(() =>
+        {
+            try
+            {
+                return GitOutput("status", "--porcelain").Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(line => line.Trim().Length > 0);
+            }
+            catch (Exception)
+            {
+                return 0; // no git, or not a repository: no badge
+            }
+        });
+        changesBadge.Text = count.ToString();
+        changesBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private Border ChangesPane()
@@ -673,12 +1028,12 @@ internal sealed partial class Workspace : Window
             Ui.Button(Loc.T("workspace.changes_send"), SendChanges, "ghost"));
         var body = new ScrollViewer
         {
-            Content = new StackPanel { Spacing = 4, Children = { changesStatus, changesList, diffText } },
+            Content = new StackPanel { Spacing = 4, Children = { ChangesHeader(), changesStatus, changesList, diffText } },
         };
         return Pane("CHANGES", actions, body, "WorkspaceChangesPane");
     }
 
-    private string ChangesText() => string.Join("\n", changesList.Children.OfType<TextBlock>().Select(block => block.Text));
+    private string ChangesText() => string.Join("\n", changedFiles.Select(file => $"{file.State} {file.Path}"));
 
     private string GitOutput(params string[] args)
     {
@@ -699,9 +1054,14 @@ internal sealed partial class Workspace : Window
         return output;
     }
 
-    private void RefreshChanges()
+    /// <summary>Reads git off the window's thread (a big folder takes a while) and lists at most this many files.</summary>
+    private const int MaxChangeRows = 400;
+
+    private async Task RefreshChanges()
     {
+        var folder = root;
         changesList.Children.Clear();
+        changedFiles.Clear();
         diffText.Visibility = Visibility.Collapsed;
         try
         {
@@ -710,18 +1070,18 @@ internal sealed partial class Workspace : Window
                 changesStatus.Text = Loc.T("workspace.changes_no_git");
                 return;
             }
-            var lines = GitOutput("status", "--porcelain").Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0).ToList();
-            changesStatus.Text = lines.Count == 0 ? Loc.T("workspace.changes_empty") : $"{lines.Count}";
-            foreach (var line in lines)
-                changesList.Children.Add(new TextBlock
-                {
-                    Text = line,
-                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                    FontSize = 11,
-                    IsTextSelectionEnabled = true,
-                    Foreground = Theme.Brush("Ink"),
-                });
+            var (status, numstat) = await Task.Run(() => (GitOutput("status", "--porcelain", "-uall"), GitOutput("diff", "--numstat", "HEAD")));
+            if (folder != root) return;
+            var all = GitChanges.Parse(status);
+            changedFiles.Clear();
+            changedFiles.AddRange(all.Take(MaxChangeRows));
+            var (added, removed) = GitChanges.Totals(numstat);
+            changesAdded.Text = added > 0 ? $"+{added}" : "";
+            changesRemoved.Text = removed > 0 ? $"-{removed}" : "";
+            changesStatus.Text = all.Count == 0 ? Loc.T("workspace.changes_empty") : $"{all.Count}";
+            changesBadge.Text = all.Count.ToString();
+            changesBadge.Visibility = all.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            FillChangedFiles();
         }
         catch (Exception error)
         {
@@ -764,6 +1124,11 @@ internal sealed partial class Workspace : Window
     private Border TerminalPane()
     {
         AutomationProperties.SetAutomationId(terminal, "WorkspaceTerminal");
+        // The page refits itself when its size changes (debounced there); a size of 0 is a hidden pane and is ignored there.
+        terminal.SizeChanged += (_, e) =>
+        {
+            if (e.NewSize.Width > 40 && e.NewSize.Height > 40) PostTerminal(new JsonObject { ["type"] = "fit" });
+        };
         var actions = Ui.Row(4, termStatus,
             Ui.Button(Loc.T("workspace.terminal_clear"), () => PostTerminal(new JsonObject { ["type"] = "clear" }), "ghost"),
             Ui.Button(Loc.T("workspace.terminal_restart"), () =>

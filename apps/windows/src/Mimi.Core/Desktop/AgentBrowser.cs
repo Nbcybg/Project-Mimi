@@ -26,6 +26,18 @@ public static class AgentBrowser
         return Candidates(env).FirstOrDefault(exists);
     }
 
+    /// <summary>
+    /// The engine of the agent's own browser. What the person set in MIMI_BROWSER_ENGINE wins; otherwise it is Firefox (the owner's
+    /// rule: Chromium is heavy on RAM) when geckodriver is beside the app and Firefox is installed, else "" (the Edge or Chrome found).
+    /// </summary>
+    public static string Engine(string? chosen, bool geckodriverPresent, Func<string, string?> env, Func<string, bool> exists)
+    {
+        if (!string.IsNullOrEmpty(chosen)) return chosen;
+        // A browser the person named by path is theirs to keep (it is a Chromium one: the launcher takes MIMI_BROWSER_PATH for CDP).
+        if (env("MIMI_BROWSER_PATH") is { Length: > 0 }) return "";
+        return geckodriverPresent && HumanBrowser.Find("firefox", env, exists) is not null ? "firefox" : "";
+    }
+
     /// <summary>With MIMI_BROWSER_ENGINE=firefox the hand-opened window is Firefox, started by geckodriver.</summary>
     public static string? Find(string engine, Func<string, string?> env, Func<string, bool> exists) =>
         engine == "firefox" ? HumanBrowser.Find("firefox", env, exists) : Find(env, exists);

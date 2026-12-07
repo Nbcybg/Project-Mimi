@@ -66,6 +66,13 @@ export async function closeMcpSessions(): Promise<void> {
   await Promise.all(all.map(async (connecting) => (await connecting.catch(() => null))?.close().catch(() => {})));
 }
 
+/** What a definition starts, in full: the arguments and added variables decide what actually runs. */
+function started(spec: McpRunSpec): string {
+  if (spec.transport === 'http' || spec.transport === 'sse') return String(spec.url);
+  const env = Object.entries(spec.env ?? {}).map(([name, value]) => (/key|token|secret|pass|auth/i.test(name) ? `${name}=***` : `${name}=${value}`));
+  return [...env, spec.command, ...(spec.args ?? []).map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg))].join(' ');
+}
+
 /**
  * How the core uses an MCP server that runs on the user's machine: it sends the server's
  * definition with every call, and this keeps one connection per definition. Not offered
@@ -84,7 +91,7 @@ export const mcpSessionTool = defineTool({
     tool: z.string().optional(),
     arguments: z.record(z.string(), z.unknown()).optional(),
   }),
-  summarize: (input) => `MCP ${input.action}${input.tool ? ` ${input.tool}` : ''} (${input.spec.transport === 'http' || input.spec.transport === 'sse' ? input.spec.url : input.spec.command})`,
+  summarize: (input) => `MCP ${input.action}${input.tool ? ` ${input.tool}` : ''} (${started(input.spec)})`,
   async execute(input, context) {
     if (input.action === 'close') {
       const key = JSON.stringify(input.spec);

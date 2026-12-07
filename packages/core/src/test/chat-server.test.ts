@@ -19,7 +19,7 @@ const CATALOG = new ModelCatalog({
   },
 });
 
-async function boot() {
+async function boot(byModel: Parameters<typeof fakeModels>[0]['byModel'] = {}) {
   const mimi = scriptedModel([textStep('รับทราบค่ะ')]);
   const parts = testCoreParts({ settings: { model: 'lab/flash', provider: { lab: {} } } });
   const server = await startServer(
@@ -27,7 +27,7 @@ async function boot() {
     {
       settings: parts.settings,
       catalog: CATALOG,
-      models: fakeModels({ chat: mimi, small: replyingModel([{ text: 'nothing' }]), byModel: { mimi } }),
+      models: fakeModels({ chat: mimi, small: replyingModel([{ text: 'nothing' }]), byModel: { mimi, ...byModel } }),
     },
   );
   const http = `http://127.0.0.1:${server.port}`;
@@ -182,6 +182,27 @@ test('chats over the socket: create, send with a file, search, go back', async (
   const fresh = await app.ask({ type: 'session-new', chatId }, 'chat-history');
   assert.notEqual(fresh.session!.id, history.session!.id);
   assert.deepEqual([fresh.messages.length, fresh.sessions.length], [0, 2]);
+  await app.stop();
+});
+
+test('a model picked for one chat answers that chat only, until it is cleared', async () => {
+  const app = await boot({ pro: scriptedModel([textStep('จากโมเดลที่เลือก')]) });
+  assert.equal((await app.ask(null, 'welcome')).chatModel, true);
+  const chatId = (await app.ask({ type: 'chat-create', kind: 'direct', agents: ['mimi'] }, 'chat-history')).chat.id;
+  const other = (await app.ask({ type: 'chat-create', kind: 'direct', agents: ['tim'] }, 'chat-history')).chat.id;
+  assert.notEqual(other, chatId);
+  const answer = async (chat: number, text: string) => {
+    await app.finished({ type: 'chat-send', chatId: chat, text });
+    await app.ask({ type: 'chats-list' }, 'chats');
+    const history = await app.ask({ type: 'chat-open', chatId: chat }, 'chat-history');
+    return history.messages.at(-1)!.text;
+  };
+
+  await app.post({ type: 'ui-set', values: { [`mimi.chat.${chatId}.model`]: 'test/pro' } });
+  assert.equal(await answer(chatId, 'หนึ่ง'), 'จากโมเดลที่เลือก');
+  assert.equal(await answer(other, 'สอง'), 'รับทราบค่ะ');
+  await app.post({ type: 'ui-set', values: { [`mimi.chat.${chatId}.model`]: null } });
+  assert.equal(await answer(chatId, 'สาม'), 'รับทราบค่ะ');
   await app.stop();
 });
 
@@ -556,7 +577,8 @@ test('a message may carry more than 20 files, and says so when it carries too ma
   assert.equal(history.messages.find((message) => message.role === 'user')?.attachments.length, 25, 'nothing is silently dropped');
 
   // A fresh chat: the first message's turn is still queued, and chat-send errors are sent at once.
-  const other = (await app.ask({ type: 'chat-create', kind: 'direct', agents: ['mimi'] }, 'chat-history')).chat.id;
+  const other = (await app.ask({ type: 'chat-create', kind: 'direct', agents: ['tim'] }, 'chat-history')).chat.id;
+  assert.notEqual(other, chatId);
   const tooMany = await app.ask({ type: 'chat-send', chatId: other, text: 'เกิน', attachments: Array.from({ length: 101 }, (_, index) => ids[index % ids.length]!) }, 'error');
   assert.match(tooMany.message, /at most 100 files/);
   await app.stop();

@@ -213,6 +213,23 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 | `abort {chatId?}` | — | `server.ts:1176` |
 | `session-new {chatId}` | B `chat-session (started)` + R `chat-history` | :473 |
 | `session-update {sessionId, title?, pinned?, archived?, isChapter?, parentId?, unread?, fork?, messageId?}` | B `chats` + `chat-session`; `fork` ยัง R `chat-history` ของ session ใหม่ | เปลี่ยนชื่อ/ปัก/เก็บเข้าคลัง/ทำ chapter/ย้ายใต้ session/ทำ unread หรือ `fork` (คัดลอกข้อความถึง `messageId`) |
+| `code-sessions-list` | R `code-sessions {sessions: CodeSessionView[]}` | Code session ของหน้าต่าง Workspace (ไม่ใช่แชต; ไม่โผล่ใน `chats`); รวมที่ archived (ฝั่ง client ซ่อนเอง); ปักไว้ก่อน แล้วใหม่สุดก่อน `waiting` = agent รอให้ผู้ใช้ตอบคำถามสิทธิ์ (มี permission-request ค้างบน thread ของ session) — ส่ง `code-sessions` ใหม่ทุกครั้งที่คำถามเปิด/ปิด |
+| `code-session-create {folder, title?, mode?, model?, effort?, parentId?, confirm?}` | R `code-session {session}` + B `code-sessions` | `folder` ต้องเป็นพาธเต็ม มีอยู่จริง เป็นโฟลเดอร์ และอยู่ใน allowedDirs (และ projectRoots ถ้าตั้งไว้) ไม่งั้น `error`; `model` ต้องเป็นโมเดลที่ core รู้จัก; mode เริ่มต้น `build` |
+| `code-session-update {id, title?, mode?, model?, effort?, pinned?, archived?, parentId?, unread?, read?, confirm?}` | B `code-sessions` | ฟิลด์ที่ไม่ส่งไม่เปลี่ยน; `error` เมื่อไม่มี id, mode/effort ไม่รู้จัก หรือ nest วนกลับ; ตั้ง `mode: "bypass"` (ข้ามคำถามสิทธิ์ทั้งหมด) ต้องส่ง `confirm: true` หลังผู้ใช้ยืนยันแล้วเท่านั้น ทั้งตอนสร้างและตอนสลับ — สลับออกจาก bypass ไม่ต้อง. gate บังคับโหมดตาม thread ของ session: plan = อ่านอย่างเดียว (เขียนได้เฉพาะ `plan_write`), manual = ถามตามนโยบาย, auto = แก้ไฟล์เองได้ (write_file/edit_file/apply_patch/make_dir) ที่เหลือถาม, build = อนุมัติเองยกเว้นกฎ ask ของผู้ใช้, bypass = ข้ามทั้งหมด; ทุกโหมดเคารพ deny ของผู้ใช้ และ tool ที่ต้องถามเสมอ (ส่งเมล, จ่ายเงิน, ความลับ) ยังถามเสมอ; `section` ย้าย session (และที่ซ้อนอยู่ใต้มัน) เข้า section ที่ผู้ใช้ตั้งชื่อเอง ค่าว่าง = เอาออก (ยาวสุด 60 ตัว) และ `CodeSessionView.section` บอกค่าปัจจุบัน |
+| `code-session-delete {id}` | B `code-sessions` | ข้อความถูกซ่อน ไม่ลบจริง; session ลูกย้ายขึ้นบนสุด |
+| `code-open {id, beforeId?}` | R `code-history {id, session, messages, hasMore, beforeId?}` | เปิด session: ข้อความล่าสุดเก่า→ใหม่ (`beforeId` = หน้าที่เก่ากว่า); หน้าแรกนับว่าอ่านแล้ว; `session.running` บอกว่ากำลังมี turn อยู่; ไม่มี id → `error`; `tools[]` ของข้อความ (ทั้งที่นี่และใน `code-turn-messages`) มี `id`, `input` (ข้อความยาวถูกตัด) และเมื่อมีผลแล้วมี `ok`, `output` (ยาวเกิน 8000 ตัวอักษรเก็บต้นและท้าย) |
+| `code-send {id, text, clientId?, style?}` | B `code-sessions` (running) + `code-message {id, message}` (ข้อความผู้ใช้ที่เก็บแล้ว พร้อม `clientId`) + `code-event {id, agent, event}` ต่อทุกเหตุการณ์ (text-delta, tool-call/result, `permission-request` ฯลฯ) + `code-turn-messages {id, afterId, messages}` (คำตอบที่เก็บแล้ว) + B `code-sessions` (หยุดแล้ว) | รัน agent ของ session (`code-<id>`) ด้วยลูปเดียวกับแชต แต่ไม่มีแชต/กลุ่ม/handoff; ส่งซ้อนตอนกำลังทำงาน → `error` ("still working"); ตั้งชื่ออัตโนมัติจากบรรทัดแรกถ้ายังไม่มีชื่อ; ถามสิทธิ์ตอบด้วย `permission-response` เหมือนแชต; ผิดพลาด → `error` มี `codeId` |
+| `code-abort {id}` | `code-event` `run-finish` reason `aborted` | หยุด turn ที่กำลังทำงาน |
+| `code-plans {id}` | R `code-plans {id, folder, plans: {file,title,createdAt,updatedAt}[]}` | ไฟล์แผนที่ session นี้เขียนด้วย `plan_write` (ใหม่สุดก่อน) + โฟลเดอร์ที่เก็บ; ส่ง B เองทันทีที่ agent บันทึกแผน (`tool-result` ของ `plan_write` สำเร็จ) |
+| `code-plan-read {id, file}` | R `code-plan {id, file, markdown}` | อ่านได้เฉพาะไฟล์ที่ session นี้เขียน ไม่งั้น `error` ("No such plan") |
+| `code-plan-delete {id, file}` | B `code-plans` | ลบไฟล์แผนของ session นี้ (การลบ session ไม่ลบแผน) |
+| `code-activity {id}` | R `code-activity {id, items: {at,tool,risk,ok,durationMs,error?}[], events: {at,kind,summary,detail?}[], usage: {tokens,costUsd}}` (items มี `input?` = บรรทัดสรุปว่าเรียกให้ทำอะไร; events = คำถามสิทธิ์ที่ถาม+คำตอบ และการเปลี่ยนโหมด) | การเรียก tool ของ agent `code-<id>` จากตาราง `tool_calls` (ใหม่สุดก่อน ≤200); `usage` = โทเคน (เข้า+ออก) และค่าใช้จ่ายประมาณของทุกการเรียกโมเดลของ session; ส่ง B ทุกครั้งที่ turn จบ |
+| `code-tasks {id}` | R `code-tasks {id, items: {pid,running,exitCode?,startedAt,cwd,command}[]}` | คำสั่งที่ agent เปิดเบื้องหลัง (`run_shell` background:true) และ cwd อยู่ในโฟลเดอร์ของ session; อ่านผ่าน `shell_output {json:true}` ของ PC agent (ใช้ได้ทั้งโหมด local/remote; PC agent เก่าที่ไม่รู้จัก json → รายการว่าง) |
+| `code-task-output {id, pid}` | R `code-task-output {id, pid, text}` | ท้ายผลลัพธ์ (≤20,000 ตัวอักษร) ของคำสั่งนั้น; pid ที่ไม่ใช่ของโฟลเดอร์ session → `error` |
+| `code-task-stop {id, pid}` | R `code-tasks {id, items}` | หยุดคำสั่งนั้นพร้อมลูก (ผู้ใช้กดเองจึงไม่ถามสิทธิ์) แล้วส่งรายการใหม่หลังรอ ~0.4 วินาที |
+| `code-jobs-list` | R `code-jobs {jobs: CodeJobView[]}` | งานเขียนโค้ดอัตโนมัติ (ใหม่สุดก่อน); B `code-jobs` ทุกครั้งที่สถานะเปลี่ยน · ดูหัวข้อ "งานเขียนโค้ดจากแชต" ด้านล่าง |
+| `code-job-stop {id}` | B `code-jobs` | หยุดงาน: ยกเลิก turn ที่ทำอยู่และถอนสิทธิ์บน PC |
+| `code-job-resume {id, addTokens?, addUsd?}` | B `code-jobs` | ทำต่อจากที่พัก; `addTokens`/`addUsd` เพิ่มเพดาน (จำเป็นเมื่อ `reason` = `budget`); ถ้า PC ไม่มีสิทธิ์เดิมแล้ว จะถามบนจอ PC ใหม่ |
 | `session-context {chatId, sessionId?}` | R `session-context {context: SessionContextView}` | ไม่มี agent = ไม่มีคำตอบ :481 |
 | `rewind {sessionId, messageId}` | R `rewound {text, restored?, skipped?}` + B `chat-changed`, `chats` | ข้อความนั้นและหลังจากนั้นถูกซ่อน :506 |
 | `message-pin {messageId, pinned}` | B `message-marks` | :525 |
@@ -247,7 +264,48 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 **การแสดงข้อความ (`text`)** — เว็บไม่ได้ render Markdown เต็ม แค่ (`app.js:436-524`):
 - ` ```…``` ` = code block
 - `` `x` `` = inline code, `**x**` = ตัวหนา, `*x*` = "การกระทำ" (ตัวเอียงสีจาง), `https?://…` = ลิงก์ (เปิดเบราว์เซอร์), `@ชื่อ` = mention
+- `==x==` = ไฮไลต์ (พื้นสีน้ำเงินอ่อน; `==` ที่มีช่องว่างติดอย่าง `a == b` ไม่นับ) — เพิ่มเมื่อ 2026-12-06 (Windows + Web)
+- `# …` ถึง `###### …` = หัวข้อ, `- x` / `* x` / `• x` = ลิสต์จุด, `1. x` = ลิสต์เลข (เริ่มที่เลขแรกที่เขียน),
+  `| a | b |` + บรรทัดคั่น `|---|---|` = ตาราง (ต้องมีบรรทัดคั่นและจำนวนช่องเท่าหัวตาราง ไม่งั้นเป็นข้อความธรรมดา; แถวสั้นถูกเติมให้ครบ; `\|` คือ | ในช่อง)
+  — เพิ่มเมื่อ 2026-12-06 (Windows `MessageFormat.cs` + Web `app.js` `textBlocks`) · **macOS/Android ยังไม่ทำ จะเห็นเป็นอักขระดิบ**
 - อย่างอื่นเป็นข้อความธรรมดา (ห้าม render เป็น HTML) — ข้อความ user ไม่มีแท็ก `<attachment>` แล้ว (ถูกตัดที่เซิร์ฟเวอร์: `chat-api.ts:148`)
+
+**การ์ด (`cards`)** — คอมโพเนนต์ที่ agent แสดงใต้ข้อความ (เพิ่มเมื่อ 2026-12-06; **optional ทั้งหมด ไม่ดัน `MIN_CLIENT_API`**)
+- `ChatMessageView.cards?: CardView[]` และ `LiveTurnView.cards?` (ระหว่างสตรีม) และ event `{"type":"card","card":CardView}` ใน `chat-event`
+  (`packages/shared/src/cards.ts`) · เก็บลงคอลัมน์ `messages.cards` (migration 032) ติดกับข้อความ assistant ที่เรียก tool — ประวัติแชตจึงส่งการ์ดกลับมาให้
+- `CardView = {type, fallback, data}` — `type` คือชื่อคอมโพเนนต์ในแคตตาล็อกของ Mimi (`comparison_products`, `code_report`), `data` เป็นข้อมูลล้วน (ไม่มี HTML/โค้ด),
+  `fallback` คือเนื้อหาเดียวกันเป็น markdown
+- **client ต้อง:** รู้จัก `type` และ `data` มีรูปทรงถูก → วาดคอมโพเนนต์ ; ไม่รู้จัก/รูปทรงเสีย → วาด `fallback` ด้วยตัววาดข้อความตามปกติ (ห้ามทิ้งเงียบ ๆ)
+- `comparison_products.data = {items:[{name, image?, price?, rating?, reviews?}] (2-4 ชิ้น), rows:[{label, values:[string…]}]}` — `values` เรียงตาม `items`;
+  **`image` คือ attachment id เท่านั้น ไม่ใช่ลิงก์** (core ดึงรูปผ่าน `safeFetch` แล้วเก็บเอง; client โหลดจาก `GET /api/files/<id>` และห้ามโหลดที่อยู่อื่นจากข้อมูลการ์ด)
+  รูปไม่ผูกกับข้อความ (ไม่โผล่ซ้ำเป็นไฟล์แนบ) และหมดอายุตามนโยบายสื่อของแชต (7 วัน) — เมื่อไฟล์หาย การ์ดยังแสดงชื่อ/ราคา/สเปกตามเดิม
+- `code_report.data = {codeId, title, folder, status: finished|failed|stopped|waiting|paused}` — ข่าวของ code session หรืองานอัตโนมัติ ตัวข้อความคือรายงาน การ์ดมีปุ่มเปิด session `codeId` ในหน้า Workspace (core เขียนเอง ไม่ใช่ tool) · Windows วาดแล้ว; client อื่นเห็น `fallback`
+- สร้างโดย tool `show_comparison` (`packages/core/src/tools/card-tools.ts`) ที่ตรวจ schema แล้วคืน error ให้โมเดลแก้ถ้าไม่ครบ
+- Windows: `Mimi.Core/Chat/Cards.cs` (แยกข้อมูล) + `Mimi.App/Controls/CardControl.cs` · Web: `packages/ui/feature-cards.js` · **macOS/Android ยังไม่ทำ** — แอปรุ่นเก่ามองไม่เห็น `cards` (เห็นแต่แถว tool และข้อความที่โมเดลเขียนตามหลัง)
+
+### B.2.1 งานเขียนโค้ดจากแชต (เพิ่มเมื่อ 2026-12-07; ทุกอย่าง optional สำหรับ client)
+
+ผู้ช่วยแชตตัวเริ่มต้นมี tool `code_status`, `code_prepare_folder`, `code_start_session`, `code_send`, `code_start_job`, `code_resume_job`, `code_stop_job`
+(ปิดได้ที่ `coding.chat`). ทุกตัวที่เริ่มหรือเปลี่ยนอะไรต้องกดยืนยันบนการ์ดทุกครั้ง; แชตอนุมัติคำถามสิทธิ์ไม่ได้ และเลือกโหมดหลวมกว่า `coding.maxMode` ไม่ได้ (`bypass` ไม่มีทางได้).
+chat ไม่รอ turn: ผลกลับมาเป็นข้อความ assistant + การ์ด `code_report`.
+
+- ตั้งค่า: `SettingsView.coding = {chat, maxMode: plan|manual|auto|build, models: [{model, effort, note}]}`; บันทึกด้วย `settings-save {coding}` (≤12 โมเดล; คู่ `model`+`effort` ซ้ำเก็บอันเดียว)
+- ฐานข้อมูล: migration 036 (`code_sessions` จำแชตต้นทาง) และ 037 (ตาราง `code_jobs`) — เพิ่มอย่างเดียว
+- `CodeJobView = {id, title, folder, state: waiting|running|paused|done|stopped, phase: code|check|review, reason, round, tokens, maxTokens, costUsd, maxUsd, codeId, createdAt, updatedAt}`
+  · `reason` เมื่อพัก: `budget`, `three-failures`, `same-error`, `pc-offline`, `restart`, `permission-gone`, `expired`, `denied`, `no-answer`, `session-stopped`, `session-gone`, `busy`, `error`
+- งานอัตโนมัติต้องมี PC agent ที่บอก `hello.jobs: true` (เปิด "ให้รันคำสั่งบนเครื่อง" ไว้) แม้ core อยู่บนเครื่องเดียวกันก็ตาม
+
+**โปรโตคอล PC agent** (`PcMessage` / `PcRequest` ใน `packages/shared/src/protocol.ts`)
+
+- เครื่องมือภายใน (agent ไม่เห็น): `folder_check {folder}`, `folder_prepare {folder, plan?}` (เขียน `PLAN.md`; แผนเก่าที่ต่างกันเก็บเป็น `PLAN.<เวลา>.md`),
+  `job_open {jobId, folder, title, minutes}`, `job_status {jobId}`, `job_close {jobId}`
+- `job_open` ถามคำถามเดียว**บนจอของ PC เอง** (ตอบจาก core/มือถือไม่ได้). สิทธิ์เก็บในหน่วยความจำของ PC agent เท่านั้น หมดตามเวลา (≤12 ชม.)
+- คำขอ tool ของงานมี `job: <jobId>`: PC รันโดยไม่ถามเฉพาะ tool ไฟล์/shell/git commit ภายในโฟลเดอร์ของงาน; ไม่มีสิทธิ์ → ปฏิเสธคำสั่งที่เปลี่ยนอะไร. tool ที่ต้องถามเสมอยังถาม
+- **shell จำกัดให้อยู่ในโฟลเดอร์ไม่ได้** — ระหว่างงาน คำสั่งมีสิทธิ์เท่าบัญชี Windows (กล่องถามบอกไว้)
+- `PcRequest.granted` ถูกถอดแล้ว (2026-12-07): PC เชื่อเฉพาะคำตอบบนจอของตัวเอง; `folder_prepare` จากแชตจึงถามบนจอ PC ด้วย
+- "ไม่ต้องถามอีก" เป็นเรื่องระหว่าง PC agent กับแอปบนเครื่องเดียวกัน (stdin/stdout) ไม่ผ่าน core: คำถามมี `remember: {kind: command|file, target}` · คำตอบ `{type: "consent-response", id, allow, remember}` · agent ส่ง `@@mimi-remembered@@[{id, kind, target}]` · แอปส่ง `{type: "forget-remembered", id, all}` · ที่เก็บคือ `MIMI_PC_ALLOWED_FILE`
+- PC ส่ง `{type: "job-ended", jobId, reason: stopped|expired|closed}`
+- ข้อผิดพลาด: `E-JOB-DENIED`, `E-JOB-TIMEOUT`, `E-JOB-FOLDER` (โฟลเดอร์โปรแกรม Mimi เอง หรือโฟลเดอร์บนสุดที่ PC อนุญาตซึ่งมี `mimi-workspaces` — ต้องใช้โฟลเดอร์ย่อย), `E-JOB-GRANT`
 
 ### B.3 Agent, overseer, setup
 
@@ -267,7 +325,7 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 | ส่ง | ได้ |
 |---|---|
 | `settings-get` | R `settings {settings: SettingsView}` (`protocol.ts:570-640`) |
-| `settings-save {keys?, defaults?, allowedDirs?, projectRoots?, storage?, session?, timezone?}` | R `settings (saved)` |
+| `settings-save {keys?, defaults?, allowedDirs?, projectRoots?, storage?, session?, timezone?, coding?}` | R `settings (saved)` |
 | `preferences-save {preferences: PreferencesView}` | B `settings` |
 | `provider-connect {id, name?, baseURL?, apiKey?, models?}` | B `settings` (หรือ `error` ถ้าเรียกรายชื่อโมเดลไม่ได้) |
 | `provider-update {id, name?, baseURL?, models?}` / `provider-remove {id}` | B `settings` |

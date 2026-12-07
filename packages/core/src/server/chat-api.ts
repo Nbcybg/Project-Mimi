@@ -3,6 +3,8 @@ import type {
   ChatMessageView,
   ChatView,
   ClientMessage,
+  CodeSessionView,
+  CodeTaskView,
   LiveTurnView,
   MessageRole,
   PinView,
@@ -16,12 +18,20 @@ import type {
 import { REASONING_EFFORTS, type ReasoningEffort } from '@mimi/shared';
 import fs from 'node:fs';
 import path from 'node:path';
+import { shellOutputTool, shellStopTool } from '@mimi/pc-agent';
 import { saveAgent } from '../agents/loader.ts';
 import type { AppSettings } from '../app/app-settings.ts';
 import type { AgentImages } from '../chat/agent-images.ts';
 import { MAX_CHAT_ATTACHMENTS, stripAttachments } from '../chat/attachments.ts';
 import type { QueuedTurn, TurnPayload } from '../chat/turn-queue.ts';
 import type { Chat, Session } from '../chat/chat-store.ts';
+import { insideFolder } from '../chat/work-folders.ts';
+import { codeAgentName, type CodeOutputStyle, isCodeOutputStyle } from '../chat/code-session-agent.ts';
+import { type CodeTurnDeps, runCodeTurn } from '../chat/code-turn.ts';
+import type { CodeTurnOptions, CodeTurnOutcome } from '../chat/code-host.ts';
+import { withToolDetail } from '../chat/code-tool-detail.ts';
+import { runAgent } from '../loop/agent-loop.ts';
+import type { CodeSession } from '../chat/code-session-store.ts';
 import { STATUS_KEYS } from '../chat/state-store.ts';
 import type { CoreConfig } from '../config.ts';
 import type { Core } from '../core.ts';
@@ -62,6 +72,10 @@ export interface ChatApiContext {
   liveView?(chatId: number): LiveTurnView | undefined;
   /** Forwards permission decisions found in an event to every client. */
   resolved(event: AgentEvent): void;
+  /** The threads that have a permission question open right now. */
+  waitingThreads?(): ReadonlySet<string>;
+  /** True while a turn of this chat runs. */
+  chatBusy?(chatId: number): boolean;
   /** Tells every client that settings or agents changed. */
   settingsChanged(): void;
   agentsChanged(): void;
@@ -104,6 +118,84 @@ export function createChatApi(context: ChatApiContext) {
     isChapter: session.isChapter,
     parentId: session.parentId,
   });
+
+  /** The running turn of each coding session, by session id: what stops it, and what says it is busy. */
+  const codeRuns = new Map<number, AbortController>();
+  const codeView = (session: CodeSession): CodeSessionView => ({
+    id: session.id,
+    title: session.title,
+    folder: session.folder,
+    mode: session.mode,
+    model: session.model,
+    effort: session.effort,
+    pinned: session.pinned,
+    archived: session.archived,
+    parentId: session.parentId,
+    section: session.section,
+    unread: core.codeSessions.unread(session),
+    running: codeRuns.has(session.id),
+    waiting: context.waitingThreads?.().has(session.thread) ?? false,
+    createdAt: session.createdAt,
+    lastMessageAt: session.lastMessageAt,
+  });
+  /** The plan files a session saved, newest first, and the folder they are in. */
+  const codePlansMessage = (session: CodeSession): Extract<ServerMessage, { type: 'code-plans' }> => ({
+    type: 'code-plans',
+    id: session.id,
+    folder: core.planFiles.folder,
+    plans: core.planFiles.list(session.thread).map((plan) => ({ file: plan.file, title: plan.title, createdAt: plan.createdAt, updatedAt: plan.updatedAt })),
+  });
+  /** What a session's agent did with tools, newest first. */
+  const codeActivityMessage = (session: CodeSession): Extract<ServerMessage, { type: 'code-activity' }> => ({
+    type: 'code-activity',
+    id: session.id,
+    items: core.usage.toolCallsOf(codeAgentName(session.id)),
+    events: core.codeSessions.events(session.id),
+    usage: core.usage.totalsOf(codeAgentName(session.id)),
+  });
+  /** Every session, archived ones too (the client hides them); pinned first, then the newest. */
+  const codeSessionsMessage = (): ServerMessage => ({
+    type: 'code-sessions',
+    sessions: core.codeSessions
+      .list({ includeArchived: true })
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned))
+      .map(codeView),
+  });
+  const taskContext = (session: CodeSession) => ({
+    traceId: `code-tasks-${session.id}`,
+    thread: session.thread,
+    agent: codeAgentName(session.id),
+    allowedDirs: config.allowedDirs,
+    ...(config.projectRoots?.length ? { projectRoots: config.projectRoots } : {}),
+  });
+  /** The background commands (run_shell with background: true) that run inside the session's folder. */
+  const codeTasks = async (session: CodeSession): Promise<CodeTaskView[]> => {
+    try {
+      const raw = await core.deps.executor.execute(shellOutputTool, { json: true }, taskContext(session));
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return (parsed as CodeTaskView[]).filter((task) => typeof task.cwd === 'string' && insideFolder(task.cwd, session.folder));
+    } catch {
+      // The PC is offline, or an older PC agent answered in words: there is nothing to list.
+      return [];
+    }
+  };
+  /** Runs an answer that has to wait for the PC; a failure goes to the asker as an error, like a thrown one. */
+  const answerLater = (reply: Reply, job: () => Promise<void>, requestType?: string): void => {
+    job().catch((error) => {
+      const classified = classifyError(error);
+      reply({ type: 'error', message: classified.message, code: classified.code, ...(requestType ? { requestType } : {}) });
+    });
+  };
+  const codeTasksMessage = async (session: CodeSession): Promise<ServerMessage> => ({ type: 'code-tasks', id: session.id, items: await codeTasks(session) });
+  /** `bypass` skips every question, so it is never set by a client that did not ask the user first. */
+  const checkBypass = (mode: unknown, already: boolean, confirm: unknown): void => {
+    if (mode === 'bypass' && !already && confirm !== true) throw new Error('Bypass mode skips every permission question. Confirm it with the user first.');
+  };
+  /** The model of a coding session must be one the core knows; '' is the default. */
+  const checkCodeModel = (model: string | undefined): void => {
+    if (model) core.registry.info(context.modelRef(model));
+  };
 
   const chatView = (chat: Chat): ChatView => {
     const [latest] = chats.sessions(chat.id, 1);
@@ -163,9 +255,9 @@ export function createChatApi(context: ChatApiContext) {
       const attachments = (files.get(row.id) ?? []).map(toAttachmentView);
       const replyTo = row.replyTo !== undefined ? (quoted.get(row.replyTo) ?? null) : null;
       const forwardedFrom = row.forwardFrom ? { from: row.forwardFrom, chat: row.forwardChat ?? '' } : null;
-      if (!text && tools.length === 0 && attachments.length === 0) continue;
+      if (!text && tools.length === 0 && attachments.length === 0 && !row.cards) continue;
       const approval = approvals.get(row.id) ?? null;
-      views.push({ id: row.id, role: row.role, agent: row.agent, text, speech: row.speech, createdAt: row.createdAt, attachments, tools, replyTo, forwardedFrom, approval, pinned: row.pinnedAt !== undefined, reactions: row.reactions ?? [] });
+      views.push({ id: row.id, role: row.role, agent: row.agent, text, speech: row.speech, createdAt: row.createdAt, attachments, tools, replyTo, forwardedFrom, approval, pinned: row.pinnedAt !== undefined, reactions: row.reactions ?? [], ...(row.cards ? { cards: row.cards } : {}) });
     }
     return views;
   };
@@ -220,6 +312,10 @@ export function createChatApi(context: ChatApiContext) {
       live: liveHere,
     };
   };
+
+  /** Like `messageViews`, and each command also says how it went: a Code session shows that, a chat does not. */
+  const codeViews = (thread: string, rows: StoredMessage[], beforeId?: number): ChatMessageView[] =>
+    withToolDetail(messageViews(rows), rows, rows.length > 0 ? messages.toolResults(thread, rows[0]!.id, beforeId) : []);
 
   const checkMembers = (names: string[]): string[] => {
     const known = core.agents.names();
@@ -663,6 +759,182 @@ export function createChatApi(context: ChatApiContext) {
         broadcast({ type: 'chat-session', chatId: updated.chatId, session: sessionView(updated), started: false });
         return true;
       }
+      case 'code-sessions-list':
+        reply(codeSessionsMessage());
+        return true;
+      case 'code-jobs-list':
+        reply(codeJobsMessage());
+        return true;
+      case 'code-job-stop':
+        core.codeJobs.stop(String(message.id));
+        return true;
+      case 'code-job-resume': {
+        const amount = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0);
+        core.codeJobs.resume(String(message.id), { tokens: Math.floor(amount(message.addTokens)), usd: amount(message.addUsd) });
+        return true;
+      }
+      case 'code-session-create': {
+        checkCodeModel(message.model);
+        checkBypass(message.mode, false, message.confirm);
+        const parentId = message.parentId === undefined || message.parentId === null ? null : Number(message.parentId);
+        // The folder is on the computer the code tools run on, which may not be this one: asked there.
+        answerLater(reply, async () => {
+          const folder = await core.workFolders.existing(String(message.folder ?? ''));
+          const created = core.codeSessions.create({
+            folder,
+            ...(typeof message.title === 'string' ? { title: message.title.slice(0, 120) } : {}),
+            ...(typeof message.mode === 'string' ? { mode: message.mode } : {}),
+            ...(typeof message.model === 'string' ? { model: message.model } : {}),
+            ...(typeof message.effort === 'string' ? { effort: message.effort } : {}),
+            parentId,
+          });
+          broadcast(codeSessionsMessage());
+          reply({ type: 'code-session', session: codeView(created) });
+        }, message.type);
+        return true;
+      }
+      case 'code-session-fork': {
+        const source = core.codeSessions.get(Number(message.id));
+        if (!source) throw new Error(`Code session ${message.id} does not exist.`);
+        // A copy of the conversation as it stands, nested under the original. Bypass is not inherited: it needs the user's own yes.
+        const fork = core.codeSessions.create({
+          folder: source.folder,
+          title: source.title ? `${source.title} (fork)`.slice(0, 120) : '',
+          mode: source.mode === 'bypass' ? 'build' : source.mode,
+          model: source.model,
+          effort: source.effort,
+          parentId: source.id,
+        });
+        for (const row of messages.full(source.thread)) {
+          messages.append({ thread: fork.thread, traceId: row.traceId, agent: row.agent, role: row.role, content: row.content, text: row.text, speech: row.speech, context: row.context });
+        }
+        broadcast(codeSessionsMessage());
+        reply({ type: 'code-session', session: codeView(core.codeSessions.get(fork.id)!) });
+        return true;
+      }
+      case 'code-session-update': {
+        const id = Number(message.id);
+        checkCodeModel(message.model);
+        const before = core.codeSessions.get(id);
+        checkBypass(message.mode, before?.mode === 'bypass', message.confirm);
+        core.codeSessions.update(id, {
+          ...(typeof message.title === 'string' ? { title: message.title.slice(0, 120) } : {}),
+          ...(typeof message.mode === 'string' ? { mode: message.mode } : {}),
+          ...(typeof message.model === 'string' ? { model: message.model } : {}),
+          ...(typeof message.effort === 'string' ? { effort: message.effort } : {}),
+        });
+        core.codeSessions.organize(id, {
+          ...(typeof message.pinned === 'boolean' ? { pinned: message.pinned } : {}),
+          ...(typeof message.archived === 'boolean' ? { archived: message.archived } : {}),
+          ...(message.parentId !== undefined ? { parentId: message.parentId === null ? null : Number(message.parentId) } : {}),
+          ...(typeof message.section === 'string' ? { section: message.section } : {}),
+        });
+        if (message.read === true) core.codeSessions.markRead(id);
+        if (message.unread === true) core.codeSessions.markUnread(id);
+        if (before && typeof message.mode === 'string' && message.mode !== before.mode) {
+          core.codeSessions.addEvent(id, 'mode', `${before.mode} → ${message.mode}`);
+          const now = core.codeSessions.get(id);
+          if (now) broadcast(codeActivityMessage(now));
+        }
+        broadcast(codeSessionsMessage());
+        return true;
+      }
+      case 'code-session-delete': {
+        const id = Number(message.id);
+        codeRuns.get(id)?.abort();
+        if (!core.codeSessions.delete(id)) throw new Error(`Code session ${message.id} does not exist.`);
+        broadcast(codeSessionsMessage());
+        return true;
+      }
+      case 'code-open': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        const beforeId = message.beforeId === undefined ? undefined : Number(message.beforeId);
+        if (beforeId !== undefined && (!Number.isInteger(beforeId) || beforeId < 0)) throw new Error('beforeId must be a message id.');
+        const pageSize = beforeId === undefined ? FIRST_PAGE : OLDER_PAGE;
+        const rows = messages.timeline(session.thread, beforeId, pageSize + 1);
+        const hasMore = rows.length > pageSize;
+        // Opening (not fetching older pages) is reading it, on every device.
+        if (beforeId === undefined) {
+          core.codeSessions.markRead(session.id);
+          broadcast(codeSessionsMessage());
+        }
+        reply({ type: 'code-history', id: session.id, session: codeView(core.codeSessions.get(session.id)!), messages: codeViews(session.thread, hasMore ? rows.slice(1) : rows, beforeId), hasMore, ...(beforeId !== undefined ? { beforeId } : {}) });
+        return true;
+      }
+      case 'code-plans': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        reply(codePlansMessage(session));
+        return true;
+      }
+      case 'code-plan-read': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        const file = String(message.file ?? '');
+        reply({ type: 'code-plan', id: session.id, file, markdown: core.planFiles.read(session.thread, file) });
+        return true;
+      }
+      case 'code-plan-delete': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        core.planFiles.remove(session.thread, String(message.file ?? ''));
+        broadcast(codePlansMessage(session));
+        return true;
+      }
+      case 'code-activity': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        reply(codeActivityMessage(session));
+        return true;
+      }
+      case 'code-tasks': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        answerLater(reply, async () => reply(await codeTasksMessage(session)));
+        return true;
+      }
+      case 'code-task-output': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        const pid = Number(message.pid);
+        answerLater(reply, async () => {
+          if (!(await codeTasks(session)).some((task) => task.pid === pid)) throw new Error(`No background command ${pid} in this session's folder.`);
+          const out = await core.deps.executor.execute(shellOutputTool, { pid, tail_chars: 20_000 }, taskContext(session));
+          reply({ type: 'code-task-output', id: session.id, pid, text: out });
+        });
+        return true;
+      }
+      case 'code-task-stop': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        const pid = Number(message.pid);
+        answerLater(reply, async () => {
+          // Only a command of this session's folder: the user's click is the answer to "may it stop", so no question is asked.
+          if (!(await codeTasks(session)).some((task) => task.pid === pid)) throw new Error(`No background command ${pid} in this session's folder.`);
+          await core.deps.executor.execute(shellStopTool, { pid }, taskContext(session));
+          // The process takes a moment to end; the list is read again after that.
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          reply(await codeTasksMessage(session));
+        });
+        return true;
+      }
+      case 'code-abort':
+        codeRuns.get(Number(message.id))?.abort();
+        return true;
+      case 'code-send': {
+        const id = Number(message.id);
+        const text = typeof message.text === 'string' ? message.text.trim() : '';
+        const session = core.codeSessions.get(id);
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        if (!text) return true;
+        if (codeRuns.has(id)) throw new Error('This session is still working. Wait for it to finish, or stop it.');
+        const clientId = typeof message.clientId === 'string' && /^[\w.:-]{1,120}$/.test(message.clientId) ? message.clientId : undefined;
+        // Off by the extensions menu, for this message only; a client that sends none leaves everything as it is.
+        const off = Array.isArray(message.off) ? message.off.filter((key): key is string => typeof key === 'string').slice(0, 400) : [];
+        void runCode(id, text, clientId, isCodeOutputStyle(message.style) ? message.style : undefined, {}, { off });
+        return true;
+      }
       case 'session-context': {
         const chat = chats.getChat(Number(message.chatId));
         if (!chat) throw new Error(`Chat #${message.chatId} does not exist.`);
@@ -670,9 +942,18 @@ export function createChatApi(context: ChatApiContext) {
         if (!session || session.chatId !== chat.id) return true;
         const known = chat.agents.filter((name) => core.agents.names().includes(name));
         if (known.length === 0) return true;
-        const agent = core.agents.get(known[0]!);
+        const own = core.agents.get(known[0]!);
+        // The meter measures against the model that answers here; one that is gone leaves the agent's own.
+        const picked = appSettings.ui[`mimi.chat.${chat.id}.model`]?.trim();
+        let agent = picked ? { ...own, models: { ...own.models, model: picked } } : own;
+        let windowTokens: number;
+        try {
+          windowTokens = core.compactor.contextWindow(agent);
+        } catch {
+          agent = own;
+          windowTokens = core.compactor.contextWindow(agent);
+        }
         const usage = chats.sessionUsage(session.thread);
-        const windowTokens = core.compactor.contextWindow(agent);
         reply({
           type: 'session-context',
           chatId: chat.id,
@@ -836,6 +1117,118 @@ export function createChatApi(context: ChatApiContext) {
     }
   };
 
+  /** One turn of a coding session, from the message to the stored replies; everything it does is told to every client. */
+  const runCode = async (id: number, text: string, clientId: string | undefined, style?: CodeOutputStyle, limits: CodeTurnOptions = {}, typed?: { off: string[] }): Promise<CodeTurnOutcome> => {
+    const session = core.codeSessions.get(id);
+    const outcome: CodeTurnOutcome = { reason: 'error', text: '', error: 'The session does not exist.' };
+    if (!session) return outcome;
+    delete outcome.error;
+    const controller = new AbortController();
+    codeRuns.set(id, controller);
+    broadcast(codeSessionsMessage());
+    let userMessageId = 0;
+    /** The questions of this turn that wait for an answer, by request id, so the answer can say what it was about. */
+    const asked = new Map<string, string>();
+    try {
+      const turn = runCodeTurn(
+        {
+          sessions: core.codeSessions,
+          messages,
+          run: (input) => runAgent(core.deps, input) as ReturnType<CodeTurnDeps['run']>,
+          compact: async (thread, agent) => void (await core.compactor.maybeCompact(thread, agent)),
+          budgetFor: (traceId) => core.mesh.budgetFor(traceId),
+          endTrace: (traceId) => core.mesh.endTrace(traceId),
+          hasTool: (name) => core.deps.tools.get(name) !== undefined,
+          extensions: () => core.codeExtensions(),
+        },
+        {
+          session,
+          text,
+          ...(clientId ? { clientId } : {}),
+          ...(style ? { style } : {}),
+          // Only a message the person sent carries these: what Mimi or a job writes is not the user's word.
+          ...(typed ? { off: typed.off, userWords: text } : {}),
+          ...(limits.readOnly ? { readOnly: true } : {}),
+          ...(limits.tokenCap === undefined ? {} : { tokenCap: limits.tokenCap }),
+          signal: controller.signal,
+        },
+      );
+      for await (const item of turn) {
+        if (item.type === 'user-message') {
+          userMessageId = item.id;
+          const stored = messages.get(item.id);
+          if (stored) broadcast({ type: 'code-message', id, message: { ...messageViews([stored])[0]!, ...(item.clientId ? { clientId: item.clientId } : {}) } });
+          // The turn named the session from these words and counted them as read: the list shows it now, not at the end.
+          broadcast(codeSessionsMessage());
+        } else {
+          if (item.event.type === 'run-finish') {
+            outcome.reason = item.event.reason;
+            outcome.text = item.event.text;
+            if (item.event.error) outcome.error = item.event.error;
+            if (item.event.errorCode) outcome.errorCode = item.event.errorCode;
+          }
+          broadcast({ type: 'code-event', id, agent: item.agent, event: item.event });
+          context.resolved(item.event);
+          // A job's money cap is checked as the turn goes, not only between turns.
+          if (item.event.type === 'tool-result' && limits.guard?.()) controller.abort();
+          // A question opens or an answer closes it: the list shows "waiting" for exactly that long.
+          if (item.event.type === 'permission-request') {
+            const line = `${item.event.request.tool} · ${item.event.request.summary || item.event.request.tool}`;
+            asked.set(item.event.request.id, line);
+            core.codeSessions.addEvent(id, 'permission', line, 'asked');
+            setImmediate(() => broadcast(codeSessionsMessage()));
+            core.code.asking(session.thread, 'app', line);
+            core.codeJobs.asking(session.thread, 'app', line);
+          } else if (item.event.type === 'permission-decision') {
+            const decision = item.event.decision;
+            // A code for the client to put in words: asked | allowed-user | allowed-mode | denied | timeout | failed.
+            const answer = decision.allow ? (decision.via === 'user' ? 'allowed-user' : 'allowed-mode') : decision.reason;
+            core.codeSessions.addEvent(id, 'permission', asked.get(item.event.requestId) ?? item.event.requestId, answer);
+            broadcast(codeSessionsMessage());
+          }
+          // A plan the agent just saved shows in the plan tab at once.
+          if (item.event.type === 'tool-result' && item.event.result.name === 'plan_write' && item.event.result.ok) {
+            const now = core.codeSessions.get(id);
+            if (now) broadcast(codePlansMessage(now));
+          }
+        }
+      }
+    } catch (error) {
+      const classified = classifyError(error);
+      outcome.reason = 'error';
+      outcome.error = classified.message;
+      outcome.errorCode = classified.code;
+      broadcast({ type: 'error', message: classified.message, code: classified.code, codeId: id, ...(clientId ? { clientId } : {}) });
+    } finally {
+      codeRuns.delete(id);
+    }
+    if (controller.signal.aborted) outcome.reason = 'aborted';
+    const current = core.codeSessions.get(id);
+    if (current && userMessageId > 0) {
+      const replies = messages.timelineAfter(current.thread, userMessageId, NEWER_PAGE).filter((row) => row.role === 'assistant');
+      broadcast({ type: 'code-turn-messages', id, afterId: userMessageId, messages: codeViews(current.thread, replies) });
+    }
+    broadcast(codeSessionsMessage());
+    if (current) broadcast(codeActivityMessage(current));
+    return outcome;
+  };
+
+  const codeJobsMessage = (): ServerMessage => ({ type: 'code-jobs', jobs: core.codeJobs.list().map((job) => core.jobView(job)) });
+  core.codeJobs.watch(() => broadcast(codeJobsMessage()));
+
+  // What the chat tools and the job controller start looks on screen like any other turn.
+  core.code.host = {
+    send: (id, text, limits) => {
+      if (codeRuns.has(id)) return Promise.reject(new Error('This session is still working.'));
+      return runCode(id, text, undefined, undefined, limits);
+    },
+    running: (id) => codeRuns.has(id),
+    abort: (id) => codeRuns.get(id)?.abort(),
+    waiting: (thread) => context.waitingThreads?.().has(thread) ?? false,
+    chatBusy: (chatId) => context.chatBusy?.(chatId) ?? false,
+  };
+  core.codeJobs.boot();
+
   /** Runs a row of the queue. Chat-trigger workflows are matched now, so this works after a restart too. */
   const runQueued = (item: QueuedTurn, signal: AbortSignal, storedAs: (messageId: number) => void) => {
     const { text, attachments, forward } = item.payload;
@@ -843,5 +1236,5 @@ export function createChatApi(context: ChatApiContext) {
     return runTurn(item.chatId, item.payload, signal, triggered && !triggered.consumed ? triggered.run : undefined, storedAs);
   };
 
-  return { handle, chatsMessage, chatView, presetViews, skillsMessage, mcpSkillsMessage, runQueued };
+  return { handle, chatsMessage, chatView, presetViews, skillsMessage, mcpSkillsMessage, runQueued, codeSessionsMessage };
 }

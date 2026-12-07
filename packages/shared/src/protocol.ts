@@ -1,4 +1,5 @@
 import type { CalendarSyncView } from './calendar.ts';
+import type { CardView } from './cards.ts';
 import type { AgentEvent, UsageSnapshot } from './events.ts';
 import type { MessageRole } from './messages.ts';
 import type { ConnectorConnectionInput, ConnectorConnectionView, OAuthAccountInput, OAuthAccountView } from './oauth.ts';
@@ -114,8 +115,11 @@ export interface ChatMessageView {
   speech?: SpeechStyle;
   createdAt: string;
   attachments: AttachmentView[];
-  /** Tools the agent called in this step. */
-  tools: Array<{ name: string; summary: string }>;
+  /**
+   * Tools the agent called in this step. A Code session also fills in the call's `id` and `input` (long strings
+   * cut) and, once there is a result, `ok` and `output`.
+   */
+  tools: Array<{ name: string; summary: string; id?: string; input?: unknown; ok?: boolean; output?: string }>;
   /** The message this one answers, as a small quote. */
   replyTo?: { id: number; role: MessageRole; agent: string; text: string } | null;
   /** The client's provisional id, so a placeholder is replaced by exactly this message. */
@@ -128,6 +132,8 @@ export interface ChatMessageView {
   pinned?: boolean;
   /** Emoji the user reacted with, in the order they were added. */
   reactions?: string[];
+  /** Components the agent showed with this message; a client that does not know a card's `type` draws its `fallback`. */
+  cards?: CardView[];
 }
 
 /** A pinned message, as the pin bar lists it. */
@@ -168,6 +174,8 @@ export interface LiveTurnView {
   tools: Array<{ id: string; name: string; arg: string; risk: string | null; ok: boolean | null; output: string }>;
   /** Files the agent sent so far. */
   attachments: AttachmentView[];
+  /** Cards the agent showed so far. */
+  cards?: CardView[];
   /** Permission questions that are still waiting for an answer. */
   pendingPermissions: PermissionRequest[];
 }
@@ -191,6 +199,101 @@ export interface SessionView {
   isChapter?: boolean;
   /** Parent session when nested under one. */
   parentId?: number | null;
+}
+
+/** A coding session of the Workspace window. Not a chat: the main chat list never holds one. */
+/** One plan file a coding session saved. */
+export interface CodePlanView {
+  file: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A command the agent of a coding session started in the background (a dev server, a watcher, a long test). */
+export interface CodeTaskView {
+  pid: number;
+  running: boolean;
+  /** Set once it ended; null when it never started properly. */
+  exitCode?: number | null;
+  startedAt: string;
+  cwd: string;
+  command: string;
+}
+
+/** What a coding session's model calls have used so far (tokens in + out, estimated cost). */
+export interface CodeUsageView {
+  tokens: number;
+  costUsd: number;
+}
+
+/** One tool call of a coding session's agent. */
+export interface CodeActivityView {
+  at: string;
+  tool: string;
+  risk: string;
+  ok: boolean;
+  durationMs: number;
+  error?: string;
+  /** What the call was asked to do, in one line. */
+  input?: string;
+}
+
+/** A line of a coding session's activity that is not a tool call: a question for the user and its answer, or a change of mode. */
+export interface CodeEventView {
+  at: string;
+  kind: 'permission' | 'mode';
+  /** A question: `tool · what it wanted to do`; a mode change: `old → new`. */
+  summary: string;
+  /** A question: asked | allowed-user | allowed-mode | denied | timeout | error. */
+  detail?: string;
+}
+
+/** An unattended coding job: code, check, review, fix, until the checks pass. */
+export interface CodeJobView {
+  id: string;
+  title: string;
+  folder: string;
+  /** `waiting` is for the question on the PC's own screen. */
+  state: 'waiting' | 'running' | 'paused' | 'done' | 'stopped';
+  phase: 'code' | 'check' | 'review';
+  /** Why it paused: budget, three-failures, same-error, pc-offline, restart, permission-gone, expired, denied, no-answer, session-stopped, session-gone, busy, error. '' otherwise. */
+  reason: string;
+  round: number;
+  tokens: number;
+  maxTokens: number;
+  costUsd: number;
+  /** 0 = no money cap. */
+  maxUsd: number;
+  /** The coding session to open. */
+  codeId: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CodeSessionView {
+  id: number;
+  title: string;
+  /** The project folder it works in (a full path, inside the folders the core may use). */
+  folder: string;
+  mode: 'plan' | 'manual' | 'auto' | 'build' | 'bypass';
+  /** `provider/model`; '' = the default model. */
+  model: string;
+  /** '' = the model's own default. */
+  effort: string;
+  pinned: boolean;
+  archived: boolean;
+  parentId: number | null;
+  /** The user's own section of the list; '' or left out = none. */
+  section?: string;
+  /** True when messages arrived after the user last opened it. */
+  unread: boolean;
+  /** True while a turn of the session is running. */
+  running: boolean;
+  /** True while the session's agent waits for the user to answer a permission question. */
+  waiting?: boolean;
+  createdAt: string;
+  lastMessageAt: string;
 }
 
 /** How full a session is: what the header meter and the "Context ของ session" panel show. */
@@ -770,7 +873,7 @@ export interface SettingsView {
    * `audio`, `video`, `pdf`). `input` / `output` are absent when the catalog does not say:
    * unknown abilities, so a picker still offers the model.
    */
-  models: Array<{ ref: string; label: string; type?: string; input?: string[]; output?: string[]; outputLimit?: number }>;
+  models: Array<{ ref: string; label: string; type?: string; input?: string[]; output?: string[]; outputLimit?: number; reasoning?: boolean }>;
   /** Default model per capability, used by agents that leave that capability empty. */
   defaults: ModelChoice;
   /** The model pool. A preset name can be used wherever a model is chosen. */
@@ -819,10 +922,30 @@ export interface SettingsView {
   fallbackCooldownSeconds: number;
   /** Share of the context window at which older messages are summarized automatically (0..1). */
   compactAt: number;
+  /** How a chat may hand out coding work, and the models the owner likes for it. */
+  coding: CodingSettings;
   /** False until an agent exists and its chat model's provider is connected. */
   ready: boolean;
   /** The Cloudflare quick tunnel (computer only). */
   tunnel?: TunnelView;
+}
+
+/** A model the owner likes for coding work, with what it is good for in their own words. */
+export interface FavouriteModel {
+  /** `provider/model` or a preset name. */
+  model: string;
+  /** '' = the model's own default. */
+  effort: string;
+  /** The owner's description ("cheap worker for long code", "careful planner and reviewer"). */
+  note: string;
+}
+
+export interface CodingSettings {
+  /** The default chat agent may offer to start coding sessions and jobs (each one still confirmed). */
+  chat: boolean;
+  /** The loosest mode a session started from a chat may have; never `bypass`. */
+  maxMode: 'plan' | 'manual' | 'auto' | 'build';
+  models: FavouriteModel[];
 }
 
 /** What giving an existing agent its own folder would change, before it is done. */
@@ -937,6 +1060,8 @@ export interface ProviderConnect {
 }
 
 export interface SettingsChange {
+  /** Left-out parts stay as they are; `models` replaces the whole list. */
+  coding?: Partial<CodingSettings>;
   /** Account and tool keys (environment variable name -> value); an empty value removes one. */
   keys?: Record<string, string>;
   /** Default model per capability; an empty string clears one. */
@@ -1146,6 +1271,59 @@ export type ClientMessage =
       fork?: boolean;
       messageId?: number;
     }
+  /** Asks for the coding sessions of the Workspace window; answered with `code-sessions`. */
+  | { type: 'code-sessions-list' }
+  /** Starts a coding session in `folder` (a full path inside the folders the core may use); answered with `code-session`, and every client gets `code-sessions`. */
+  | { type: 'code-session-create'; folder: string; title?: string; mode?: CodeSessionView['mode']; model?: string; effort?: string; parentId?: number | null; confirm?: boolean }
+  /** Copies a coding session with its conversation, nested under it; answered with `code-session` (the copy), and every client gets `code-sessions`. */
+  | { type: 'code-session-fork'; id: number }
+  /** Renames a coding session, changes its mode / model / effort, or pins / archives / nests / marks it unread. Left-out fields stay as they were. */
+  | {
+      type: 'code-session-update';
+      id: number;
+      title?: string;
+      mode?: CodeSessionView['mode'];
+      model?: string;
+      effort?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      parentId?: number | null;
+      /** Moves it (and what is nested under it) into this section; '' takes it out. */
+      section?: string;
+      unread?: boolean;
+      /** True when the user opened it: it counts as read. */
+      read?: boolean;
+      /** Required to switch a session into `bypass`: the client sends it only after the user confirmed. */
+      confirm?: boolean;
+    }
+  /** Removes a coding session; its messages are hidden, never erased. A turn that is running is stopped first. */
+  | { type: 'code-session-delete'; id: number }
+  /** Opens a coding session: its newest messages (older ones with `beforeId`); answered with `code-history`, and it counts as read. */
+  | { type: 'code-open'; id: number; beforeId?: number }
+  /** Sends a message to a coding session. Refused while the session is still working; `clientId` comes back on the stored message. */
+  | { type: 'code-send'; id: number; text: string; clientId?: string; /** How the reply should be written; a value the core does not know is ignored. */ style?: 'concise' | 'detailed' | 'learning'; /** Extensions switched off for this message, as "mcp:<server>" or "skill:<name>". It only takes away from what the session has; anything else is ignored. */ off?: string[] }
+  /** Stops the running turn of a coding session. */
+  | { type: 'code-abort'; id: number }
+  /** Asks for the plan files a coding session saved with `plan_write`; answered with `code-plans`. */
+  | { type: 'code-plans'; id: number }
+  /** Asks for the text of one of the session's plan files; answered with `code-plan`. */
+  | { type: 'code-plan-read'; id: number; file: string }
+  /** Deletes one of the session's plan files (the person's choice); answered with `code-plans`. */
+  | { type: 'code-plan-delete'; id: number; file: string }
+  /** Asks for what the session's agent did with tools (newest first); answered with `code-activity`. */
+  | { type: 'code-activity'; id: number }
+  /** The background commands that run in the session's folder; answered with `code-tasks`. */
+  | { type: 'code-tasks'; id: number }
+  /** Asks for the unattended coding jobs; answered with `code-jobs`, which every client also gets whenever one changes. */
+  | { type: 'code-jobs-list' }
+  /** The owner's stop. The job's permission on the PC is taken away too. */
+  | { type: 'code-job-stop'; id: string }
+  /** The owner says go on with a paused job, with more budget if wanted. The PC asks again when its grant is gone. */
+  | { type: 'code-job-resume'; id: string; addTokens?: number; addUsd?: number }
+  /** The tail of one background command's output; answered with `code-task-output`. */
+  | { type: 'code-task-output'; id: number; pid: number }
+  /** Stops one background command of the session (and what it started); answered with `code-tasks`. */
+  | { type: 'code-task-stop'; id: number; pid: number }
   /** Asks for the size, cache hit and cost of a session (the latest by default). */
   | { type: 'session-context'; chatId: number; sessionId?: number }
   /** Pins a message (or removes the pin). */
@@ -1322,8 +1500,12 @@ export type PcMessage =
       workspaces?: boolean;
       /** The agent can give an agent a browser profile of its own. */
       browserProfiles?: boolean;
+      /** This machine can let a coding job work unattended after one question on its own screen (`job_open`). */
+      jobs?: boolean;
     }
   | { type: 'tool-result'; id: string; ok: boolean; output: string }
+  /** The permission of an unattended job ended here: stopped by the user, out of time, or closed by the job. */
+  | { type: 'job-ended'; jobId: string; reason: 'stopped' | 'expired' | 'closed' }
   /**
    * The PC agent put a question on this computer's own screen and is waiting for someone to
    * answer it there. The core tells every client, so a phone does not wonder why the PC is quiet.
@@ -1361,6 +1543,8 @@ export type ServerMessage =
       pendingPermissions: PermissionRequest[];
       /** Screen settings shared by all the user's devices (character position, sounds, …). */
       ui?: Record<string, string>;
+      /** This core answers a chat with the model in `ui['mimi.chat.<id>.model']`, so a client may offer the choice. */
+      chatModel?: boolean;
       /** The core's release (same as `/health`). */
       version?: string;
       /** API_VERSION of this core, and the oldest client API it serves. */
@@ -1460,6 +1644,27 @@ export type ServerMessage =
   /** A turn landed in this session; `started` when the session was opened for it. */
   | { type: 'chat-session'; chatId: number; session: SessionView; started: boolean }
   | { type: 'session-context'; chatId: number; sessionId: number; context: SessionContextView }
+  /** Every coding session, archived ones too, pinned first then newest first; sent to everyone whenever one changes. */
+  | { type: 'code-sessions'; sessions: CodeSessionView[] }
+  /** The reply to `code-session-create`: the session that was made. */
+  | { type: 'code-session'; session: CodeSessionView }
+  /** The reply to `code-open`: the session and a page of its messages, oldest first. */
+  | { type: 'code-history'; id: number; session: CodeSessionView; messages: ChatMessageView[]; hasMore: boolean; beforeId?: number }
+  /** A message of a coding session was stored (the user's own, as soon as the turn starts). */
+  | { type: 'code-message'; id: number; message: ChatMessageView }
+  /** What the agent of a coding session is doing: text, tool calls, permission questions, the end of the turn. */
+  | { type: 'code-event'; id: number; agent: string; event: AgentEvent }
+  /** The turn is over: the replies as stored, with their ids, to replace what was streamed. */
+  | { type: 'code-turn-messages'; id: number; afterId: number; messages: ChatMessageView[] }
+  /** The plan files of a coding session, newest first (sent on request, and whenever the agent saves one). `folder` is where they are. */
+  | { type: 'code-plans'; id: number; folder: string; plans: CodePlanView[] }
+  /** The reply to `code-plan-read`. */
+  | { type: 'code-plan'; id: number; file: string; markdown: string }
+  /** The tool calls of a coding session's agent, newest first (sent on request and when a turn ends). */
+  | { type: 'code-activity'; id: number; items: CodeActivityView[]; events: CodeEventView[]; usage: CodeUsageView }
+  | { type: 'code-tasks'; id: number; items: CodeTaskView[] }
+  | { type: 'code-task-output'; id: number; pid: number; text: string }
+  | { type: 'code-jobs'; jobs: CodeJobView[] }
   | { type: 'chat-message'; chatId: number; sessionId: number; message: ChatMessageView }
   /** The core received a `chat-send` (by its clientId). `duplicate` = it had already received this one, so nothing new was stored. */
   | { type: 'chat-ack'; chatId: number; clientId: string; duplicate?: boolean }
@@ -1540,6 +1745,8 @@ export type ServerMessage =
       /** Stable code such as E-AUTH-401, shown in the chat. */
       code?: string;
       chatId?: number;
+      /** The coding session the error belongs to, when a turn of one failed. */
+      codeId?: number;
       clientId?: string;
       /** The `type` of the client message that failed, when the error answers one. */
       requestType?: string;
@@ -1650,10 +1857,11 @@ export type PcRequest = {
   /** Set when the call belongs to a task, so local consent can last for that task. */
   taskId?: string;
   /**
-   * The user already chose "allow for this task / this session / always" for this tool in the
-   * chat. The PC agent then skips its own question. Never set for tools that always ask.
+   * The call belongs to this unattended job. The PC looks up the permission its own user gave on its
+   * own screen: with a live one it confines the call to the job's folder and does not ask; without one
+   * it refuses anything that changes something. The id alone gives nothing.
    */
-  granted?: 'task' | 'session' | 'always';
+  job?: string;
   /**
    * Project roots the core approved for shell commands. The PC agent intersects them
    * with its own folder allowlist, so a request can narrow but never widen what runs.

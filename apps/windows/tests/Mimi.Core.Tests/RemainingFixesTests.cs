@@ -111,7 +111,7 @@ public class RemainingFixesTests
             if (request.Id == "a") queue.Add(Question("b")); // arrives while the box is up (the box pumps messages)
             open--;
             return request.Id == "a";
-        }, () => Assert.Fail("nothing to dismiss"), (id, allow) => answers.Add((id, allow)));
+        }, () => Assert.Fail("nothing to dismiss"), (id, said) => answers.Add((id, said.Allow)));
         queue.Add(Question("a"));
         Assert.Equal(["a", "b"], shown);
         Assert.Equal([("a", true), ("b", false)], answers);
@@ -158,10 +158,22 @@ public class RemainingFixesTests
     public void A_box_that_cannot_be_shown_is_a_no_and_the_next_still_comes()
     {
         var answers = new List<(string, bool)>();
-        var queue = new ConsentQueue(request => request.Id == "a" ? throw new InvalidOperationException("no box") : true, () => { }, (id, allow) => answers.Add((id, allow)));
+        var queue = new ConsentQueue(request => request.Id == "a" ? throw new InvalidOperationException("no box") : true, () => { }, (id, said) => answers.Add((id, said.Allow)));
         queue.Add(Question("a"));
         queue.Add(Question("b"));
         Assert.Equal([("a", false), ("b", true)], answers);
+    }
+
+    [Fact]
+    public void The_do_not_ask_again_offer_and_list_are_read_from_the_agents_lines()
+    {
+        var asked = PcAgentHost.ParseConsent("""@@mimi-consent@@{"id":"a","tool":"run_shell","risk":"shell","summary":"Run: x","remember":{"kind":"command","target":"C:\\w"}}""")!;
+        Assert.Equal(new ConsentRemember("command", "C:\\w"), asked.Remember);
+        Assert.Null(PcAgentHost.ParseConsent("""@@mimi-consent@@{"id":"b","remember":{"kind":"power","target":"x"}}""")!.Remember);
+        Assert.Null(PcAgentHost.ParseConsent("""@@mimi-consent@@{"id":"c","remember":true}""")!.Remember);
+        var list = PcAgentHost.ParseRemembered("""@@mimi-remembered@@[{"id":"1","kind":"file","target":"C:\\w\\a.md"},{"kind":"file"}]""")!;
+        Assert.Equal([new PcRemembered("1", "file", "C:\\w\\a.md")], list);
+        Assert.Null(PcAgentHost.ParseRemembered("@@mimi-jobs@@[]"));
     }
 
     // ---------- the small ones ----------
@@ -202,7 +214,7 @@ public class RemainingFixesTests
         try
         {
             var config = AppConfig.Read(file, Path.GetTempPath());
-            Assert.Equal(("", "light", "", "webview2"), (config.Server, config.Theme, config.WorkspaceRoot, config.WorkspaceBrowser));
+            Assert.Equal(("", "light", "", "firefox"), (config.Server, config.Theme, config.WorkspaceRoot, config.WorkspaceBrowser));
         }
         finally
         {

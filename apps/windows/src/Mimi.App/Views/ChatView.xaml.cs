@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Mimi.App.Audio;
 using Mimi.Core;
+using Mimi.Core.Chat;
+using Mimi.Core.Hub;
 using Mimi.Core.Protocol;
 using Mimi.Core.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
@@ -44,11 +46,13 @@ public sealed partial class PartSelector : DataTemplateSelector
     public DataTemplate? Text { get; set; }
     public DataTemplate? Tool { get; set; }
     public DataTemplate? File { get; set; }
+    public DataTemplate? Card { get; set; }
 
     protected override DataTemplate? SelectTemplateCore(object item) => item switch
     {
         ToolRow => Tool,
         FileItem => File,
+        CardView => Card,
         _ => Text,
     };
 
@@ -61,6 +65,7 @@ public sealed partial class ChatView : UserControl
     private Microsoft.UI.Xaml.DispatcherTimer? recordingClock;
     private AttachTarget recordingFor;
     private readonly Func<nint> window;
+    private readonly ScrollFollow follow = new();
 
     public ChatView(ChatViewModel viewModel, Func<nint> window)
     {
@@ -74,8 +79,8 @@ public sealed partial class ChatView : UserControl
             CharacterButton.Content = Loc.T("chat.character");
             RailButton.Content = Loc.T("chat.info");
             Composer.PlaceholderText = Loc.T("chat.type_a_message");
-            UpdateComposerHint();
-            QueueToggle.IsChecked = ViewModel.CtrlEnterQueues;
+            RefreshComposerHint();
+            Meter();
             OlderNote.Text = Loc.T("chat.viewing_an_older_session");
             BackToLatestLink.Content = Loc.T("chat.back_to_the_latest_session");
             LoadOlderLink.Content = Loc.T("chat.load_earlier_messages");
@@ -85,6 +90,14 @@ public sealed partial class ChatView : UserControl
         Words();
         Loc.Changed += () => DispatcherQueue.TryEnqueue(Words);
         viewModel.Grew += () => DispatcherQueue.TryEnqueue(ScrollDown);
+        // Another conversation starts at its newest message; so does sending one.
+        viewModel.Items.CollectionChanged += (_, args) =>
+        {
+            if (args.Action != System.Collections.Specialized.NotifyCollectionChangedAction.Reset) return;
+            follow.Reset();
+            UpdateJump();
+        };
+        viewModel.Sent += () => follow.Follow();
         // Leaving the chat the recording belongs to (back, another chat, signing out) stops the microphone.
         viewModel.PropertyChanged += (_, args) =>
         {
@@ -102,7 +115,10 @@ public sealed partial class ChatView : UserControl
         };
         viewModel.JumpRequested += key => DispatcherQueue.TryEnqueue(() =>
         {
-            if (ViewModel.Items.FirstOrDefault(item => item.Key == key) is { } row) Messages.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+            if (ViewModel.Items.FirstOrDefault(item => item.Key == key) is not { } row) return;
+            follow.Leave();
+            Messages.UpdateLayout(); // a scroll to the end still on its way must not win over this one
+            Messages.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
         });
     }
 
@@ -135,13 +151,17 @@ public sealed partial class ChatView : UserControl
     /// the web's tool rows are not part of the text bubble, so nothing is left behind there.
     /// </summary>
     public static Visibility LiveBubbleVisibility(IReadOnlyList<object> parts, bool thinking) =>
-        showPrompt || thinking || parts.Any(part => part is not ToolRow) ? Visibility.Visible : Visibility.Collapsed;
+        showPrompt || thinking || parts.Any(part => part is not ToolRow { IsChecklist: false }) ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>Tool rows are part of "show prompt"; a to-do list shows either way.</summary>
+    public static Visibility ToolRowVisibility(bool checklist) => showPrompt || checklist ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>A detail line (what an answer used) shows with "show prompt" only.</summary>
+    public static Visibility NoteVisibility(bool detail) => showPrompt || !detail ? Visibility.Visible : Visibility.Collapsed;
     /// <summary>
     /// A stored agent message whose only content is tool lines disappears whole when "แสดง prompt" is off
     /// (no empty bubble, no name, no time — the web leaves nothing visible behind either).
     /// </summary>
-    public static Visibility MessageBlockVisibility(bool isUser, bool hasText, bool hasFiles, bool hasApproval, bool hasQuote, bool hasForwarded) =>
-        isUser || showPrompt || hasText || hasFiles || hasApproval || hasQuote || hasForwarded ? Visibility.Visible : Visibility.Collapsed;
+    public static Visibility MessageBlockVisibility(bool isUser, bool hasText, bool hasFiles, bool hasCards, bool hasApproval, bool hasQuote, bool hasForwarded) =>
+        isUser || showPrompt || hasText || hasFiles || hasCards || hasApproval || hasQuote || hasForwarded ? Visibility.Visible : Visibility.Collapsed;
     /// <summary>The bubble colours, changed in place while the character screen is on (web .solo .tx / .user).</summary>
     public static Brush Bubble(bool user) => (Brush)Application.Current.Resources[user ? "MimiChatUserBrush" : "MimiChatTxBrush"];
     public static Brush BubbleLine(bool user) => (Brush)Application.Current.Resources[user ? "MimiChatUserLineBrush" : "MimiChatTxLineBrush"];
@@ -180,21 +200,46 @@ public sealed partial class ChatView : UserControl
     public static string WordResume() => Loc.T("chat.resume");
     public static string WordCancel() => Loc.T("common.cancel");
     public static string WordPutBack() => Loc.T("chat.put_files_back");
+    public static string WordSendAgain() => Loc.T("chat.send_again");
+    public static string WordBackToBox() => Loc.T("chat.back_to_box");
 
     public void FocusComposer() => Composer.Focus(FocusState.Programmatic);
-
-    private void UpdateComposerHint() => ComposerHint.Text = Loc.T(ViewModel.CtrlEnterQueues ? "chat.enter_hint_queue" : "chat.enter_hint_insert");
 
     private void OnQueueToggle(object sender, RoutedEventArgs e)
     {
         ViewModel.CtrlEnterQueues = QueueToggle.IsChecked == true;
-        UpdateComposerHint();
+        RefreshComposerHint();
     }
 
+    /// <summary>Something arrived: the list goes to the end only while the person is there (<see cref="ScrollFollow"/>).</summary>
     private void ScrollDown()
     {
-        if (ViewModel.Items.Count > 0) Messages.ScrollIntoView(ViewModel.Items[^1], ScrollIntoViewAlignment.Leading);
+        follow.Saw(ViewModel.Items.OfType<MessageItem>().Where(message => !message.IsUser).Select(message => message.Id));
+        if (follow.Following && ViewModel.Items.Count > 0)
+        {
+            Messages.ScrollIntoView(ViewModel.Items[^1], ScrollIntoViewAlignment.Leading);
+            if (messagesScroll is { } scroll)
+            {
+                Messages.UpdateLayout();
+                scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+            }
+        }
+        UpdateJump();
         QueueBubbleFade();
+    }
+
+    private void UpdateJump()
+    {
+        var below = messagesScroll is { } scroll ? scroll.ScrollableHeight - scroll.VerticalOffset : 0;
+        JumpButton.Visibility = !follow.Following && (below > ScrollFollow.Near || follow.Unseen > 0) ? Visibility.Visible : Visibility.Collapsed;
+        JumpCount.Text = follow.Unseen.ToString();
+        JumpCount.Visibility = follow.Unseen > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnJumpToLatest(object sender, RoutedEventArgs e)
+    {
+        follow.Follow();
+        ScrollDown();
     }
 
     private void OnComposerKey(object sender, KeyRoutedEventArgs e)
@@ -354,6 +399,35 @@ public sealed partial class ChatView : UserControl
         var chat = new MenuFlyoutSubItem { Text = Loc.T("chat.chat_options") };
         FillChat(chat.Items);
         SoloMenu.Items.Add(chat);
+        if (ViewModel.CanPickModel)
+        {
+            var model = new MenuFlyoutSubItem { Text = Loc.T("chat.model_for_this_chat") };
+            FillModels(model.Items);
+            SoloMenu.Items.Add(model);
+        }
+    }
+
+    private void OnModelMenuOpening(object sender, object e)
+    {
+        ModelMenu.Items.Clear();
+        FillModels(ModelMenu.Items);
+    }
+
+    /// <summary>The model this chat answers with: each agent's own, or one preset / model for all of them.</summary>
+    private void FillModels(IList<MenuFlyoutItemBase> items)
+    {
+        var chosen = ViewModel.ModelOverride;
+        void Add(string reference, string label)
+        {
+            var entry = new ToggleMenuFlyoutItem { Text = label, IsChecked = chosen == reference };
+            entry.Click += (_, _) => ViewModel.PickModel(reference);
+            items.Add(entry);
+        }
+        Add("", Loc.T("chat.model_agents_own"));
+        var models = App.Instance?.ConnectorLookups.Get("models") ?? [];
+        if (models.Count == 0) items.Add(new MenuFlyoutItem { Text = Loc.T("chat.no_models"), IsEnabled = false });
+        else items.Add(new MenuFlyoutSeparator());
+        foreach (var (reference, label) in models.Take(60)) Add(reference, label);
     }
 
     private async Task RenameSession()
@@ -387,12 +461,9 @@ public sealed partial class ChatView : UserControl
         }
         foreach (var (id, label) in connectors.Take(30))
         {
-            var connected = lookups!.Get($"connections:{id}").Count > 0;
-            ConnectorMenu.Items.Add(new MenuFlyoutItem
-            {
-                Text = $"{label} — {(connected ? Loc.T("common.connected") : Loc.T("manage.not_connected"))}",
-                IsEnabled = false,
-            });
+            var connected = lookups!.Items("connections").Any(entry => entry.S("connector") == id && entry.B("connected"));
+            ConnectorMenu.Items.Add(Item($"{label} — {(connected ? Loc.T("common.connected") : Loc.T("manage.not_connected"))}",
+                () => App.Instance?.ShowHub("accounts")));
         }
     }
 
@@ -506,7 +577,51 @@ public sealed partial class ChatView : UserControl
     {
         if (sender is not FrameworkElement { Tag: MessageItem message }) return;
         if (e.OriginalSource is Microsoft.UI.Xaml.Documents.Hyperlink) return;
+        // A file's button or a player inside the bubble has its own job.
+        for (var node = e.OriginalSource as DependencyObject; node is not null && !ReferenceEquals(node, sender); node = VisualTreeHelper.GetParent(node))
+            if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or MediaPlayerElement) return;
         MessageMenu(message).ShowAt((FrameworkElement)sender);
+    }
+
+    private void OnQuoteTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: MessageItem { QuoteId: { } original } }) return;
+        e.Handled = true;
+        ViewModel.GoToMessage(original);
+    }
+
+    private void OnSendAgain(object sender, RoutedEventArgs e) => ViewModel.RetryPending(Tagged<PendingItem>(sender).ClientId);
+
+    private void OnBackToBox(object sender, RoutedEventArgs e)
+    {
+        ViewModel.DiscardPending(Tagged<PendingItem>(sender).ClientId);
+        FocusComposer();
+    }
+
+    private void OnAnswerAgain(object sender, RoutedEventArgs e) => _ = AskAnswerAgain();
+
+    private async Task AskAnswerAgain()
+    {
+        var chat = ViewModel.ChatId;
+        var dialog = new ContentDialog
+        {
+            FlowDirection = Controls.LayoutDirection.Flow,
+            XamlRoot = XamlRoot,
+            Title = Loc.T("chat.answer_again_title"),
+            Content = new TextBlock { Text = Loc.T("chat.answer_again_explained"), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = Loc.T("chat.answer_again"),
+            CloseButtonText = Loc.T("common.cancel"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        try
+        {
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            return; // another dialog is open
+        }
+        if (ViewModel.ChatId == chat) ViewModel.Regenerate();
     }
 
     private MenuFlyout MessageMenu(MessageItem message, string selected = "")
@@ -569,6 +684,7 @@ public sealed partial class ChatView : UserControl
         menu.Items.Add(forward);
         if (message.HasText) menu.Items.Add(Item($"⧉ {Loc.T("chat.copy_text")}", () => Copy(ViewModel.TextOf(message.Id))));
         if (!message.IsUser && message.HasText) menu.Items.Add(Item($"🔊 {Loc.T("chat.read_aloud")}", () => ViewModel.Speak(message.Id)));
+        if (message.CanRegenerate) menu.Items.Add(Item($"↻ {Loc.T("chat.answer_again")}", () => _ = AskAnswerAgain()));
         menu.Items.Add(Item($"📌 {Loc.T(message.Pinned ? "chat.unpin" : "chat.pin")}", () => ViewModel.TogglePin(message.Id)));
         menu.Items.Add(Item($"⑂ {Loc.T("chat.fork_from_here")}", () => ViewModel.ForkSession(message.Id)));
         if (message.IsUser)
@@ -680,7 +796,42 @@ public sealed partial class ChatView : UserControl
         flyout.ShowAt(PinsMore);
     }
 
-    private async void OnAttach(object sender, RoutedEventArgs e)
+    private void OnAttachMenuOpening(object sender, object e)
+    {
+        AttachMenu.Items.Clear();
+        AttachMenu.Items.Add(Item(Loc.T("chat.attach_files"), () => _ = AttachFiles()));
+        AttachMenu.Items.Add(Item(Loc.T("chat.attach_folder"), () => _ = AttachFolder()));
+    }
+
+    private async Task AttachFolder()
+    {
+        var to = ViewModel.Target;
+        var picker = new FolderPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, window());
+        picker.FileTypeFilter.Add("*");
+        if (await picker.PickSingleFolderAsync() is not { } folder) return;
+        try
+        {
+            var root = folder.Path;
+            var found = await Task.Run(() => FolderFiles.Under(root));
+            var (take, more) = FolderFiles.Pick(found, ViewModel.Staged.Count);
+            if (take.Count == 0 && !more)
+            {
+                ViewModel.Info = Loc.T("chat.folder_empty");
+                return;
+            }
+            var files = new List<StorageFile>();
+            foreach (var path in take) files.Add(await StorageFile.GetFileFromPathAsync(Path.Combine(root, path)));
+            await UploadAll(files, to);
+            if (more && ViewModel.ChatId == to.ChatId) ViewModel.Info = Loc.T("chat.folder_more", ("count", take.Count), ("max", FolderFiles.PerMessage));
+        }
+        catch (Exception error)
+        {
+            ViewModel.Error = Loc.T("app.could_not_open", ("name", folder.Name), ("message", error.Message));
+        }
+    }
+
+    private async Task AttachFiles()
     {
         var to = ViewModel.Target;
         var picker = new FileOpenPicker();

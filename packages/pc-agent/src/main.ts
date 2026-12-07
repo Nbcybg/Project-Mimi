@@ -15,6 +15,7 @@ import { startBorrowRelay, stopBorrowRelay } from './browser-lending/relay.ts';
 //   MIMI_PC_SHELL=0 offer no tool that runs with the OS account's full rights (shell, power, MCP)
 //   MIMI_LOCAL_CONSENT=0  do not ask on this machine before non-read tools (not recommended)
 //   MIMI_CONSENT_STDIO=1  ask through the desktop app over stdin/stdout instead of an OS dialog
+//   MIMI_PC_ALLOWED_FILE  where the desktop app keeps "do not ask again" ticks (only with MIMI_CONSENT_STDIO)
 //   MIMI_CONSENT_TIMEOUT_MS  how long a question waits at this screen before it counts as "no" (default 5 minutes)
 const url = process.env.MIMI_CORE_URL ?? `ws://127.0.0.1:${process.env.MIMI_PORT ?? 8787}/ws`;
 const allowedDirs = (process.env.ALLOWED_DIRS ?? '')
@@ -56,7 +57,24 @@ const consent =
           prompt: new StdioConsentPrompt(stdinLines, (line) => process.stdout.write(line), (consentTimeoutMs ?? 5 * 60_000) + 60_000),
         })
       : new LocalConsent({ timeoutMs: consentTimeoutMs });
+// Started by the desktop app: it shows the jobs that may work unattended and what is remembered, and its
+// stop and forget buttons come back on stdin.
+const withApp = stdinLines !== undefined && process.env.MIMI_CONSENT_STDIO === '1';
 const agent = new PcAgent({
+  ...(withApp
+    ? {
+        // Only here: the tray is where a tick is taken back.
+        ...(process.env.MIMI_PC_ALLOWED_FILE
+          ? {
+              rememberFile: process.env.MIMI_PC_ALLOWED_FILE,
+              onRemembered: (entries) =>
+                process.stdout.write(`@@mimi-remembered@@${JSON.stringify(entries.map((entry) => ({ id: entry.id, kind: entry.kind, target: entry.target })))}\n`),
+            }
+          : {}),
+        onJobs: (jobs) =>
+          process.stdout.write(`@@mimi-jobs@@${JSON.stringify(jobs.map((job) => ({ jobId: job.jobId, title: job.title, folder: job.folder, expiresAt: new Date(job.expiresAt).toISOString() })))}\n`),
+      }
+    : {}),
   url,
   token,
   allowedDirs,
@@ -64,6 +82,18 @@ const agent = new PcAgent({
   consent,
   name: process.env.MIMI_PC_NAME || undefined,
   log: (line) => console.log(`[pc-agent] ${line}`),
+});
+stdinLines?.intercept((line) => {
+  if (!line.includes('"job-stop"') && !line.includes('"forget-remembered"')) return false;
+  try {
+    const message = JSON.parse(line) as { type?: string; jobId?: string; id?: string; all?: boolean };
+    if (message.type === 'job-stop' && typeof message.jobId === 'string') agent.stopJob(message.jobId);
+    else if (message.type === 'forget-remembered' && (typeof message.id === 'string' || message.all === true)) agent.forgetRemembered(message.all ? undefined : message.id);
+    else return false;
+    return true;
+  } catch {
+    return false;
+  }
 });
 agent.start();
 // The extension's native host connects here when the user lends their browser. Failure to

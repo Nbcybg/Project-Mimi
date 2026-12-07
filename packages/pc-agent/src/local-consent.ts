@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { type PcConsentOutcome, type RiskLevel, toolFamily } from '@mimi/shared';
+import { isAlwaysAskTool, type PcConsentOutcome, type RiskLevel, toolFamily } from '@mimi/shared';
 import { sanitizedEnv } from './process.ts';
 
 export interface ConsentRequest {
@@ -12,16 +12,21 @@ export interface ConsentRequest {
   /** The agent that asked and the session it works in, so the dialog can say who is asking. */
   agent?: string;
   thread?: string;
-  /** The user already chose "allow for this task / session / always" in the chat; no second question. */
-  granted?: 'task' | 'session' | 'always';
+  /** This call is asked about every time: an earlier answer does not cover it. */
+  fresh?: boolean;
+  /** The question may offer "do not ask again": what would then be remembered (remembered.ts). */
+  remember?: { kind: 'command' | 'file'; target: string };
+  /** The question is whether one coding job may work unattended (tool `job_open`). */
+  job?: { title: string; folder: string; minutes: number };
 }
 
 /**
- * Puts one question on the user's own screen. Returning false refuses the action. The signal
- * fires when nobody answered in time: the prompt closes its dialog and stops waiting.
+ * Puts one question on the user's own screen. Returning false refuses the action; 'remember' is
+ * a yes with "do not ask again" ticked. The signal fires when nobody answered in time: the
+ * prompt closes its dialog and stops waiting.
  */
 export interface ConsentPrompt {
-  ask(request: ConsentRequest, signal?: AbortSignal): Promise<boolean>;
+  ask(request: ConsentRequest, signal?: AbortSignal): Promise<boolean | 'remember'>;
 }
 
 /** Hears when a question goes up on this screen and how it ended (the core tells the phone). */
@@ -45,10 +50,13 @@ export interface LocalConsentOptions {
 
 /**
  * Asks the user on the computer that will actually be touched. The core may be on
- * another machine, so its chat approval is not a substitute for this one.
+ * another machine, or taken over, so nothing it says about what the user approved
+ * counts here: only an answer given on this screen does.
  *
  * A task-scoped approval is remembered per task and tool family; calls outside a task
- * ask every time. Read-only tools never ask.
+ * ask every time. The task id is the core's, so what an answer covers must not be
+ * able to run programs of the core's choosing: commands, commits (they run hooks),
+ * tools that always ask and `fresh` calls are never remembered. Read-only tools never ask.
  */
 export class LocalConsent {
   private readonly prompt: ConsentPrompt;
@@ -86,9 +94,13 @@ export class LocalConsent {
       // telling the core is a courtesy; the question still goes up
     }
     let outcome: PcConsentOutcome;
+    let ticked = false;
     try {
-      const answered = this.prompt.ask(request, controller.signal).then(
-        (allowed): PcConsentOutcome => (allowed ? 'allowed' : 'denied'),
+      const answered = this.prompt.ask({ ...request, summary: onScreen(request.summary) }, controller.signal).then(
+        (allowed): PcConsentOutcome => {
+          ticked = allowed === 'remember';
+          return allowed ? 'allowed' : 'denied';
+        },
         (): PcConsentOutcome => 'denied',
       );
       outcome = await Promise.race([answered, timedOut]);
@@ -96,6 +108,7 @@ export class LocalConsent {
       if (timer) clearTimeout(timer);
     }
     if (outcome === 'timeout') controller.abort();
+    if (outcome === 'allowed' && ticked && request.remember) this.toRemember.add(request.id);
     try {
       this.observer?.resolved?.(request, outcome);
     } catch {
@@ -105,10 +118,11 @@ export class LocalConsent {
   }
 
   private key(request: ConsentRequest): string | null {
-    return request.taskId ? `${request.taskId}\u0000${toolFamily(request.tool)}` : null;
+    if (!request.taskId || request.fresh || request.risk === 'shell' || request.tool === 'git_commit' || isAlwaysAskTool(request.tool)) return null;
+    return `${request.taskId}\u0000${toolFamily(request.tool)}`;
   }
 
-  private granted(request: ConsentRequest): boolean {
+  private remembered(request: ConsentRequest): boolean {
     const key = this.key(request);
     if (!key) return false;
     const expiresAt = this.grants.get(key);
@@ -121,6 +135,12 @@ export class LocalConsent {
   }
 
   private readonly lastOutcome = new Map<string, PcConsentOutcome>();
+  private readonly toRemember = new Set<string>();
+
+  /** True once, when the answer to this call's question also said "do not ask again". */
+  takeRemember(id: string): boolean {
+    return this.toRemember.delete(id);
+  }
 
   /** How the question about this call ended, so the refusal can say "nobody answered" instead of "denied". */
   outcomeOf(id: string): PcConsentOutcome | undefined {
@@ -129,9 +149,25 @@ export class LocalConsent {
 
   async allow(request: ConsentRequest): Promise<boolean> {
     if (request.risk === 'read') return true;
-    if (request.granted) return true;
-    if (this.granted(request)) return true;
+    if (this.remembered(request)) return true;
 
+    const allowed = (await this.askInTurn(request)) === 'allowed';
+    const key = this.key(request);
+    if (allowed && key) this.grants.set(key, this.now() + this.ttlMs);
+    return allowed;
+  }
+
+  /**
+   * The question that lets a job work unattended. It is always put on the screen: no task id and
+   * no earlier answer stands in for it.
+   */
+  askJob(request: ConsentRequest): Promise<PcConsentOutcome> {
+    const { taskId: _taskId, ...asked } = request;
+    return this.askInTurn(asked);
+  }
+
+  /** Waits for the questions before it, asks, and remembers how it ended. */
+  private async askInTurn(request: ConsentRequest): Promise<PcConsentOutcome> {
     let resolveAnswer: (outcome: PcConsentOutcome) => void = () => {};
     const answer = new Promise<PcConsentOutcome>((resolve) => {
       resolveAnswer = resolve;
@@ -146,13 +182,15 @@ export class LocalConsent {
       })
       .catch(() => resolveAnswer('denied'));
     const outcome = await answer;
-    const allowed = outcome === 'allowed';
     this.lastOutcome.set(request.id, outcome);
     if (this.lastOutcome.size > 50) this.lastOutcome.delete(this.lastOutcome.keys().next().value as string);
-    const key = this.key(request);
-    if (allowed && key) this.grants.set(key, this.now() + this.ttlMs);
-    return allowed;
+    return outcome;
   }
+}
+
+/** Blank space cannot push part of what is asked about off the bottom of the box. */
+function onScreen(summary: string): string {
+  return summary.replace(/\r/g, '\n').replace(/[ \t\u00a0\u2000-\u200b\u3000]{4,}/g, '    ').replace(/(?:[ \t]*\n){3,}/g, '\n\n');
 }
 
 /** A line source shared by the token handshake and the desktop consent dialog. */
@@ -161,6 +199,7 @@ export class LineReader {
   private readonly waiting: Array<(line: string | undefined) => void> = [];
   private buffer = '';
   private ended = false;
+  private taker: ((line: string) => boolean) | undefined;
 
   constructor(stream: NodeJS.ReadableStream) {
     stream.setEncoding('utf8');
@@ -169,12 +208,19 @@ export class LineReader {
     stream.on('close', () => this.end());
   }
 
+  /** Lines the taker claims (a stop button pressed) are acted on at once and never reach a waiting reader. */
+  intercept(taker: (line: string) => boolean): void {
+    this.taker = taker;
+    for (let at = this.lines.length - 1; at >= 0; at--) if (taker(this.lines[at]!)) this.lines.splice(at, 1);
+  }
+
   private push(chunk: string): void {
     this.buffer += chunk;
     let at: number;
     while ((at = this.buffer.indexOf('\n')) >= 0) {
       const line = this.buffer.slice(0, at).replace(/\r$/, '');
       this.buffer = this.buffer.slice(at + 1);
+      if (this.taker?.(line)) continue;
       const waiter = this.waiting.shift();
       if (waiter) waiter(line);
       else this.lines.push(line);
@@ -235,7 +281,7 @@ export class StdioConsentPrompt implements ConsentPrompt {
     this.timeoutMs = timeoutMs;
   }
 
-  async ask(request: ConsentRequest, signal?: AbortSignal): Promise<boolean> {
+  async ask(request: ConsentRequest, signal?: AbortSignal): Promise<boolean | 'remember'> {
     this.write(`@@mimi-consent@@${JSON.stringify(request)}\n`);
     // On timeout the desktop app is told to take the dialog down, so no stale question stays on screen.
     const cancel = () => this.write(`@@mimi-consent-cancel@@${JSON.stringify({ id: request.id })}\n`);
@@ -243,13 +289,15 @@ export class StdioConsentPrompt implements ConsentPrompt {
     while (true) {
       const line = await this.lines.next(this.timeoutMs, signal);
       if (line === undefined) return false;
-      let reply: { type?: string; id?: string; allow?: boolean };
+      let reply: { type?: string; id?: string; allow?: boolean; remember?: boolean };
       try {
         reply = JSON.parse(line) as typeof reply;
       } catch {
         continue;
       }
-      if (reply.type === 'consent-response' && reply.id === request.id) return reply.allow === true;
+      if (reply.type === 'consent-response' && reply.id === request.id) {
+        return reply.allow === true && (reply.remember === true ? 'remember' : true);
+      }
     }
   }
 }
@@ -265,6 +313,20 @@ function run(file: string, args: string[], env: NodeJS.ProcessEnv, signal?: Abor
 }
 
 function question(request: ConsentRequest): string {
+  if (request.job) {
+    const hours = Math.round((request.job.minutes / 60) * 10) / 10;
+    return [
+      'ให้ Mimi เขียนโค้ดงานนี้เองโดยไม่ถามทีละครั้ง?',
+      '',
+      `งาน: ${request.job.title}`,
+      `โฟลเดอร์: ${request.job.folder}`,
+      `นานไม่เกิน ${hours} ชั่วโมง`,
+      '',
+      'ระหว่างนี้ Mimi จะสร้างและแก้ไฟล์ในโฟลเดอร์นี้ รันคำสั่ง และ git commit ได้โดยไม่ถาม',
+      'คำเตือน: คำสั่ง shell จำกัดให้อยู่ในโฟลเดอร์ไม่ได้ คำสั่งทำได้ทุกอย่างเท่าที่บัญชีผู้ใช้ของคุณทำได้',
+      'การส่งเมล เรื่องเงิน และรหัสลับยังถามทุกครั้ง หยุดงานได้จากไอคอน Mimi ที่ถาดระบบ',
+    ].join('\n');
+  }
   const who = request.agent ? `\nจาก agent: ${request.agent}` : '';
   return `Mimi ขอทำสิ่งนี้บนเครื่องนี้:\n\n${request.summary}\n\nเครื่องมือ: ${request.tool} (${request.risk})${who}`;
 }

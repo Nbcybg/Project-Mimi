@@ -53,19 +53,13 @@ test('a result for the call also closes its question; one the PC never closes st
   assert.equal(hub.pendingConsents().length, 1, 'still listed during the grace period');
 });
 
-test('the call tells the PC agent which chat approval already covers it', () => {
+test('the call carries no claim about what the user approved: the PC asks for itself', () => {
   const hub = new PcHub();
-  const sent: Array<{ granted?: string }> = [];
+  const sent: Array<Record<string, unknown>> = [];
   const link = { send: (data: string) => sent.push(JSON.parse(data)), close() {} };
   hub.attach(link, { type: 'hello', role: 'pc', token: 't', allowedDirs: [], tools: ['write_file'] });
-  const context = { traceId: 't', thread: 's-1', agent: 'mimi', allowedDirs: [] };
-  void hub.execute('write_file', {}, context).catch(() => {});
-  hub.grantFor = () => 'always';
-  void hub.execute('write_file', {}, context).catch(() => {});
-  hub.grantFor = () => {
-    throw new Error('boom');
-  };
-  void hub.execute('write_file', {}, context).catch(() => {});
-  assert.deepEqual(sent.map((request) => request.granted), [undefined, 'always', undefined]);
+  void hub.execute('write_file', {}, { traceId: 't', thread: 's-1', agent: 'mimi', allowedDirs: [] }).catch(() => {});
+  assert.equal(sent.length, 1);
+  assert.equal('granted' in sent[0]!, false);
   hub.detach(link); // fails the open calls so their timers do not keep the process alive
 });

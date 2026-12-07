@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { embedMany, generateText } from 'ai';
-import type { AgentEvent, CalendarChangeView, ConnectorRuntime, HistoryMessage, Notification, TeamTaskView, ToolContext, WorkflowRunResult } from '@mimi/shared';
+import type { AgentEvent, CalendarChangeView, CodeJobView, ConnectorRuntime, HistoryMessage, Notification, TeamTaskView, ToolContext, WorkflowRunResult } from '@mimi/shared';
 import { type AgentDefinition, AgentCatalog, saveAgent, shellPolicyOf } from './agents/loader.ts';
 import type { AppSettings } from './app/app-settings.ts';
 import { SecretStore } from './app/secrets.ts';
@@ -17,7 +17,18 @@ import {
   PROMPTS,
 } from './chat/attachments.ts';
 import { ToolFileExecutor } from './chat/tool-files.ts';
+import { codeExtensionNames, codeExtensionTools } from './chat/code-extensions.ts';
 import { ChatStore, type Session } from './chat/chat-store.ts';
+import { CodeSessionStore } from './chat/code-session-store.ts';
+import { WorkFolders } from './chat/work-folders.ts';
+import { CodeReports } from './chat/code-reports.ts';
+import { CodeOrchestrator } from './chat/code-orchestrator.ts';
+import { createCodeChatTools } from './chat/code-chat-tools.ts';
+import { CodeJobs } from './chat/code-jobs.ts';
+import { type CodeJob, CodeJobStore } from './chat/code-job-store.ts';
+import { codeAgentName } from './chat/code-session-agent.ts';
+import { resolveModelName } from './providers/routing.ts';
+import { PlanFiles } from './chat/plan-files.ts';
 import { ChatEngine } from './chat/engine.ts';
 import { ConnectorRegistry } from './connectors/registry.ts';
 import { ConnectorRuntimeImpl } from './connectors/runtime.ts';
@@ -94,6 +105,7 @@ import { createBrowserSecretTools } from './tools/browser-secret-tools.ts';
 import { MailWatch } from './notify/mail-watch.ts';
 import { ToolPool } from './tools/pool.ts';
 import { McpHub } from './mcp/hub.ts';
+import { createExtensionTools } from './mcp/registry-tools.ts';
 import { ToolStore } from './tools/tool-store.ts';
 import { UsageLogger } from './usage/logger.ts';
 import { resumeWorkflow, type ResumeOutcome, type RunOptions, runWorkflow as runWorkflowNodes, runWorkflowNode, triggerItems, WorkflowState, type WorkflowRunnerDeps } from './workflows/runner.ts';
@@ -200,6 +212,17 @@ export interface Core {
   models: ModelService;
   memory: MemoryStore;
   chats: ChatStore;
+  /** The coding sessions of the Workspace window (not chats). */
+  codeSessions: CodeSessionStore;
+  /** The folders of coding work, on whichever computer the code tools run. */
+  workFolders: WorkFolders;
+  /** Coding work a chat hands out, and its reports. */
+  code: CodeOrchestrator;
+  /** Unattended coding jobs. */
+  codeJobs: CodeJobs;
+  jobView: (job: CodeJob) => CodeJobView;
+  /** The plan files of Code sessions. */
+  planFiles: PlanFiles;
   /** Runs a message sent to a chat: session, attachments, who answers whom. */
   engine: ChatEngine;
   status: StatusStore;
@@ -215,6 +238,8 @@ export interface Core {
   skills(): Skill[];
   /** The same without the MCP ones: the names that are the user's own (or ship with the app). */
   localSkills(): Skill[];
+  /** The MCP servers, custom tools, plugins and skills a coding session may use now. */
+  codeExtensions(): { extensions: string[]; skills: string[] };
   /** Skills MCP servers offer, and the user's approvals of them. */
   mcpSkills: McpSkillStore;
   /** Lifecycle hooks (`user/hooks.json`): the management screen reads and replaces the whole list. */
@@ -425,6 +450,9 @@ export async function createCore(
   const memory = new MemoryStore(db, { profileMaxChars: settings.memory.profile_max_chars });
   const agents = new AgentCatalog(config.agentsDir);
   const chats = new ChatStore(db);
+  const codeSessions = new CodeSessionStore(db);
+  const workFolders = new WorkFolders({ ...(options.pc ? { pc: options.pc } : {}), localPcTools: config.localPcTools, allowedDirs: config.allowedDirs, projectRoots: config.projectRoots });
+  const planFiles = new PlanFiles(config.planDir);
   const status = new StatusStore(db);
   const memos = new MemoStore(db);
   const wardrobe = new WardrobeStore(config.wardrobeDir, () => agents.allNames());
@@ -679,6 +707,7 @@ export async function createCore(
   };
 
   const tools = createToolRegistry({
+    planWrite: { files: planFiles, sessions: codeSessions },
     mail: () => mailWatch,
     notifyUser,
     gallery,
@@ -793,6 +822,43 @@ export async function createCore(
     const item = notifications.add(notification);
     // A muted agent still lands in the inbox, but no live toast, chime or push.
     if (!notifications.muted(notification.agent)) listeners.notification?.({ ...notification, id: item.id });
+  };
+  const codeReports: CodeReports = new CodeReports({
+    chats,
+    messages,
+    busy: (chatId): boolean => code.host?.chatBusy(chatId) ?? false,
+    changed: (chatId) => listeners.chatChanged?.(chatId),
+    notify: (chatId, agent, title, body) => notify({ kind: 'message', title, body, agent, ...(chatId !== undefined ? { chatId } : {}) }),
+  });
+  const code: CodeOrchestrator = new CodeOrchestrator(codeSessions, codeReports);
+  const codeJobStore: CodeJobStore = new CodeJobStore(db);
+  const codeJobs: CodeJobs = new CodeJobs({
+    store: codeJobStore,
+    sessions: codeSessions,
+    reports: codeReports,
+    pc: options.pc,
+    allowedDirs: config.allowedDirs,
+    usageOf: (agent) => usage.totalsOf(agent),
+    host: () => code.host,
+  });
+  const jobView = (job: CodeJob): CodeJobView => {
+    const spent = codeJobs.spent(job);
+    return {
+      id: job.id,
+      title: job.title,
+      folder: job.folder,
+      state: job.state,
+      phase: job.phase,
+      reason: job.reason,
+      round: job.progress.round,
+      tokens: spent.tokens,
+      maxTokens: job.spec.maxTokens,
+      costUsd: spent.costUsd,
+      maxUsd: job.spec.maxUsd,
+      codeId: job.progress.coderId,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+    };
   };
   // A broken agent file is skipped, so the person has to be told which one and why.
   agents.reportTo(({ name, message }) => {
@@ -937,6 +1003,8 @@ export async function createCore(
     alwaysSave: (grants) => options.app?.setPermissionGrants(grants),
     // A peer's objection is a hard stop, not model advice: even an "always allow" grant fails.
     blocked: (traceId) => teamBoard.pendingCount(traceId) > 0,
+    // Only the threads of Code sessions are looked up (their names start with "code-").
+    sessionMode: (thread) => (thread.startsWith('code-') ? codeSessions.byThread(thread)?.mode : undefined),
   });
   // Lifecycle hooks (`user/hooks.json`): the user's own code at the fixed moments of an agent's
   // life. mcp hooks call a tool of a connected MCP server; failures are noted, never fatal.
@@ -1279,13 +1347,51 @@ export async function createCore(
               .map((name) => toolPool.get(name))
               .filter((tool): tool is NonNullable<typeof tool> => tool !== undefined)
           : [];
+      // Coding work is handed out by the default agent, in a chat with the user, where it can report back.
+      const codeChat =
+        !confined && agent.name === defaultAgentName() && (options.app?.coding.chat ?? true) && chats.sessionByThread(runInput.thread ?? '') !== undefined
+          ? createCodeChatTools({
+              sessions: codeSessions,
+              chats,
+              messages,
+              folders: workFolders,
+              orchestrator: code,
+              plans: planFiles,
+              usageOf: (session) => usage.totalsOf(codeAgentName(session.id)),
+              checkModel: (model) => void registry.info(resolveModelName(model, options.app?.presets ?? {})),
+              maxMode: () => options.app?.coding.maxMode ?? 'build',
+              favourites: () => options.app?.coding.models ?? [],
+              jobs: codeJobs,
+              priceKnown: (model) => {
+                try {
+                  return registry.info(resolveModelName(model || (options.app?.defaults.model ?? settings.model), options.app?.presets ?? {})).cost !== null;
+                } catch {
+                  return false;
+                }
+              },
+            })
+          : [];
       return [
+        ...codeChat,
         ...shares,
         ...taskTools,
         ...overseer,
         ...overseerCapabilities,
         ...workTools,
         ...(own.length > 0 ? ownSkillTools(agent, own, powers) : []),
+        // A coding session (the only agent with this list): the user's extensions, and search and install when they typed the message.
+        ...(agent.extensions ? codeExtensionTools({ tools: toolPool, nodes: customNodes }, agent.extensions) : []),
+        ...(agent.extensions && runInput.userWords !== undefined
+          ? createExtensionTools({
+              hub: mcp,
+              userWords: runInput.userWords,
+              changed: () => {
+                listeners.toolsChanged?.();
+                listeners.skillsChanged?.();
+              },
+              ...(options.connectorFetch ? { fetchFn: options.connectorFetch } : {}),
+            })
+          : []),
         ...flows,
         ...authoring,
       ];
@@ -1838,15 +1944,17 @@ export async function createCore(
    * shell, the agent's own or the one a command-line runtime brings.
    */
   function ownSkillTools(agent: AgentDefinition, own: Skill[], powers: boolean): ToolDefinition[] {
+    // A coding session has a shell, and the user decided the skills they added or approved may be used there.
+    const reviewed = agent.extensions !== undefined;
     const hasShell = powers || agent.tools.flatMap((name) => mcp.expand(name) ?? [name]).some((name) => toolPool.get(name)?.risk === 'shell');
     const remote = {
       refuse: (skill: Skill): string | undefined =>
-        skill.remote?.untrusted && hasShell
+        skill.remote?.untrusted && hasShell && !reviewed
           ? `E-PERMISSION: skill "${skill.name}" comes from MCP server "${skill.remote.server}" (third-party content), and "${agent.name}" has a shell. Give the skill to an agent without a shell, or mark the server as not carrying third-party content if you run it yourself.`
           : undefined,
     };
-    const use = createUseSkillTool(own, runSkill, remote);
-    const thirdParty = own.some((skill) => skill.remote?.untrusted) && !hasShell;
+    const use = createUseSkillTool(own, (skill, input, context) => runSkill(skill, input, context, agent), remote);
+    const thirdParty = own.some((skill) => skill.remote?.untrusted) && !hasShell && !reviewed;
     return [
       thirdParty ? { ...(use as ToolDefinition), untrustedInput: true } : (use as ToolDefinition),
       createSkillFileTool(own, remote) as ToolDefinition,
@@ -1857,10 +1965,12 @@ export async function createCore(
    * A skill with its own model runs as a separate job: the skill's instructions are the
    * system prompt, the model and tools are the skill's, and only the result comes back.
    */
-  const runSkill: SkillRunner = async (skill, input, context) => {
-    const owner = agents.get(context.agent);
+  const runSkill = async (skill: Skill, input: string, context: Parameters<SkillRunner>[2], caller?: AgentDefinition): Promise<string> => {
+    // A coding session's agent is not on disk, so it comes with the call.
+    const owner = caller ?? agents.get(context.agent);
     const worker = {
       ...owner,
+      extensions: undefined,
       systemPrompt: await skillInstructions(skill, context.signal),
       models: { ...owner.models, model: skill.model },
       // A skill that runs as its own job reads its own bundled files through the registry's
@@ -2155,6 +2265,7 @@ export async function createCore(
     skills: (agent) => skillsOf(agent),
     hooks,
     language: () => options.app?.ui['mimi.lang'],
+    modelFor: (chatId) => options.app?.ui[`mimi.chat.${chatId}.model`],
     get idleMs() {
       return sessionIdleMs();
     },
@@ -2214,6 +2325,12 @@ export async function createCore(
     models,
     memory,
     chats,
+    codeSessions,
+    workFolders,
+    codeJobs,
+    jobView,
+    code,
+    planFiles,
     engine,
     status,
     memos,
@@ -2223,6 +2340,11 @@ export async function createCore(
     attachments,
     skills: currentSkills,
     localSkills,
+    codeExtensions: () => ({
+      extensions: codeExtensionNames({ tools: toolPool, nodes: customNodes }),
+      // A skill that runs as its own job with tools would act outside the session's mode: not given.
+      skills: currentSkills().filter((skill) => !(skill.model && skill.tools.length > 0)).map((skill) => skill.name),
+    }),
     mcpSkills: mcpSkills!,
     hooks,
     forgetBrowserProfile,
@@ -2340,6 +2462,8 @@ export async function createCore(
       calendarSync.stop();
       await calendarSync.idle();
       workflowQueue.close();
+      codeJobs.shutdown();
+      codeReports.close();
       clearInterval(mcpHealthTimer);
       await mcp.close();
       closed = true;

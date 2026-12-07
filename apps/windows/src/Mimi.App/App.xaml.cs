@@ -173,6 +173,10 @@ public sealed partial class App : Application
         LoadPalette();
         vault = new SessionVault(folders.Session);
         Session = new MimiSession(http, ui, Version);
+        // The Code sessions of the Workspace window follow the connection whether or not that window is open.
+        codeBoard = new CodeSessionBoard(Session);
+        codeChat = new CodeChat(Session);
+        Controls.CardControl.OpenCodeSession = ShowCodeSession;
         Images = new Images(() => Session.Api);
         toasts = new Toasts();
         toasts.Opened += chatId => ui.Post(() =>
@@ -185,10 +189,12 @@ public sealed partial class App : Application
         push.Start();
         pc = new PcAgentHost(PcLaunch);
         pc.StatusChanged += _ => ui.Post(RefreshTray);
-        consents = new ConsentQueue(AskConsent, () => Win32.DismissAsk(Loc.T(ConsentTitle)), (id, allow) => pc.Answer(id, allow));
+        consents = new ConsentQueue(AskConsent, () => Win32.DismissAsk(Loc.T(ConsentTitle)), (id, said) => pc.Answer(id, said));
         pc.Consent += request => ui.Post(() => consents.Add(request));
         // From the agent's reader thread, not the UI thread: the UI thread is the one stuck inside the box.
         pc.ConsentCancelled += id => consents.Cancel(id);
+        pc.JobsChanged += () => ui.Post(RefreshTray);
+        pc.RememberedChanged += () => ui.Post(RefreshTray);
 
         window = new MainWindow(this);
         Session.AttentionChanged += () => ui.Post(window.RefreshAttention);
@@ -284,6 +290,7 @@ public sealed partial class App : Application
         var settings = managed[Page.MimiSettings];
         settings.AddSection("account", SettingsSections.Account(this));
         settings.AddSection("appearance", SettingsSections.Appearance(this));
+        settings.AddSectionBelow("defaults", SettingsSections.Coding(this));
         settings.AddSectionBelow("defaults", SettingsSections.HubShortcut(this));
         settings.AddSection("system", settingsView);
         settings.MenuLead = () => Loc.T("app.press_save_after_editing_app_v", ("version", Version), ("server", (Session.Server is null ? "" : Loc.T("common.api_server", ("coreApi", Session.CoreApi)))));
@@ -354,29 +361,55 @@ public sealed partial class App : Application
         if (sender is not MenuFlyout menu) return;
         menu.Items.Clear();
         var target = menu.Target ?? FocusManager.GetFocusedElement() as FrameworkElement;
-        var selected = "";
-        Action? cut = null;
-        Action? paste = null;
-        Action? selectAll = null;
         switch (target)
         {
             case TextBox box:
-                selected = box.SelectedText;
-                cut = box.CutSelectionToClipboard;
-                paste = box.PasteFromClipboard;
-                selectAll = box.SelectAll;
-                break;
+                AddInputItems(menu,
+                    TextContextMenu.ForInput(secret: false, box.IsReadOnly, box.SelectionLength > 0, box.Text.Length > 0, box.CanUndo, box.CanRedo),
+                    action =>
+                    {
+                        switch (action)
+                        {
+                            case TextAction.Undo: box.Undo(); break;
+                            case TextAction.Redo: box.Redo(); break;
+                            case TextAction.Cut: box.CutSelectionToClipboard(); break;
+                            case TextAction.Copy: box.CopySelectionToClipboard(); break;
+                            case TextAction.Paste: box.PasteFromClipboard(); break;
+                            case TextAction.SelectAll: box.SelectAll(); break;
+                        }
+                    });
+                return;
             case PasswordBox password: // never offer Copy/Cut of a secret, but pasting works
-                paste = password.PasteFromClipboard;
-                selectAll = password.SelectAll;
-                break;
+                AddInputItems(menu,
+                    TextContextMenu.ForInput(secret: true, readOnly: false, hasSelection: false, password.Password.Length > 0, canUndo: false, canRedo: false),
+                    action =>
+                    {
+                        if (action is TextAction.Paste) password.PasteFromClipboard();
+                        else password.SelectAll();
+                    });
+                return;
             case RichEditBox rich:
                 var range = rich.TextDocument.Selection;
-                selected = range.Text;
-                cut = () => range.Cut();
-                paste = () => range.Paste(0); // TextSetOptions.None
-                selectAll = () => range.SetRange(0, range.StoryLength);
-                break;
+                AddInputItems(menu,
+                    TextContextMenu.ForInput(secret: false, rich.IsReadOnly, range.Length != 0, hasText: true, rich.TextDocument.CanUndo(), rich.TextDocument.CanRedo()),
+                    action =>
+                    {
+                        switch (action)
+                        {
+                            case TextAction.Undo: rich.TextDocument.Undo(); break;
+                            case TextAction.Redo: rich.TextDocument.Redo(); break;
+                            case TextAction.Cut: range.Cut(); break;
+                            case TextAction.Copy: range.Copy(); break;
+                            case TextAction.Paste: range.Paste(0); break; // TextSetOptions.None
+                            case TextAction.SelectAll: range.SetRange(0, int.MaxValue); break;
+                        }
+                    });
+                return;
+        }
+        var selected = "";
+        Action? selectAll = null;
+        switch (target)
+        {
             case TextBlock block when block.IsTextSelectionEnabled:
                 selected = block.SelectedText;
                 selectAll = block.SelectAll;
@@ -386,18 +419,29 @@ public sealed partial class App : Application
                 selectAll = richBlock.SelectAll;
                 break;
         }
-        if (selected.Length > 0)
-        {
-            menu.Items.Add(TextMenuItem(Loc.Key("common.copy"), () =>
-            {
-                if (target is RichEditBox rich) rich.TextDocument.Selection.Copy();
-                else PutOnClipboard(selected);
-            }));
-            if (cut is not null) menu.Items.Add(TextMenuItem(Loc.Key("common.cut"), cut));
-        }
-        if (paste is not null) menu.Items.Add(TextMenuItem(Loc.Key("common.paste"), paste));
+        if (selected.Length > 0) menu.Items.Add(TextMenuItem(Loc.Key("common.copy"), () => PutOnClipboard(selected)));
         if (selectAll is not null) menu.Items.Add(TextMenuItem(Loc.Key("common.select_all"), selectAll));
         if (menu.Items.Count == 0) menu.Hide(); // labels with no selection: no menu at all
+    }
+
+    private static void AddInputItems(MenuFlyout menu, IReadOnlyList<(TextAction Action, bool Enabled)> items, Action<TextAction> run)
+    {
+        foreach (var (action, enabled) in items)
+        {
+            // A line between undo / redo, the clipboard, and select all.
+            if (menu.Items.Count > 0 && (action is TextAction.SelectAll || (action is TextAction.Cut && menu.Items.Count == 2))) menu.Items.Add(new MenuFlyoutSeparator());
+            var item = TextMenuItem(action switch
+            {
+                TextAction.Undo => Loc.Key("common.undo"),
+                TextAction.Redo => Loc.Key("common.redo"),
+                TextAction.Cut => Loc.Key("common.cut"),
+                TextAction.Copy => Loc.Key("common.copy"),
+                TextAction.Paste => Loc.Key("common.paste"),
+                _ => Loc.Key("common.select_all"),
+            }, () => run(action));
+            item.IsEnabled = enabled;
+            menu.Items.Add(item);
+        }
     }
 
     private static MenuFlyoutItem TextMenuItem(TextKey key, Action action)
@@ -749,6 +793,7 @@ public sealed partial class App : Application
             return;
         }
         if (window.CurrentPage == Page.Chat) chat.Close();
+        chatView.CloseSettings();
         chatList.Refresh();
         window.Show(Page.Chats);
         ApplyTheme();
@@ -771,6 +816,12 @@ public sealed partial class App : Application
                 if (HoldForUnsaved(Back)) return;
                 ShowManage(Page.Workflows);
                 managed[Page.Workflows].Refresh();
+                break;
+            case Page.Chat when chatView.SettingsBack():
+                // from the chat's settings page, one step back towards the chat
+                break;
+            case Page.Hub when managed[Page.Hub].Back():
+                // from a part of the hub to its cards (narrow window)
                 break;
             case Page.MimiSettings when managed[Page.MimiSettings].Back():
                 // from a page of the settings to the list of cards
@@ -936,6 +987,8 @@ public sealed partial class App : Application
     }
 
     private Workspace? workspace;
+    private CodeSessionBoard codeBoard = null!;
+    private CodeChat codeChat = null!;
 
     /// <summary>The Workspace window: files, a browser and a terminal (packages/desktop/workspace.cjs).</summary>
     internal void ShowWorkspace()
@@ -944,10 +997,23 @@ public sealed partial class App : Application
         {
             // The real-browser mode of the Workspace pane keeps its own profile per account (SessionVault).
             workspace = new Workspace(Config, () => SaveConfig(later: true), SendToChat,
-                () => folders.WorkspaceBrowserDir(Config.Server, current?.Username ?? "local"));
+                () => folders.WorkspaceBrowserDir(Config.Server, current?.Username ?? "local"), lookups,
+                tab =>
+                {
+                    ShowHub(tab);
+                    window.Activate();
+                },
+                codeBoard, codeChat);
             workspace.Closed += (_, _) => workspace = null;
         }
         workspace.Activate();
+    }
+
+    /// <summary>The Workspace window with one coding session open.</summary>
+    internal void ShowCodeSession(long id)
+    {
+        ShowWorkspace();
+        workspace?.OpenCode(id);
     }
 
     /// <summary>
@@ -1177,7 +1243,7 @@ public sealed partial class App : Application
     internal void OpenAgentBrowser()
     {
         if (current is null || Config.Server.Length == 0) return;
-        var engine = Environment.GetEnvironmentVariable("MIMI_BROWSER_ENGINE") ?? "";
+        var engine = AgentBrowser.Engine(Environment.GetEnvironmentVariable("MIMI_BROWSER_ENGINE"), File.Exists(Path.Combine(AppContext.BaseDirectory, "geckodriver.exe")), Environment.GetEnvironmentVariable, File.Exists);
         var browser = AgentBrowser.Find(engine, Environment.GetEnvironmentVariable, File.Exists);
         if (browser is null)
         {
@@ -1219,6 +1285,21 @@ public sealed partial class App : Application
             await File.WriteAllBytesAsync(target, bytes);
             DownloadedFiles.MarkFromInternet(target);
             Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        }
+        catch (Exception error)
+        {
+            chat.Error = Loc.T("app.could_not_open", ("name", file.Name), ("message", error.Message));
+        }
+    }
+
+    internal void ShowChatError(string text) => chat.Error = text;
+
+    /// <summary>"Save as" from the picture viewer or under a player.</summary>
+    internal async Task SaveAs(FileItem file)
+    {
+        try
+        {
+            await SaveChatFile(file, DownloadedFiles.SafeName(file.Name));
         }
         catch (Exception error)
         {
@@ -1281,7 +1362,8 @@ public sealed partial class App : Application
             folders.AgentBrowserDir(Config.Server, current.Username),
             Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value, StringComparer.OrdinalIgnoreCase),
             File.Exists(gecko) ? gecko : null,
-            Environment.GetEnvironmentVariable("MIMI_BROWSER_ENGINE"));
+            AgentBrowser.Engine(Environment.GetEnvironmentVariable("MIMI_BROWSER_ENGINE"), File.Exists(gecko), Environment.GetEnvironmentVariable, File.Exists),
+            Path.Combine(folders.Root, "pc-allowed.json"));
         return new PcAgentHost.Launch(node, entry, current.Token, env);
     }
 
@@ -1354,15 +1436,35 @@ public sealed partial class App : Application
     private bool installingBrowserLendingHost;
 
     /// <summary>The PC agent asks before it changes something on this computer (one box at a time: ConsentQueue).</summary>
-    private bool AskConsent(ConsentRequest request)
+    private ConsentAnswer AskConsent(ConsentRequest request)
     {
+        // The one question that lets a coding job work unattended: it says what that allows and what it cannot limit.
+        if (request.Job is { } job)
+        {
+            return Win32.Ask(Loc.T(ConsentTitle), Loc.T("app.job_consent",
+                ("title", job.Title),
+                ("folder", job.Folder),
+                ("hours", Math.Round(job.Minutes / 60.0, 1).ToString(System.Globalization.CultureInfo.CurrentCulture))));
+        }
         var who = request.Agent.Length > 0 ? $"\n{Loc.T("app.from_agent", ("agent", request.Agent))}" : "";
         // "No" is the default button (Win32.Ask): this box takes the focus while the person may be typing
         // somewhere else, and a stray Enter must not let anything happen on this computer.
-        return Win32.Ask(
+        var text = $"{(request.Summary.Length > 0 ? request.Summary : Loc.T("app.mimi_wants_to_use_on_this", ("tool", request.Tool)))}\n\n{Loc.T("common.tool")}: {request.Tool} ({(request.Risk.Length > 0 ? request.Risk : "write")}){who}\n" +
+            Loc.T("app.this_request_comes_from_mimi_on");
+        if (request.Remember is not { } remember) return Win32.Ask(Loc.T(ConsentTitle), text);
+        var command = remember.Kind == "command";
+        var (yes, ticked) = Win32.AskWithTick(
             Loc.T(ConsentTitle),
-            $"{(request.Summary.Length > 0 ? request.Summary : Loc.T("app.mimi_wants_to_use_on_this", ("tool", request.Tool)))}\n\n{Loc.T("common.tool")}: {request.Tool} ({(request.Risk.Length > 0 ? request.Risk : "write")}){who}\n" +
-            Loc.T("app.this_request_comes_from_mimi_on"));
+            $"{text}\n\n{(command ? Loc.T("app.consent_remember_note_command") : Loc.T("app.consent_remember_note_file"))}",
+            command ? Loc.T("app.consent_remember_command", ("folder", remember.Target)) : Loc.T("app.consent_remember_file", ("file", remember.Target)));
+        return new ConsentAnswer(yes, ticked);
+    }
+
+    /// <summary>A command or path as one line of a menu ("&amp;" would be read as a shortcut key).</summary>
+    private static string MenuLine(string text)
+    {
+        var line = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return (line.Length > 60 ? $"{line[..28]}…{line[^30..]}" : line).Replace("&", "&&");
     }
 
     internal async Task SetPcAgent(bool enabled)
@@ -1515,6 +1617,19 @@ public sealed partial class App : Application
         items.Add(new TrayItem(Loc.T("common.let_mimi_use_this_computer_pc"), () => ui.Post(() => _ = SetPcAgent(!Config.PcAgent.Enabled)), Checked: Config.PcAgent.Enabled));
         items.Add(new TrayItem(Loc.T("app.status", ("pcStatus", PcStatus)), Enabled: false));
         items.Add(new TrayItem(Loc.T("common.allow_running_commands_on_this_computer"), () => ui.Post(() => _ = SetPcShell(!Config.PcAgent.Shell)), Checked: Config.PcAgent.Shell, Enabled: Config.PcAgent.Enabled));
+        // The stop button of unattended jobs: it goes straight to the PC agent, whatever the server says.
+        foreach (var job in pc.Jobs)
+        {
+            items.Add(new TrayItem(Loc.T("app.tray_stop_job", ("title", job.Title)), () => ui.Post(() => pc.StopJob(job.JobId))));
+        }
+        if (pc.Remembered is { Count: > 0 } allowed)
+        {
+            items.Add(new TrayItem(Loc.T("app.tray_remembered", ("count", allowed.Count)), Children: [
+                .. allowed.Select(entry => new TrayItem(Loc.T("app.tray_forget_one", ("target", MenuLine(entry.Target))), () => ui.Post(() => pc.Forget(entry.Id)))),
+                TrayItem.Separator,
+                new TrayItem(Loc.T("app.tray_forget_all"), () => ui.Post(() => pc.Forget(null))),
+            ]));
+        }
         items.Add(new TrayItem(Loc.T("common.automatic_sign_out"), Children: AppConfig.LockChoices.Select(minutes => new TrayItem(
             minutes == 0 ? Loc.T("common.off") : Loc.T("common.after_minutes_idle", ("minutes", minutes)),
             () => ui.Post(() =>

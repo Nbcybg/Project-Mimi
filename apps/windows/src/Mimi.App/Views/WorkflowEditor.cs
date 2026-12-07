@@ -29,7 +29,7 @@ namespace Mimi.App.Views;
 /// </summary>
 internal sealed partial class WorkflowEditor : UserControl
 {
-    private const double CardWidth = 200;
+    private const double CardWidth = 124;
     private readonly MimiSession session;
     private readonly Lookups lookups;
     // The graph keeps its own coordinates: mirroring it would flip every saved position.
@@ -73,6 +73,7 @@ internal sealed partial class WorkflowEditor : UserControl
         this.session = session;
         this.lookups = lookups;
         AutomationProperties.SetAutomationId(this, "WorkflowEditor");
+        canvas.Children.Add(dots);
         canvas.Children.Add(noteLayer);
         canvas.Children.Add(linkLayer);
         canvas.Children.Add(nodeLayer);
@@ -93,63 +94,21 @@ internal sealed partial class WorkflowEditor : UserControl
         canvas.PointerReleased += OnCanvasReleased;
         canvas.Tapped += (_, e) =>
         {
-            if (ReferenceEquals(e.OriginalSource, canvas)) Select(null);
+            if (!ReferenceEquals(e.OriginalSource, canvas)) return;
+            settingsOpen = false;
+            libraryOpen = false;
+            Select(null);
         };
 
-        var toolbar = new Grid { Padding = new Thickness(10, 6, 10, 6), ColumnSpacing = 6, Background = Theme.Brush("Panel"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.Children.Add(heading);
-        var add = new DropDownButton { Content = Loc.T("flow.add_node"), FontSize = 12.5, CornerRadius = new CornerRadius(8) };
-        AutomationProperties.SetAutomationId(add, "AddNode");
-        var addMenu = new MenuFlyout();
-        addMenu.Opening += (_, _) => FillAddMenu(addMenu);
-        add.Flyout = addMenu;
-        // A glyph is what the eye reads; a screen reader needs the words.
-        Button Glyph(string glyph, Action act, string id, string name, string tip)
-        {
-            var button = Ui.Button(glyph, act, "ghost", id, tip);
-            AutomationProperties.SetName(button, name);
-            return button;
-        }
-        var tools = Ui.Row(4,
-            Glyph("↶", Undo, "UndoWorkflow", Loc.T("common.undo"), Loc.T("flow.undo_ctrl_z")),
-            Glyph("↷", Redo, "RedoWorkflow", Loc.T("flow.redo"), Loc.T("flow.redo_ctrl_y")),
-            Glyph("📝", AddNote, "AddNote", Loc.T("flow.add_a_note"), Loc.T("flow.add_a_note")),
-            add,
-            Ui.Button(Loc.T("common.save"), () => _ = Save(), "pri", "SaveWorkflow"),
-            Ui.Button(Loc.T("flow.run"), () => _ = Run(), id: "RunWorkflow", tip: Loc.T("flow.save_then_run_with_the_typed")),
-            More());
-        Grid.SetColumn(tools, 1);
-        toolbar.Children.Add(tools);
-
-        var bottom = new Border
-        {
-            Background = Theme.Brush("Panel"),
-            BorderBrush = Theme.Brush("Line"),
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Child = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12, 10, 12, 12) },
-        };
-        var root = new Grid();
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 160 });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MaxHeight = 520 });
-        var statusBar = new Border { Child = status, Padding = new Thickness(12, 2, 12, 2) };
-        Grid.SetRow(statusBar, 1);
-        Grid.SetRow(scroller, 2);
-        Grid.SetRow(bottom, 3);
-        root.Children.Add(toolbar);
-        root.Children.Add(statusBar);
-        root.Children.Add(scroller);
-        root.Children.Add(bottom);
-        Content = root;
+        BuildShell();
 
         session.Raw += OnRaw;
         Shortcuts();
         Theme.Changed += () =>
         {
-            scroller.Background = Theme.Brush("Bg");
+            PaintShell();
+            FillQuickRail();
+            FillLibrary();
             Redraw();
         };
     }
@@ -162,8 +121,16 @@ internal sealed partial class WorkflowEditor : UserControl
         switch (type)
         {
             case "workflows":
+                var first = nodeTypes.Count == 0;
                 nodeTypes = json.A("nodeTypes").Select(item => item.Clone()).ToList();
                 pool = json.A("pool").Select(item => item.Clone()).ToList();
+                // The same message answers every save: only the first one has anything new to draw (a redraw would
+                // take the focus from a note being written).
+                if (!first || nodeTypes.Count == 0) break;
+                FillQuickRail();
+                FillLibrary();
+                // The cards drawn before the types arrived have no names or outputs yet.
+                if (draft is not null) Redraw();
                 break;
             case "tools" or "connector-connections":
                 if (json.At("connectors").ValueKind == JsonValueKind.Array) connectors = json.A("connectors").Select(item => item.Clone()).ToList();
@@ -189,19 +156,37 @@ internal sealed partial class WorkflowEditor : UserControl
         kept = FormChanges.Snapshot(draft.Workflow, "webhook");
         selected = null;
         selectedLink = null;
+        settingsOpen = false;
+        libraryOpen = false;
+        search.Text = "";
+        // A new workflow in an upright window goes down in steps, so all of it is in sight.
+        if (draft.IsNew && (XamlRoot?.Size.Width ?? 0) < WideFrom)
+        {
+            var step = 0;
+            foreach (var node in draft.NodeList)
+            {
+                WorkflowDraft.Move(node, 24 + step * 100, 40 + step * 150);
+                step++;
+            }
+            kept = FormChanges.Snapshot(draft.Workflow, "webhook");
+        }
         lastRun = default;
         optionCache.Clear();
         history.Reset(draft.Workflow);
         Status(draft.IsNew ? Loc.T("flow.new_workflow_set_its_display_name") : "", "Muted");
+        FillLibrary();
         Redraw();
         ShowPanel();
         scroller.ChangeView(0, 0, 1f, disableAnimation: true);
+        fitPending = true;
+        DispatcherQueue.TryEnqueue(ApplyFit);
     }
 
     private void Status(string text, string brush)
     {
         status.Text = text;
         status.Foreground = Theme.Brush(brush);
+        statusBar.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Dirty()
@@ -319,7 +304,7 @@ internal sealed partial class WorkflowEditor : UserControl
         return list;
     }
 
-    private static double CardHeight(int outputs) => Math.Max(62, 30 + outputs * 20);
+    private static double CardHeight(int outputs) => Math.Max(112, 30 + outputs * 20);
 
     private void Redraw()
     {
@@ -327,7 +312,6 @@ internal sealed partial class WorkflowEditor : UserControl
         cards.Clear();
         if (draft is null) return;
         Heading();
-        double width = 900, height = 600;
         foreach (var node in draft.NodeList)
         {
             var card = Card(node);
@@ -336,18 +320,9 @@ internal sealed partial class WorkflowEditor : UserControl
             Canvas.SetTop(card, y);
             nodeLayer.Children.Add(card);
             cards[WorkflowDraft.IdOf(node)] = card;
-            width = Math.Max(width, x + CardWidth + 300);
-            height = Math.Max(height, y + 300);
         }
         DrawNotes();
-        foreach (var note in draft.NoteList)
-        {
-            var (x, y) = NotePlace(note);
-            width = Math.Max(width, x + NoteSize(note).Width + 200);
-            height = Math.Max(height, y + NoteSize(note).Height + 200);
-        }
-        canvas.Width = width;
-        canvas.Height = height;
+        SizeCanvas();
         DrawLinks();
     }
 
@@ -359,14 +334,18 @@ internal sealed partial class WorkflowEditor : UserControl
         var outputs = Outputs(node);
         var trigger = WorkflowDraft.IsTrigger(type);
         var disabled = node["disabled"] is JsonValue off && off.GetValueKind() == JsonValueKind.True;
+        var chosen = id == selected;
+        var colour = ColourOf(GroupOf(type));
         var grid = new Grid { Width = CardWidth, Height = CardHeight(outputs.Count) };
-        var text = new StackPanel { Margin = new Thickness(14, 8, 26, 8), Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = spec?.S("label") is { Length: > 0 } typeLabel ? typeLabel : type, FontSize = 10.5, Foreground = Theme.Brush(trigger ? "Warn" : "Muted"), TextTrimming = TextTrimming.CharacterEllipsis });
-        var titleText = new TextBlock { Text = node.Str("title") is { Length: > 0 } title ? title : id, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), TextTrimming = TextTrimming.CharacterEllipsis };
+        var text = new StackPanel { Margin = new Thickness(10, 8, 10, 8), Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new FontIcon { Glyph = GlyphOf(type), FontSize = 30, Margin = new Thickness(0, 0, 0, 5), Foreground = chosen ? Theme.Brush("StrongInk") : new SolidColorBrush(colour) });
+        var titleText = new TextBlock { Text = node.Str("title") is { Length: > 0 } title ? title : id, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(chosen ? "StrongInk" : "Ink"), TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         // UI Automation sees text, not borders: the card is found by its title.
         AutomationProperties.SetAutomationId(titleText, $"node-{id}");
         text.Children.Add(titleText);
+        text.Children.Add(new TextBlock { Text = spec?.S("label") is { Length: > 0 } typeLabel ? typeLabel : type, FontSize = 10.5, Foreground = Theme.Brush(chosen ? "StrongInk" : "Muted"), TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
         grid.Children.Add(text);
+        ToolTipService.SetToolTip(text, titleText.Text);
         // The input dot (not on a trigger: nothing feeds it).
         if (!trigger)
         {
@@ -413,10 +392,10 @@ internal sealed partial class WorkflowEditor : UserControl
         var card = new Border
         {
             Child = grid,
-            Background = Theme.Brush(trigger ? "Raised" : "Panel"),
-            BorderBrush = Theme.Brush(id == selected ? "Accent" : trigger ? "Warn" : "Line"),
-            BorderThickness = new Thickness(id == selected ? 2 : 1),
-            CornerRadius = new CornerRadius(10),
+            Background = chosen ? Theme.Brush("Strong") : Tint(colour, 0.2),
+            BorderBrush = chosen ? Theme.Brush("Accent") : Tint(colour, 0.42),
+            BorderThickness = new Thickness(chosen ? 2 : 1),
+            CornerRadius = new CornerRadius(26),
             Opacity = disabled ? 0.5 : 1,
         };
         card.PointerPressed += (_, e) =>
@@ -526,7 +505,8 @@ internal sealed partial class WorkflowEditor : UserControl
                     if (!cards.ContainsKey(target)) continue;
                     var geometry = Curve(PortOf(from, output), InputOf(target));
                     var chosen = selectedLink is { } link && link.From == from && link.Output == output && link.To == target;
-                    var line = new Path { Data = geometry, Stroke = Theme.Brush(chosen ? "Accent" : output == "error" ? "Bad" : "LineStrong"), StrokeThickness = chosen ? 3 : 2 };
+                    var stroke = chosen ? Theme.Brush("Accent") : output == "error" ? Theme.Brush("Bad") : new SolidColorBrush(ColourOf(GroupOf(WorkflowDraft.TypeOf(node))));
+                    var line = new Path { Data = geometry, Stroke = stroke, StrokeThickness = chosen ? 4 : 2.5 };
                     // A wide see-through twin takes the clicks.
                     var hit = new Path { Data = Curve(PortOf(from, output), InputOf(target)), Stroke = new SolidColorBrush(Microsoft.UI.Colors.Transparent), StrokeThickness = 12 };
                     var (f, o, t) = (from, output, target);
@@ -543,8 +523,21 @@ internal sealed partial class WorkflowEditor : UserControl
                     hit.ContextFlyout = menu;
                     linkLayer.Children.Add(line);
                     linkLayer.Children.Add(hit);
+                    // While a card is being dragged the lines follow it; the buttons come back when it lands.
+                    if (dragging is null)
+                    {
+                        var (start, end) = (PortOf(from, output), InputOf(target));
+                        linkLayer.Children.Add(LinkButton(new Point((start.X + end.X) / 2, (start.Y + end.Y) / 2), f, o, t));
+                    }
                 }
             }
+        }
+        foreach (var node in draft.NodeList)
+        {
+            var from = WorkflowDraft.IdOf(node);
+            if (dragging is not null || !cards.ContainsKey(from) || WorkflowDraft.Targets(node).Any()) continue;
+            var outputs = Outputs(node);
+            if (outputs.Count == 1) linkLayer.Children.Add(NextButton(PortOf(from, outputs[0].Key), from));
         }
         if (rubber is not null) linkLayer.Children.Add(rubber);
     }
@@ -567,7 +560,7 @@ internal sealed partial class WorkflowEditor : UserControl
         {
             var left = Canvas.GetLeft(entry.Value);
             var top = Canvas.GetTop(entry.Value);
-            return at.X >= left && at.X <= left + CardWidth && at.Y >= top && at.Y <= top + Math.Max(62, entry.Value.ActualHeight);
+            return at.X >= left && at.X <= left + CardWidth && at.Y >= top && at.Y <= top + Math.Max(112, entry.Value.ActualHeight);
         }).Key;
         if (target is null) return;
         if (draft!.Link(link.From, link.Output, target))
@@ -601,8 +594,14 @@ internal sealed partial class WorkflowEditor : UserControl
     {
         selected = id;
         selectedLink = null;
+        if (id is not null)
+        {
+            settingsOpen = false;
+            libraryOpen = false;
+        }
         Redraw();
         ShowPanel();
+        if (id is not null && draft?.Node(id) is { } node && WorkflowDraft.Position(node) is { } place) Reveal(place.X, place.Y);
     }
 
     private void FillAddMenu(MenuFlyout menu)
@@ -614,27 +613,16 @@ internal sealed partial class WorkflowEditor : UserControl
             session.Send(ClientFrames.Simple("workflows-list"));
             return;
         }
-        var triggers = new MenuFlyoutSubItem { Text = Loc.T("flow.triggers") };
-        var ai = new MenuFlyoutSubItem { Text = Loc.T("flow.ai_menu") };
-        var data = new MenuFlyoutSubItem { Text = Loc.T("flow.data") };
-        var flow = new MenuFlyoutSubItem { Text = Loc.T("flow.branching_control") };
-        var files = new MenuFlyoutSubItem { Text = Loc.T("flow.files") };
-        var other = new MenuFlyoutSubItem { Text = Loc.T("flow.services_other") };
+        var groups = Groups.ToDictionary(group => group, group => new MenuFlyoutSubItem { Text = GroupName(group) });
         foreach (var spec in nodeTypes)
         {
             var type = spec.S("type");
-            var target = WorkflowDraft.IsTrigger(type) ? triggers
-                : type is "agent" or "agent_call" or "llm" or "classify" or "extract" or "knowledge" ? ai
-                : type is "set" or "code" or "filter" or "sort" or "limit" or "aggregate" or "remove_duplicates" or "split_out" or "datetime" or "json_schema" or "debug" or "assert" or "plugin" ? data
-                : type is "file" or "extract_file" or "sheets" ? files
-                : type is "if" or "switch" or "merge" or "wait" or "stop" or "loop" or "workflow" or "approval" or "respond" ? flow
-                : other;
             var item = new MenuFlyoutItem { Text = spec.S("label") };
             ToolTipService.SetToolTip(item, spec.S("description"));
             item.Click += (_, _) => AddNode(type, spec.S("label"));
-            target.Items.Add(item);
+            groups[GroupOf(type)].Items.Add(item);
         }
-        foreach (var group in new[] { triggers, ai, data, files, flow, other }.Where(group => group.Items.Count > 0)) menu.Items.Add(group);
+        foreach (var group in Groups.Select(group => groups[group]).Where(group => group.Items.Count > 0)) menu.Items.Add(group);
         var presets = NodePresets.Read(session.UiValues);
         if (presets.Count == 0) return;
         var mine = new MenuFlyoutSubItem { Text = Loc.T("flow.my_presets") };
@@ -707,10 +695,13 @@ internal sealed partial class WorkflowEditor : UserControl
             Status(Loc.T("flow.a_workflow_can_have_only_one"), "Warn");
             return;
         }
-        // Next to the selected node, else at the right of everything.
+        // After the selected node, else after everything: to the right when wide, a step down when upright.
+        var (dx, dy) = wide ? (190.0, 0.0) : (100.0, 150.0);
+        var places = draft.NodeList.Select(node => WorkflowDraft.Position(node) ?? (0, 0)).ToList();
+        var last = places.Count == 0 ? (X: 0.0, Y: 0.0) : wide ? places.MaxBy(spot => spot.X) : places.MaxBy(spot => spot.Y);
         var at = selected is { } id && draft.Node(id) is { } near && WorkflowDraft.Position(near) is { } place
-            ? (place.X + 260, place.Y)
-            : (draft.NodeList.Select(node => WorkflowDraft.Position(node)?.X ?? 0).DefaultIfEmpty(0).Max() + 260, 120.0);
+            ? (place.X + dx, place.Y + dy)
+            : (last.X + dx, wide ? 120.0 : last.Y + dy);
         var firstAgent = lookups.Get("agents").FirstOrDefault().Value ?? "";
         var node = draft.Add(type, label, at.Item1, at.Item2, firstAgent);
         if (selected is { } from && !WorkflowDraft.IsTrigger(type)) draft.Link(from, "main", WorkflowDraft.IdOf(node));
@@ -729,21 +720,30 @@ internal sealed partial class WorkflowEditor : UserControl
                 Ui.Section(Loc.T("flow.connections")),
                 Ui.Title($"{link.From} ({link.Output}) → {link.To}", 14),
                 Ui.Button(Loc.T("flow.delete_connection"), () => RemoveLink(link.From, link.Output, link.To), id: "RemoveLink"));
-            return;
         }
-        if (selected is { } id && draft.Node(id) is { } node)
-        {
-            panel.Content = NodePanel(node);
-            return;
-        }
-        panel.Content = WorkflowPanel();
+        else if (selected is { } id && draft.Node(id) is { } node) panel.Content = NodePanel(node);
+        else panel.Content = WorkflowPanel();
+        UpdatePanels();
+        PaintSettingsButton();
     }
 
     private FrameworkElement WorkflowPanel()
     {
         var flow = draft!.Workflow;
         var stack = new StackPanel { Spacing = 10 };
-        stack.Children.Add(Ui.Section(Loc.T("flow.this_workflow")));
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(Ui.Section(Loc.T("flow.this_workflow")));
+        var close = Ui.Button("✕", () =>
+        {
+            settingsOpen = false;
+            ShowPanel();
+        }, "ghost", "CloseSettings", Loc.T("common.close"));
+        AutomationProperties.SetName(close, Loc.T("common.close"));
+        Grid.SetColumn(close, 1);
+        head.Children.Add(close);
+        stack.Children.Add(head);
         stack.Children.Add(Ui.Hint(Loc.T("flow.click_a_node_to_edit_it")));
         var fields = new List<FieldSpec>
         {
@@ -779,7 +779,8 @@ internal sealed partial class WorkflowEditor : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(Ui.Section(Loc.T("flow.node_heading", ("id", id), ("label", spec?.S("label") ?? type))));
-        var close = Ui.Button("✕", () => Select(null), "ghost", tip: Loc.T("flow.back_to_workflow_settings"));
+        var close = Ui.Button("✕", () => Select(null), "ghost", tip: Loc.T("common.close"));
+        AutomationProperties.SetName(close, Loc.T("common.close"));
         Grid.SetColumn(close, 1);
         head.Children.Add(close);
         stack.Children.Add(head);
@@ -1112,7 +1113,7 @@ internal sealed partial class WorkflowEditor : UserControl
         if (agent.Length == 0)
         {
             Status(Loc.T("flow.choose_an_agent_before_saving_panel"), "Bad");
-            Select(null);
+            ShowSettings();
             return false;
         }
         if (name.Length == 0)
@@ -1120,7 +1121,7 @@ internal sealed partial class WorkflowEditor : UserControl
             if (!draft.IsNew || await FreeName(draft, agent) is not { } made)
             {
                 Status(Loc.T("flow.enter_a_file_name_before_saving"), "Bad");
-                Select(null);
+                ShowSettings();
                 return false;
             }
             name = made;
@@ -1315,16 +1316,12 @@ internal sealed partial class WorkflowEditor : UserControl
         }
     }
 
-    private MenuFlyout? moreMenu;
-
-    private DropDownButton More()
+    private MenuFlyout More()
     {
-        var more = new DropDownButton { Content = "⋯", CornerRadius = new CornerRadius(8) };
-        AutomationProperties.SetName(more, Loc.T("flow.more"));
-        moreMenu = new MenuFlyout();
-        moreMenu.Items.Add(Item(Loc.T("flow.workflow_settings"), () => Select(null)));
-        moreMenu.Items.Add(Item(Loc.T("common.run_history"), () => _ = History()));
-        moreMenu.Items.Add(Item(Loc.T("flow.arrange_nodes_automatically"), () =>
+        var menu = new MenuFlyout();
+        menu.Items.Add(Item(Loc.T("flow.workflow_settings"), ShowSettings));
+        menu.Items.Add(Item(Loc.T("common.run_history"), () => _ = History()));
+        menu.Items.Add(Item(Loc.T("flow.arrange_nodes_automatically"), () =>
         {
             if (draft is null) return;
             draft.AutoLayout(node => Outputs(node).Count);
@@ -1332,20 +1329,18 @@ internal sealed partial class WorkflowEditor : UserControl
             Redraw();
             Fit();
         }));
-        moreMenu.Items.Add(Item(Loc.T("flow.undo_ctrl_z"), Undo));
-        moreMenu.Items.Add(Item(Loc.T("flow.redo_ctrl_y"), Redo));
-        moreMenu.Items.Add(Item(Loc.T("flow.fit_to_screen"), Fit));
-        moreMenu.Items.Add(Item(Loc.T("flow.zoom_100"), () => scroller.ChangeView(null, null, 1f)));
-        moreMenu.Items.Add(new MenuFlyoutSeparator());
-        moreMenu.Items.Add(Item(Loc.T("flow.delete_this_workflow"), () => _ = Delete()));
-        more.Flyout = moreMenu;
-        return more;
+        menu.Items.Add(Item(Loc.T("flow.fit_to_screen"), Fit));
+        menu.Items.Add(Item(Loc.T("flow.zoom_100"), () => scroller.ChangeView(null, null, 1f)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item(Loc.T("flow.delete_this_workflow"), () => _ = Delete()));
+        return menu;
     }
 
     private void Fit()
     {
-        if (canvas.Width <= 0 || scroller.ActualWidth <= 0) return;
-        var zoom = (float)Math.Clamp(Math.Min(scroller.ActualWidth / canvas.Width, scroller.ActualHeight / canvas.Height), 0.3, 1);
+        if (scroller.ActualWidth <= 0) return;
+        var extent = Extent();
+        var zoom = (float)Math.Clamp(Math.Min(scroller.ActualWidth / (extent.Width + 40), scroller.ActualHeight / (extent.Height + 40)), 0.3, 1);
         scroller.ChangeView(0, 0, zoom);
     }
 

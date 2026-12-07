@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -6,6 +7,8 @@ using Mimi.App.Controls;
 using Mimi.App.Services;
 using Mimi.Core;
 using Mimi.Core.Desktop;
+using Mimi.Core.Hub;
+using Mimi.Core.Protocol;
 
 namespace Mimi.App.Views;
 
@@ -304,6 +307,151 @@ internal static class SettingsSections
                 Ui.Button(Loc.T("settings.go_to_hub_accounts"), () => app.ShowHub("accounts"), "ghost", "goto-hub-accounts")),
             Ui.Card(Ui.Section(Loc.T("settings.connectors_in_use")), list),
         } };
+    }
+
+    private static string ModeName(string mode) => mode switch
+    {
+        "plan" => Loc.T("workspace.mode_plan"),
+        "manual" => Loc.T("workspace.mode_manual"),
+        "auto" => Loc.T("workspace.mode_auto"),
+        _ => Loc.T("workspace.mode_build"),
+    };
+
+    private static ComboBox Choice(IEnumerable<(string Value, string Label)> options, string current, double width, string id)
+    {
+        var box = new ComboBox { Width = width };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(box, id);
+        foreach (var (value, label) in options)
+        {
+            var item = new ComboBoxItem { Content = label, Tag = value };
+            box.Items.Add(item);
+            if (value == current) box.SelectedItem = item;
+        }
+        return box;
+    }
+
+    private static string Chosen(ComboBox box) => (box.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+
+    /// <summary>
+    /// Coding work given by the chat: whether the chat may start it, the loosest mode it may use, and the favourite
+    /// models it chooses from. Kept by the core, so it is saved with a button and not on every keystroke.
+    /// </summary>
+    public static FrameworkElement Coding(App app)
+    {
+        var holder = new StackPanel { Spacing = 10 };
+        // What the card says under its button; kept here because each repaint makes a new line for it.
+        var said = "";
+        var dirty = false;
+        CodingSettings? shown = null;
+
+        void Paint()
+        {
+            // What the person is typing is never replaced by what arrives.
+            if (dirty) return;
+            var saved = CodingSettings.From(app.ConnectorLookups.Settings);
+            if (saved is null) { holder.Children.Clear(); shown = null; return; }
+            if (shown is not null && saved.ToChange().ToJsonString() == shown.ToChange().ToJsonString() && holder.Children.Count > 0) return;
+            shown = saved;
+            Build(saved);
+        }
+
+        void Build(CodingSettings saved)
+        {
+            holder.Children.Clear();
+            var chat = new ToggleSwitch { Header = Loc.T("settings.coding_chat"), IsOn = saved.Chat };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(chat, "CodingChat");
+            var mode = Choice(CodingSettings.Modes.Select(value => (value, ModeName(value))), saved.MaxMode, 200, "CodingMaxMode");
+            mode.Header = Loc.T("settings.coding_max_mode");
+            var rows = new StackPanel { Spacing = 10 };
+            var editors = new List<(ComboBox Model, ComboBox Effort, TextBox Note)>();
+            var models = app.ConnectorLookups.Get("models-only");
+            var status = Ui.Hint(said);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(status, "CodingStatus");
+            void Touched() { dirty = true; status.Text = Loc.T("settings.coding_unsaved"); }
+
+            Button add = null!;
+            void AddRow(FavouriteModel favourite)
+            {
+                // A model that was marked and is no longer offered stays visible, so saving does not drop it unseen.
+                var options = models.Any(model => model.Value == favourite.Model) || favourite.Model.Length == 0 ? models : [.. models, (favourite.Model, favourite.Model)];
+                var model = Choice(options, favourite.Model, 300, "CodingModel");
+                model.PlaceholderText = Loc.T("settings.coding_model");
+                var effort = Choice(CodingSettings.Efforts.Select(value => (value, value.Length == 0 ? Loc.T("workspace.effort_default") : value)), favourite.Effort, 130, "CodingEffort");
+                var note = new TextBox { Text = favourite.Note, PlaceholderText = Loc.T("settings.coding_note"), MaxLength = CodingSettings.MaxNote, TextWrapping = TextWrapping.Wrap, MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Stretch };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(note, "CodingNote");
+                var entry = (model, effort, note);
+                var row = new StackPanel { Spacing = 4 };
+                var remove = Ui.Button(Loc.T("common.remove"), () =>
+                {
+                    editors.Remove(entry);
+                    rows.Children.Remove(row);
+                    add.IsEnabled = true;
+                    Touched();
+                }, "ghost", "CodingRemove");
+                // Two lines: the window is narrow, and the button must stay on it.
+                row.Children.Add(model);
+                row.Children.Add(Ui.Row(6, effort, remove));
+                row.Children.Add(note);
+                model.SelectionChanged += (_, _) => Touched();
+                effort.SelectionChanged += (_, _) => Touched();
+                note.TextChanged += (_, _) => { if (note.Text != favourite.Note) Touched(); };
+                editors.Add(entry);
+                rows.Children.Add(row);
+                add.IsEnabled = editors.Count < CodingSettings.MaxModels;
+            }
+
+            add = Ui.Button(Loc.T("settings.coding_add"), () => { AddRow(new FavouriteModel("", "", "")); Touched(); }, id: "CodingAdd");
+            foreach (var favourite in saved.Models) AddRow(favourite);
+            chat.Toggled += (_, _) => Touched();
+            mode.SelectionChanged += (_, _) => Touched();
+
+            Button save = null!;
+            save = Ui.Button(Loc.T("common.save"), () => _ = Save(), "pri", "CodingSave");
+            async Task Save()
+            {
+                var change = new CodingSettings(chat.IsOn, Chosen(mode), editors.Select(row => new FavouriteModel(Chosen(row.Model), Chosen(row.Effort), row.Note.Text)).ToList());
+                status.Text = Loc.T("settings.coding_saving");
+                save.IsEnabled = false;
+                try
+                {
+                    var reply = await app.Session.Ask(ClientFrames.Json("settings-save", new JsonObject { ["coding"] = change.ToChange() }), "settings", "settings-save");
+                    if (reply.S("type") == "error")
+                    {
+                        status.Text = reply.S("message");
+                        return;
+                    }
+                    dirty = false;
+                    shown = null;
+                    status.Text = said = Loc.T("settings.coding_saved");
+                    Paint();
+                }
+                catch (Exception error)
+                {
+                    status.Text = error.Message;
+                }
+                finally
+                {
+                    save.IsEnabled = true;
+                }
+            }
+
+            holder.Children.Add(Ui.Card(
+                Ui.Section(Loc.T("settings.coding_title")),
+                Ui.Hint(Loc.T("settings.coding_hint")),
+                chat,
+                mode,
+                Ui.Hint(Loc.T("settings.coding_max_mode_hint")),
+                Ui.Title(Loc.T("settings.coding_favourites")),
+                Ui.Hint(Loc.T("settings.coding_favourites_hint")),
+                rows,
+                add,
+                Ui.Row(10, save, status)));
+        }
+
+        Paint();
+        app.ConnectorLookups.Changed += () => holder.DispatcherQueue.TryEnqueue(Paint);
+        holder.Loaded += (_, _) => Paint();
+        return holder;
     }
 
     /// <summary>A switch for a screen setting shared by the account's devices (ui-set, "1"/"0").</summary>

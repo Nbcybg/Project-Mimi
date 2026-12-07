@@ -37,6 +37,12 @@ const MIGRATIONS = [
   '029-channel-teams.sql',
   '030-session-organization.sql',
   '031-team-objection.sql',
+  '032-message-cards.sql',
+  '033-code-sessions.sql',
+  '034-code-activity.sql',
+  '035-code-session-section.sql',
+  '036-code-origin.sql',
+  '037-code-jobs.sql',
 ];
 
 function migrate(db: Db): void {

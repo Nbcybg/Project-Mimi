@@ -117,6 +117,8 @@ public sealed class MimiSession : IDisposable
     /// <summary>Signed in through the accounts gateway (username + password) rather than one core's token.</summary>
     public bool Gateway { get; private set; }
     public int CoreApi { get; private set; }
+    /// <summary>The core can run one chat with another model than its agents'.</summary>
+    public bool ChatModel { get; private set; }
     public SocketState State { get; private set; } = new SocketState.Idle();
     public IReadOnlyDictionary<string, AgentView> Agents => agents;
     public string DefaultAgent { get; private set; } = "";
@@ -181,6 +183,7 @@ public sealed class MimiSession : IDisposable
         if (next is SocketState.Online online)
         {
             CoreApi = online.Welcome.Api;
+            ChatModel = online.Welcome.ChatModel;
             busy.Clear();
             foreach (var id in online.Welcome.BusyChats) busy.Add(id);
             foreach (var summary in online.Welcome.AgentSummaries)

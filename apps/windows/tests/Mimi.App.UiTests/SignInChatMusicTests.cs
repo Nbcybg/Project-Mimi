@@ -20,6 +20,22 @@ public sealed class CoreFactAttribute : FactAttribute
     }
 }
 
+/// <summary>Skips a test that needs a local core and Firefox when either is missing.</summary>
+public sealed class FirefoxFactAttribute : FactAttribute
+{
+    public FirefoxFactAttribute()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MIMI_UI_TEST_CORE")) || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MIMI_UI_TEST_TOKEN")))
+        {
+            Skip = "set MIMI_UI_TEST_CORE and MIMI_UI_TEST_TOKEN (a core on this computer with a test agent; apps/windows/README.md)";
+        }
+        else if (!File.Exists(Path.Combine(Environment.GetEnvironmentVariable("ProgramFiles") ?? "", "Mozilla Firefox", "firefox.exe")))
+        {
+            Skip = "Firefox is not installed on this computer";
+        }
+    }
+}
+
 /// <summary>
 /// Sign in → chat (streamed answer) → pins, search, inbox → sign out, on the real app with its own empty data folder
 /// (MIMI_WINDOWS_HOME), so nothing of a real install on this computer is touched.
@@ -45,11 +61,16 @@ public sealed partial class SignInChatMusicTests : IDisposable
         throw new FileNotFoundException("Mimi.exe not built (dotnet build src/Mimi.App)");
     }
 
+    /// <summary>The folder the Workspace opens on, when a test wants one (else the default folder of the test home).</summary>
+    private string? workspaceFolder;
+
     private Window Launch()
     {
         // No PC agent in this test: it would act on this computer's home folder.
         Directory.CreateDirectory(Path.Combine(home, "Roaming", "Mimi"));
-        File.WriteAllText(Path.Combine(home, "Roaming", "Mimi", "config.json"), """{"server":"","pcAgent":{"enabled":false,"autoOn":1}}""");
+        File.WriteAllText(Path.Combine(home, "Roaming", "Mimi", "config.json"), workspaceFolder is null
+            ? """{"server":"","pcAgent":{"enabled":false,"autoOn":1}}"""
+            : new System.Text.Json.Nodes.JsonObject { ["server"] = "", ["pcAgent"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = false, ["autoOn"] = 1 }, ["windows"] = new System.Text.Json.Nodes.JsonObject { ["workspaceRoot"] = workspaceFolder } }.ToJsonString());
         var start = new ProcessStartInfo(AppExe()) { UseShellExecute = false };
         start.Environment["MIMI_WINDOWS_HOME"] = home;
         if (Environment.GetEnvironmentVariable("MIMI_DEBUG_LOG") is { Length: > 0 } log) start.Environment["MIMI_DEBUG_LOG"] = log;
@@ -166,9 +187,9 @@ public sealed partial class SignInChatMusicTests : IDisposable
                 MenuItem(window, item);
                 Retry(() => ById(window, "TitleText").Properties.Name.ValueOrDefault == page ? window : null, $"page {page}");
                 var view = window;
-                // The Hub has tabs; Settings is a menu of cards (setcard-*), each opening a page with a way back.
-                List<string> Tabs() => view.FindAllDescendants(cf => cf.ByControlType(ControlType.Button)).Where(button => (button.Properties.AutomationId.ValueOrDefault ?? "") is var id && (id.StartsWith("tab-", StringComparison.Ordinal) || id.StartsWith("setcard-", StringComparison.Ordinal))).Select(button => button.Properties.AutomationId.Value).ToList();
-                var tabs = page is "Hub" or "ตั้งค่า" ? Retry(() => Tabs() is { Count: > 0 } found ? found : null, $"tabs of {page}") : Tabs();
+                // The Hub (upright window) and Settings are cards (hubcard-*, setcard-*), each opening a page with a way back.
+                List<string> Tabs() => view.FindAllDescendants(cf => cf.ByControlType(ControlType.Button)).Where(button => (button.Properties.AutomationId.ValueOrDefault ?? "") is var id && (id.StartsWith("tab-", StringComparison.Ordinal) || id.StartsWith("hubcard-", StringComparison.Ordinal) || id.StartsWith("setcard-", StringComparison.Ordinal))).Select(button => button.Properties.AutomationId.Value).ToList();
+                var tabs = page is "ของกลาง" or "ตั้งค่า" ? Retry(() => Tabs() is { Count: > 0 } found ? found : null, $"tabs of {page}") : Tabs();
                 foreach (var tab in tabs.DefaultIfEmpty(""))
                 {
                     if (tab.Length > 0) Press(ById(window, tab));
@@ -178,11 +199,16 @@ public sealed partial class SignInChatMusicTests : IDisposable
                     Shot(window, $"{page}-{(tab.Length > 0 ? tab : "main")}");
                     var problem = view.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(text => text.Properties.Name.ValueOrDefault ?? "").FirstOrDefault(text => text.StartsWith("อ่านข้อมูลไม่ได้", StringComparison.Ordinal));
                     Assert.Null(problem);
-                    // Back from a page of Settings to its menu of cards.
+                    // Back from a page of Settings or of the Hub to its cards.
                     if (tab.StartsWith("setcard-", StringComparison.Ordinal))
                     {
                         ById(window, "BackButton").AsButton().Invoke();
                         ById(window, "setcard-account");
+                    }
+                    if (tab.StartsWith("hubcard-", StringComparison.Ordinal))
+                    {
+                        ById(window, "BackButton").AsButton().Invoke();
+                        ById(window, "hubcard-models");
                     }
                 }
             }
@@ -190,7 +216,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
             // A skill through the generic form: add, edit, remove.
             ById(window, "MoreButton").AsButton().Invoke();
             MenuItem(window, "ของกลาง");
-            Press(ById(window, "tab-skills"));
+            Press(ById(window, "hubcard-skills"));
             var name = "uitest-" + DateTime.Now.ToString("HHmmss");
             ById(window, "add-skills").AsButton().Invoke();
             Type(DialogField(window, "ชื่อ skill"), name);
@@ -210,7 +236,9 @@ public sealed partial class SignInChatMusicTests : IDisposable
             Retry(() => window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.Button))) is null ? window : null, "the skill gone", 30);
 
             // A pack through its actions: install (confirm, then the report), one of its workflows drawn, then removed again.
-            Press(ById(window, "tab-packs"));
+            // Back from the skills to the cards first.
+            ById(window, "BackButton").AsButton().Invoke();
+            Press(ById(window, "hubcard-packs"));
             Retry(() => window.FindFirstDescendant(cf => cf.ByName("สรุปเช้า (อากาศ)").And(cf.ByControlType(ControlType.Button))), "the pack", 30).AsButton().Invoke();
             Shot(window, "pack-form");
             DialogButton(window, "ติดตั้ง");
@@ -234,7 +262,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
             ById(window, "BackButton").AsButton().Invoke();
             ById(window, "MoreButton").AsButton().Invoke();
             MenuItem(window, "ของกลาง");
-            Press(ById(window, "tab-packs"));
+            Press(ById(window, "hubcard-packs"));
             Retry(() => window.FindFirstDescendant(cf => cf.ByName("สรุปเช้า (อากาศ)").And(cf.ByControlType(ControlType.Button))), "the pack", 30).AsButton().Invoke();
             DialogButton(window, "ถอนการติดตั้ง");
             DialogButton(window, "ตกลง");

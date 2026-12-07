@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { defineTool, type ToolContext } from '@mimi/shared';
 import { z } from 'zod';
 import { runProcess, sanitizedEnv } from '../process.ts';
-import { confinedRepo } from './git-confined.ts';
+import { confinedRepo, gitProgram } from './git-confined.ts';
 import { resolveAllowedPath } from './path-guard.ts';
 
 const MAX_DIFF_CHARS = 200_000;
@@ -31,12 +31,20 @@ async function pendingPaths(root: string, signal?: AbortSignal): Promise<string[
   return [...new Set(lists.flatMap((list) => list.output.split(/\r?\n/).filter(Boolean)))];
 }
 
-async function git(cwd: string, args: string[], signal?: AbortSignal): Promise<{ output: string; code: number | null }> {
+/**
+ * The read tools run without a question, so for them git must start nothing a file in the folders
+ * could name: no fsmonitor, hooks or signature program, and no folder merely laid out like a repository.
+ */
+const READ_SETTINGS = ['core.fsmonitor=false', 'core.hooksPath=.git/mimi-no-hooks', 'log.showSignature=false', 'safe.bareRepository=explicit'].flatMap((entry) => ['-c', entry]);
+const READ_ENV = { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' };
+
+async function git(cwd: string, args: string[], signal?: AbortSignal, reading?: string[]): Promise<{ output: string; code: number | null }> {
   let result;
   try {
-    result = await runProcess('git', ['--no-pager', ...args], {
+    // For a read, git by its full path: Windows would take a git.exe lying in the current folder first.
+    result = await runProcess(reading ? gitProgram(reading) : 'git', ['--no-pager', ...(reading ? READ_SETTINGS : []), ...args], {
       cwd,
-      env: sanitizedEnv({ GIT_TERMINAL_PROMPT: '0' }),
+      env: sanitizedEnv({ GIT_TERMINAL_PROMPT: '0', ...(reading ? READ_ENV : {}) }),
       timeoutMs: 60_000,
       maxOutput: MAX_OUTPUT,
       ...(signal ? { signal } : {}),
@@ -47,11 +55,11 @@ async function git(cwd: string, args: string[], signal?: AbortSignal): Promise<{
   return { output: result.output.trimEnd(), code: result.exitCode };
 }
 
-async function repoRoot(requested: string | undefined, allowedDirs: string[], signal?: AbortSignal): Promise<{ root: string; cwd: string }> {
+async function repoRoot(requested: string | undefined, allowedDirs: string[], signal?: AbortSignal, reading?: string[]): Promise<{ root: string; cwd: string }> {
   const cwd = resolveAllowedPath(requested ?? '.', allowedDirs);
   const stat = await fs.stat(cwd);
   if (!stat.isDirectory()) throw new Error(`"${requested ?? '.'}" is not a folder.`);
-  const top = await git(cwd, ['rev-parse', '--show-toplevel'], signal);
+  const top = await git(cwd, ['rev-parse', '--show-toplevel'], signal, reading);
   if (top.code !== 0 || !top.output.trim()) throw new Error('This folder is not a git repository.');
   const root = top.output.trim();
   // The repository may sit above the folder the user allowed; never step outside the allowlist.
@@ -68,8 +76,12 @@ async function readable(requested: string | undefined, context: ToolContext) {
     const repo = await confinedRepo(requested, context);
     return { run: repo.run, note: repo.note, extra: { status: ['--ignore-submodules=all'], diff: ['--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], log: ['--no-show-signature', '--no-ext-diff', '--no-textconv'] } };
   }
-  const { root } = await repoRoot(requested, context.allowedDirs, context.signal);
-  return { run: (args: string[]) => git(root, args, context.signal), note: '', extra: { status: [], diff: [], log: [] } };
+  const { root } = await repoRoot(requested, context.allowedDirs, context.signal, context.allowedDirs);
+  return {
+    run: (args: string[]) => git(root, args, context.signal, context.allowedDirs),
+    note: '',
+    extra: { status: ['--ignore-submodules=all'], diff: ['--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], log: ['--no-show-signature', '--no-ext-diff', '--no-textconv'] },
+  };
 }
 
 export const gitStatusTool = defineTool({

@@ -9,7 +9,7 @@ namespace Mimi.Core.Desktop;
 /// <param name="ask">Shows the box and returns the answer; it blocks, and may let <see cref="Add"/> in again while it does.</param>
 /// <param name="dismiss">Takes down the box on screen; called from any thread.</param>
 /// <param name="answer">Sends the person's answer to the agent.</param>
-public sealed class ConsentQueue(Func<ConsentRequest, bool> ask, Action dismiss, Action<string, bool> answer)
+public sealed class ConsentQueue(Func<ConsentRequest, ConsentAnswer> ask, Action dismiss, Action<string, ConsentAnswer> answer)
 {
     private readonly object gate = new();
     private readonly Queue<ConsentRequest> waiting = new();
@@ -39,15 +39,15 @@ public sealed class ConsentQueue(Func<ConsentRequest, bool> ask, Action dismiss,
                 if (cancelled.Remove(next.Id)) continue; // the agent gave up while it waited its turn
                 shown = next.Id;
             }
-            bool allow;
+            ConsentAnswer said;
             try
             {
-                allow = ask(next);
+                said = ask(next);
             }
             catch (Exception error)
             {
                 System.Diagnostics.Trace.WriteLine($"consent: {error.Message}");
-                allow = false;
+                said = false;
             }
             bool gone;
             lock (gate)
@@ -55,7 +55,7 @@ public sealed class ConsentQueue(Func<ConsentRequest, bool> ask, Action dismiss,
                 shown = null;
                 gone = cancelled.Remove(next.Id);
             }
-            if (!gone) answer(next.Id, allow);
+            if (!gone) answer(next.Id, said);
         }
     }
 

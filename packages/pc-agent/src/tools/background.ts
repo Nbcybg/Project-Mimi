@@ -21,6 +21,8 @@ interface Job {
   exitCode?: number | null;
   timer?: NodeJS.Timeout;
   child: ChildProcess;
+  /** The unattended job that started it, if one did. */
+  owner?: string;
 }
 
 const jobs = new Map<number, Job>();
@@ -46,7 +48,19 @@ function prune(): void {
   }
 }
 
-export async function startBackground(command: string, options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<Job> {
+/** The unattended job that started a background command, if one did. */
+export const backgroundOwner = (pid: number): string | undefined => jobs.get(pid)?.owner;
+
+/** Stops every background command of one job that still runs (its permission ended). */
+export function stopBackgroundOf(owner: string): void {
+  for (const job of jobs.values()) {
+    if (job.owner !== owner || job.exitCode !== undefined) continue;
+    killTree(job.pid);
+    if (job.timer) clearTimeout(job.timer);
+  }
+}
+
+export async function startBackground(command: string, options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; owner?: string }): Promise<Job> {
   prune();
   const dir = path.join(os.tmpdir(), 'mimi-shell');
   await fsp.mkdir(dir, { recursive: true });
@@ -71,6 +85,7 @@ export async function startBackground(command: string, options: { cwd: string; e
     logFile,
     startedAt: new Date().toISOString(),
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.owner ? { owner: options.owner } : {}),
     child,
   };
   if (options.timeoutMs) {
@@ -104,10 +119,23 @@ export const shellOutputTool = defineTool({
     pid: z.number().int().positive().optional().describe('The background process; omit to list them'),
     tail_chars: z.number().int().min(100).max(100_000).optional().describe('Default 20000'),
     wait_ms: z.number().int().min(0).max(30_000).optional().describe('Wait before reading, e.g. for a server to start'),
+    json: z.boolean().optional().describe('With no pid: the list as JSON (for a program, not for a model)'),
   }),
   summarize: (input) => (input.pid ? `Read output of background pid ${input.pid}` : 'List background commands'),
   async execute(input) {
     if (input.wait_ms) await new Promise((resolve) => setTimeout(resolve, input.wait_ms));
+    if (!input.pid && input.json) {
+      return JSON.stringify(
+        [...jobs.values()].map((job) => ({
+          pid: job.pid,
+          running: job.exitCode === undefined,
+          ...(job.exitCode !== undefined ? { exitCode: job.exitCode } : {}),
+          startedAt: job.startedAt,
+          cwd: job.cwd,
+          command: job.command,
+        })),
+      );
+    }
     if (!input.pid) {
       if (jobs.size === 0) return 'No background commands were started by this PC agent.';
       return [...jobs.values()]

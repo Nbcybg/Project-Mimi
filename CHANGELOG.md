@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+## 0.10.3 - 2026-12-06
+
+- **Code sessions (Windows app, core; added 2026-12-07).** The Workspace window has real coding sessions: five
+  permission modes, a plan file, activity, background tasks, usage, fork and share, and a sidebar of sessions. A
+  session can use MCP servers, skills and plugins, and can search for and install them. Its browser tab is Firefox
+  only. Database migrations 033-035.
+- **Mimi can run a coding job from the chat (added 2026-12-07).** Plan, work folder, coding session, review and fix,
+  on your own computer after one question on its screen. The computer no longer takes the core's word that you
+  already said yes, and offers "do not ask again" for one exact command or data file. Database migrations 036-037.
+  Tried with a scripted test model only, not with a real one.
+- **Upright window layouts (Windows app, added 2026-12-08).** Chat settings is a full page, the Hub is a grid of
+  cards, and the workflow editor has a new layout for upright and desktop sizes.
+- **Chat page (Windows app, added 2026-12-07).** Dates, jump to a quoted message, tool output, media inside the app,
+  copy a code block, answer again, a model per chat, and a right-click menu on text boxes.
+- **Chat text: tables, headings, lists and highlights (Windows app and web).** A reply can now carry `| a | b |`
+  tables (with the `|---|---|` line under the header), headings (`#` to `######`), bullet and numbered lists and
+  `==highlight==`. They were raw characters before. A table needs its divider line and as many cells as the header
+  to count as one (a short row is filled in, `\|` is a bar inside a cell); anything else, and anything inside a
+  code block, stays plain text. The model's instructions say these are available and to keep highlights to one or
+  two summary sentences. The macOS and Android apps do not draw them yet and show the raw characters.
+- **Cards: a reply can show a component next to its text, starting with a product comparison.** The new
+  `show_comparison` tool takes 2-4 products (name, price, stars, picture link) and a table of specs, checks them
+  (one value per product in every row; an error goes back to the model to fix), and the chat draws a card: a
+  picture, name, price and stars per product with the spec table under them (Windows app and web; it scrolls
+  sideways when narrow). The model never types layout. A client that does not know a card's type, or gets damaged
+  data, draws the card's markdown table instead. The `scout` researcher preset has the tool.
+  - **Pictures cannot track or reach the network.** The core downloads each product picture through the same guard
+    as every outgoing request (no local addresses, redirects re-checked), accepts only PNG, JPEG, GIF or WebP by
+    their bytes (no SVG) up to 5 MB, and stores it as a chat file; the card holds the file's id, never the link, and
+    no client loads an address from card data. A picture that cannot be fetched leaves the card without it and the
+    model is told which one failed. Pictures expire with other chat media after 7 days; the card keeps its text.
+  - **Protocol:** a `card` event, and an optional `cards` list on a stored message and on a live turn, kept with the
+    assistant message that called the tool so a chat opened later shows them. Everything is optional, so
+    `MIN_CLIENT_API` stays 1; an older app simply does not see the card (it still sees the model's comment under
+    it). See `docs/native/api-contract.md` B.2.
+  - **Database:** migration 032 adds one nullable column, `messages.cards` (no table is rebuilt). Tried on a copy of
+    a real v17 database (to v32, no broken keys) before this release; 0.10.1's migration bug is why.
+
 ## 0.10.2 - 2026-12-06
 
 - **Windows app: an agent's settings form no longer gets slower every time it is opened.** The tools card made a CheckBox

@@ -171,6 +171,32 @@ public class ManageTests
     }
 
     [Fact]
+    public async Task Lookups_know_which_models_have_a_reasoning_mode_and_which_the_catalog_does_not_say()
+    {
+        var (session, socket) = await Connect();
+        var lookups = new Lookups(session);
+        socket.Push("""{"type":"settings","settings":{"models":[{"ref":"lab/think","label":"Think","reasoning":true},{"ref":"lab/plain","label":"Plain","reasoning":false},{"ref":"lab/unknown","label":"Unknown"}],"defaults":{"model":"lab/plain"},"presets":[],"catalog":[]}}""");
+        await Until(() => lookups.Get("models-only").Count == 3);
+        Assert.Equal((true, false, null), (lookups.Reasoning("lab/think"), lookups.Reasoning("lab/plain"), lookups.Reasoning("lab/unknown")));
+        Assert.Equal(false, lookups.Reasoning(""));
+        session.End();
+    }
+
+    [Fact]
+    public async Task Lookups_keep_the_mcp_servers_and_the_skills_whole_for_the_extensions_menu()
+    {
+        var (session, socket) = await Connect();
+        var lookups = new Lookups(session);
+        socket.Push("""{"type":"skills","skills":[{"name":"review","description":"d","builtin":true},{"name":"fetch","mcpServer":"web"}]}""");
+        socket.Push("""{"type":"tools","tools":[],"presets":[],"custom":[],"secretKeys":{},"connectors":[],"mcp":[{"name":"browse","title":"Browse","enabled":true,"tools":[{"name":"a"}]},{"name":"off","enabled":false}]}""");
+        await Until(() => lookups.Items("skills").Count == 2 && lookups.Items("mcp").Count == 2);
+        Assert.Equal(["fetch", "review"], lookups.Items("skills").Select(skill => skill.S("name")).Order());
+        Assert.Equal("web", lookups.Items("skills").Single(skill => skill.S("name") == "fetch").S("mcpServer"));
+        Assert.Equal(["browse"], lookups.Items("mcp").Where(server => server.B("enabled")).Select(server => server.S("name")));
+        session.End();
+    }
+
+    [Fact]
     public async Task Presets_and_connections_get_the_fields_the_server_describes()
     {
         var (session, socket) = await Connect();

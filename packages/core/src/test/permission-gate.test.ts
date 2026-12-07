@@ -258,32 +258,3 @@ test('an agent permission mode decides what happens to tools that would ask', ()
   assert.equal(gate.modeFor('read_file', 'read', 't', { ...base, mode: 'deny' }), 'auto');
   assert.equal(gate.modeFor('run_shell', 'shell', 't', { ...base, mode: 'deny', overrides: { run_shell: 'allow' } }), 'auto');
 });
-
-test('grantScopeFor reports the widest approval the user gave, never for tools that always ask', () => {
-  const gate = new PermissionGate(new FakeBroker(true));
-  assert.equal(gate.grantScopeFor('run_shell', 'trace', 'thread-1', 'mimi'), undefined);
-  gate.grant('trace', 'run_shell', { scope: 'task', agent: 'mimi' });
-  assert.equal(gate.grantScopeFor('run_shell', 'trace', 'thread-1', 'mimi'), 'task');
-  assert.equal(gate.grantScopeFor('run_shell', 'other', 'thread-1', 'mimi'), undefined);
-  gate.grant('trace', 'run_shell', { scope: 'session', thread: 'thread-1', agent: 'mimi' });
-  assert.equal(gate.grantScopeFor('run_shell', 'other', 'thread-1', 'mimi'), 'session');
-  assert.equal(gate.grantScopeFor('run_shell', 'other', 'thread-2', 'mimi'), undefined);
-  gate.grant('trace', 'run_shell', { scope: 'always', agent: 'mimi' });
-  assert.equal(gate.grantScopeFor('run_shell', 'other', 'thread-2', 'mimi'), 'always');
-  assert.equal(gate.grantScopeFor('run_shell', 'other', 'thread-2', 'tim'), undefined);
-  assert.equal(gate.grantScopeFor('browser_fill_secret', 'trace', 'thread-1', 'mimi'), undefined);
-});
-
-test('"allow this once" covers the very call it was given for, once', () => {
-  const gate = new PermissionGate(new FakeBroker(true));
-  gate.markOnce('trace', 'write_file', 'mimi');
-  // The call the user just approved tells the PC agent it is covered…
-  assert.equal(gate.grantScopeFor('write_file', 'trace', 'thread-1', 'mimi'), 'task');
-  // …and nothing after it: not the same tool again, not another agent or trace.
-  assert.equal(gate.grantScopeFor('write_file', 'trace', 'thread-1', 'mimi'), undefined);
-  assert.equal(gate.grantScopeFor('write_file', 'other', 'thread-1', 'mimi'), undefined);
-  assert.equal(gate.grantScopeFor('run_shell', 'trace', 'thread-1', 'mimi'), undefined);
-  // An always-ask tool never carries it, and a denial never becomes an approval.
-  gate.markOnce('trace', 'browser_fill_secret', 'mimi');
-  assert.equal(gate.grantScopeFor('browser_fill_secret', 'trace', 'thread-1', 'mimi'), undefined);
-});

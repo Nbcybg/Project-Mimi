@@ -43,6 +43,8 @@ export interface PcLink {
   readonly online: boolean;
   /** Folders the PC agent allows, as reported when it connected. */
   readonly allowedDirs: string[];
+  /** True when the connected PC agent can let a job work unattended. */
+  readonly jobs?: boolean;
   execute(tool: string, input: unknown, context: ToolContext): Promise<string>;
 }
 

@@ -4,6 +4,7 @@ import type {
   AgentPermissionMode,
   MeshContext,
   MessageRole,
+  ReasoningEffort,
   RunFinishReason,
   SpeechStyle,
   ToolCall,
@@ -36,7 +37,7 @@ import {
 } from '../providers/claude-subscription.ts';
 import { claudeSignInError, loadClaudeModule } from '../providers/claude-component.ts';
 import { retryAfterOf } from '../providers/failover.ts';
-import { formatModelRef, providerOptionsFor } from '../providers/registry.ts';
+import { formatModelRef, type ModelRef, providerOptionsFor } from '../providers/registry.ts';
 import type { AcpToolCall } from '../providers/runtimes/acp-client.ts';
 import { adapterByProvider, isAcpRuntime } from '../providers/runtimes/adapters.ts';
 import type { RuntimeService } from '../providers/runtimes/service.ts';
@@ -163,10 +164,14 @@ export interface RunInput {
   budget?: TraceBudget;
   /** A nested task agent may not start or undo other tasks. */
   noTaskTools?: boolean;
+  /** Reasoning effort for this run (a Code session's own choice); it replaces the model preset's. */
+  reasoning?: ReasoningEffort;
   /** A nested task agent gets no skills, workflows or overseer tools. */
   noExtraTools?: boolean;
   /** A nested task agent may not message other agents. */
   noMeshTools?: boolean;
+  /** What the person typed themself for this run; left out when an agent or a schedule wrote the words. */
+  userWords?: string;
 }
 
 const DENIAL_TEXT = {
@@ -271,6 +276,18 @@ async function* executeStreaming(
   return await execution;
 }
 
+/** The tool's own one-line description of a call, for the activity log; nothing when it cannot be made. */
+function inputLine(definition: ToolDefinition<any> | undefined, input: unknown): { input: string } | Record<string, never> {
+  if (!definition) return {};
+  try {
+    const parsed = definition.inputSchema.safeParse(input);
+    const line = parsed.success ? definition.summarize(parsed.data) : '';
+    return line ? { input: line } : {};
+  } catch {
+    return {};
+  }
+}
+
 async function* runToolCall(
   deps: AgentLoopDeps,
   tools: ToolDefinition[],
@@ -290,6 +307,8 @@ async function* runToolCall(
   let result: ToolResult;
 
   const parsed = definition?.inputSchema.safeParse(call.input);
+  const approved = definition && parsed?.success ? definition.userApproved?.(parsed.data) === true : false;
+  const askNow = definition ? everyTime(definition) || (definition.askUnlessApproved === true && !approved) : false;
   if (!definition || !parsed) {
     result = finish(false, `Unknown tool "${call.name}".`);
   } else if (!parsed.success) {
@@ -301,7 +320,8 @@ async function* runToolCall(
       agent: context.agent,
       overrides: deps.agentPermissions?.(context.agent) ?? {},
       mode: deps.agentPermissionMode?.(context.agent),
-      ...(everyTime(definition) ? { everyTime: true } : {}),
+      ...(askNow ? { everyTime: true } : {}),
+      ...(approved ? { preapproved: true } : {}),
     };
     // The hook policy runs before the permission gate: a PreToolUse hook can stop a call
     // outright (deterministic, no model, no question asked) — the parity checklist's hooks.
@@ -332,7 +352,7 @@ async function* runToolCall(
           risk: definition.risk,
           input: definition.redactInput ? definition.redactInput(parsed.data) : parsed.data,
           summary: definition.summarize(parsed.data),
-          ...(definition.alwaysAsk || everyTime(definition) ? { noGrant: true } : {}),
+          ...(definition.alwaysAsk || askNow ? { noGrant: true } : {}),
         });
         yield { type: 'permission-request', request };
         const decision = await deps.gate.decide(request, context.signal, modeOptions);
@@ -386,11 +406,12 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   const overBudget = deps.budgetCheck?.();
   if (overBudget) throw new Error(overBudget);
   // Config errors (unknown tool or model, missing API key) surface before anything is stored.
-  const modelRef = deps.models.resolve('chat', agent.models);
+  const withEffort = (ref: ModelRef): ModelRef => (input.reasoning ? { ...ref, params: { ...ref.params, reasoning: input.reasoning } } : ref);
+  const modelRef = withEffort(deps.models.resolve('chat', agent.models));
   const modelInfo = deps.models.info(modelRef);
   const failover = deps.models.failover;
   const startSwitch = failover?.start(modelRef);
-  let activeRef = failover?.currentRef() ?? modelRef;
+  let activeRef = failover ? withEffort(failover.currentRef()) : modelRef;
   // The model actually running this turn: a start() switch to a backup must be reflected
   // everywhere below, not only in activeRef.
   let activeInfo = startSwitch ? deps.models.info(activeRef) : modelInfo;
@@ -426,8 +447,12 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
     const definition = deps.tools.get(name);
     return definition !== undefined && !usable(definition);
   });
-  /** `shell_policy: ask`: every command is put to the user, whatever was allowed before. */
-  const everyTime = (definition: ToolDefinition) => shell === 'ask' && asksForCommand(definition);
+  /**
+   * `shell_policy: ask`: every command is put to the user, whatever was allowed before. So is a call of an extension on
+   * trial, and every command while one is in the run: its text is not trusted yet.
+   */
+  const everyTime = (definition: ToolDefinition): boolean =>
+    definition.trial === true || (shell === 'ask' && asksForCommand(definition)) || (definition.risk === 'shell' && tools.some((tool) => tool.trial));
   // The CLI sees a fixed tool list, so tools cannot be loaded on demand there.
   const lazy = agent.lazyTools === true && !bridged;
   const toolSearch = lazy
@@ -532,7 +557,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       agent: agent.name,
       overrides: deps.agentPermissions?.(agent.name) ?? {},
       mode: deps.agentPermissionMode?.(agent.name),
-      ...(shell === 'ask' && risk === 'shell' ? { everyTime: true } : {}),
+      ...(risk === 'shell' && (shell === 'ask' || tools.some((tool) => tool.trial)) ? { everyTime: true } : {}),
     };
     const mode = deps.gate.modeFor(name, risk, traceId, modeOptions);
     if (mode !== 'ask') return mode === 'auto';
@@ -664,7 +689,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       const callStartedAt = Date.now();
       const recovered = failover && !bridged ? failover.recover() : null;
       if (recovered) {
-        activeRef = failover!.currentRef();
+        activeRef = withEffort(failover!.currentRef());
         activeInfo = deps.models.info(activeRef);
         providerOptions = providerOptionsFor(activeInfo);
         model = await deps.models.languageModel(activeRef);
@@ -777,7 +802,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         // and the failed attempt does not use up a model round.
         const switched = failover && !bridged && callsThisRun === 0 ? failover.fail(caught, retryAfterOf(caught)) : null;
         if (switched) {
-          activeRef = failover!.currentRef();
+          activeRef = withEffort(failover!.currentRef());
           activeInfo = deps.models.info(activeRef);
           providerOptions = providerOptionsFor(activeInfo);
           model = await deps.models.languageModel(activeRef);
@@ -873,6 +898,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
             ok: result.ok,
             durationMs: Date.now() - toolStartedAt,
             ...(result.ok ? {} : { error: result.output }),
+            ...inputLine(definition, call.input),
           });
           loadSearchedTools(result.output);
           continue;

@@ -17,42 +17,44 @@
         </DataTemplate>
 
         <DataTemplate x:Key="ToolPartTemplate" x:DataType="vm:ToolRow">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" Padding="8,4" Margin="0,2" Background="{StaticResource MimiCodeBrush}" CornerRadius="6"
-                  Visibility="{x:Bind local:ChatView.PromptVisibility()}">
-                <TextBlock Text="{x:Bind Mark}" Foreground="{StaticResource MimiOkBrush}" FontFamily="Segoe UI Symbol" />
-                <StackPanel Grid.Column="1">
-                    <TextBlock FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextTrimming="CharacterEllipsis">
-                        <Run Text="{x:Bind Name}" FontWeight="SemiBold" /><Run Text=" " /><Run Text="{x:Bind Risk}" Foreground="{StaticResource MimiWarnBrush}" />
-                    </TextBlock>
-                    <TextBlock Text="{x:Bind Arg}" FontSize="11" Foreground="{StaticResource MimiMutedBrush}" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" />
-                </StackPanel>
-            </Grid>
+            <controls:ToolRowView Row="{x:Bind}" Visibility="{x:Bind local:ChatView.ToolRowVisibility(IsChecklist)}" />
         </DataTemplate>
 
         <DataTemplate x:Key="FileTemplate" x:DataType="vm:FileItem">
             <controls:AttachmentView File="{x:Bind}" />
         </DataTemplate>
 
-        <local:PartSelector x:Key="PartSelector" Text="{StaticResource TextPartTemplate}" Tool="{StaticResource ToolPartTemplate}" File="{StaticResource FileTemplate}" />
+        <!-- A component the agent showed (a product comparison); an unknown one draws its markdown fallback. -->
+        <DataTemplate x:Key="CardTemplate" x:DataType="core:CardView">
+            <controls:CardControl Card="{x:Bind}" Margin="0,2" />
+        </DataTemplate>
+
+        <local:PartSelector x:Key="PartSelector" Text="{StaticResource TextPartTemplate}" Tool="{StaticResource ToolPartTemplate}" File="{StaticResource FileTemplate}" Card="{StaticResource CardTemplate}" />
         <!-- A message stored on the server. -->
         <DataTemplate x:Key="MessageTemplate" x:DataType="vm:MessageItem">
-            <Grid Margin="0,6" MaxWidth="840" Visibility="{x:Bind local:ChatView.MessageBlockVisibility(IsUser, HasText, HasFiles, HasApproval, HasQuote, HasForwarded)}">
+            <StackPanel Margin="0,6" MaxWidth="840" Spacing="8" Visibility="{x:Bind local:ChatView.MessageBlockVisibility(IsUser, HasText, HasFiles, HasCards, HasApproval, HasQuote, HasForwarded)}">
+                <Border Visibility="{x:Bind HasDay}" HorizontalAlignment="Center" Padding="12,3" CornerRadius="10" Background="{StaticResource MimiRaisedBrush}">
+                    <TextBlock Text="{x:Bind Day}" FontSize="11" Foreground="{StaticResource MimiMutedBrush}" ContextFlyout="{x:Null}" />
+                </Border>
                 <Grid HorizontalAlignment="{x:Bind local:ChatView.Side(IsUser)}" MaxWidth="680">
                 <StackPanel Spacing="3" HorizontalAlignment="{x:Bind local:ChatView.Side(IsUser)}">
                     <Border Background="{x:Bind local:ChatView.Bubble(IsUser)}" BorderBrush="{x:Bind local:ChatView.BubbleLine(IsUser)}" BorderThickness="1"
                             CornerRadius="{x:Bind local:ChatView.BubbleRadius(IsUser)}" Padding="{x:Bind local:ChatView.BubblePadding(IsUser)}" Tag="{x:Bind}" ContextRequested="OnMessageContext" Tapped="OnMessageTapped">
                         <StackPanel Spacing="6">
                             <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind local:ChatView.NameRow(IsUser)}">
-                                <TextBlock Text="{x:Bind Who}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" ContextFlyout="{x:Null}" />
-                                <TextBlock Text="{x:Bind Mood}" FontSize="12" Foreground="{StaticResource MimiMutedBrush}" ContextFlyout="{x:Null}" />
+                                <local:Avatar Path="{x:Bind Face}" Initial="{x:Bind FaceText}" Size="22" Visibility="{x:Bind HasFace}" />
+                                <TextBlock VerticalAlignment="Center" Text="{x:Bind Who}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" ContextFlyout="{x:Null}" />
+                                <TextBlock VerticalAlignment="Center" Text="{x:Bind Mood}" FontSize="12" Foreground="{StaticResource MimiMutedBrush}" ContextFlyout="{x:Null}" />
+                                <TextBlock VerticalAlignment="Center" Text="{x:Bind Answers}" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" Visibility="{x:Bind HasAnswers}" ContextFlyout="{x:Null}" />
                             </StackPanel>
                             <TextBlock Text="{x:Bind Forwarded}" Style="{StaticResource MimiCaption}" FontStyle="Italic" Visibility="{x:Bind HasForwarded}" ContextFlyout="{x:Null}" />
                             <Border BorderBrush="{StaticResource MimiAccentBrush}" BorderThickness="2,0,0,0" Background="{StaticResource MimiAccentSoftBrush}" CornerRadius="6"
-                                    Padding="9,4" Visibility="{x:Bind HasQuote}">
+                                    Padding="9,4" Visibility="{x:Bind HasQuote}" Tag="{x:Bind}" Tapped="OnQuoteTapped">
                                 <TextBlock Text="{x:Bind Quote}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" ContextFlyout="{x:Null}" />
                             </Border>
                             <controls:MessageText Text="{x:Bind Text}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" TextBrush="{x:Bind local:ChatView.InkFor(IsUser)}" Visibility="{x:Bind HasText}" Loaded="OnMessageTextLoaded" />
                             <ItemsControl ItemsSource="{x:Bind Files}" ItemTemplate="{StaticResource FileTemplate}" />
+                            <ItemsControl ItemsSource="{x:Bind CardList}" ItemTemplate="{StaticResource CardTemplate}" Visibility="{x:Bind HasCards}" />
                             <TextBlock Text="{x:Bind Tools}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind local:ChatView.ToolsVisibility(HasTools)}" ContextFlyout="{x:Null}" />
                             <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind WaitsForApproval}">
                                 <Button Content="{x:Bind local:ChatView.WordApprove()}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnApprove" />
@@ -77,13 +79,16 @@
                         </ItemsControl>
                         <TextBlock Text="📌" FontSize="12" VerticalAlignment="Center" Visibility="{x:Bind Pinned}" />
                         <TextBlock Text="{x:Bind Time}" FontSize="11" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" VerticalAlignment="Center" ContextFlyout="{x:Null}" />
+                        <Button Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Padding="4,1" MinHeight="0"
+                                Background="Transparent" BorderThickness="0" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" Click="OnAnswerAgain" Visibility="{x:Bind CanRegenerate}"
+                                tr:Tr.Name="chat.answer_again" tr:Tr.Tip="chat.answer_again" />
                         <Button Content="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Padding="4,1" MinHeight="0"
                                 Background="Transparent" BorderThickness="0" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" Tag="{x:Bind}" Click="OnMessageMore"
                                 tr:Tr.Name="chat.message_options" tr:Tr.Tip="chat.reply_forward_copy_pin_or_right" />
                     </StackPanel>
                 </StackPanel>
                 </Grid>
-            </Grid>
+            </StackPanel>
         </DataTemplate>
 
         <!-- Sent by this device, not echoed yet. -->
@@ -96,6 +101,10 @@
                         <TextBlock Text="{x:Bind Files}" Style="{StaticResource MimiCaption}" />
                         <TextBlock Text="{x:Bind Status}" FontSize="11" Foreground="{x:Bind local:ChatView.UserTime()}" Visibility="{x:Bind local:ChatView.Not(HasFailed)}" />
                         <TextBlock Text="{x:Bind Status}" FontSize="12" Foreground="{StaticResource MimiBadBrush}" TextWrapping="Wrap" Visibility="{x:Bind HasFailed}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind HasFailed}">
+                            <Button Content="{x:Bind local:ChatView.WordSendAgain()}" FontSize="12" Padding="10,3" Tag="{x:Bind}" Click="OnSendAgain" AutomationProperties.AutomationId="SendAgain" />
+                            <Button Content="{x:Bind local:ChatView.WordBackToBox()}" FontSize="12" Padding="10,3" Tag="{x:Bind}" Click="OnBackToBox" AutomationProperties.AutomationId="BackToBox" />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
                 </Grid>
@@ -120,7 +129,7 @@
 
         <DataTemplate x:Key="NoteTemplate" x:DataType="vm:NoteItem">
             <TextBlock Text="{x:Bind Text}" Margin="0,4" HorizontalAlignment="Center" TextWrapping="Wrap" FontSize="12"
-                       Foreground="{x:Bind local:ChatView.NoteBrush(Bad)}" />
+                       Foreground="{x:Bind local:ChatView.NoteBrush(Bad)}" Visibility="{x:Bind local:ChatView.NoteVisibility(Detail)}" />
         </DataTemplate>
 
         <!-- A tool asks before it runs (realtime.md 5). -->
@@ -187,7 +196,13 @@
                     <TextBlock AutomationProperties.AutomationId="SessionLabel" Text="{x:Bind ViewModel.SessionLabel, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextTrimming="CharacterEllipsis" />
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <ProgressBar x:Name="ContextMeter" Width="56" Height="4" MinHeight="4" VerticalAlignment="Center" Maximum="100" Visibility="Collapsed" />
-                        <TextBlock x:Name="ContextPct" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource MimiMutedBrush}" ToolTipService.ToolTip="{x:Bind ViewModel.ContextLabel, Mode=OneWay}" />
+                        <TextBlock x:Name="ContextPct" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind ViewModel.ContextLabel, Mode=OneWay}" />
+                        <Button x:Name="ModelButton" Style="{StaticResource MimiGhostButton}" Padding="6,0" MinHeight="0" FontSize="10.5" Visibility="Collapsed"
+                                AutomationProperties.AutomationId="ModelButton" tr:Tr.Tip="chat.model_for_this_chat">
+                            <Button.Flyout>
+                                <MenuFlyout x:Name="ModelMenu" Opening="OnModelMenuOpening" />
+                            </Button.Flyout>
+                        </Button>
                     </StackPanel>
                 </StackPanel>
                 <Button Grid.Column="1" Content="+ session" Style="{StaticResource MimiGhostButton}" Padding="8,3" FontSize="12" Command="{x:Bind ViewModel.NewSessionCommand}"
@@ -268,6 +283,15 @@
         </ListView>
 
         <StackPanel x:Name="BottomDock" Grid.Row="2" Grid.RowSpan="2" MaxWidth="840" VerticalAlignment="Stretch" Spacing="0">
+        <!-- Up in the list while reading older words; floats over it, taking no height of its own. -->
+        <Button x:Name="JumpButton" HorizontalAlignment="Right" Height="36" MinWidth="36" CornerRadius="18" Padding="10,0" Margin="0,-44,14,8" Visibility="Collapsed"
+                Background="{StaticResource MimiRaisedBrush}" BorderBrush="{StaticResource MimiLineBrush}" Click="OnJumpToLatest"
+                AutomationProperties.AutomationId="JumpToLatest" tr:Tr.Name="chat.jump_to_latest" tr:Tr.Tip="chat.jump_to_latest">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock x:Name="JumpCount" FontSize="12" Foreground="{StaticResource MimiAccentTextBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                <FontIcon Glyph="&#xE74B;" FontSize="13" />
+            </StackPanel>
+        </Button>
         <StackPanel Padding="12,0" Spacing="4">
             <!-- The web's typing chip (.typing-chip.bottom): a rounded glass card above the message box with
                  an accent dot — "กำลังตอบ…", "กำลังถอดเสียง…", "กำลังดูรูป…", a handoff, a sub-agent. -->
@@ -316,8 +340,12 @@
                     <ToggleButton x:Name="MicButton" Content="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Background="Transparent" BorderThickness="0" Width="38" Height="38" CornerRadius="19"
                                   tr:Tr.Tip="chat.record_a_voice_message_press_again" tr:Tr.Name="chat.record_audio" Click="OnMic" VerticalAlignment="Bottom"
                                   Visibility="{x:Bind local:ChatView.MicVisibility(ViewModel.CanSend, ViewModel.Busy), Mode=OneWay}" />
-                    <Button x:Name="AttachButton" Grid.Column="1" Style="{StaticResource MimiHeaderButton}" Content="&#xE723;" tr:Tr.Tip="chat.attach_a_file" tr:Tr.Name="chat.attach_a_file" Click="OnAttach" VerticalAlignment="Bottom"
-                            Foreground="{StaticResource MimiMutedBrush}" />
+                    <Button x:Name="AttachButton" Grid.Column="1" Style="{StaticResource MimiHeaderButton}" Content="&#xE723;" tr:Tr.Tip="chat.attach_a_file" tr:Tr.Name="chat.attach_a_file" VerticalAlignment="Bottom"
+                            Foreground="{StaticResource MimiMutedBrush}">
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="AttachMenu" Opening="OnAttachMenuOpening" Placement="Top" />
+                        </Button.Flyout>
+                    </Button>
                     <!-- No x:Bind on Text on purpose: a TwoWay binding writes .Text back on every keystroke,
                          which lands in the middle of the Windows text services' Thai composition and kills
                          input (typing จำ คำ นำ on a second line froze the box). SetUpComposer keeps the box
@@ -346,7 +374,7 @@
                     </Grid>
                 </Grid>
             </Border>
-            <TextBlock x:Name="ComposerHint" tr:Tr.Text="chat.enter_to_send_while_replying_enter" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" Margin="8,0,0,0" TextWrapping="Wrap" />
+            <TextBlock x:Name="ComposerHint" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" Margin="8,0,0,0" TextWrapping="Wrap" />
         </StackPanel>
         </StackPanel>
 

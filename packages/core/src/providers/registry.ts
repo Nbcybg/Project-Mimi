@@ -65,6 +65,8 @@ export interface ModelInfo {
   cost: ModelCost | null;
   imageInput: boolean;
   toolCall: boolean;
+  /** Whether the model has a reasoning mode; undefined when the catalog does not say. */
+  reasoning?: boolean;
   /** False for models that do not produce text (image, speech, embeddings). */
   textOutput: boolean;
   /**
@@ -299,6 +301,7 @@ export class ProviderRegistry {
       cost: toCost(def?.cost),
       imageInput: def?.modalities?.input.includes('image') ?? def?.attachment ?? false,
       toolCall: def?.tool_call ?? true,
+      ...(def?.reasoning === undefined ? {} : { reasoning: def.reasoning }),
       textOutput: def?.modalities?.output.includes('text') ?? true,
       inputs: def?.modalities?.input,
       outputs: def?.modalities?.output,

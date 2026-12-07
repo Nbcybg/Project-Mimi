@@ -39,8 +39,15 @@ export class PcHub implements PcLink {
   /** Told when a question goes up on the PC's screen and when it ends (the server tells every client). */
   onConsent: (event: { kind: 'pending'; request: PendingConsent } | { kind: 'done'; request: PendingConsent; outcome: PcConsentOutcome }) => void = () => {};
 
-  /** Which approval the user already gave for a call (set by the server from the permission gate). */
-  grantFor: (tool: string, context: ToolContext) => PcRequest['granted'] = () => undefined;
+  /** The unattended job a call belongs to, if any (set by the server). The PC decides what that is worth. */
+  jobFor: (context: ToolContext) => string | undefined = () => undefined;
+  /** An unattended job's permission ended on the PC. */
+  onJobEnded: (jobId: string, reason: 'stopped' | 'expired' | 'closed') => void = () => {};
+
+  /** True when the connected PC agent can let a job work unattended. */
+  get jobs(): boolean {
+    return this.hello?.jobs === true;
+  }
 
   constructor(onStatus: (online: boolean, name?: string) => void = () => {}) {
     this.onStatus = onStatus;
@@ -147,12 +154,7 @@ export class PcHub implements PcLink {
     }
 
     const id = randomUUID();
-    let granted: PcRequest['granted'];
-    try {
-      granted = this.grantFor(tool, context);
-    } catch {
-      granted = undefined; // when in doubt the PC asks
-    }
+    const job = this.jobFor(context);
     const request: PcRequest = {
       type: 'tool-exec',
       id,
@@ -162,7 +164,7 @@ export class PcHub implements PcLink {
       thread: context.thread,
       agent: context.agent,
       ...(context.taskId ? { taskId: context.taskId } : {}),
-      ...(granted ? { granted } : {}),
+      ...(job ? { job } : {}),
       ...(context.projectRoots?.length ? { projectRoots: context.projectRoots } : {}),
       ...(context.workingFolder === undefined ? {} : { workingFolder: context.workingFolder }),
       ...(context.browserProfile === undefined ? {} : { browserProfile: context.browserProfile }),

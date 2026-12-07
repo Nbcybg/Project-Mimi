@@ -462,7 +462,7 @@
     chat.kind === 'direct' ? nameOf(chat.agents[0]) : chat.title || chat.agents.map(nameOf).join(', ');
 
   // ---------- text ----------
-  const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(https?:\/\/[^\s<>"')\]]+)|(@[\p{L}\p{M}\p{N}_-]+)/gu;
+  const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(https?:\/\/[^\s<>"')\]]+)|(@[\p{L}\p{M}\p{N}_-]+)|(==[^\s=](?:[^=\n]*[^\s=])?==)/gu;
   /** The longest agent label `word` starts with (so "@มีมี่ว่าไง" still highlights "@มีมี่"). */
   function mentionLength(word) {
     const lower = word.toLowerCase();
@@ -489,11 +489,11 @@
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         node.append(link);
-      } else {
+      } else if (match[5]) {
         const length = mentionLength(part.slice(1));
         if (length > 0) node.append(el('span', 'at', part.slice(0, length + 1)), part.slice(length + 1));
         else node.append(part);
-      }
+      } else node.append(el('mark', '', part.slice(2, -2)));
       last = match.index + part.length;
     }
     if (last < text.length) node.append(text.slice(last));
@@ -541,6 +541,95 @@
     return button('speak', '🔊', () => speak(text, speech), 'อ่านออกเสียง');
   }
 
+  // ---------- headings, lists and tables (the same rules as MessageFormat.cs in the Windows app) ----------
+  const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/;
+  const BULLET = /^\s*[-*+•]\s+(\S.*)$/;
+  const NUMBERED = /^\s*(\d{1,9})[.)]\s+(\S.*)$/;
+  const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+  /** The cells of one table row: the outer pipes are optional and \| is a pipe inside a cell. */
+  function tableCells(row) {
+    let trimmed = row.trim();
+    if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+    if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+    return trimmed.replaceAll('\\|', '\u0001').split('|').map((cell) => cell.replaceAll('\u0001', '|').trim());
+  }
+  /** Text between code fences: headings, lists and pipe tables become elements, the rest stays inline text. */
+  function textBlocks(node, text) {
+    const lines = text.replaceAll('\r', '').split('\n');
+    let plain = [];
+    const flush = () => {
+      // Blank lines next to a block would only add empty space around it.
+      const joined = plain.join('\n').replace(/^\n+|\n+$/g, '');
+      plain = [];
+      if (joined.trim()) inline(node, joined);
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const heading = HEADING.exec(line);
+      if (heading) {
+        flush();
+        const box = el('div', `hd hd${heading[1].length}`);
+        inline(box, heading[2]);
+        node.append(box);
+        continue;
+      }
+      if (line.includes('|') && i + 1 < lines.length && lines[i + 1].includes('|') && TABLE_RULE.test(lines[i + 1])) {
+        const header = tableCells(line);
+        if (header.length === tableCells(lines[i + 1]).length) {
+          flush();
+          const table = el('table');
+          const head = el('tr');
+          for (const cell of header) {
+            const th = el('th');
+            inline(th, cell);
+            head.append(th);
+          }
+          table.append(el('thead'));
+          table.firstChild.append(head);
+          const body = el('tbody');
+          let next = i + 2;
+          for (; next < lines.length && lines[next].includes('|') && lines[next].trim(); next++) {
+            const cells = tableCells(lines[next]);
+            const tr = el('tr');
+            for (let column = 0; column < header.length; column++) {
+              const td = el('td');
+              inline(td, cells[column] || '');
+              tr.append(td);
+            }
+            body.append(tr);
+          }
+          table.append(body);
+          const wrap = el('div', 'tbl');
+          wrap.append(table);
+          node.append(wrap);
+          i = next - 1;
+          continue;
+        }
+      }
+      const bullet = BULLET.exec(line);
+      const number = bullet ? null : NUMBERED.exec(line);
+      if (bullet || number) {
+        flush();
+        const ordered = Boolean(number);
+        const list = el(ordered ? 'ol' : 'ul');
+        if (ordered && Number(number[1]) !== 1) list.start = Number(number[1]);
+        let next = i;
+        for (; next < lines.length; next++) {
+          const item = (ordered ? NUMBERED : BULLET).exec(lines[next]);
+          if (!item) break;
+          const li = el('li');
+          inline(li, item[ordered ? 2 : 1]);
+          list.append(li);
+        }
+        node.append(list);
+        i = next - 1;
+        continue;
+      }
+      plain.push(line);
+    }
+    flush();
+  }
+
   function renderText(node, text, speech) {
     node.replaceChildren();
     const badge = speechBadge(speech);
@@ -548,7 +637,7 @@
     text.split(/```(?:[\w-]*\n)?([\s\S]*?)```/g).forEach((part, index) => {
       // Blank lines next to a code block would only add empty space around it.
       if (index % 2) node.append(el('pre', '', part.replace(/\n$/, '')));
-      else inline(node, (index === 0 ? part : part.replace(/^\n+/, '')).replace(/\n+$/, ''));
+      else textBlocks(node, index === 0 ? part : part.replace(/^\n+/, ''));
     });
   }
 
@@ -1169,6 +1258,12 @@
       target.body.append(box);
       if (!message.text) target.body.append(metaRow(message));
     }
+    // Cards (a product comparison) the agent showed with this step.
+    const cards = window.MimiCards?.box(message.cards);
+    if (cards) {
+      target.body.append(cards);
+      if (!message.text && files.length === 0) target.body.append(metaRow(message));
+    }
     return target;
   }
 
@@ -1335,6 +1430,8 @@
       box.append(...attachmentNodes([attachment]));
       live.body.append(box);
     }
+    const liveCards = window.MimiCards?.box(liveView.cards);
+    if (liveCards) live.body.append(liveCards);
     for (const request of liveView.pendingPermissions) {
       state.pendingPerms.set(request.id, { ...request, chatId });
       permissionCard(request);
@@ -1742,6 +1839,20 @@
         box.append(...attachmentNodes([event.attachment]));
         const stick = pinned();
         live.body.append(box);
+        if (stick) scrollDown();
+        break;
+      }
+      case 'card': {
+        if (sub) {
+          subLine(sub, `▦ ${event.card?.type || 'card'}`);
+          break;
+        }
+        if (!live) break;
+        live.bubble = null;
+        const shown = window.MimiCards?.box([event.card]);
+        if (!shown) break;
+        const stick = pinned();
+        live.body.append(shown);
         if (stick) scrollDown();
         break;
       }
@@ -6309,6 +6420,7 @@
     describeTool,
     avatar,
     blobUrl,
+    renderText,
     renderHub,
     renderRail,
     renderAgents,

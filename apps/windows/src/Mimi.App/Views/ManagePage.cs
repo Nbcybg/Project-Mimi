@@ -44,9 +44,14 @@ public sealed partial class ManagePage : UserControl
     /// <summary>The menu's two buttons: Credits and the setup wizard (the web's settings head).</summary>
     public (Action Credits, Action Setup)? MenuActions { get; set; }
 
-    /// <summary>Menu mode: one step back (from a page to the list). False when there is no step left, so the window goes on.</summary>
+    /// <summary>One step back, from a page to the list of cards (the settings menu, or the Hub in a narrow window). False when there is no step left, so the window goes on.</summary>
     public bool Back()
     {
+        if (ShowsCards && !inCards)
+        {
+            ShowCards();
+            return true;
+        }
         if (!menu || inMenu) return false;
         ShowMenu();
         return true;
@@ -89,6 +94,9 @@ public sealed partial class ManagePage : UserControl
         {
             current = tab;
             inMenu = false;
+            // A named part opens as itself, not as the cards.
+            Select(tab);
+            return;
         }
         Showing();
     }
@@ -155,6 +163,7 @@ public sealed partial class ManagePage : UserControl
             }
             Grid.SetRow(tabBar, 1);
             root.Children.Add(tabBar);
+            if (id == "HubPage") UseCards();
         }
         Grid.SetRow(body, 2);
         root.Children.Add(body);
@@ -173,6 +182,7 @@ public sealed partial class ManagePage : UserControl
     public void Showing()
     {
         if (menu && inMenu) ShowMenu();
+        else if (ShowsCards) ShowCards();
         else Select(current);
     }
 
@@ -227,12 +237,19 @@ public sealed partial class ManagePage : UserControl
     {
         current = tab;
         inMenu = false;
+        inCards = false;
+        tabBar.Visibility = ShowsCards ? Visibility.Collapsed : Visibility.Visible;
         lookups.Refresh();
         foreach (var button in tabBar.Children.OfType<ToggleButton>()) button.IsChecked = ReferenceEquals(button.Tag, tab);
         if (!built.TryGetValue(tab.Key, out var page))
         {
             page = Build(tab);
             built[tab.Key] = page;
+        }
+        // Opened from a card, a part has no tab lit to say its name: it says it itself.
+        if (cards && page.View is ScrollViewer { Content: StackPanel head } && head.Children.Count > 0)
+        {
+            if (head.Children[0] is TextBlock { Tag: "card-title" } title) title.Visibility = ShowsCards ? Visibility.Visible : Visibility.Collapsed;
         }
         body.Content = page.View;
         Reload();
@@ -257,7 +274,8 @@ public sealed partial class ManagePage : UserControl
             AutomationProperties.SetAutomationId(title, "page-title");
             stack.Children.Add(title);
         }
-        else if (tabs.Count > 1 || tab.Lists.Count > 1) stack.Children.Add(new TextBlock { Text = tab.Lead, FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
+        if (cards) stack.Children.Add(new TextBlock { Tag = "card-title", Text = tab.Label, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInkBrush"), TextWrapping = TextWrapping.Wrap });
+        if (!menu && (tabs.Count > 1 || tab.Lists.Count > 1)) stack.Children.Add(new TextBlock { Text = tab.Lead, FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
         var saidAlready = menu || tabs.Count > 1 || tab.Lists.Count > 1 ? tab.Lead : null;
         if (extras.TryGetValue(tab.Key, out var sections))
         {

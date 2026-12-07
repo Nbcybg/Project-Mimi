@@ -32,6 +32,8 @@ export const ModelDefSchema = z.object({
   status: z.string().optional(),
   attachment: z.boolean().optional(),
   tool_call: z.boolean().optional(),
+  /** Whether the model has a reasoning mode (models.dev `reasoning`); left out = unknown. */
+  reasoning: z.boolean().optional(),
   modalities: z
     .object({ input: z.array(z.string()).default([]), output: z.array(z.string()).default([]) })
     .optional(),

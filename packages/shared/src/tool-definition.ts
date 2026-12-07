@@ -23,6 +23,8 @@ export interface ToolContext {
   agent: string;
   /** The task this tool call belongs to, when a recipe is running. */
   taskId?: string;
+  /** Set on the PC when the call runs under an unattended job's grant, so what it starts can be stopped with the job. */
+  jobId?: string;
   /** Folder allowlist for file/shell access; the first entry is the default working folder. */
   allowedDirs: string[];
   /**

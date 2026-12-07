@@ -5,6 +5,9 @@ import { createSessionTools } from '../chat/session-tools.ts';
 import type { MemoStore, StatusStore } from '../chat/state-store.ts';
 import { createStateTools } from '../chat/state-tools.ts';
 import { createPlanTools, createTodoTools } from '../chat/plan-tools.ts';
+import type { CodeSessionStore } from '../chat/code-session-store.ts';
+import type { PlanFiles } from '../chat/plan-files.ts';
+import { createPlanWriteTool } from '../chat/plan-write-tool.ts';
 import type { MessagesRepo } from '../db/messages-repo.ts';
 import type { KnowledgeStore } from '../knowledge/store.ts';
 import { createKnowledgeTools } from '../knowledge/tools.ts';
@@ -26,6 +29,7 @@ import { createTriggerTools } from '../scheduler/trigger-tools.ts';
 import type { TriggerStore } from '../scheduler/triggers.ts';
 import { createSkillAuthorTools, type SkillAuthorDeps } from '../skills/author-tools.ts';
 import { createSkillTool, createSkillFileTool, type Skill } from '../skills/skills.ts';
+import { createCardTools } from './card-tools.ts';
 import { createDocumentTools } from './document-tools.ts';
 import { createMailAttachmentTools } from './mail-attachments.ts';
 import { createMediaTools, type MediaToolDeps } from './media-tools.ts';
@@ -69,6 +73,8 @@ export interface ToolServices {
   media?: MediaToolDeps;
   /** Posts to the agent's chat and notifies the user (notify_user); without it the tool is not offered. */
   notifyUser?: NotifyUser;
+  /** The plan files of Code sessions (plan_write); without it the tool is not offered. */
+  planWrite?: { files: PlanFiles; sessions: CodeSessionStore };
 }
 
 /** Every tool an agent file may list. The mesh tools (send_to, reply) are added per run. */
@@ -82,6 +88,7 @@ export function createToolRegistry(services: ToolServices): ToolRegistry {
     ...createStateTools(services.status, services.memos),
     ...createTodoTools(services.memos),
     ...createPlanTools(services.memos),
+    ...(services.planWrite ? [createPlanWriteTool(services.planWrite.files, services.planWrite.sessions)] : []),
     ...createTriggerTools(services.triggers, services.agents, services.timezone),
     ...createGoogleTools(services.googleFor ?? services.google, services.timezone),
     ...createSheetTools(services.googleFor ?? services.google),
@@ -91,6 +98,7 @@ export function createToolRegistry(services: ToolServices): ToolRegistry {
     ...(services.mail ? createMailTools(services.mail) : []),
     ...(services.readDocument ? createDocumentTools(services.readDocument) : []),
     ...(services.media ? createMediaTools(services.media) : []),
+    ...(services.media ? createCardTools({ attachments: services.media.attachments, messages: services.messages, ...(services.media.fetchFn ? { fetchFn: services.media.fetchFn } : {}) }) : []),
     ...(services.gallery && services.media ? createGalleryTools(services.gallery, services.status, services.media.attachments) : []),
     ...createWakeTools(),
     ...(services.notifyUser ? createNotifyTools(services.notifyUser) : []),

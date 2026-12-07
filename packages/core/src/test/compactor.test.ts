@@ -365,7 +365,8 @@ test('post-turn jobs: writer then compaction, results surface as notices', async
   jobs.schedule({ thread: 'main', traceId: 'turn', agent, contextTokens: 2600, completed: true });
   await jobs.idle();
 
-  assert.deepEqual(jobs.drainNotices(), ['memory: saved profile', 'compaction: summarized 18 messages (#1-#18)']);
+  // The count follows the size of the system prompt against the 3000-token limit: the Formatting rules took two messages' room.
+  assert.deepEqual(jobs.drainNotices(), ['memory: saved profile', 'compaction: summarized 16 messages (#1-#16)']);
   assert.deepEqual(jobs.drainNotices(), []);
   const snapshot = harness.db.prepare(`SELECT memory_snapshot FROM thread_state`).get() as { memory_snapshot: string };
   assert.match(snapshot.memory_snapshot, /Name: Ton/, 'the new snapshot already contains what the writer filed');

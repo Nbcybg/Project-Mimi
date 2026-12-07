@@ -140,6 +140,87 @@ internal static partial class Win32
     private static extern nint FindWindowW(string? className, string windowName);
 
 
+    private delegate int TaskDialogCallback(nint window, uint notification, nint wParam, nint lParam, nint data);
+
+    /// <summary>TASKDIALOGCONFIG (commctrl.h packs it to one byte).</summary>
+    [StructLayout(LayoutKind.Sequential, Pack = 1, CharSet = CharSet.Unicode)]
+    private struct TaskDialogConfig
+    {
+        public uint Size;
+        public nint Parent;
+        public nint Instance;
+        public uint Flags;
+        public uint CommonButtons;
+        public string WindowTitle;
+        public nint MainIcon;
+        public string? MainInstruction;
+        public string Content;
+        public uint ButtonCount;
+        public nint Buttons;
+        public int DefaultButton;
+        public uint RadioButtonCount;
+        public nint RadioButtons;
+        public int DefaultRadioButton;
+        public string VerificationText;
+        public string? ExpandedInformation;
+        public string? ExpandedControlText;
+        public string? CollapsedControlText;
+        public nint FooterIcon;
+        public string? Footer;
+        public TaskDialogCallback Callback;
+        public nint CallbackData;
+        public uint Width;
+    }
+
+    [DllImport("comctl32.dll", CharSet = CharSet.Unicode)]
+    private static extern int TaskDialogIndirect(ref TaskDialogConfig config, out int button, out int radioButton, [MarshalAs(UnmanagedType.Bool)] out bool verification);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowPos")]
+    private static extern bool BringToTop(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    /// <summary>
+    /// <see cref="Ask"/> with one tick box, unticked, and "No" as the default button. Where the task dialog
+    /// cannot be shown it is the plain box, and nothing is ticked.
+    /// </summary>
+    public static (bool Yes, bool Ticked) AskWithTick(string title, string text, string tick)
+    {
+        const uint TDF_VERIFICATION_ONLY_YES_NO = 0x0002 | 0x0004; // TDCBF_YES_BUTTON | TDCBF_NO_BUTTON
+        const uint TDF_SIZE_TO_CONTENT = 0x01000000, TDF_RTL_LAYOUT = 0x0200;
+        const uint TDN_CREATED = 0, SWP_NOSIZE = 1, SWP_NOMOVE = 2;
+        const int IDNO = 7;
+        const nint HWND_TOPMOST = -1, TD_WARNING_ICON = 0xFFFF;
+        TaskDialogCallback onTop = (window, notification, _, _, _) =>
+        {
+            if (notification != TDN_CREATED) return 0;
+            BringToTop(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);
+            SetForegroundWindow(window);
+            return 0;
+        };
+        var config = new TaskDialogConfig
+        {
+            Size = (uint)Marshal.SizeOf<TaskDialogConfig>(),
+            Flags = TDF_SIZE_TO_CONTENT | (Mimi.Core.Loc.IsRightToLeft ? TDF_RTL_LAYOUT : 0),
+            CommonButtons = TDF_VERIFICATION_ONLY_YES_NO,
+            WindowTitle = title,
+            MainIcon = TD_WARNING_ICON,
+            Content = text,
+            DefaultButton = IDNO,
+            VerificationText = tick,
+            Callback = onTop,
+        };
+        try
+        {
+            var result = TaskDialogIndirect(ref config, out var button, out _, out var ticked);
+            GC.KeepAlive(onTop);
+            if (result == 0) return (button == IDYES, button == IDYES && ticked);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // an old comctl32: the plain box below
+        }
+        return (Ask(title, text), false);
+    }
+
     /// <summary>
     /// Answers "No" to the open message box with this title, from any thread (a question nobody answered in time
     /// must not stay on screen; PostMessage is safe to call while the box holds the UI thread).
@@ -148,8 +229,12 @@ internal static partial class Win32
     {
         const uint WM_COMMAND = 0x0111;
         const int IDNO = 7;
+        const uint TDM_CLICK_BUTTON = 0x0400 + 102;
         var box = FindWindowW(null, title);
-        if (box != 0) PostMessageW(box, WM_COMMAND, IDNO, 0);
+        if (box == 0) return;
+        // A task dialog (the one with the tick) listens for its own message, a message box for the command.
+        PostMessageW(box, TDM_CLICK_BUTTON, IDNO, 0);
+        PostMessageW(box, WM_COMMAND, IDNO, 0);
     }
 
     [DllImport("user32.dll")]

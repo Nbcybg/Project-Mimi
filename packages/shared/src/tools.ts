@@ -97,6 +97,12 @@ export interface ToolSpec {
    * grants do not cover it, and unattended workflows refuse to run it.
    */
   alwaysAsk?: boolean;
+  /** An extension the user is only trying out: every call asks, and so does every shell command while it is in the run. */
+  trial?: boolean;
+  /** True when the user already said yes to this call: a coding session runs it without asking (never in plan mode). */
+  userApproved?: (input: unknown) => boolean;
+  /** Asks every time unless `userApproved` says the user already did. */
+  askUnlessApproved?: boolean;
   /** Settings this tool accepts; a tool without settings cannot be made into a preset. */
   settings?: ToolSettingField[];
 }
@@ -134,6 +140,8 @@ export interface McpServerSpec {
   risk?: RiskLevel;
   /** Results may carry third-party text (web pages, mail); defaults to true. */
   untrusted?: boolean;
+  /** The user is only trying it out (an agent found it): every call asks. Left out, the server is the user's own. */
+  trial?: boolean;
   /** Where the server runs: on the machine of the core (default) or on the user's PC through the PC agent. */
   runsOn?: 'core' | 'pc';
 }

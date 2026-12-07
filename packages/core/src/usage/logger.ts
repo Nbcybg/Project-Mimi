@@ -38,6 +38,8 @@ export interface ToolCallRecord {
   ok: boolean;
   durationMs: number;
   error?: string;
+  /** One line on what the call was asked to do (the tool's own summary). */
+  input?: string;
 }
 
 export interface ToolStat {
@@ -136,10 +138,34 @@ export class UsageLogger {
   logToolCall(call: ToolCallRecord): void {
     this.db
       .prepare(
-        `INSERT INTO tool_calls (trace_id, agent, tool, risk, ok, duration_ms, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tool_calls (trace_id, agent, tool, risk, ok, duration_ms, error, input)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(call.traceId, call.agent, call.tool, call.risk, call.ok ? 1 : 0, Math.round(call.durationMs), call.error?.slice(0, 500) ?? null);
+      .run(call.traceId, call.agent, call.tool, call.risk, call.ok ? 1 : 0, Math.round(call.durationMs), call.error?.slice(0, 500) ?? null, call.input?.slice(0, 300) ?? null);
+  }
+
+  /** Tokens (in + out) and estimated cost of every model call one agent made. */
+  totalsOf(agent: string): { tokens: number; costUsd: number } {
+    const row = this.db
+      .prepare('SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens, COALESCE(SUM(cost_usd), 0) AS cost FROM usage_log WHERE agent = ?')
+      .get(agent) as { tokens: number; cost: number };
+    return { tokens: row.tokens, costUsd: row.cost };
+  }
+
+  /** The newest tool calls of one agent, newest first. */
+  toolCallsOf(agent: string, limit = 200): Array<{ at: string; tool: string; risk: string; ok: boolean; durationMs: number; error?: string; input?: string }> {
+    const rows = this.db
+      .prepare(`SELECT created_at, tool, risk, ok, duration_ms, error, input FROM tool_calls WHERE agent = ? ORDER BY id DESC LIMIT ?`)
+      .all(agent, Math.max(1, Math.min(500, Math.floor(limit)))) as Array<{ created_at: string; tool: string; risk: string | null; ok: number; duration_ms: number; error: string | null; input: string | null }>;
+    return rows.map((row) => ({
+      at: row.created_at,
+      tool: row.tool,
+      risk: row.risk ?? '',
+      ok: row.ok === 1,
+      durationMs: row.duration_ms,
+      ...(row.error ? { error: row.error } : {}),
+      ...(row.input ? { input: row.input } : {}),
+    }));
   }
 
   /** Tool use and failure counts since `days` ago, busiest first. */

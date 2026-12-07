@@ -1,3 +1,4 @@
+import type { CardView } from './cards.ts';
 import type { PermissionDecision, PermissionRequest } from './permissions.ts';
 import type { AttachmentView } from './protocol.ts';
 import type { SpeechStyle } from './speech.ts';
@@ -39,6 +40,8 @@ export type AgentEvent =
   | { type: 'tool-result'; result: ToolResult }
   /** A file the agent sent to the user (made or picked by a tool), shown under its message. */
   | { type: 'attachment'; attachment: AttachmentView }
+  /** A component the agent shows under its message (a product comparison); stored with that message. */
+  | { type: 'card'; card: CardView }
   | { type: 'usage'; round: number; usage: UsageSnapshot }
   /**
    * The model was changed because the first one hit a limit or failed. `resetAt` is an epoch

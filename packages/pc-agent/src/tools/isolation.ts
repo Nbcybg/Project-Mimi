@@ -157,6 +157,20 @@ function isInside(child: string, parent: string): boolean {
 }
 
 /**
+ * Why a folder cannot be a project folder: the agents' own folders live under the machine's first allowed
+ * folder, so that folder itself (or one holding or inside them) would reach all of them.
+ */
+export function workspacesProblem(folder: string, base: string): string | undefined {
+  let root = path.resolve(base);
+  try {
+    root = fs.realpathSync.native(root);
+  } catch {
+    // Not made yet: the written path is what there is to compare.
+  }
+  return overlapping(folder, path.join(root, WORKSPACES_DIR)) ? `it would reach agents' own folders (${WORKSPACES_DIR}); choose a project folder` : undefined;
+}
+
+/**
  * Narrow only: whoever asks, a granted folder must exist inside this machine's own allowed
  * folders, and must not reach any agent's private folder.
  */
@@ -175,8 +189,8 @@ export function checkGrant(base: string, grant: FolderGrant, allowedDirs: string
   } catch {
     return refuse('it does not exist on this computer');
   }
-  const workspaces = path.join(fs.realpathSync.native(path.resolve(base)), WORKSPACES_DIR);
-  if (overlapping(folder, workspaces)) return refuse(`it would reach agents' own folders (${WORKSPACES_DIR}); choose a project folder`);
+  const problem = workspacesProblem(folder, base);
+  if (problem) return refuse(problem);
   return { folder };
 }
 

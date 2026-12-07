@@ -54,7 +54,7 @@ function writable(file: string, folders: string[]): boolean {
 }
 
 /** The git program, by full path, from a PATH entry the agent cannot write. */
-function gitProgram(folders: string[]): string {
+export function gitProgram(folders: string[]): string {
   const name = process.platform === 'win32' ? 'git.exe' : 'git';
   for (const entry of (process.env.PATH ?? '').split(path.delimiter)) {
     if (!path.isAbsolute(entry)) continue;

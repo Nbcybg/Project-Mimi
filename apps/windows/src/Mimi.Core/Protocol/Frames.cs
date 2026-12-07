@@ -11,6 +11,8 @@ public abstract record AgentEvent
     public sealed record ToolCall(string Id, string Name, JsonElement Input, string? Risk) : AgentEvent;
     public sealed record ToolResult(string CallId, bool Ok, string Output) : AgentEvent;
     public sealed record Attachment(AttachmentView File) : AgentEvent;
+    /// <summary>A component the agent shows under its message (a product comparison).</summary>
+    public sealed record Card(CardView View) : AgentEvent;
     public sealed record Permission(PermissionRequest Request) : AgentEvent;
     public sealed record PermissionDecision(string RequestId) : AgentEvent;
     /// <summary>The model changed after a limit or failure; shown in the room with its reason.</summary>
@@ -18,12 +20,15 @@ public abstract record AgentEvent
     public sealed record Activity(string Agent, AgentEvent Event) : AgentEvent;
     /// <summary>A peer objected to its work: the board pauses it and only the user may decide.</summary>
     public sealed record TeamObjection(long TaskId, string By, string To, string Reason, string Evidence) : AgentEvent;
-    public sealed record RunFinish(string Reason, string Text, SpeechStyle? Speech, string? Error, string? ErrorCode, string? HandoffTo) : AgentEvent;
+    public sealed record RunFinish(string Reason, string Text, SpeechStyle? Speech, string? Error, string? ErrorCode, string? HandoffTo, int Rounds = 0, TurnUsage? Usage = null) : AgentEvent;
     /// <summary>A task card event (task-start / -update / -step / -plan / -receipt / -finish), kept as JSON.</summary>
     public sealed record Task(string Type, JsonElement Json) : AgentEvent;
     /// <summary>Usage, task cards and anything newer: not shown by this version of the app.</summary>
     public sealed record Other(string Type) : AgentEvent;
 }
+
+/// <summary>What one turn used (<c>run-finish.usage</c>).</summary>
+public sealed record TurnUsage(long InputTokens = 0, long OutputTokens = 0, long CachedTokens = 0, double CostUsd = 0);
 
 /// <summary>Frames the core sends (protocol.ts ServerMessage); only the ones this app uses are typed.</summary>
 public abstract record ServerFrame
@@ -36,7 +41,9 @@ public abstract record ServerFrame
         string? Version,
         int Api,
         int MinClientApi,
-        IReadOnlyList<PcConsentView>? PcConsents = null) : ServerFrame;
+        IReadOnlyList<PcConsentView>? PcConsents = null,
+        /// <summary>The core honours a model chosen for one chat (<c>mimi.chat.&lt;id&gt;.model</c>).</summary>
+        bool ChatModel = false) : ServerFrame;
     public sealed record Pong : ServerFrame;
     public sealed record Chats(IReadOnlyList<ChatView> List) : ServerFrame;
     public sealed record Agents(IReadOnlyList<AgentView> List, string? DefaultAgent) : ServerFrame;
@@ -51,6 +58,22 @@ public abstract record ServerFrame
         LiveTurnView? Live,
         IReadOnlyList<PinView>? Pins = null) : ServerFrame;
     public sealed record ChatSession(long ChatId, SessionView Session, bool Started) : ServerFrame;
+    /// <summary>Every coding session (archived ones too), sent whenever one changes.</summary>
+    public sealed record CodeSessions(IReadOnlyList<CodeSessionView> List) : ServerFrame;
+    /// <summary>The unattended coding jobs, sent whenever one changes.</summary>
+    public sealed record CodeJobs(IReadOnlyList<CodeJobView> List) : ServerFrame;
+    /// <summary>The reply to <c>code-session-create</c>: the session that was made.</summary>
+    public sealed record CodeSession(CodeSessionView Session) : ServerFrame;
+    /// <summary>The reply to <c>code-open</c>: a page of the session's messages, oldest first.</summary>
+    public sealed record CodeHistory(long Id, CodeSessionView Session, IReadOnlyList<ChatMessageView> Messages, bool HasMore, long? BeforeId) : ServerFrame;
+    public sealed record CodeMessage(long Id, ChatMessageView Message) : ServerFrame;
+    public sealed record CodeEvent(long Id, string Agent, AgentEvent Event) : ServerFrame;
+    public sealed record CodeTurnMessages(long Id, long AfterId, IReadOnlyList<ChatMessageView> Messages) : ServerFrame;
+    public sealed record CodePlans(long Id, string Folder, IReadOnlyList<CodePlanView> Plans) : ServerFrame;
+    public sealed record CodePlan(long Id, string File, string Markdown) : ServerFrame;
+    public sealed record CodeActivity(long Id, IReadOnlyList<CodeActivityView> Items, CodeUsageView Usage, IReadOnlyList<CodeEventView> Events) : ServerFrame;
+    public sealed record CodeTasks(long Id, IReadOnlyList<CodeTaskView> Items) : ServerFrame;
+    public sealed record CodeTaskOutput(long Id, long Pid, string Text) : ServerFrame;
     public sealed record ChatMessage(long ChatId, long SessionId, ChatMessageView Message) : ServerFrame;
     public sealed record ChatEvent(long ChatId, long SessionId, string Agent, AgentEvent Event) : ServerFrame;
     public sealed record ChatTurnMessages(long ChatId, long SessionId, long AfterId, IReadOnlyList<ChatMessageView> Messages) : ServerFrame;
@@ -62,7 +85,7 @@ public abstract record ServerFrame
     public sealed record Notification(string Kind, string Title, string Body, long? ChatId, long? Id) : ServerFrame;
     /// <summary>An event of background work outside any chat (it may ask for permission).</summary>
     public sealed record Background(AgentEvent Event) : ServerFrame;
-    public sealed record Error(string Message, string? Code, long? ChatId, string? ClientId, string? RequestType) : ServerFrame;
+    public sealed record Error(string Message, string? Code, long? ChatId, string? ClientId, string? RequestType, long? CodeId = null) : ServerFrame;
     public sealed record SecurityAlert(string At) : ServerFrame;
     public sealed record PcStatus(bool Online, string? Name) : ServerFrame;
     /// <summary>The PC agent waits for someone to answer a question at its own screen (shown in every chat).</summary>
@@ -134,6 +157,8 @@ public static class FrameParser
             }
             case "attachment":
                 return Decode<AttachmentView>(json, "attachment") is { } file ? new AgentEvent.Attachment(file) : new AgentEvent.Other(type);
+            case "card":
+                return Decode<CardView>(json, "card") is { Type.Length: > 0 } card ? new AgentEvent.Card(card) : new AgentEvent.Other(type);
             case "permission-request":
                 return Decode<PermissionRequest>(json, "request") is { } request ? new AgentEvent.Permission(request) : new AgentEvent.Other(type);
             case "permission-decision":
@@ -166,7 +191,9 @@ public static class FrameParser
                     Decode<SpeechStyle>(json, "speech"),
                     Str(json, "error"),
                     Str(json, "errorCode"),
-                    handoff.ValueKind == JsonValueKind.Object ? Str(handoff, "to") : null);
+                    handoff.ValueKind == JsonValueKind.Object ? Str(handoff, "to") : null,
+                    (int)(Long(json, "rounds") ?? 0),
+                    Decode<TurnUsage>(json, "usage"));
             }
             case "task-start" or "task-update" or "task-step" or "task-plan" or "task-receipt" or "task-finish":
                 return new AgentEvent.Task(type, json.Clone());
@@ -212,7 +239,8 @@ public static class FrameParser
             Str(json, "version"),
             (int)(Long(json, "api") ?? 0),
             (int)(Long(json, "minClientApi") ?? 0),
-            List<PcConsentView>(json, "pcConsents")),
+            List<PcConsentView>(json, "pcConsents"),
+            Bool(json, "chatModel")),
         "pong" => new ServerFrame.Pong(),
         "chats" => new ServerFrame.Chats(List<ChatView>(json, "chats")),
         "agents" => new ServerFrame.Agents(List<AgentView>(json, "agents"), Str(json, "defaultAgent")),
@@ -226,6 +254,26 @@ public static class FrameParser
             Long(json, "afterId"),
             Decode<LiveTurnView>(json, "live"),
             List<PinView>(json, "pins")),
+        "code-sessions" => new ServerFrame.CodeSessions(List<CodeSessionView>(json, "sessions")),
+        "code-jobs" => new ServerFrame.CodeJobs(List<CodeJobView>(json, "jobs")),
+        "code-session" => new ServerFrame.CodeSession(Required(Decode<CodeSessionView>(json, "session"), "session")),
+        "code-history" => new ServerFrame.CodeHistory(
+            Required(Long(json, "id"), "id"),
+            Required(Decode<CodeSessionView>(json, "session"), "session"),
+            List<ChatMessageView>(json, "messages"),
+            Bool(json, "hasMore"),
+            Long(json, "beforeId")),
+        "code-message" => new ServerFrame.CodeMessage(Required(Long(json, "id"), "id"), Required(Decode<ChatMessageView>(json, "message"), "message")),
+        "code-event" => new ServerFrame.CodeEvent(
+            Required(Long(json, "id"), "id"),
+            Str(json, "agent") ?? "",
+            Get(json, "event").ValueKind == JsonValueKind.Object ? ParseEvent(Get(json, "event")) : throw new FormatException("missing event")),
+        "code-turn-messages" => new ServerFrame.CodeTurnMessages(Required(Long(json, "id"), "id"), Long(json, "afterId") ?? 0, List<ChatMessageView>(json, "messages")),
+        "code-plans" => new ServerFrame.CodePlans(Required(Long(json, "id"), "id"), Str(json, "folder") ?? "", List<CodePlanView>(json, "plans")),
+        "code-plan" => new ServerFrame.CodePlan(Required(Long(json, "id"), "id"), Str(json, "file") ?? "", Str(json, "markdown") ?? ""),
+        "code-tasks" => new ServerFrame.CodeTasks(Required(Long(json, "id"), "id"), List<CodeTaskView>(json, "items")),
+        "code-task-output" => new ServerFrame.CodeTaskOutput(Required(Long(json, "id"), "id"), Long(json, "pid") ?? 0, Str(json, "text") ?? ""),
+        "code-activity" => new ServerFrame.CodeActivity(Required(Long(json, "id"), "id"), List<CodeActivityView>(json, "items"), Decode<CodeUsageView>(json, "usage") ?? new CodeUsageView(), List<CodeEventView>(json, "events")),
         "chat-session" => new ServerFrame.ChatSession(Required(Long(json, "chatId"), "chatId"), Required(Decode<SessionView>(json, "session"), "session"), Bool(json, "started")),
         "chat-message" => new ServerFrame.ChatMessage(Required(Long(json, "chatId"), "chatId"), Long(json, "sessionId") ?? 0, Required(Decode<ChatMessageView>(json, "message"), "message")),
         "chat-event" => new ServerFrame.ChatEvent(
@@ -245,7 +293,7 @@ public static class FrameParser
         "permission-resolved" => new ServerFrame.PermissionResolved(Str(json, "requestId") ?? ""),
         "notification" => ParseNotification(Get(json, "notification")),
         "event" => Get(json, "event").ValueKind == JsonValueKind.Object ? new ServerFrame.Background(ParseEvent(Get(json, "event"))) : new ServerFrame.Unknown(type),
-        "error" => new ServerFrame.Error(Str(json, "message") ?? "", Str(json, "code"), Long(json, "chatId"), Str(json, "clientId"), Str(json, "requestType")),
+        "error" => new ServerFrame.Error(Str(json, "message") ?? "", Str(json, "code"), Long(json, "chatId"), Str(json, "clientId"), Str(json, "requestType"), Long(json, "codeId")),
         "security-alert" => new ServerFrame.SecurityAlert(Str(json, "at") ?? ""),
         "pc-status" => new ServerFrame.PcStatus(Bool(json, "online"), Str(json, "name")),
         "pc-consent" => Decode<PcConsentView>(json, "request") is { } waiting ? new ServerFrame.PcConsent(waiting) : new ServerFrame.Unknown(type),
@@ -321,6 +369,12 @@ public static class ClientFrames
         }
     });
 
+    /// <summary>Like <see cref="Json"/>, but a null stays a null: the core tells "leave it" (no field) from "clear it" (null), as un-nesting a session needs.</summary>
+    public static string JsonKeepingNulls(string type, JsonObject body) => Build(type, json =>
+    {
+        foreach (var (key, value) in body) json[key] = value?.DeepClone();
+    });
+
     public static string Presence(long? chatId, bool visible) => Build("presence", json =>
     {
         json["chatId"] = chatId is null ? null : JsonValue.Create(chatId.Value);
@@ -377,6 +431,55 @@ public static class ClientFrames
     {
         if (ids is not null) json["ids"] = new JsonArray(ids.Select(id => (JsonNode)JsonValue.Create(id)!).ToArray());
     });
+
+    public static string CodeOpen(long id, long? beforeId = null) => Build("code-open", json =>
+    {
+        json["id"] = id;
+        if (beforeId is { } before) json["beforeId"] = before;
+    });
+
+    public static string CodeSend(long id, string text, string? clientId = null, string? style = null, IReadOnlyList<string>? off = null) => Build("code-send", json =>
+    {
+        json["id"] = id;
+        json["text"] = text;
+        if (clientId is not null) json["clientId"] = clientId;
+        if (!string.IsNullOrEmpty(style)) json["style"] = style;
+        if (off is { Count: > 0 }) json["off"] = new JsonArray(off.Select(key => (JsonNode)JsonValue.Create(key)!).ToArray());
+    });
+
+    public static string CodePlans(long id) => Build("code-plans", json => json["id"] = id);
+
+    public static string CodePlanRead(long id, string file) => Build("code-plan-read", json =>
+    {
+        json["id"] = id;
+        json["file"] = file;
+    });
+
+    public static string CodePlanDelete(long id, string file) => Build("code-plan-delete", json =>
+    {
+        json["id"] = id;
+        json["file"] = file;
+    });
+
+    public static string CodeActivity(long id) => Build("code-activity", json => json["id"] = id);
+
+    public static string CodeSessionFork(long id) => Build("code-session-fork", json => json["id"] = id);
+
+    public static string CodeTasks(long id) => Build("code-tasks", json => json["id"] = id);
+
+    public static string CodeTaskOutput(long id, long pid) => Build("code-task-output", json =>
+    {
+        json["id"] = id;
+        json["pid"] = pid;
+    });
+
+    public static string CodeTaskStop(long id, long pid) => Build("code-task-stop", json =>
+    {
+        json["id"] = id;
+        json["pid"] = pid;
+    });
+
+    public static string CodeAbort(long id) => Build("code-abort", json => json["id"] = id);
 
     public static string Abort(long chatId) => Build("abort", json => json["chatId"] = chatId);
 

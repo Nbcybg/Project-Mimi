@@ -84,6 +84,12 @@ export interface CoreConfig {
   authPath: string;
   /** Files the user sent in chats. */
   filesDir: string;
+  /**
+   * Where the plan files of Code sessions go (`plan_write`): hand-off documents for people and other agents, so
+   * outside the user's data and the project folders. `MIMI_PLAN_DIR` picks any folder; otherwise `~/.mimi/plan`
+   * (`<root>/plan` when `MIMI_ROOT` keeps a whole install in one folder, as a server or a test does).
+   */
+  planDir: string;
   /** Readable mirrors of the database, kept for sync and backup. */
   sessionsDir: string;
   memoryDir: string;
@@ -220,6 +226,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     calendarSyncMinutes: positiveInt(env.MIMI_CALENDAR_SYNC_MINUTES, 15),
     authPath: path.join(dataDir, 'auth.json'),
     filesDir: path.join(dataDir, 'files'),
+    planDir: env.MIMI_PLAN_DIR ? path.resolve(rootDir, env.MIMI_PLAN_DIR) : env.MIMI_ROOT ? path.join(rootDir, 'plan') : path.join(env.USERPROFILE || env.HOME || os.homedir(), '.mimi', 'plan'),
     sessionsDir: path.join(userDir, 'sessions'),
     memoryDir: path.join(userDir, 'memory'),
     historyDir: path.join(userDir, 'history'),

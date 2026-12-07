@@ -1,4 +1,4 @@
-import { type PreferencesView, toolFamily } from '@mimi/shared';
+import { type CodingSettings, type PreferencesView, REASONING_EFFORTS, toolFamily } from '@mimi/shared';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,6 +59,34 @@ interface StoredSettings {
    * approvals themselves. `*` holds old, pre-agent grants that cover every agent.
    */
   permissionGrants: Record<string, string[]>;
+  coding: CodingSettings;
+}
+
+const CHAT_MODES = ['plan', 'manual', 'auto', 'build'] as const;
+const MAX_FAVOURITES = 20;
+const MAX_NOTE = 500;
+
+/** Only sane values survive; a chat can never be allowed `bypass`. */
+function readCoding(value: unknown): CodingSettings {
+  const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const models: CodingSettings['models'] = [];
+  for (const item of Array.isArray(raw.models) ? raw.models : []) {
+    const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const model = String(entry.model ?? '').trim().slice(0, 200);
+    const effort = String(entry.effort ?? '');
+    if (!model || models.some((existing) => existing.model === model && existing.effort === effort)) continue;
+    models.push({
+      model,
+      effort: (REASONING_EFFORTS as readonly string[]).includes(effort) ? effort : '',
+      note: String(entry.note ?? '').trim().slice(0, MAX_NOTE),
+    });
+    if (models.length >= MAX_FAVOURITES) break;
+  }
+  return {
+    chat: raw.chat !== false,
+    maxMode: (CHAT_MODES as readonly string[]).includes(String(raw.maxMode)) ? (raw.maxMode as CodingSettings['maxMode']) : 'build',
+    models,
+  };
 }
 
 /** Old settings stored one flat list; keep those as `*` (every agent). */
@@ -180,6 +208,7 @@ export class AppSettings {
       preferences: { ...stored.preferences },
       ui: stored.ui && typeof stored.ui === 'object' ? { ...stored.ui } : {},
       permissionGrants: readPermissionGrants(stored.permissionGrants),
+      coding: readCoding(stored.coding),
     });
     if (stored.token !== settings.data.token) settings.save();
     return settings;
@@ -211,6 +240,15 @@ export class AppSettings {
   }
 
   /** Values as typed on the settings screen; a bad one goes back to the mimi.json default. */
+  get coding(): CodingSettings {
+    return this.data.coding;
+  }
+
+  setCoding(change: Partial<CodingSettings>): void {
+    this.data.coding = readCoding({ ...this.data.coding, ...change });
+    this.save();
+  }
+
   setSession(change: { idleMinutes?: number; maxTokens?: number }): void {
     this.data.session = sessionPolicy({ ...this.data.session, ...change });
     this.save();

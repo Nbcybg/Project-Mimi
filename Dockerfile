@@ -17,6 +17,7 @@ ENV NODE_ENV=production \
     MIMI_PORT=8787 \
     MIMI_LOCAL_PC_TOOLS=0 \
     MIMI_USER=/app/user \
+    MIMI_PLAN_DIR=/app/user/plan \
     MIMI_BACKUP_DIR=/app/backups
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules

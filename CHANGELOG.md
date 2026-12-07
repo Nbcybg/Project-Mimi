@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Server in Docker: plan files live in the user folder.** `MIMI_PLAN_DIR` is `/app/user/plan` in the image. Without
+  it the core aimed at root's home folder, which its user cannot write and which does not survive a new deploy.
+
 ## 0.10.3 - 2026-12-06
 
 - **Code sessions (Windows app, core; added 2026-12-07).** The Workspace window has real coding sessions: five

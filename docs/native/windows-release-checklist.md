@@ -27,11 +27,11 @@
 
 ## 2. แพ็กและการแจกจ่าย
 
-- [x] build แพ็กใหม่จากโค้ดรอบนี้ (`node scripts/build-win-native.mjs`) — **ห้ามแจก `dist/` เก่า** → `dist/win-native/Mimi-0.11.0-win-x64.zip` (183.8 MB, 2026-12-12)
+- [x] build แพ็กใหม่จากโค้ดรอบนี้ (`node scripts/build-win-native.mjs`) — **ห้ามแจก `dist/` เก่า** → `dist/win-native/Mimi-0.11.0-win-x64.zip` (183.8 MB) + `Mimi-0.11.0-win-x64-setup.exe` (108.1 MB, 2026-12-12 · ใช้ NSIS 3.11 portable เพราะเครื่องนี้ไม่มี makensis)
 - [x] ตรวจแพ็กไม่มี gateway URL / ชื่อโมเดล / ราคาของเจ้าของ (`mimi.json` ส่วนตัวไม่หลุด) → ไม่มี `mimi.json`/`auth.json`/`provider-pricing.json`/`.env`; term เดียวที่เจอคือ `provider.opencode.api` ซึ่งเป็น URL สาธารณะที่มีอยู่แล้วในซอร์ส/เอกสาร
 - [x] `release.yml` สลับจาก Electron (`npm run build:win`) เป็น `setup-dotnet` 10.x + `node scripts/build-win-native.mjs` (2026-12-12; YAML parse ผ่าน — ยังต้องรันบน CI และทดสอบ updater ก่อน tag จริง)
 - [ ] ทดสอบ updater จากแอป Electron เดิม → แอป native (โครง zip `Mimi/Mimi.exe` เดียวกัน)
-- [ ] ทดสอบติดตั้ง `setup.exe` ทับแอป Electron ที่ติดตั้งอยู่ (เครื่องนี้ยังไม่มี NSIS จึงยังไม่ได้สร้าง setup.exe)
+- [ ] ทดสอบติดตั้ง `setup.exe` ทับแอป Electron ที่ติดตั้งอยู่ (สร้าง installer ได้แล้ว; ยังไม่ได้ติดตั้งจริงเพราะจะทับแอปที่กำลังใช้อยู่)
 - [ ] ทดสอบอัปเดต end-to-end (zip + `SHA256SUMS.txt` + ผู้ลงนามเดียวกัน)
 - [ ] ใบรับรอง code signing + ตั้ง `WIN_CSC_*` (ถ้าจะปล่อยแบบ signed)
 

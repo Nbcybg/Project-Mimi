@@ -356,7 +356,9 @@ function tick() {
   if (paused) { last = now; return; }
   // The graphics page's frame budget, by timer (WP4): at a 30 fps cap on a 100 Hz screen this
   // draws every third refresh instead of all of them. Animation time still follows the wall clock.
-  if (fpsLimit > 0 && now - last < 1000 / fpsLimit) return;
+  // 2 ms of slack: display refresh jitters around the interval (16.6 ms on a 60 Hz screen), and a
+  // strict compare at a 60 fps cap drops every other frame - a halved, juddering picture.
+  if (fpsLimit > 0 && now - last < 1000 / fpsLimit - 2) return;
   const delta = Math.min((now - last) / 1000, 0.1);
   last = now;
   elapsed += delta;

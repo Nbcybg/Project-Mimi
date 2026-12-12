@@ -38,9 +38,11 @@ class NotifyService : Service() {
   // The fix is the core's notification-only mode (requested in the plan), not a longer ping.
   private val client = OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
   private val handler = Handler(Looper.getMainLooper())
-  private var socket: WebSocket? = null
+  // Written on the main thread but read from OkHttp's threads (onFailure/onClosed -> retry), and
+  // vice versa: without @Volatile one thread may keep seeing an old socket or a stale stopped.
+  @Volatile private var socket: WebSocket? = null
   private val backoff = ReconnectBackoff()
-  private var stopped = false
+  @Volatile private var stopped = false
 
   override fun onCreate() {
     super.onCreate()
@@ -99,7 +101,20 @@ class NotifyService : Service() {
       object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
           backoff.reset()
-          webSocket.send(JSONObject().put("type", "hello").put("role", "client").put("token", token).put("name", "tauri-android").toString())
+          // api 3 + notifyOnly: this connection only posts notifications, so the core sends just a
+          // short welcome, notification, error (without a chat) and pong/close (realtime.md §9.5).
+          // Without it the service downloads every chat frame (~83 KB per 600-token answer) that it
+          // never shows, and on a slow link those frames delay the pong until the socket is dropped.
+          webSocket.send(
+            JSONObject()
+              .put("type", "hello")
+              .put("role", "client")
+              .put("token", token)
+              .put("name", "tauri-android")
+              .put("client", JSONObject().put("platform", "android").put("api", 3))
+              .put("notifyOnly", true)
+              .toString(),
+          )
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -107,7 +122,9 @@ class NotifyService : Service() {
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-          webSocket.close(code, null)
+          // Echoing the peer's code is invalid when it is reserved (1005 = no status, 1006 = abnormal):
+          // OkHttp throws and the close turns into onFailure -> retry. A normal 1000 close is clean.
+          webSocket.close(1000, null)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {

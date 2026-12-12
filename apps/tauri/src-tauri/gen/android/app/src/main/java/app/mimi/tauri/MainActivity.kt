@@ -37,7 +37,8 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : TauriActivity() {
   private var web: WebView? = null
   /** The chat of the notification that opened (or brought forward) the app; the page takes it once. */
-  private var pendingChat = 0
+  // Written on the main thread (onCreate/onNewIntent), read on the JavaBridge thread (takePendingChat).
+  @Volatile private var pendingChat = 0
 
   // The default Back handling only walks the WebView history; the UI has its own (see above).
   override val handleBackNavigation: Boolean = false

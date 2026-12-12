@@ -3,6 +3,88 @@
 > **หมายเหตุ 2026-11-11:** แอป Android native (Kotlin, `android/`) ถูกถอดออกแล้ว Android = Tauri + Rust ดู [`docs/android.md`](docs/android.md)
 > ส่วนที่พูดถึง `android/` ด้านล่างเป็นประวัติ (โค้ดเดิมอยู่ที่ git tag `kotlin-android-final`)
 
+## รอบที่ 44 (2026-12-13) — Android AN: วัด notifyOnly จริง, AN3 3 สถานะ, AN7, backoff, 4003 · **ยังไม่ commit / push / deploy** · USB adb หลุดกลางรอบ
+
+ทำต่อจากรอบ 43 ตามคำสั่งเจ้าของ บน **Samsung SM-N975F / Android 12** ที่ต่อ adb อยู่ แตะเฉพาะ `apps/tauri/**` (ไม่แตะ `desktop.rs`), `docs/android*.md`, `HANDOFF.md` · รายละเอียด/หลักฐานใน [`docs/android-an-notifyonly-2026-12-13.md`](docs/android-an-notifyonly-2026-12-13.md)
+
+### APK/UI ที่ใช้
+- `apps/tauri/out/mimi-tauri-0.1.0-arm64-20261212-234143.apk` SHA-256 `653540506D0A0E1AF6BB132FC588673D2409BA3D50B221F1659A958A5B9E4728`
+- ดึง `base.apk` จากเครื่องกลับมา hash **ตรงกันทุกไบต์** (lastUpdateTime 2026-12-13 00:11:16) จึงไม่ติดตั้งซ้ำ
+- `packages/ui/app.js` SHA-256 `D23CF4273130C45F5A627D17BCB96C3075F1C1B020E4DDAEE558A49132D0B7AA` (ตรง hash ของ build)
+
+### ผลรัน (จริง บนเครื่อง)
+- **notifyOnly:** welcome **187 B บนสาย / 298 B หลังถอด** `notifyOnly:true, lite:true, caps:["notify-only"]` · idle 230 วิ = ลง 30 B + ขึ้น 90 B → **~1.9 KB/ชั่วโมง** · สตรีม 600 token: **0 B ข้อมูลแอป** ไม่มี `chat-event`/`chat-turn-messages` (เทียบ ~82.9 KB/turn ก่อนแก้) · slow-link 6/3 KB/s 300 ms: connection อยู่ **427 วิ ไม่ reconnect** ข้ามสตรีมทั้งรอบ ได้ welcome + notification 177 B
+- **AN3:** 3 สถานะ (ปิดสนิทด้วย `am start --ei mimi_chat 2` แทนแตะเพราะ force-stop ลบแจ้งเตือน / เบื้องหลัง / หน้าจอเปิด) เปิด `AN3 second` ถูกทุกครั้ง และไม่มี `chat-open` ของแชตเดิมตามมาทับ → **บั๊กเดิมไม่ reproduce** · แตะด้วย `adb input tap` ไม่ใช่นิ้วจริง
+- **AN7:** ส่งบน slow-link ก่อนล็อกจอ → `chat-send` 1 ครั้ง, turn จบ, `AN7-slow-link-probe` ปรากฏ **1 ครั้ง** ใน history (ไม่หาย ไม่ซ้ำ) · ข้อจำกัด: turn จบ 8 วิหลังล็อก ก่อน WebView ถูก freeze จึงยังไม่ได้ทดสอบ retry หลัง JS ถูกพัก
+- **Backoff หลัง core ตาย:** ระยะห่าง attempt ของบริการ 1.6 2.4 5.5 10.8 17.1 49.0 45.0 36.4 55.3 วิ = exponential + jitter เพดาน 60 วิ
+- **4003:** หน้าเว็บได้ 4003 ครั้งเดียว แล้ว **210 วิไม่มี connection ใหม่** (บริการถูกสั่งหยุด) ไม่วน retry · บริการเองไม่ได้รับ 4003 ในรอบนี้ (หน้าเว็บตัด token ก่อน) แต่ `shouldRetry(4003)=false` มี unit test
+
+### ปัญหากลางรอบ: USB adb หลุด
+- หลัง wake/ปลดล็อกจอ `adb devices` เป็น offline/no serial ทั้งที่ Windows ยังเห็น `SAMSUNG Android ADB Interface` (problem code 0) · restart adb server/PnP ทำแล้วไม่หาย และการ disable/enable USB ต้องสิทธิ์ administrator (บัญชีนี้ไม่มี)
+- ผล: **ตัด Wi-Fi / โหมดเครื่องบิน ยังไม่ได้ทดสอบ** และแตะ/พิมพ์บนเครื่องต่อไม่ได้อีก
+- **สภาพเครื่องตอนจบ:** ยังชี้ core `http://192.168.0.119:8787` (meter ทดสอบบน PC) และถูก sign-out แล้ว token เดิมของเจ้าของถูกแทนที่/ล้างระหว่างทดสอบ → **เจ้าของต้องตั้งเซิร์ฟเวอร์กลับเป็น `https://mimi-production-c4c7.up.railway.app` แล้วเข้าสู่ระบบใหม่บนเครื่อง**
+
+### ไฟล์ที่แตะ (รอบนี้)
+- `docs/android-an-notifyonly-2026-12-13.md` (ใหม่), `docs/android.md`, `HANDOFF.md`
+- หลักฐาน/log ใต้ `apps/tauri/out/an-2026-12-13/` (ไม่ถูก track) · ไม่แตะ `packages/ui`, `packages/core`, `apps/windows`, `desktop.rs` · ไม่สร้าง/commit keystore · ไม่ commit/push/deploy
+
+### ยังไม่ได้ทดสอบ
+- แตะแจ้งเตือนด้วยนิ้วจริง · ตัด Wi-Fi/โหมดเครื่องบิน · AN7 retry หลัง WebView ถูก freeze นาน >1 นาที · วัด FPS/RAM รอบนี้
+
+
+## รอบที่ 43 (2026-12-13) — Android AN ค้าง: NotifyService notifyOnly + @Volatile, build script ไม่ใช้ `.so` เก่า, connect.html, baseline ตามรีวิว, build APK ใหม่ · **ยังไม่ commit / push / deploy**
+
+ทำตาม `docs/plan-2026-12-10-android.md`, `docs/review-an1-an3-2026-12-10.md` และ `docs/review-an6-an0-2026-12-10.md` · แตะเฉพาะ `apps/tauri/**` (ไม่แตะ `desktop.rs`), `docs/android*.md`, `HANDOFF.md`
+
+### สิ่งที่ทำ
+- `NotifyService.kt`: `hello` ส่ง `client:{platform:"android",api:3}` + `notifyOnly:true` (core รองรับตั้งแต่รอบ 27 ตาม `docs/native/realtime.md` §9.5) พร้อมคอมเมนต์เหตุผล · `@Volatile` ให้ `socket`/`stopped` · `onClosing` ตอบ `close(1000, null)` แทนการส่ง code เดิมกลับ (code สงวนอย่าง 1005 ทำให้ OkHttp โยน exception แล้วกลายเป็น retry)
+- `MainActivity.kt`: `@Volatile` ให้ `pendingChat`
+- `gen/android/.gitignore`: เพิ่ม `.kotlin` · ลบ `.kotlin/errors/*.log` 3 ไฟล์
+- `scripts/build-android.ps1`:
+  - ลบ `.so` เดิมก่อนเรียก tauri, จดเวลาเริ่ม, บังคับว่า `.so` ที่ได้ต้องใหม่กว่าเวลาเริ่ม, และ **throw (exit ≠ 0) เมื่อ tauri ล้มด้วยเหตุอื่นที่ไม่ใช่ข้อความ `Failed to create a symbolic link`** (log ของ tauri เก็บใน `out/tauri-build-*.log`)
+  - `-UnsignedOnly` พิมพ์สรุป APK/เวลา build/hash `app.js` เหมือนโหมดปกติ (และเตือนถ้า hash เปลี่ยน)
+  - `keytool` ใช้ `-storepass:env`; ถ้าตั้ง `MIMI_ANDROID_KEYSTORE` แล้ว alias ว่าง → throw ไม่เดา
+  - ไฟล์ aligned ชั่วคราวอยู่ใน `apps/tauri/out/` (ไม่ใช่ `%TEMP%`/C:) และลบใน `finally`
+- `src/connect.html:26`: `type="url"` → `type="text" inputmode="url"` ให้พิมพ์ `192.168.x.x:8787` ได้ (สาเหตุจริงของปุ่มเชื่อมต่อ ไม่ใช่ปุ่มไม่ตอบสนอง)
+- ย้าย `baseline-core.mjs`, `send-message.mjs` จาก `out/` (git ไม่เก็บ) ไป `apps/tauri/scripts/` · `send-message.mjs` สร้างแชตเองถ้า core ยังไม่มีแชต เพื่อวัดซ้ำได้
+- `docs/android-baseline-2026-12-10.md`: เขียนใหม่ตามรีวิว — RAM ทุกแถว = process หลัก + renderer (`isolatedProc` → `dumpsys meminfo <pid>`), FPS ใช้ `SurfaceFlinger --latency` (gfxinfo เก็บเป็น frame time ไม่แปลงเป็น fps), แยก cold start (`am force-stop` + `am start -W`) กับเวลาจนข้อความในแชตขึ้น DOM, ใส่ชื่อ APK + เวลา build ทุกแถว, วัดเบื้องหลัง 5 นาทีใหม่บน APK สุดท้าย, แก้สาเหตุปุ่ม connect
+- `docs/android.md`: สถานะเป็นปัจจุบัน (2026-12-13), เวอร์ชัน 0.1.0, สถานะ AN3, หน้าเว็บทำงานต่อ ~1 นาทีหลังแอปเบื้องหลัง (ไม่หยุดที่ `onPause`), ไม่มี CI Android, cleartext/debug key/no FCM/widget/updater
+
+### ผลรัน (จริง รอบนี้)
+- `gradlew :app:testArm64DebugUnitTest` → **BUILD SUCCESSFUL in 1m 26s** (env `JAVA_HOME`/`ANDROID_HOME`/`NDK_HOME`/`GRADLE_USER_HOME` ตั้งเฉพาะคำสั่ง)
+- ทดสอบทางล้ม: `TAURI_CONFIG='{not json'` รัน `build-android.ps1` → tauri/cargo ล้ม (exit 1), สคริปต์ **exit 1** และ **ไม่มี APK** ที่ `out/fail-test-should-not-exist.apk` (log `out/tauri-build-20261212-233759.log`)
+- `-UnsignedOnly` รันจริง → exit 0, พิมพ์ `Done (unsigned, aligned)` + APK/ขนาด/`built: 2026-12-13 00:15:35 (took 00:00:39)`/`ui hash: D23CF4…D0B7AA` และไม่มีไฟล์ `mimi-tauri-aligned-*` ค้างใน `out/`
+- `MIMI_ANDROID_KEYSTORE` แต่ `MIMI_ANDROID_KEY_ALIAS` ว่าง → สคริปต์ **exit 1** พร้อมข้อความ "…does not guess." และ **ไม่มี APK** (`out/alias-test.apk`)
+- Build จริง: `apps/tauri/scripts/build-android.ps1` → exit 0, 3 นาที 14 วิ
+  - **APK:** `apps/tauri/out/mimi-tauri-0.1.0-arm64-20261212-234143.apk` (9,824,898 bytes)
+  - **SHA-256:** `653540506D0A0E1AF6BB132FC588673D2409BA3D50B221F1659A958A5B9E4728`
+  - **เวลา build:** 2026-12-12 23:41:46 · **`packages/ui/app.js` SHA-256:** `D23CF4273130C45F5A627D17BCB96C3075F1C1B020E4DDAEE558A49132D0B7AA`
+  - หมายเหตุ: hash `app.js` เปลี่ยนจาก `8610B70E…FA13025` (2026-12-10) เพราะงานอื่นแก้ `packages/ui` ระหว่างนี้ — ตามแผน §1 build นี้จึงยัง **ไม่ใช่ build ปล่อย**
+- วัดบนมือถือ SM-N975F/Android 12 ด้วย APK ข้างบน (core ทดสอบ LAN `192.168.0.119:8787`):
+  - cold `am start -W` ×3: **260 / 264 / 279 ms** (`LaunchState: COLD`)
+  - RAM idle (แชตเปิด): หลัก **202,773** + renderer **113,981** = **316,754 KB** · ระหว่างสตรีมสูงสุด 13 จุด: หลัก **293,147** + renderer **114,470** = **407,617 KB** · เบื้องหลัง 5 นาที: หลัก **107,451** + renderer **89,250** = **196,701 KB**
+  - `am start` → ข้อความสุดท้ายขึ้นใน DOM (debug build เดียวที่เปิด devtools ได้, CDP): **1,887 / 2,179 / 2,147 ms** (หน้า `performance.now()` 754/715/962 ms)
+  - `SurfaceFlinger --latency` รอบนี้คืนแค่ refresh period ทุก layer → **ไม่มีตัวเลข FPS ใหม่** (ตัวเลข FPS ในเอกสารเป็นของรีวิว 2026-12-10 บน APK B)
+  - notifyOnly: เชื่อมต่อ core จริงด้วย hello ชุดเดียวกับบริการ → `welcome` 298 B `notifyOnly:true, lite:true, busy:false, pendingPermissions:0` (ก่อนหน้านี้ welcome เต็ม 662 B) · บนเครื่อง meter เห็น hello ของ `tauri-android` 159 B และ frame ตอบกลับ 187 B แต่ถอดข้อความไม่ได้ จึงยืนยันเนื้อ welcome จากตัวแอปไม่ได้
+- ติดตั้ง APK A บนมือถือแล้ว (`lastUpdateTime 2026-12-13 00:11:16`) แล้ว force-stop; คืน core/token เดิมของเจ้าของ (`https://mimi-production-c4c7.up.railway.app` / token เดิมใน prefs) ก่อนจบ
+
+### ไฟล์ที่แตะ (รอบนี้)
+- `apps/tauri/src-tauri/gen/android/app/src/main/java/app/mimi/tauri/NotifyService.kt`, `MainActivity.kt`
+- `apps/tauri/src-tauri/gen/android/.gitignore` (+`.kotlin`), ลบ `.kotlin/errors/*.log`
+- `apps/tauri/scripts/build-android.ps1`, `baseline-core.mjs` (ใหม่), `send-message.mjs` (ใหม่)
+- `apps/tauri/src-tauri/src/connect.html`
+- `docs/android-baseline-2026-12-10.md`, `docs/android.md`
+- `HANDOFF.md` (รอบนี้)
+- ไม่แตะ `packages/ui`, `packages/core`, `apps/windows`, `desktop.rs`, ไม่สร้าง/commit keystore
+
+### ยังไม่ได้ลองด้วยมือ / ข้อจำกัด
+- **แตะ/พิมพ์ด้วยนิ้วจริงบน APK A** (หน้า connect, แจ้งเตือน → แชต) — รอบนี้ใช้ adb/CDP ไม่ได้แตะจอจริง
+- **notifyOnly บนเครื่องจริงแบบวัดไบต์**: ยืนยันสัญญา core ด้วย hello ชุดเดียวกันแล้ว แต่ไม่ได้จับ frame จริงของบริการมาแกะ (meter ถอดไม่ได้) และไม่ได้วัดไบต์/ชั่วโมงหลังเปลี่ยน
+- **FPS ใหม่บน APK A** (SurfaceFlinger ไม่คืนข้อมูล) · slow-link ซ้ำ · แบต/ความร้อนตอนสตรีมยาว · ฉาก 2D/3D
+- รายการที่ต้องให้เจ้าของตัดสินใจ §5 ข้อ 2–4 (FCM, cleartext, package id) ยังรออยู่
+
+---
+
 ## รอบที่ 42 (2026-12-12) — commit + สลับชั้นสุดท้าย `MIMI_CONFIG` ครบ 9 ขั้น (§7.4 ข้อ 3 ที่เจ้าของยืนยันในรอบนี้) + ตรวจการ์ดเว็บ/Android ซ้ำ · โฟลเดอร์นี้ไม่มี `.git` เดิม จึง init ใหม่และ commit เป็น 2 ก้อนในเครื่องนี้ (`b2d3298` initial import ถึงรอบที่ 41 + commit หัวข้อ `chore(config): pack example config only…` ของรอบนี้) · ยังไม่ push/deploy
 
 ทำตาม "ขั้นตอนสลับชั้นสุดท้าย" ท้ายรอบที่ 41 ทีละขั้นบนเครื่องเจ้าของ (Windows) โดยตรวจหลังแต่ละขั้น:

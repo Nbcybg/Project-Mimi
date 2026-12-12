@@ -54,8 +54,8 @@ cd apps/tauri
 แล้วพิมพ์ SHA-256 ของ `packages/ui/app.js`, เวลา build และที่อยู่ APK ตอนจบ (APK ลง `apps/tauri/out/`)
 
 การเซ็น: ค่าถูกอ่านจากตัวแปรแวดล้อมเท่านั้น (ไม่เขียนลงไฟล์/ไม่พิมพ์): `MIMI_ANDROID_KEYSTORE`, `MIMI_ANDROID_KEYSTORE_PASSWORD`,
-`MIMI_ANDROID_KEY_ALIAS`, `MIMI_ANDROID_KEY_PASSWORD` (ไม่ระบุรหัส key จะใช้รหัส keystore) ไม่ระบุ `MIMI_ANDROID_KEYSTORE`
-สคริปต์จะเซ็นด้วย keystore ทดลอง (debug) และเตือนว่า **ไม่ใช่ build ปล่อยจริง** · ใช้ `-UnsignedOnly` ถ้าต้องการแค่ APK ที่ align แล้ว
+`MIMI_ANDROID_KEY_ALIAS`, `MIMI_ANDROID_KEY_PASSWORD` (ไม่ระบุรหัส key จะใช้รหัส keystore) · **ถ้าตั้ง `MIMI_ANDROID_KEYSTORE` ต้องตั้ง `MIMI_ANDROID_KEY_ALIAS` ด้วย** สคริปต์ไม่เดา alias ของ keystore จริง (keystore ทดลองมีคีย์เดียวจึงอ่าน alias ได้เอง) · ไม่ระบุ `MIMI_ANDROID_KEYSTORE`
+สคริปต์จะเซ็นด้วย keystore ทดลอง (debug) และเตือนว่า **ไม่ใช่ build ปล่อยจริง** · ใช้ `-UnsignedOnly` ถ้าต้องการแค่ APK ที่ align แล้ว (ไฟล์ชั่วคราวระหว่าง align/sign อยู่ใน `apps/tauri/out/` และถูกลบเสมอ)
 · ถ้า C: เหลือน้อยให้ตั้ง `GRADLE_USER_HOME` ไปไดรฟ์อื่น
 
 ขั้นตอนเดิมด้วยมือ (สำรองไว้ถ้าสคริปต์ใช้ไม่ได้):
@@ -70,19 +70,19 @@ cd apps/tauri
 
 เลขเวอร์ชันของแอปอยู่ที่ `gen/android/app/tauri.properties` (`versionName`, `versionCode`)
 
-## สถานะและข้อจำกัดที่รู้ (ณ 2026-11-11)
+## สถานะและข้อจำกัดที่รู้ (อัปเดต 2026-12-13)
 
-รายละเอียดการวัดและประวัติทั้งหมดอยู่ใน [`tauri-spike.md`](tauri-spike.md)
+รายละเอียดการวัดและประวัติทั้งหมดอยู่ใน [`tauri-spike.md`](tauri-spike.md), [`android-an1-2026-12-10.md`](android-an1-2026-12-10.md) และ [`android-baseline-2026-12-10.md`](android-baseline-2026-12-10.md)
 
-- ชื่อแอปและ package ยังเป็นชื่อ spike (`Mimi Tauri Spike`, `app.mimi.tauri`, เวอร์ชัน 0.0.1) **ก่อนขึ้น Play Store ต้องตัดสินใจชื่อ/package id ให้เรียบร้อย เพราะ package id เปลี่ยนไม่ได้หลังเผยแพร่**
-- เซ็นด้วย keystore ทดลองเท่านั้น ยังไม่มีกุญแจ release
-- release build เปิด cleartext HTTP ไว้ (เพื่อ core บน LAN) ต้องจำกัดก่อนแจกจริง
-- แจ้งเตือนเบื้องหลังทำด้วย foreground service ที่ต่อ WebSocket ไม่ใช่ FCM — ไม่รอดการรีบูตหรือเมื่อระบบฆ่าแอป และยังไม่มี widget
-- แตะแจ้งเตือน (AN3, 2026-12-10): แอปปิดสนิทแล้วเปิดจาก intent ของแจ้งเตือนไปถูกแชต; แตะขณะแอปเปิด/เบื้องหลัง Kotlin ส่งแชตถูกแต่ UI เปิดแชตเดิมทับ (คำขอแก้อยู่ §6 ของ `plan-2026-12-10-android.md`) · รายละเอียดที่ `tauri-spike.md` รอบ 7
-- การรับข้อมูลของ NotifyService (AN1, 2026-12-10): `welcome` 662 B ทุกครั้งที่ต่อ, ตอนว่าง ~2–3 KB/ชั่วโมง, ระหว่างสตรีม 600 token รับเพิ่ม ~83 KB (ในนั้น `chat-event` ~73 KB) ทั้งที่แจ้งเตือนจริงมี 418 B และบนลิงก์ 6 KB/s มีการตัดต่อใหม่ 1 ครั้งกลางสตรีม (ปิด ping ฝั่ง client แล้ว core ตัดเองที่ ~74 วิ) · ตัวเลข/คำสั่งเต็มที่ [`android-an1-2026-12-10.md`](android-an1-2026-12-10.md)
-- ยังไม่มีตัวอัปเดตในแอป (ติดตั้ง APK ใหม่ทับเอง ด้วยกุญแจเซ็นเดิม)
-- ยังไม่มี build อัตโนมัติบน GitHub Actions (`release.yml` ไม่มี job Android แล้ว) — build ด้วยมือตามขั้นตอนด้านบน
-- วัด baseline บนเครื่องจริงแล้ว (Samsung Note10+, Android 12): RAM/FPS/เวลาเปิดแอป ดู [`android-baseline-2026-12-10.md`](android-baseline-2026-12-10.md) — ฉาก 2D/3D ยังไม่ได้วัด
+- เวอร์ชันปัจจุบัน **0.1.0** (versionCode 1000) ชื่อแอป `Mimi Tauri Spike` package `app.mimi.tauri` **ก่อนขึ้น Play Store ต้องตัดสินใจชื่อ/package id เพราะเปลี่ยนไม่ได้หลังเผยแพร่** (AN5 รอเจ้าของ)
+- เซ็นด้วย keystore ทดลองเท่านั้น (`CN=Mimi Tauri Spike Debug`) ยังไม่มีกุญแจ release
+- release build เปิด cleartext HTTP ไว้ (เพื่อ core บน LAN) ต้องจำกัดก่อนแจกจริง (AN4 รอเจ้าของ)
+- แจ้งเตือนเบื้องหลังทำด้วย foreground service ที่ต่อ WebSocket **ไม่ใช่ FCM** — ไม่รอดการรีบูตหรือเมื่อระบบฆ่าแอป และยังไม่มี widget; ไม่มีตัวอัปเดตในแอป (ติดตั้ง APK ใหม่ทับเองด้วยกุญแจเดิม)
+- **AN3 (แตะแจ้งเตือน → แชต):** วัดซ้ำ 2026-12-13 บน APK ล่าสุด/UI hash `D23CF4…D0B7AA` ทั้ง 3 สถานะ (ปิดสนิท, เบื้องหลัง, หน้าจอเปิด) เปิดแชตของแจ้งเตือนถูกต้องและ **ไม่มี chat-open ของแชตเดิมตามมาทับ** (บั๊กเดิมไม่ reproduce) — การแตะทำด้วย `adb input tap` ยังไม่ได้ลองด้วยนิ้วจริง · APK ที่ติดตั้งฝัง UI ตอน build จึงต้อง build ใหม่หลัง UI แก้
+- **หน้าเว็บไม่ได้หยุดทันทีที่ `onPause`:** หลังแอปไปเบื้องหลัง JS ยังทำงานต่ออีกระยะ (~1 นาทีจากที่วัด) ก่อนระบบพัก process — อย่าถือว่า outbox/retry หยุดทันทีที่ล็อกจอ
+- การรับข้อมูลของ NotifyService (AN1): `hello` ส่ง `client.api=3` + `notifyOnly=true` รับเฉพาะ `notification`/`pong`/close · วัดจริง 2026-12-13: `welcome` **187 B บนสาย (298 B หลังถอด)** idle **~1.9 KB/ชั่วโมง** ระหว่างสตรีม 600 token **0 B ของข้อมูลแอป** (เทียบ ~82.9 KB/turn ก่อนแก้ และไม่ reconnect กลางสตรีมบน slow-link 6/3 KB/s) · รายละเอียดและข้อจำกัดใน [`android-an-notifyonly-2026-12-13.md`](android-an-notifyonly-2026-12-13.md)
+- **ไม่มี CI Android:** `release.yml` ไม่มี job Android แล้ว build ด้วยมือตามขั้นตอนด้านบน
+- Baseline บนเครื่องจริง (Samsung Note10+, Android 12): RAM รวม WebView renderer, frame time/FPS, เวลาเปิดแอป ดู [`android-baseline-2026-12-10.md`](android-baseline-2026-12-10.md) — ฉาก 2D/3D ยังไม่ได้วัด
 
 ## แอป Kotlin เดิม (เลิกใช้)
 

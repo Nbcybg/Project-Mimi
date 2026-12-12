@@ -14,7 +14,7 @@
   printed:
     MIMI_ANDROID_KEYSTORE           keystore path (a real release key)
     MIMI_ANDROID_KEYSTORE_PASSWORD  keystore password   (prompted when missing)
-    MIMI_ANDROID_KEY_ALIAS          key alias           (prompted when missing)
+    MIMI_ANDROID_KEY_ALIAS          key alias           (required with MIMI_ANDROID_KEYSTORE)
     MIMI_ANDROID_KEY_PASSWORD       key password       (defaults to the keystore password)
   When MIMI_ANDROID_KEYSTORE is not set the script signs with a throwaway debug
   keystore and prints a warning that the APK is not a release build.
@@ -73,6 +73,28 @@ function Find-Command([string]$Name, [string[]]$Candidates) {
   $command = Get-Command $Name -ErrorAction SilentlyContinue
   if ($command) { return $command.Source }
   return $null
+}
+
+# The same closing summary for every mode (signed or -UnsignedOnly): the APK, when it was built and
+# the UI hash it was built from, so a build made while packages/ui was changing is never mistaken
+# for a releasable one.
+function Write-BuildSummary([string]$ApkPath, [string]$Label, [bool]$DebugKey) {
+  $finishedAt = Get-Date
+  $duration = $finishedAt - $startedAt
+  $apkInfo = Get-Item $ApkPath
+  $uiHashAfter = if (Test-Path $UiAppJs) { (Get-FileHash -Algorithm SHA256 $UiAppJs).Hash } else { 'missing' }
+  Write-Host ''
+  Write-Host "Done ($Label)." -ForegroundColor Green
+  Write-Host ("  APK:     {0}" -f $apkInfo.FullName)
+  Write-Host ("  size:    {0:N0} bytes" -f $apkInfo.Length)
+  Write-Host ("  built:   {0:yyyy-MM-dd HH:mm:ss} (took {1:hh\:mm\:ss})" -f $finishedAt, $duration)
+  Write-Host ("  ui hash: {0}" -f $uiHashAfter)
+  if ($uiHashAfter -ne $uiHash) {
+    Write-Warning 'packages/ui/app.js changed during the build; do not treat this APK as a release.'
+  }
+  if ($DebugKey) {
+    Write-Warning 'Signed with a throwaway debug key - NOT a release build.'
+  }
 }
 
 $startedAt = Get-Date
@@ -153,21 +175,44 @@ try {
 
 # --- 2. tauri android build (symlink step may fail on Windows) -------------
 Write-Step '2/6 tauri android build --apk --target aarch64 (symlink failure tolerated)'
+$tauriStart = Get-Date
+if (Test-Path $SoPath) {
+  # Delete the previous library first: if this build fails before the symlink step, the old .so
+  # (with the old UI inside it) must not be copied and reported as if it were new.
+  Write-Note ("removing the previous .so (built {0:yyyy-MM-dd HH:mm:ss})" -f (Get-Item $SoPath).LastWriteTime)
+  Remove-Item -Force $SoPath
+}
+$tauriLog = Join-Path $OutDir ("tauri-build-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + ".log")
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Push-Location $AppDir
+$previousEap = $ErrorActionPreference
 try {
-  & npx.cmd tauri android build --apk --target aarch64
+  # Native stderr through a pipeline becomes an ErrorRecord; with EAP Stop that would abort even
+  # for the expected symlink failure. Redirect everything to a log and inspect it afterwards.
+  $ErrorActionPreference = 'Continue'
+  & npx.cmd tauri android build --apk --target aarch64 *> $tauriLog
   $tauriExit = $LASTEXITCODE
 } finally {
+  $ErrorActionPreference = $previousEap
   Pop-Location
 }
+$tauriText = if (Test-Path $tauriLog) { Get-Content -LiteralPath $tauriLog -Raw } else { '' }
+if ($tauriText) { Write-Host $tauriText }
+$symlinkFailure = $tauriText -match 'Failed to create a symbolic link'
+if ($tauriExit -ne 0 -and -not $symlinkFailure) {
+  throw "tauri android build failed (exit $tauriExit) for a reason other than the Windows symlink step; see $tauriLog and the output above."
+}
 if ($tauriExit -ne 0) {
-  Write-Warning "tauri android build exited $tauriExit. On Windows this is expected at the symlink step; continuing with the manual copy."
+  Write-Warning "tauri android build exited $tauriExit at the symlink step (expected on Windows); continuing with the manual copy."
 }
 if (-not (Test-Path $SoPath)) {
   throw "Rust library was not produced at $SoPath. The build failed before the symlink step; see the output above."
 }
 $soInfo = Get-Item $SoPath
-Write-Note ("libmimi_tauri_lib.so: {0:N0} bytes, {1:yyyy-MM-dd HH:mm:ss}" -f $soInfo.Length, $soInfo.LastWriteTime)
+if (-not ($soInfo.LastWriteTime -gt $tauriStart)) {
+  throw ("The Rust library at {0} is not newer ({1:yyyy-MM-dd HH:mm:ss}) than this build's start ({2:yyyy-MM-dd HH:mm:ss}); refusing to package a stale .so." -f $SoPath, $soInfo.LastWriteTime, $tauriStart)
+}
+Write-Note ("libmimi_tauri_lib.so: {0:N0} bytes, {1:yyyy-MM-dd HH:mm:ss} (newer than the build start)" -f $soInfo.Length, $soInfo.LastWriteTime)
 
 # --- 3. copy the .so into jniLibs ------------------------------------------
 Write-Step '3/6 copy libmimi_tauri_lib.so to jniLibs/arm64-v8a'
@@ -213,93 +258,90 @@ $OutFile = [System.IO.Path]::GetFullPath($OutFile)
 $outDirOfFile = Split-Path -Parent $OutFile
 if ($outDirOfFile -and -not (Test-Path $outDirOfFile)) { New-Item -ItemType Directory -Force -Path $outDirOfFile | Out-Null }
 
-$alignedApk = Join-Path $env:TEMP ("mimi-tauri-aligned-" + [guid]::NewGuid().ToString('N') + ".apk")
-& $zipalign -f -p 4 $unsignedApk $alignedApk
-Assert-LastExit 'zipalign'
-& $zipalign -c -p 4 $alignedApk
-Assert-LastExit 'zipalign check'
-
-if ($UnsignedOnly) {
-  Move-Item -Force $alignedApk $OutFile
-  Write-Host ''
-  Write-Host "Unsigned (aligned) APK: $OutFile" -ForegroundColor Green
-  return
-}
-
-# --- 6. sign --------------------------------------------------------------
-Write-Step '6/6 apksigner sign'
-if (-not $apksigner) { throw 'apksigner.bat not found in the Android build-tools.' }
-
-$keystore = $env:MIMI_ANDROID_KEYSTORE
-$ksPass = $env:MIMI_ANDROID_KEYSTORE_PASSWORD
-$alias = $env:MIMI_ANDROID_KEY_ALIAS
-$keyPass = $env:MIMI_ANDROID_KEY_PASSWORD
-$usingDebugKey = $false
-
-if (-not $keystore) {
-  $usingDebugKey = $true
-  $debugCandidates = @(
-    $env:MIMI_ANDROID_DEBUG_KEYSTORE,
-    'P:\Android\spike-debug.keystore',
-    (Join-Path $env:USERPROFILE '.android\debug.keystore')
-  )
-  foreach ($candidate in $debugCandidates) {
-    if ($candidate -and (Test-Path $candidate)) { $keystore = $candidate; break }
-  }
-  if (-not $keystore) {
-    throw 'No keystore: set MIMI_ANDROID_KEYSTORE / MIMI_ANDROID_KEYSTORE_PASSWORD / MIMI_ANDROID_KEY_ALIAS, or create the debug keystore with a debug build.'
-  }
-  Write-Warning 'Using a throwaway debug keystore: this APK is NOT a release build and must not be distributed.'
-  if (-not $ksPass) { $ksPass = 'android' }
-} else {
-  if (-not $ksPass) { $ksPass = Read-Secret 'Keystore password' }
-  if (-not $alias) { $alias = Read-Host -Prompt 'Key alias' }
-}
-if (-not $alias) {
-  # Throwaway keystores: read the one private-key alias with keytool (never prints the password).
-  $keytoolCandidates = @()
-  if ($env:JAVA_HOME) { $keytoolCandidates += (Join-Path $env:JAVA_HOME 'bin\keytool.exe') }
-  $keytool = Find-Command 'keytool' $keytoolCandidates
-  if (-not $keytool) { throw 'keytool not found; set MIMI_ANDROID_KEY_ALIAS.' }
-  $listOutput = (& $keytool -list -keystore $keystore -storepass $ksPass 2>&1) -join "`n"
-  $aliasMatch = [regex]::Match($listOutput, '(?m)^([^,\r\n]+),.*PrivateKeyEntry')
-  if (-not $aliasMatch.Success) { throw 'Could not read the keystore (wrong password?). Set MIMI_ANDROID_KEYSTORE_PASSWORD and MIMI_ANDROID_KEY_ALIAS.' }
-  $alias = $aliasMatch.Groups[1].Value.Trim()
-}
-
-$env:MIMI_APKSIGNER_KS_PASS = $ksPass
-$signArgs = @('sign', '--ks', $keystore, '--ks-key-alias', $alias, '--ks-pass', 'env:MIMI_APKSIGNER_KS_PASS')
+# The aligned file stays next to the other build output (P:) instead of %TEMP% (C:), and is removed
+# in finally whichever way the build ends.
+$alignedApk = Join-Path $OutDir ("mimi-tauri-aligned-" + [guid]::NewGuid().ToString('N') + ".apk")
 try {
-  if ($keyPass) {
-    $env:MIMI_APKSIGNER_KEY_PASS = $keyPass
-    $signArgs += @('--key-pass', 'env:MIMI_APKSIGNER_KEY_PASS')
+  & $zipalign -f -p 4 $unsignedApk $alignedApk
+  Assert-LastExit 'zipalign'
+  & $zipalign -c -p 4 $alignedApk
+  Assert-LastExit 'zipalign check'
+
+  if ($UnsignedOnly) {
+    Move-Item -Force $alignedApk $OutFile
+    Write-BuildSummary $OutFile 'unsigned, aligned' $false
+    return
   }
-  $signArgs += @('--out', $OutFile, $alignedApk)
-  & $apksigner @signArgs
-  Assert-LastExit 'apksigner sign'
+
+  # --- 6. sign ------------------------------------------------------------
+  Write-Step '6/6 apksigner sign'
+  if (-not $apksigner) { throw 'apksigner.bat not found in the Android build-tools.' }
+
+  $keystore = $env:MIMI_ANDROID_KEYSTORE
+  $ksPass = $env:MIMI_ANDROID_KEYSTORE_PASSWORD
+  $alias = $env:MIMI_ANDROID_KEY_ALIAS
+  $keyPass = $env:MIMI_ANDROID_KEY_PASSWORD
+  $usingDebugKey = $false
+
+  if (-not $keystore) {
+    $usingDebugKey = $true
+    $debugCandidates = @(
+      $env:MIMI_ANDROID_DEBUG_KEYSTORE,
+      'P:\Android\spike-debug.keystore',
+      (Join-Path $env:USERPROFILE '.android\debug.keystore')
+    )
+    foreach ($candidate in $debugCandidates) {
+      if ($candidate -and (Test-Path $candidate)) { $keystore = $candidate; break }
+    }
+    if (-not $keystore) {
+      throw 'No keystore: set MIMI_ANDROID_KEYSTORE / MIMI_ANDROID_KEYSTORE_PASSWORD / MIMI_ANDROID_KEY_ALIAS, or create the debug keystore with a debug build.'
+    }
+    Write-Warning 'Using a throwaway debug keystore: this APK is NOT a release build and must not be distributed.'
+    if (-not $ksPass) { $ksPass = 'android' }
+  } else {
+    if (-not $ksPass) { $ksPass = Read-Secret 'Keystore password' }
+    if (-not $alias) {
+      throw 'MIMI_ANDROID_KEYSTORE is set but MIMI_ANDROID_KEY_ALIAS is empty. Set the alias; a real keystore may hold several keys, so the script does not guess.'
+    }
+  }
+  if (-not $alias) {
+    # Throwaway keystore: read its one private-key alias with keytool. The password goes through an
+    # environment variable (-storepass:env), never through the command line where other processes
+    # could read it.
+    $keytoolCandidates = @()
+    if ($env:JAVA_HOME) { $keytoolCandidates += (Join-Path $env:JAVA_HOME 'bin\keytool.exe') }
+    $keytool = Find-Command 'keytool' $keytoolCandidates
+    if (-not $keytool) { throw 'keytool not found; set MIMI_ANDROID_KEY_ALIAS.' }
+    $env:MIMI_KEYTOOL_STORE_PASS = $ksPass
+    try {
+      $listOutput = (& $keytool -list -keystore $keystore -storepass:env MIMI_KEYTOOL_STORE_PASS 2>&1) -join "`n"
+    } finally {
+      Remove-Item Env:MIMI_KEYTOOL_STORE_PASS -ErrorAction SilentlyContinue
+    }
+    $aliasMatch = [regex]::Match($listOutput, '(?m)^([^,\r\n]+),.*PrivateKeyEntry')
+    if (-not $aliasMatch.Success) { throw 'Could not read the keystore (wrong password?). Set MIMI_ANDROID_KEYSTORE_PASSWORD and MIMI_ANDROID_KEY_ALIAS.' }
+    $alias = $aliasMatch.Groups[1].Value.Trim()
+  }
+
+  $env:MIMI_APKSIGNER_KS_PASS = $ksPass
+  $signArgs = @('sign', '--ks', $keystore, '--ks-key-alias', $alias, '--ks-pass', 'env:MIMI_APKSIGNER_KS_PASS')
+  try {
+    if ($keyPass) {
+      $env:MIMI_APKSIGNER_KEY_PASS = $keyPass
+      $signArgs += @('--key-pass', 'env:MIMI_APKSIGNER_KEY_PASS')
+    }
+    $signArgs += @('--out', $OutFile, $alignedApk)
+    & $apksigner @signArgs
+    Assert-LastExit 'apksigner sign'
+  } finally {
+    Remove-Item Env:MIMI_APKSIGNER_KS_PASS -ErrorAction SilentlyContinue
+    Remove-Item Env:MIMI_APKSIGNER_KEY_PASS -ErrorAction SilentlyContinue
+  }
+
+  & $apksigner verify --print-certs $OutFile
+  Assert-LastExit 'apksigner verify'
 } finally {
-  Remove-Item Env:MIMI_APKSIGNER_KS_PASS -ErrorAction SilentlyContinue
-  Remove-Item Env:MIMI_APKSIGNER_KEY_PASS -ErrorAction SilentlyContinue
+  Remove-Item -Force $alignedApk -ErrorAction SilentlyContinue
 }
-Remove-Item -Force $alignedApk -ErrorAction SilentlyContinue
 
-& $apksigner verify --print-certs $OutFile
-Assert-LastExit 'apksigner verify'
-
-# --- summary --------------------------------------------------------------
-$finishedAt = Get-Date
-$duration = $finishedAt - $startedAt
-$apkInfo = Get-Item $OutFile
-$uiHashAfter = if (Test-Path $UiAppJs) { (Get-FileHash -Algorithm SHA256 $UiAppJs).Hash } else { 'missing' }
-Write-Host ''
-Write-Host 'Done.' -ForegroundColor Green
-Write-Host ("  APK:     {0}" -f $apkInfo.FullName)
-Write-Host ("  size:    {0:N0} bytes" -f $apkInfo.Length)
-Write-Host ("  built:   {0:yyyy-MM-dd HH:mm:ss} (took {1:hh\:mm\:ss})" -f $finishedAt, $duration)
-Write-Host ("  ui hash: {0}" -f $uiHashAfter)
-if ($uiHashAfter -ne $uiHash) {
-  Write-Warning 'packages/ui/app.js changed during the build; do not treat this APK as a release.'
-}
-if ($usingDebugKey) {
-  Write-Warning 'Signed with a throwaway debug key - NOT a release build.'
-}
+Write-BuildSummary $OutFile 'signed' $usingDebugKey

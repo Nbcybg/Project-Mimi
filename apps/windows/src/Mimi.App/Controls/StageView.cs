@@ -39,6 +39,7 @@ internal sealed partial class StageView : Grid
     private bool windowShowing = true;
     private string shownBackdrop = "";
     private string shownFigure = "";
+    private int shownFigureBucket;
     private string wantedFigure = "";
     private string agent = "";
     private ChatLook look = new();
@@ -211,12 +212,14 @@ internal sealed partial class StageView : Grid
 
     private double RasterScale() => XamlRoot?.RasterizationScale ?? 1.0;
 
-    /// <summary>Decoded size for the figure: enough for how it is shown (full height, up to the stage width), no more (WP4 S1).</summary>
+    /// <summary>Decoded size for the figure: enough for how it is shown (full height, up to the stage width),
+    /// including the chat's zoom (a 2.7x-zoomed character was decoded at 1x and looked blurry), no more (WP4 S1).</summary>
     private (int Width, int Height) FigurePx()
     {
         var scale = RasterScale();
-        var width = (int)Math.Ceiling(Math.Max(ActualWidth, ActualHeight * 2.0 / 3) * scale);
-        var height = (int)Math.Ceiling(Math.Max(ActualHeight, 1) * scale);
+        var zoom = Math.Min(3, Math.Clamp(look.Zoom, 0.1, 10));
+        var width = (int)Math.Ceiling(Math.Max(ActualWidth, ActualHeight * 2.0 / 3) * scale * zoom);
+        var height = (int)Math.Ceiling(Math.Max(ActualHeight, 1) * scale * zoom);
         return (Math.Max(1, width), height);
     }
 
@@ -245,6 +248,7 @@ internal sealed partial class StageView : Grid
         {
             broken.Clear();
             shownFigure = "";
+            shownFigureBucket = 0;
             figure.Source = null;
             agent = agentName ?? "";
         }
@@ -273,10 +277,12 @@ internal sealed partial class StageView : Grid
         else if (model is null || vrm.State != "ready")
         {
             var pick = data.Candidates(agentName, mood).FirstOrDefault(item => !broken.Contains(item.Path));
-            if (pick is not null && pick.Path != shownFigure && pick.Path != wantedFigure)
+            var (figureWidth, figureHeight) = FigurePx();
+            var bucket = Mimi.Core.Net.ImageRequest.Bucket(figureWidth);
+            // Also when only the zoom changed: the same picture shown larger needs a larger decode.
+            if (pick is not null && (pick.Path != shownFigure || bucket != shownFigureBucket) && pick.Path != wantedFigure)
             {
                 wantedFigure = pick.Path;
-                var (figureWidth, figureHeight) = FigurePx();
                 var bitmap = await images.Get(pick.Path, figureWidth, figureHeight);
                 if (wantedFigure != pick.Path) return;
                 wantedFigure = "";
@@ -289,6 +295,7 @@ internal sealed partial class StageView : Grid
                 figure.Opacity = 0;
                 figure.Source = bitmap;
                 shownFigure = pick.Path;
+                shownFigureBucket = bucket;
                 figure.Opacity = 1;
             }
             else if (pick is null && shownFigure.Length == 0) figure.Opacity = 0;

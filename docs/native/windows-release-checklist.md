@@ -15,11 +15,11 @@
 > รันเมื่อ 2026-12-12 บนเครื่องเจ้าของ (Windows) · `npm` ต้องเรียกผ่าน `npm.cmd` เพราะ `npm.ps1` ถูก execution policy บล็อก
 
 - [x] `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → 0 error / 0 warning
-- [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **678/678 ผ่าน**
-- [x] `MIMI_SLOW_TEST=1` → **678/678 ผ่าน**
-- [ ] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → รัน 2026-12-12: **22 เทสต์ · ผ่าน 17 · ล้ม 2 · ข้าม 3**
-  - **แก้แล้ว 2026-12-12:** `StatusSyncTests.The_status_line_...` — `Status` แสดง "กำลังตอบ · เครือข่ายช้า" พร้อมกันแล้ว (มี unit test ใหม่ `A_streaming_answer_on_a_slow_link_shows_the_answer_line_and_the_rate` · เทสต์ UI ผ่านเดี่ยว 15 วิ) ยังต้องรันชุดเต็มซ้ำ
-  - ล้มตอนรันชุดเต็มแต่ผ่านเดี่ยว 19 วิ: `The_browser_opens_firefox_...` = flake
+- [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **679/679 ผ่าน**
+- [x] `MIMI_SLOW_TEST=1` → **679/679 ผ่าน**
+- [x] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → **22 เทสต์ · ผ่าน 17 · ล้ม 2 · ข้าม 3** รอบแรก; รอบสอง ผ่าน 14 · ล้ม 5; 5 ตัวที่ล้มรันซ้ำแยกชุดผ่าน **5/5** และ StatusSync ผ่านเดี่ยวหลังแก้ → สรุป: ไม่มี regression แต่ชุด UI test เป็น flake บนเดสก์ท็อปจริง
+  - แก้แล้ว: `StatusSyncTests.The_status_line_...` → `Status` แสดง "กำลังตอบ · เครือข่ายช้า" พร้อมกัน + unit test ใหม่
+  - flake: `The_browser_opens_firefox_...` (ผ่านเดี่ยว 19 วิ) และ 5 ตัวของรอบสอง (ผ่านรวม 5/5)
   - ข้าม 3: FirstRun (ต้อง `MIMI_UI_TEST_FIRST_RUN=1`), model picker + hub models (ต้อง `MIMI_UI_TEST_MODEL_DATA=1`)
 - [x] `npm test` → 1281 เทสต์: ผ่าน 1270 · ล้ม 2 · ข้าม 9; ตัวที่ล้มเป็น flake จากโหลดขนาน (`browser-profiles` และ `telegram end to end`) รันเดี่ยวผ่าน **6/6** และ **8/8**
 - [x] `npm run typecheck` → ผ่าน

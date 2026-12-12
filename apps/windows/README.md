@@ -232,9 +232,8 @@ node scripts/build-win-native.mjs
 ชื่อ / ไอคอน / เวอร์ชันของ exe มาจาก csproj (`AssemblyName`, `ApplicationIcon`, `Version`) แทน `scripts/patch-exe.mjs`
 ลายเซ็นใช้ `scripts/signing.mjs` เดิม (`WIN_CSC_*`) — ยังไม่มีใบรับรองจริง build จึง unsigned
 
-`release.yml` **ยังไม่ได้เปลี่ยน**: release ยังแจก Electron (`npm run build:win`) — ชื่อ zip ของสองตัวเหมือนกัน
-ถ้าจะสลับเป็นแอปนี้ ให้แทนขั้น `build:win` ด้วย `setup-dotnet` (10.x) + `node scripts/build-win-native.mjs` (ตัวอัปเดตของ Electron จะอัปเดตเป็นแอปนี้ได้เลย
-เพราะโครง zip `Mimi/Mimi.exe` เหมือนกัน — ต้องทดสอบก่อนจริง)
+`release.yml` **สลับเป็นแอปนี้แล้ว (2026-12-12)**: windows job ใช้ `setup-dotnet` (10.x) + `node scripts/build-win-native.mjs`
+(ตัวอัปเดตของ Electron จะอัปเดตเป็นแอปนี้ได้เลยเพราะโครง zip `Mimi/Mimi.exe` เหมือนกัน — **ยังต้องทดสอบ updater จริงก่อน tag**)
 
 ## สถานะ (2026-11-03)
 

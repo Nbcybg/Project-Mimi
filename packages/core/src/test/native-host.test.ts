@@ -42,7 +42,9 @@ function host(root: string, port: number): { child: ChildProcess; ready: Promise
 
 test('the native host starts the core on 127.0.0.1, says where and stops when stdin closes', { timeout: 90_000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-native-host-'));
-  fs.copyFileSync(path.resolve(import.meta.dirname, '../../../../mimi.json'), path.join(root, 'mimi.json'));
+  // The shipped neutral example stands in for a settings file; the owner's personal
+  // config (MIMI_CONFIG) is never needed to prove the host starts.
+  fs.copyFileSync(path.resolve(import.meta.dirname, '../../../../mimi.example.json'), path.join(root, 'mimi.json'));
   const port = await freePort();
   const first = host(root, port);
   try {

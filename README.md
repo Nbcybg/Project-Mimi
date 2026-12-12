@@ -182,7 +182,7 @@ node --test --test-timeout=60000 packages/core/src/test/<file>.test.ts
 | `PORT` / `MIMI_PORT` | `8787` | พอร์ตของ core |
 | `MIMI_USER` | `~/Documents/Mimi` | โฟลเดอร์ข้อมูลของผู้ใช้ (Docker ใช้ `/app/user`) |
 | `MIMI_DB` | `<user>/data/mimi.db` | ตำแหน่งฐานข้อมูล SQLite |
-| `MIMI_CONFIG` | `mimi.json` | ไฟล์ตั้งค่าโมเดล/compaction/memory |
+| `MIMI_CONFIG` | `mimi.example.json` (ถ้าไม่มี `mimi.json` ข้าง ๆ) | ไฟล์ตั้งค่าโมเดล/compaction/memory; ไฟล์ส่วนตัวของเจ้าของชี้ไปนอก repo ด้วยตัวแปรนี้ |
 | `MIMI_TIMEZONE` | `Asia/Bangkok` | timezone ของ scheduler และ trigger |
 | `ALLOWED_DIRS` | `<user>/workspace` | โฟลเดอร์ที่ file/shell tools เข้าถึงได้ คั่นด้วย `;` |
 | `MIMI_LOCAL_PC_TOOLS` | `1` | `0` = ให้ file/shell tools ทำงานผ่าน PC agent เท่านั้น (เหมาะกับ cloud) |

@@ -21,7 +21,7 @@ ENV NODE_ENV=production \
     MIMI_BACKUP_DIR=/app/backups
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
-COPY package.json mimi.json ./
+COPY package.json mimi.example.json ./
 COPY LICENSE LICENSING.md THIRD-PARTY-NOTICES.md ./
 COPY packages ./packages
 COPY scripts/docker-entrypoint.sh /usr/local/bin/mimi-entrypoint

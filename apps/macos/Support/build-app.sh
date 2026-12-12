@@ -65,7 +65,7 @@ if [ "$1" = "--bundle-core" ]; then
   for part in core shared pc-agent; do
     rsync -a --exclude '*.test.ts' --exclude 'src/test/' "$REPO/packages/$part" "$APP/Contents/Resources/mimi/packages/"
   done
-  cp "$REPO/package.json" "$REPO/mimi.json" "$APP/Contents/Resources/mimi/"
+  cp "$REPO/package.json" "$REPO/mimi.example.json" "$APP/Contents/Resources/mimi/"
   # Production dependencies only; the workspace packages are links into the copies above.
   rsync -a --exclude '.cache' --exclude '@types' --exclude 'typescript' --exclude '@electron' "$REPO/node_modules" "$APP/Contents/Resources/mimi/"
   echo "bundled: node $("$NODE" --version), core, PC agent ($(du -sh "$APP/Contents/Resources" | cut -f1))"

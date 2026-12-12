@@ -115,7 +115,7 @@ Mimi บล็อก IP ที่ใส่ token ผิดหลายครั�
 
 ```
 git clone <repo ของคุณ> mimi && cd mimi
-# คัดลอกโฟลเดอร์ user/ และ mimi.json จากเครื่องเดิมมาไว้ที่นี่ (หรือ restore จาก backup)
+# คัดลอกโฟลเดอร์ user/ จากเครื่องเดิมมาไว้ที่นี่ วางไฟล์ตั้งค่าส่วนตัวไว้ที่ ./user/mimi-personal.json (หรือ restore จาก backup)
 nano .env            # MIMI_TOKEN=..., API keys
 docker compose up -d
 ```
@@ -147,7 +147,7 @@ Railway build จาก `Dockerfile` ใน repo ให้เอง ได้โ
 - **volume ได้ตัวเดียวต่อ service** จึงเก็บ backup ไว้ใน volume เดียวกับข้อมูล (`/app/user/backups`)
   backup ชุดนี้กันพลาดในแอปได้ แต่กันไม่ได้ถ้า volume หาย ต้องมีสำเนานอก Railway ด้วย (ดูหัวข้อ backup ด้านล่าง)
 - ตอน redeploy service ที่มี volume จะดับไปสั้น ๆ (Railway ต้องหยุดตัวเก่าก่อนต่อ volume กับตัวใหม่)
-- `mimi.json` อยู่ในอิมเมจ แก้แล้วต้อง push + redeploy (ค่าที่ตั้งในหน้าแอปเก็บใน volume ไม่หาย)
+- อิมเมจมีแค่ `mimi.example.json` (ค่าเริ่มต้นกลาง ๆ ไม่มีโมเดล/ราคาของใคร) ค่าของคุณอยู่ในไฟล์ส่วนตัวบน volume: ตั้งตัวแปร `MIMI_CONFIG=/app/user/mimi-personal.json` แล้ววางไฟล์ไว้ที่ `user/mimi-personal.json` ใน volume (§ Variables ด้านล่าง) แก้ไฟล์นั้นแล้ว restart service 1 ครั้งก็พอ ไม่ต้อง build อิมเมจใหม่เพื่อเปลี่ยนค่าโมเดล/ราคา (ค่าที่ตั้งในหน้าแอปก็เก็บใน volume ไม่หายเช่นกัน)
 - Railway ไม่อ่าน `railway.json` สำหรับ service ใหม่แล้ว (Config as Code เลิกใช้ ตัดจริง 2026-12-01)
   ค่าทั้งหมดด้านล่างจึงตั้งในหน้า Settings / Variables ของ service
 
@@ -161,6 +161,7 @@ Railway build จาก `Dockerfile` ใน repo ให้เอง ได้โ
    | `MIMI_HOST` | `0.0.0.0` | อิมเมจตั้งไว้แล้ว ใส่ซ้ำได้ |
    | `MIMI_LOCAL_PC_TOOLS` | `0` | อิมเมจตั้งไว้แล้ว: shell/ไฟล์ไปทำที่ PC agent ไม่ใช่บน server |
    | `MIMI_BACKUP_DIR` | `/app/user/backups` | **ต้องตั้ง** เพราะมี volume ตัวเดียว (ค่าเดิมของอิมเมจ `/app/backups` จะหายทุกครั้งที่ deploy) |
+   | `MIMI_CONFIG` | `/app/user/mimi-personal.json` | **ต้องตั้ง** ถ้าใช้ไฟล์ตั้งค่าส่วนตัว: เอาไฟล์ไปไว้ใน volume ที่ mount `/app/user` ที่พาธนั้น ไม่ตั้ง core จะตกไป `mimi.example.json` ในอิมเมจ (ไม่มี provider/โมเดล) แล้วต้องเดิน setup wizard |
    | `MIMI_CLIENT_IP_HEADER` | `x-real-ip` | ให้การบล็อก token ผิดนับตาม IP จริงของผู้ใช้ ไม่ใช่ IP ของ proxy ของ Railway (ไม่ตั้ง = คนเดาผิด 10 ครั้งทำให้ทุกคนเข้าไม่ได้ 15 นาที) |
    | `MIMI_PUSH_CONTACT` | `mailto:<อีเมลของคุณ>` | บริการ Push บางเจ้าไม่รับค่าเริ่มต้น `mailto:mimi@localhost` |
    | `MIMI_TIMEZONE` | `Asia/Bangkok` | server ของ Railway เป็น UTC; ค่าเริ่มต้นของ Mimi คือ Asia/Bangkok อยู่แล้ว |

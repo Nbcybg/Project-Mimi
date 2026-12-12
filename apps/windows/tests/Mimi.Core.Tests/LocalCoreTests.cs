@@ -36,7 +36,7 @@ public sealed class LocalCoreTests
         var launch = LocalCore.Find(AppContext.BaseDirectory, null)!;
         Assert.Equal(Path.Combine(repo, "packages", "core", "src", "app", "native-host.ts"), launch.Entry);
         var root = Directory.CreateTempSubdirectory("mimi-local-core-").FullName;
-        File.Copy(Path.Combine(repo, "mimi.json"), Path.Combine(root, "mimi.json"));
+        File.Copy(Path.Combine(repo, "mimi.example.json"), Path.Combine(root, "mimi.json"));
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;

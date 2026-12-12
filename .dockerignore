@@ -8,6 +8,8 @@ design
 .git
 .env
 *.lnk
+mimi.json
+mimi-personal.json
 **/*.test.ts
 packages/ui
 packages/desktop

@@ -9,10 +9,12 @@ services:
       MIMI_PORT: 8787
       # run_shell / read_file go to the PC agent instead of running on the server.
       MIMI_LOCAL_PC_TOOLS: '0'
+      # Personal config outside the image/repo: put it at ./user/mimi-personal.json
+      # (already exposed by the ./user volume below) or point this at another path.
+      MIMI_CONFIG: /app/user/mimi-personal.json
     ports:
       # Only this machine; reach it through Tailscale / Cloudflare Tunnel / a reverse proxy.
       - '127.0.0.1:8787:8787'
     volumes:
       - ./user:/app/user
       - ./backups:/app/backups
-      - ./mimi.json:/app/mimi.json

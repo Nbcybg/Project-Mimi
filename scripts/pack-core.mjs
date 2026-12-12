@@ -4,7 +4,7 @@ import path from 'node:path';
 import { copyLicenseFiles } from './license-files.mjs';
 
 // The core for a native app's "เซิร์ฟเวอร์ในเครื่องนี้" (apps/windows Desktop/LocalCore.cs → native-host.ts):
-//   <stage>/core/package.json, mimi.json, packages/{core,shared,pc-agent}, node_modules (production only)
+//   <stage>/core/package.json, mimi.example.json, packages/{core,shared,pc-agent}, node_modules (production only)
 // Run with the node.exe the build puts beside the app. No Electron, no user data, no tests.
 //   import { packCore } from './pack-core.mjs'; packCore(ROOT, STAGE, { platform: 'win32-x64' });
 
@@ -21,7 +21,7 @@ export function packCore(root, stage, { platform = `${process.platform}-${proces
   manifest.workspaces = PACKAGES.map((name) => `packages/${name}`);
   delete manifest.devDependencies;
   fs.writeFileSync(path.join(target, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  for (const file of ['package-lock.json', 'mimi.json', '.npmrc']) {
+  for (const file of ['package-lock.json', 'mimi.example.json', '.npmrc']) {
     if (fs.existsSync(path.join(root, file))) fs.copyFileSync(path.join(root, file), path.join(target, file));
   }
   for (const name of PACKAGES) {

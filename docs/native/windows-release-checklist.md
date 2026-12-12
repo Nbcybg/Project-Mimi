@@ -18,7 +18,7 @@
 - [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **678/678 ผ่าน**
 - [x] `MIMI_SLOW_TEST=1` → **678/678 ผ่าน**
 - [ ] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → รัน 2026-12-12: **22 เทสต์ · ผ่าน 17 · ล้ม 2 · ข้าม 3**
-  - ล้มซ้ำ: `StatusSyncTests.The_status_line_...` — แถบสถานะขึ้น "เครือข่ายช้า (~17 KB/s)" แทน "กำลังตอบ" (Status ให้ slow-link มาก่อน Busy) ต้องตัดสินใจว่าจะแก้เทสต์หรือให้แสดงทั้งสองบรรทัด
+  - **แก้แล้ว 2026-12-12:** `StatusSyncTests.The_status_line_...` — `Status` แสดง "กำลังตอบ · เครือข่ายช้า" พร้อมกันแล้ว (มี unit test ใหม่ `A_streaming_answer_on_a_slow_link_shows_the_answer_line_and_the_rate` · เทสต์ UI ผ่านเดี่ยว 15 วิ) ยังต้องรันชุดเต็มซ้ำ
   - ล้มตอนรันชุดเต็มแต่ผ่านเดี่ยว 19 วิ: `The_browser_opens_firefox_...` = flake
   - ข้าม 3: FirstRun (ต้อง `MIMI_UI_TEST_FIRST_RUN=1`), model picker + hub models (ต้อง `MIMI_UI_TEST_MODEL_DATA=1`)
 - [x] `npm test` → 1281 เทสต์: ผ่าน 1270 · ล้ม 2 · ข้าม 9; ตัวที่ล้มเป็น flake จากโหลดขนาน (`browser-profiles` และ `telegram end to end`) รันเดี่ยวผ่าน **6/6** และ **8/8**

@@ -33,8 +33,6 @@ internal sealed partial class StageView : Grid
     private readonly HashSet<string> broken = [];
     private readonly RectangleGeometry clipRect = new();
     private Visual? breathVisual;
-    private Microsoft.UI.Xaml.DispatcherTimer? breathClock;
-    private double breathSeconds;
     private bool breathRunning;
     private bool windowShowing = true;
     private string shownBackdrop = "";
@@ -184,29 +182,31 @@ internal sealed partial class StageView : Grid
             breathVisual = ElementCompositionPreview.GetElementVisual(breath);
             breathVisual.CenterPoint = BreathCenter();
         }
-        // The breath is the Composition visual's Scale, stepped at 5 Hz. A continuous keyframe
-        // animation was measured first (WP4 S3): it recomposites the whole window every vsync
-        // (~10% CPU, ~4% GPU at idle) for a 0.7% stretch nobody can see stepping at 50 ms —
-        // the compositor now sleeps between steps and the measured idle cost is ~0.
-        breathClock ??= new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        breathClock.Tick -= OnBreathTick;
-        breathClock.Tick += OnBreathTick;
-        breathClock.Start();
+        // A compositor animation, not a UI-thread timer: the breath runs at the display's own
+        // rate (the old 5 Hz steps read as a stutter) and costs no UI-thread work. It stops
+        // with the window hidden, so an idle tray app pays nothing.
+        var compositor = breathVisual.Compositor;
+        var animation = compositor.CreateVector3KeyFrameAnimation();
+        animation.Duration = TimeSpan.FromSeconds(5.5);
+        animation.IterationBehavior = AnimationIterationBehavior.Forever;
+        const int steps = 36;
+        for (var i = 0; i <= steps; i++)
+        {
+            var progress = (float)i / steps;
+            var scaleY = (float)(1 + 0.007 * (0.5 - 0.5 * Math.Cos(2 * Math.PI * progress)));
+            animation.InsertKeyFrame(progress, new Vector3(1, scaleY, 1));
+        }
+        breathVisual.StartAnimation("Scale", animation);
         breathRunning = true;
-    }
-
-    private void OnBreathTick(object? sender, object args)
-    {
-        if (breathVisual is null) return;
-        breathSeconds += 0.2;
-        var scaleY = 1 + 0.007 * (0.5 - 0.5 * Math.Cos(2 * Math.PI * breathSeconds / 5.5));
-        breathVisual.Scale = new Vector3(1, (float)scaleY, 1);
     }
 
     private void StopBreath()
     {
-        breathClock?.Stop();
-        if (breathVisual is not null && breathRunning) breathVisual.Scale = Vector3.One;
+        if (breathVisual is not null && breathRunning)
+        {
+            breathVisual.StopAnimation("Scale");
+            breathVisual.Scale = Vector3.One;
+        }
         breathRunning = false;
     }
 

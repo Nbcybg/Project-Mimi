@@ -400,6 +400,16 @@ public sealed class JsonForm : StackPanel
             return grid;
         }
 
+        // Indented under its provider heading, with the tree guide line the Workspace draws.
+        FrameworkElement Indented(FrameworkElement content)
+        {
+            content.Margin = new Thickness(24, 0, 0, 0);
+            var host = new Grid();
+            host.Children.Add(new Border { Width = 1, Background = Brush("MimiLineBrush"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(11, 0, 0, 0) });
+            host.Children.Add(content);
+            return host;
+        }
+
         void Fill()
         {
             list.Children.Clear();
@@ -427,7 +437,7 @@ public sealed class JsonForm : StackPanel
                 head.Click += (_, _) => { if (!collapsed.Remove(group.ProviderId)) collapsed.Add(group.ProviderId); Fill(); };
                 list.Children.Add(head);
                 if (group.Collapsed) continue;
-                foreach (var model in group.Models) list.Children.Add(Row(model.Ref, model.Label, model.ProviderLabel, model.Type, Price(model), string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase)));
+                foreach (var model in group.Models) list.Children.Add(Indented(Row(model.Ref, model.Label, model.ProviderLabel, model.Type, Price(model), string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase))));
             }
         }
 

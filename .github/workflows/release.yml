@@ -28,17 +28,23 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.x
       - run: npm ci --no-audit --no-fund
       # NSIS (makensis) makes the installer that goes out beside the zip.
       - run: choco install nsis -y --no-progress
-      - run: npm run build:win
+      # The native Windows app (WinUI 3, apps/windows), not Electron. It writes the same
+      # zip name and Mimi/Mimi.exe layout, so the old updater can move an Electron
+      # install to it -- test that hand-off with a -rc tag before a real release.
+      - run: node scripts/build-win-native.mjs
         env:
           WIN_CSC_BASE64: ${{ secrets.WIN_CSC_BASE64 }}
           WIN_CSC_PASSWORD: ${{ secrets.WIN_CSC_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/Mimi-*-win-*.*
+          path: dist/win-native/Mimi-*-win-*.*
           if-no-files-found: error
 
   # Apple silicon (arm64) and Intel (x64): the zip is named by the runner's own arch, which is what

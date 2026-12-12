@@ -87,6 +87,8 @@ public sealed partial class MainWindow : Window
     public Page CurrentPage { get; private set; } = Page.Connect;
     public nint Handle => Win32Interop.GetWindowFromWindowId(AppWindow.Id);
     public bool Showing => AppWindow.IsVisible;
+    /// <summary>The window is minimised (a tray click should restore it, not hide it).</summary>
+    public bool Minimized => AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
 
     private void Place()
     {

@@ -335,7 +335,10 @@ public sealed partial class App : Application
         tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Mimi.ico"), BuildMenu);
         tray.Clicked += () => ui.Post(() =>
         {
-            if (window.Showing && windowActive) window.Hide();
+            // The real foreground decides, not a remembered flag: a visible window that sits
+            // behind another app must come forward, and a minimised one must restore.
+            var foreground = Native.Win32.GetForegroundWindow() == window.Handle;
+            if (window.Showing && foreground && !window.Minimized) window.Hide();
             else ShowWindow();
         });
         tray.ScreenLocked += () => ui.Post(() =>

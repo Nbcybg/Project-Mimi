@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Mimi.Core.Hub;
 using Mimi.Core;
+using Mimi.App.Views;
 
 namespace Mimi.App.Controls;
 
@@ -190,7 +191,7 @@ public sealed class JsonForm : StackPanel
             FieldKind.Multiline => Text(field, multiline: true),
             FieldKind.Number => Number(field),
             FieldKind.Bool => Toggle(field),
-            FieldKind.Choice => Choice(field),
+            FieldKind.Choice => field.OptionsFrom is "models" ? ModelChoice(field) : Choice(field),
             FieldKind.List => List(field),
             FieldKind.Json => Json(field),
             FieldKind.Secret => Secret(field),
@@ -291,6 +292,150 @@ public sealed class JsonForm : StackPanel
             args.Handled = true;
         };
         return box;
+    }
+
+    /// <summary>
+    /// A model field the way the Workspace picks one: search, then provider groups (logo, name,
+    /// count) and a row per model with logo, name, provider, type and price in fixed columns.
+    /// The preset section is left out: a form picks a model, not a preset.
+    /// </summary>
+    private FrameworkElement ModelChoice(FieldSpec field)
+    {
+        var models = lookups.PickerModels();
+        if (models.Count == 0) return Choice(field);
+        var current = Show(Get(field.Path));
+        var tile = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        var provider = new TextBlock { FontSize = 12, Foreground = Brush("MimiMutedBrush"), VerticalAlignment = VerticalAlignment.Center };
+        var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        face.Children.Add(tile);
+        face.Children.Add(name);
+        face.Children.Add(provider);
+        face.Children.Add(new TextBlock { Text = "▾", FontSize = 11, Foreground = Brush("MimiMutedBrush"), VerticalAlignment = VerticalAlignment.Center });
+        var button = new Button { Content = face, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, field.Label);
+
+        var search = new TextBox { PlaceholderText = Loc.T("workspace.model_search") };
+        var list = new StackPanel();
+        var collapsed = new HashSet<string>();
+        var flyout = new Flyout();
+        var presenter = new Style(typeof(FlyoutPresenter));
+        presenter.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 640.0));
+        flyout.FlyoutPresenterStyle = presenter;
+        var panel = new StackPanel { Spacing = 8, MinWidth = 560 };
+        panel.Children.Add(search);
+        panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        flyout.Content = panel;
+        flyout.Opening += (_, _) => search.Focus(FocusState.Programmatic);
+
+        void Paint()
+        {
+            current = Show(Get(field.Path));
+            var chosen = models.FirstOrDefault(model => string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase));
+            tile.Content = chosen is null ? null : Workspace.BrandTile(ProviderLogos.FamilyForModel(chosen.Ref), chosen.Label, 22, 9.5);
+            name.Text = chosen?.Label ?? (current.Length > 0 ? current : Loc.T("form.empty"));
+            provider.Text = chosen?.ProviderLabel ?? (current.Length > 0 ? Mimi.Core.Desktop.ModelPicker.Provider(current) : "");
+        }
+
+        static string Price(Mimi.Core.Desktop.PickerModel model) =>
+            model.CostInput is { } input
+                ? FormattableString.Invariant($"${input:0.00} · {(model.CostOutput is { } output ? $"${output:0.00}" : "—")}/1M")
+                : Loc.T("workspace.model_price_unknown");
+
+        // The same columns in every row (provider at a fixed width), so the names line up.
+        FrameworkElement Row(string reference, string label, string providerLabel, string type, string price, bool isCurrent)
+        {
+            var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(8, 6, 8, 6) };
+            foreach (var width in new[] { 22.0, 1.0, 150.0, 70.0, 120.0 })
+                grid.ColumnDefinitions.Add(width == 1.0
+                    ? new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+                    : new ColumnDefinition { Width = new GridLength(width) });
+            grid.Children.Add(reference.Length > 0
+                ? Workspace.BrandTile(ProviderLogos.FamilyForModel(reference), label, 22, 9.5)
+                : new Border { Width = 22, Height = 22 });
+            var modelName = new TextBlock { Text = label, FontSize = 12.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Brush("MimiInkBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            if (reference.Length > 0) ToolTipService.SetToolTip(modelName, reference);
+            Grid.SetColumn(modelName, 1);
+            grid.Children.Add(modelName);
+            var providerText = new TextBlock { Text = providerLabel, FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(providerText, 2);
+            grid.Children.Add(providerText);
+            var typeText = new TextBlock { Text = type.Length > 0 ? type : reference.Length > 0 ? "—" : "", FontSize = 11, Foreground = Brush("MimiMutedBrush"), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(typeText, 3);
+            grid.Children.Add(typeText);
+            var priceText = new TextBlock { Text = price, FontSize = 11.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = price.StartsWith('$') ? Brush("MimiInk2Brush") : Brush("MimiMutedBrush"), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(priceText, 4);
+            grid.Children.Add(priceText);
+            var row = new Button
+            {
+                Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Background = isCurrent ? Brush("MimiRaisedBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0), Padding = new Thickness(0), CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, 2),
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, reference.Length > 0 ? reference : label);
+            row.Click += (_, _) =>
+            {
+                Set(field.Path, reference.Length == 0 ? null : JsonValue.Create(reference));
+                Paint();
+                Refresh();
+                flyout.Hide();
+            };
+            return row;
+        }
+
+        FrameworkElement ProviderHead(Mimi.Core.Desktop.ModelPickerGroup group)
+        {
+            var grid = new Grid { ColumnSpacing = 8 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.Children.Add(Workspace.BrandTile(ProviderLogos.ProviderLogo(group.ProviderId), group.Heading, 22, 9.5));
+            var title = new TextBlock { Text = group.Heading, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInkBrush"), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(title, 1);
+            grid.Children.Add(title);
+            var total = group.TotalCount > 0 ? group.TotalCount : group.Models.Count;
+            var count = new TextBlock { Text = $"{total} {(group.Collapsed ? "▸" : "▾")}", FontSize = 11.5, Foreground = Brush("MimiFaintBrush"), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(count, 2);
+            grid.Children.Add(count);
+            return grid;
+        }
+
+        void Fill()
+        {
+            list.Children.Clear();
+            if (!field.NoEmpty) list.Children.Add(Row("", Loc.T("form.empty"), "", "", "", current.Length == 0));
+            var groups = Mimi.Core.Desktop.ModelPicker.GroupsDetailed(models, search.Text, [], [], [], collapsed.ToList(),
+                Loc.T("workspace.model_favorites"), Loc.T("workspace.model_presets"), Loc.T("workspace.model_recent"));
+            if (groups.Count == 0)
+            {
+                list.Children.Add(Caption(search.Text.Trim().Length > 0 ? Loc.T("workspace.model_search_none") : Loc.T("workspace.model_none")));
+                return;
+            }
+            foreach (var group in groups)
+            {
+                if (group.Kind != "provider")
+                {
+                    list.Children.Add(new TextBlock { Text = group.Heading, FontSize = 11.5, Foreground = Brush("MimiFaintBrush"), Margin = new Thickness(8, 10, 8, 4) });
+                    foreach (var model in group.Models) list.Children.Add(Row(model.Ref, model.Label, model.ProviderLabel, model.Type, Price(model), string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase)));
+                    continue;
+                }
+                var head = new Button
+                {
+                    Content = ProviderHead(group), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(8),
+                };
+                head.Click += (_, _) => { if (!collapsed.Remove(group.ProviderId)) collapsed.Add(group.ProviderId); Fill(); };
+                list.Children.Add(head);
+                if (group.Collapsed) continue;
+                foreach (var model in group.Models) list.Children.Add(Row(model.Ref, model.Label, model.ProviderLabel, model.Type, Price(model), string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        search.TextChanged += (_, _) => Fill();
+        button.Flyout = flyout;
+        Paint();
+        Fill();
+        return button;
     }
 
     private FrameworkElement List(FieldSpec field)

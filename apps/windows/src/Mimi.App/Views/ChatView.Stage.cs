@@ -30,6 +30,8 @@ public sealed partial class ChatView
     private Action<bool>? railPeek;
     private Action? railRepaint;
     private ScrollViewer? messagesScroll;
+    private double keepFromBottom = -1;
+    private int keepTries;
     private bool bubbleFadeQueued;
     private Border? stageFade;
     private readonly Dictionary<string, TextBox> statusBoxes = [];
@@ -220,7 +222,7 @@ public sealed partial class ChatView
         scroll.ViewChanged += (_, _) =>
         {
             follow.Moved(scroll.VerticalOffset, scroll.ScrollableHeight);
-            if (!follow.Following && scroll.VerticalOffset < 80) ViewModel.LoadOlderByScroll();
+            if (!follow.Following && scroll.VerticalOffset < 80) LoadOlderKeepingPlace(() => ViewModel.LoadOlderByScroll());
             UpdateJump();
             QueueBubbleFade();
         };
@@ -236,6 +238,43 @@ public sealed partial class ChatView
             if (FindDescendant<T>(child) is { } nested) return nested;
         }
         return null;
+    }
+
+    /// <summary>
+    /// Keeps the place while an older page is asked for: rows are added above, so the scroll
+    /// offset must grow by the same amount or what the person was reading jumps away.
+    /// </summary>
+    private void LoadOlderKeepingPlace(Action load)
+    {
+        if (!ViewModel.HasMore) return;
+        var fromBottom = messagesScroll is { } scroll ? scroll.ScrollableHeight - scroll.VerticalOffset : -1;
+        load();
+        if (fromBottom < 0) return;
+        keepFromBottom = fromBottom;
+        keepTries = 0;
+        Messages.LayoutUpdated -= RestoreOlderPlace;
+        Messages.LayoutUpdated += RestoreOlderPlace;
+    }
+
+    private void RestoreOlderPlace(object? sender, object e)
+    {
+        if (keepFromBottom < 0 || messagesScroll is not { } scroll)
+        {
+            Messages.LayoutUpdated -= RestoreOlderPlace;
+            return;
+        }
+        // The page may never come (offline): stop watching after a while.
+        if (++keepTries > 900)
+        {
+            keepFromBottom = -1;
+            Messages.LayoutUpdated -= RestoreOlderPlace;
+            return;
+        }
+        var wanted = scroll.ScrollableHeight - keepFromBottom;
+        if (wanted <= scroll.VerticalOffset + 1) return;
+        keepFromBottom = -1;
+        Messages.LayoutUpdated -= RestoreOlderPlace;
+        DispatcherQueue.TryEnqueue(() => scroll.ChangeView(null, wanted, null, disableAnimation: true));
     }
 
     /// <summary>The messages stop above the floating composer, not at a fixed guess (web .solo .log).</summary>

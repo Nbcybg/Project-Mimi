@@ -272,6 +272,8 @@ public sealed partial class ChatView : UserControl
     private void OnQuestionCardLoaded(object sender, RoutedEventArgs e) =>
         ((QuestionCard)sender).Answer = (id, answers) => ViewModel.AnswerQuestion(id, answers);
 
+    private void OnLoadOlderClick(object sender, RoutedEventArgs e) => LoadOlderKeepingPlace(() => ViewModel.LoadOlder());
+
     private void OnAllowOnce(object sender, RoutedEventArgs e) => ViewModel.Answer(Tagged<PermissionItem>(sender).Request.Id, true, "once");
     private void OnAllowTask(object sender, RoutedEventArgs e) => ViewModel.Answer(Tagged<PermissionItem>(sender).Request.Id, true, "task");
     private void OnAllowSession(object sender, RoutedEventArgs e) => ViewModel.Answer(Tagged<PermissionItem>(sender).Request.Id, true, "session");

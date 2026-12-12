@@ -272,7 +272,7 @@
         <ListView x:Name="Messages" Grid.Row="1" AutomationProperties.AutomationId="Messages" ItemsSource="{x:Bind ViewModel.Items}" ItemTemplateSelector="{StaticResource RowSelector}"
                   SelectionMode="None" IsItemClickEnabled="False" Padding="10,6,10,6" Background="Transparent">
             <ListView.Header>
-                <HyperlinkButton x:Name="LoadOlderLink" tr:Tr.Content="chat.load_earlier_messages" HorizontalAlignment="Center" Command="{x:Bind ViewModel.LoadOlderCommand}" Visibility="{x:Bind ViewModel.HasMore, Mode=OneWay}" />
+                <HyperlinkButton x:Name="LoadOlderLink" tr:Tr.Content="chat.load_earlier_messages" HorizontalAlignment="Center" Click="OnLoadOlderClick" Visibility="{x:Bind ViewModel.HasMore, Mode=OneWay}" />
             </ListView.Header>
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">

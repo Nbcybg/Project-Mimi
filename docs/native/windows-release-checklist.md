@@ -62,8 +62,10 @@
 
 ## 6. ข้อจำกัดที่ต้องเขียนใน release notes (ถ้ายังไม่แก้)
 
-- [ ] ไม่มี WNS push ตอนปิดแอป / ไม่มี Windows widget
-- [ ] เปิดแอปครั้งแรกหลังย้ายจาก Electron ต้องล็อกอินใหม่
-- [ ] snippet ค้นหาภาษาไทยอาจเริ่มกลางพยางค์
-- [ ] build unsigned (ถ้ายังไม่มี cert)
-- [ ] Windows 10 / arm64 ยังไม่ยืนยัน
+> ร่างครบแล้วที่ `docs/native/windows-release-notes-draft.md` (2026-12-12)
+
+- [x] ไม่มี WNS push ตอนปิดแอป / ไม่มี Windows widget
+- [x] เปิดแอปครั้งแรกหลังย้ายจาก Electron ต้องล็อกอินใหม่
+- [x] snippet ค้นหาภาษาไทยอาจเริ่มกลางพยางค์
+- [x] build unsigned (ถ้ายังไม่มี cert)
+- [x] Windows 10 / arm64 ยังไม่ยืนยัน

@@ -1,0 +1,69 @@
+# Windows release checklist (2026-12-12)
+
+> สร้างจาก HANDOFF รอบ 42, `apps/windows/README.md`, `docs/native/windows-qa-checklist.md`,
+> `docs/review-wp12-windows-2026-12-10.md`, `apps/windows/package/README.md` และ `.github/workflows/release.yml`
+> ติ๊กเมื่อ "พิสูจน์แล้ว" เท่านั้น (มีคำสั่ง/ภาพ/หลักฐาน) — ห้ามติ๊กเพราะเปิดดูผ่าน ๆ
+
+## 0. ปิดงานค้างก่อน
+
+- [x] งานใน working tree (Help page, `HelpTip`, tooltip, `HelpCatalog`) เสร็จและ commit (`43caab3`, 2026-12-12)
+- [ ] push (repo ยัง local-only ไม่มี remote)
+- [ ] ต่ออายุ OpenCode API key (401 อยู่ตอนนี้) และรีสตาร์ทแอปให้รับ `MIMI_CONFIG`
+
+## 1. ชุดตรวจอัตโนมัติ (ต้องเขียวทั้งหมด)
+
+> รันเมื่อ 2026-12-12 บนเครื่องเจ้าของ (Windows) · `npm` ต้องเรียกผ่าน `npm.cmd` เพราะ `npm.ps1` ถูก execution policy บล็อก
+
+- [x] `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → 0 error / 0 warning
+- [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **678/678 ผ่าน**
+- [x] `MIMI_SLOW_TEST=1` → **678/678 ผ่าน**
+- [ ] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → ยังไม่ได้รัน
+- [x] `npm test` → 1281 เทสต์: ผ่าน 1270 · ล้ม 2 · ข้าม 9; ตัวที่ล้มเป็น flake จากโหลดขนาน (`browser-profiles` และ `telegram end to end`) รันเดี่ยวผ่าน **6/6** และ **8/8**
+- [x] `npm run typecheck` → ผ่าน
+- [x] `node --check packages/ui/app.js` → ผ่าน
+
+## 2. แพ็กและการแจกจ่าย
+
+- [ ] build แพ็กใหม่จากโค้ดรอบนี้ (`node scripts/build-win-native.mjs`) — **ห้ามแจก `dist/` เก่า**
+- [ ] ตรวจแพ็กไม่มี gateway URL / ชื่อโมเดล / ราคาของเจ้าของ (`mimi.json` ส่วนตัวไม่หลุด)
+- [ ] `release.yml` สลับจาก Electron (`npm run build:win`) เป็น `setup-dotnet` 10.x + `node scripts/build-win-native.mjs`
+- [ ] ทดสอบ updater จากแอป Electron เดิม → แอป native (โครง zip `Mimi/Mimi.exe` เดียวกัน)
+- [ ] ทดสอบติดตั้ง `setup.exe` ทับแอป Electron ที่ติดตั้งอยู่
+- [ ] ทดสอบอัปเดต end-to-end (zip + `SHA256SUMS.txt` + ผู้ลงนามเดียวกัน)
+- [ ] ใบรับรอง code signing + ตั้ง `WIN_CSC_*` (ถ้าจะปล่อยแบบ signed)
+
+## 3. WNS / package identity (ตัดสินใจ)
+
+- [ ] ตัดสินใจ: ปล่อยโดยไม่มี WNS หรือทำ WNS รอบนี้
+- [ ] ถ้าทำ: มี cert → sparse package ลงทะเบียน/เซ็น → Entra ID app → ทดสอบ end-to-end (`apps/windows/package/README.md` §4)
+- [ ] ถ้าไม่ทำ: เขียนข้อจำกัด (ไม่มี push ตอนปิดแอป, ไม่มี widget) ใน release notes
+
+## 4. Manual QA (ดู `docs/native/windows-qa-checklist.md`)
+
+- [ ] Visual QA 9 หน้า: แชต 2D, แชต VRM 3D, ContentDialog, แชตกลุ่ม, Workflow editor, Workspace, แกลเลอรี/3D, RTL+DPI 125/150%, ติดตั้งใหม่ (สว่าง/มืด)
+- [ ] ส่งต่อ
+- [ ] รีแอ็กชันบนเครื่องจริง
+- [ ] ค้นหาข้อความหน้าเก่า (>10 หน้า ต้องบอกหาไม่เจอ ไม่ค้าง)
+- [ ] การ์ดขออนุญาต (ต้องเพิ่ม tool call ใน `mock-llm.cjs` ก่อน)
+- [ ] FlaUI ครบชุด
+
+## 5. Manual test จาก README / review
+
+- [ ] ถาด/เมนู, toast + คลิกเปิดแชต
+- [ ] ปุ่มมีเดีย/SMTC, EQ ฟังด้วยหู, อัดเสียง, แนบไฟล์/ลากวาง
+- [ ] การ์ดขออนุญาต + approval กับเครื่องมือจริง, PC agent + กล่อง consent
+- [ ] ล็อกอัตโนมัติ, เปิดตอนเข้าสู่ระบบ
+- [ ] gateway + 2FA จริง, YouTube จริง
+- [ ] หน้าจัดการ: OAuth Google/Microsoft, กล่องเมลจริง, MCP server, นำเข้า OpenAPI/n8n, อัปโหลดรูป/VRM/คลังความรู้, สำรองข้อมูล, 2FA, tunnel, การ์ด task, อ่านออกเสียงไทย, แชตกลุ่มหลาย agent
+- [ ] B1–B5 บน GUI: แทรกบนลิงก์ช้า, ตัวชี้ "เครือข่ายช้า", Stop ตอน pending, Esc Esc, "กำลังหยุด…", อัปโหลด resume, Quit ตอนส่งค้าง (12 ข้อท้าย `docs/review-wp12-windows-2026-12-10.md`)
+- [ ] รอบ 41: ดึงราคาจาก provider จริง, wizard บนติดตั้งใหม่, Hub ราคาโมเดล, ราคา peak, แคชราคาบน core ที่ deploy
+- [ ] Windows 10 จริง
+- [ ] arm64 บนเครื่อง arm64 จริง
+
+## 6. ข้อจำกัดที่ต้องเขียนใน release notes (ถ้ายังไม่แก้)
+
+- [ ] ไม่มี WNS push ตอนปิดแอป / ไม่มี Windows widget
+- [ ] เปิดแอปครั้งแรกหลังย้ายจาก Electron ต้องล็อกอินใหม่
+- [ ] snippet ค้นหาภาษาไทยอาจเริ่มกลางพยางค์
+- [ ] build unsigned (ถ้ายังไม่มี cert)
+- [ ] Windows 10 / arm64 ยังไม่ยืนยัน

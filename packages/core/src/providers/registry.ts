@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock';
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { createAzure } from '@ai-sdk/azure';
 import { createDeepSeek } from '@ai-sdk/deepseek';
+import { createGateway } from '@ai-sdk/gateway';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { createTogetherAI } from '@ai-sdk/togetherai';
 import type { ReasoningEffort } from '@mimi/shared';
 import type { EmbeddingModel, LanguageModel, SystemModelMessage } from 'ai';
 import type { AuthStore } from './auth-store.ts';
+import { bedrockProfileCredentials } from './bedrock-credentials.ts';
 import { type ChatGptPlan, CHATGPT_PLAN_API, CHATGPT_PLAN_ID } from './chatgpt-plan.ts';
+import { type CopilotPlan, COPILOT_PLAN_API, COPILOT_PLAN_ID } from './copilot-plan.ts';
 import { type ClaudeModule, loadClaudeModule } from './claude-component.ts';
 import { isClaudeSubscription } from './claude-subscription.ts';
 import type { ModelCatalog } from './catalog.ts';
@@ -146,6 +152,12 @@ export interface ModelInfo {
   outputs?: string[];
   /** Per-model provider options from the settings file. */
   options: Record<string, unknown>;
+  /**
+   * Headers Mimi itself hands the provider SDK for this model (gateway user-agent/session
+   * and any configured provider headers). The usage log keeps only its allowlist of these;
+   * SDK-internal headers (accept, content-type) are not claimed.
+   */
+  requestHeaders?: Record<string, string>;
 }
 
 /** A provider after catalog, settings file and in-app changes are merged. */
@@ -157,6 +169,8 @@ export interface ResolvedProvider {
   env: string[];
   options: Record<string, unknown>;
   models: Record<string, ModelDef>;
+  /** Catalog id of the card this instance was connected from (multi-key), when it is an instance. */
+  canonical?: string;
 }
 
 /** Where credentials and user-added providers come from, besides the settings file. */
@@ -169,6 +183,8 @@ export interface RegistrySources {
   listed?: () => Record<string, string[]>;
   /** The signed-in ChatGPT plan, for the `chatgpt-plan` provider. */
   chatgptPlan?: ChatGptPlan;
+  /** The signed-in GitHub Copilot plan, for the `github-copilot` provider. */
+  copilotPlan?: CopilotPlan;
   /** A CLI agent as a plain text model (summaries and the like): no tools, every request refused. */
   runtimeModel?: (providerId: string, modelId: string) => LanguageModel;
   /** The Claude plan component the user installed (providers/claude-component.ts). */
@@ -196,15 +212,52 @@ interface ProviderSdk {
 type ProviderFactory = (options: Record<string, unknown>) => ProviderSdk;
 
 /** Provider packages shipped with the core; anything else is imported by name on demand. */
-const BUNDLED: Record<string, ProviderFactory> = {
+export const BUNDLED: Record<string, ProviderFactory> = {
   '@ai-sdk/deepseek': createDeepSeek,
   '@ai-sdk/google': createGoogleGenerativeAI,
   '@ai-sdk/anthropic': createAnthropic,
   '@ai-sdk/openai-compatible': createOpenAICompatible as unknown as ProviderFactory,
+  '@ai-sdk/azure': createAzure as unknown as ProviderFactory,
+  '@ai-sdk/amazon-bedrock': createAmazonBedrock as unknown as ProviderFactory,
+  '@ai-sdk/gateway': createGateway as unknown as ProviderFactory,
+  '@ai-sdk/togetherai': createTogetherAI as unknown as ProviderFactory,
 };
 
-/** Use the dedicated SDK package where the catalog only lists the generic OpenAI-compatible one. */
-const PREFERRED_NPM: Record<string, string> = { deepseek: '@ai-sdk/deepseek' };
+/**
+ * Use the dedicated SDK package where the catalog only lists the generic OpenAI-compatible one;
+ * conversely, vendors whose dedicated package is not shipped but whose API is OpenAI-compatible
+ * (and has a base URL) go through `@ai-sdk/openai-compatible` instead — discovery is plain HTTP,
+ * so the card connected fine before, but the first call then failed to import a missing package.
+ */
+export const PREFERRED_NPM: Record<string, string> = {
+  deepseek: '@ai-sdk/deepseek',
+  xai: '@ai-sdk/openai-compatible',
+  groq: '@ai-sdk/openai-compatible',
+  cerebras: '@ai-sdk/openai-compatible',
+  mistral: '@ai-sdk/openai-compatible',
+  openrouter: '@ai-sdk/openai-compatible',
+  venice: '@ai-sdk/openai-compatible',
+};
+
+/** Fixed base URLs for the vendors switched to the generic client above (their catalogs carry none). */
+const PREFERRED_BASE_URL: Record<string, string> = {
+  xai: 'https://api.x.ai/v1',
+  groq: 'https://api.groq.com/openai/v1',
+  cerebras: 'https://api.cerebras.ai/v1',
+  mistral: 'https://api.mistral.ai/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+  venice: 'https://api.venice.ai/api/v1',
+};
+
+/** Dedicated packages that are not shipped, by the catalog package name (per-model overrides too). */
+const UNBUNDLED_OPENAI_COMPATIBLE: Record<string, string> = {
+  '@ai-sdk/xai': PREFERRED_BASE_URL.xai!,
+  '@ai-sdk/groq': PREFERRED_BASE_URL.groq!,
+  '@ai-sdk/cerebras': PREFERRED_BASE_URL.cerebras!,
+  '@ai-sdk/mistral': PREFERRED_BASE_URL.mistral!,
+  '@openrouter/ai-sdk-provider': PREFERRED_BASE_URL.openrouter!,
+  'venice-ai-sdk-provider': PREFERRED_BASE_URL.venice!,
+};
 
 /** The package for a provider the user adds by URL, as in opencode. */
 export const CUSTOM_PROVIDER_NPM = '@ai-sdk/openai-compatible';
@@ -219,16 +272,20 @@ const CLIENT_USER_AGENT = 'mimi/0.4.0';
  * stable session id; Go refuses calls without `x-opencode-session`. The id is stable per
  * provider client, which is what routing and prompt caching need.
  */
-function gatewayHeaders(baseURL: string | undefined): Record<string, string> {
-  if (!baseURL) return {};
-  let hostname: string;
-  try {
-    hostname = new URL(baseURL).hostname;
-  } catch {
-    return {};
+function gatewayHeaders(baseURL: string | undefined, providerId: string | undefined, sessionId: string): Record<string, string> {
+  // OpenCode Go is served from the same gateways; say so by provider id as well as host,
+  // so a Go instance keeps the headers whatever address it was connected with.
+  if (providerId !== 'opencode-go' && providerId !== 'opencode' && !providerId?.startsWith('opencode-go')) {
+    if (!baseURL) return {};
+    let hostname: string;
+    try {
+      hostname = new URL(baseURL).hostname;
+    } catch {
+      return {};
+    }
+    if (hostname !== 'opencode.ai' && !hostname.endsWith('.opencode.ai')) return {};
   }
-  if (hostname !== 'opencode.ai' && !hostname.endsWith('.opencode.ai')) return {};
-  return { 'user-agent': CLIENT_USER_AGENT, 'x-opencode-session': randomUUID() };
+  return { 'user-agent': CLIENT_USER_AGENT, 'x-opencode-session': sessionId };
 }
 
 /** Per-model options from the settings file, in the shape the AI SDK expects on a call. */
@@ -288,6 +345,8 @@ export class ProviderRegistry {
   private readonly env: NodeJS.ProcessEnv;
   private readonly sources: RegistrySources;
   private readonly sdks = new Map<string, Promise<ProviderSdk>>();
+  /** Stable gateway session per provider+URL, shared by the SDK client and the usage log so they record the same header. */
+  private readonly gatewaySessions = new Map<string, string>();
 
   constructor(
     catalog: ModelCatalog,
@@ -303,10 +362,15 @@ export class ProviderRegistry {
 
   /** The merged definition of a provider; throws when nothing defines it. */
   describe(id: string): ResolvedProvider {
-    const base = this.catalog.provider(id);
     const layers = [this.overrides[id], this.sources.extra?.()[id]].filter(
       (layer): layer is ProviderDef => layer !== undefined,
     );
+    // A multi-key instance (`openai-2`) is defined by its canonical catalog id: that
+    // entry supplies the models, limits and costs; the instance's own layer supplies
+    // its name, URL, options and listed models.
+    const canonical = layers.findLast((layer) => layer.canonical !== undefined)?.canonical;
+    const catalogId = canonical && canonical !== id ? canonical : id;
+    const base = this.catalog.provider(catalogId);
     if (!base && layers.length === 0) {
       throw new Error(
         `Unknown provider "${id}". Connect it in the app's settings (id, URL, API key), or define it under "provider" in the settings file.`,
@@ -314,7 +378,7 @@ export class ProviderRegistry {
     }
     const last = <K extends keyof ProviderDef>(key: K) => layers.findLast((layer) => layer[key] !== undefined)?.[key];
 
-    const npm = last('npm') ?? PREFERRED_NPM[id] ?? base?.npm ?? CUSTOM_PROVIDER_NPM;
+    const npm = last('npm') ?? PREFERRED_NPM[catalogId] ?? base?.npm ?? CUSTOM_PROVIDER_NPM;
     const apiOverride = last('api');
     const models: Record<string, ModelDef> = { ...base?.models };
     for (const layer of layers) {
@@ -337,11 +401,15 @@ export class ProviderRegistry {
       id,
       name: last('name') ?? base?.name ?? id,
       npm,
-      // The catalog's base URL belongs to the catalog's package; a swapped-in SDK has its own default.
-      api: apiOverride ?? (npm === base?.npm ? base.api : undefined),
+      // The catalog's base URL belongs to the catalog's package; a swapped-in SDK has its own
+      // default — except the OpenAI-compatible swaps above, which need the vendor's fixed URL.
+      api:
+        apiOverride ??
+        (npm === base?.npm ? base.api : npm === PREFERRED_NPM[catalogId] ? (PREFERRED_BASE_URL[catalogId] ?? base?.api) : undefined),
       env: last('env') ?? base?.env ?? [],
       options: Object.assign({}, base?.options, ...layers.map((layer) => layer.options)),
       models,
+      ...(canonical && canonical !== id ? { canonical } : {}),
     };
   }
 
@@ -363,6 +431,16 @@ export class ProviderRegistry {
     const stored = this.sources.auth?.get(provider.id);
     if (stored) return stored;
     for (const name of provider.env) {
+      // Not keys, whatever order the catalog lists them in: Azure's resource name travels
+      // as an option (the SDK also reads the env itself), and Bedrock's chain credentials
+      // are for SigV4 — only its bearer token is an apiKey. The chain handles the rest.
+      if (name === 'AZURE_RESOURCE_NAME') continue;
+      if (
+        provider.npm === '@ai-sdk/amazon-bedrock' &&
+        ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION', 'AWS_SESSION_TOKEN'].includes(name)
+      ) {
+        continue;
+      }
       if (this.env[name]) return this.env[name];
     }
     return undefined;
@@ -385,16 +463,33 @@ export class ProviderRegistry {
         }
       : (apiCost ?? mergedCost);
     const costSource: CostSource | undefined = user ? 'user' : apiCost ? 'provider' : mergedCost ? 'catalog' : undefined;
+    // A per-model override naming the vendor's own dedicated package that is not shipped
+    // goes through the generic client at the vendor's fixed URL too. Another gateway's
+    // model that pins that package keeps its dialect (and its URL) untouched.
+    const modelNpm = def?.provider?.npm;
+    const baseId = provider.canonical ?? provider.id.replace(/-\d+$/, '');
+    const swappedNpm =
+      modelNpm && PREFERRED_BASE_URL[baseId] !== undefined && UNBUNDLED_OPENAI_COMPATIBLE[modelNpm] === PREFERRED_BASE_URL[baseId]
+        ? '@ai-sdk/openai-compatible'
+        : undefined;
+    const resolvedBaseURL = def?.provider?.api ?? provider.api ?? (swappedNpm ? UNBUNDLED_OPENAI_COMPATIBLE[modelNpm!] : undefined);
+    const configuredHeaders: Record<string, string> =
+      provider.options.headers && typeof provider.options.headers === 'object' && !Array.isArray(provider.options.headers)
+        ? (Object.fromEntries(Object.entries(provider.options.headers as Record<string, unknown>).filter(([, value]) => typeof value === 'string')) as Record<string, string>)
+        : {};
+    const requestHeaders = { ...this.gatewayHeadersFor(resolvedBaseURL, provider.id), ...configuredHeaders };
     return {
       ref: { provider: provider.id, model: modelId },
       name: def?.name ?? modelId,
       type: def?.type,
-      npm: def?.provider?.npm ?? provider.npm,
-      baseURL: def?.provider?.api ?? provider.api,
+      npm: swappedNpm ?? modelNpm ?? provider.npm,
+      baseURL: resolvedBaseURL,
       // The provider's own limit replaces a catalog/hand-typed one, so compaction stops
       // triggering far earlier than the real window; `compaction.context_cap` still caps it.
-      contextLimit: api?.limit?.context ?? def?.limit?.context ?? DEFAULT_CONTEXT_LIMIT,
-      outputLimit: api?.limit?.output ?? def?.limit?.output,
+      // A reported 0 means "no limit known" (image/video/speech models on models.dev),
+      // so it falls through to the default instead of capping compaction at nothing.
+      contextLimit: [api?.limit?.context, def?.limit?.context].find((value) => typeof value === 'number' && value > 0) ?? DEFAULT_CONTEXT_LIMIT,
+      outputLimit: [api?.limit?.output, def?.limit?.output].find((value) => typeof value === 'number' && value > 0),
       cost,
       ...(costSource ? { costSource } : {}),
       imageInput: def?.modalities?.input.includes('image') ?? def?.attachment ?? false,
@@ -404,6 +499,7 @@ export class ProviderRegistry {
       inputs: def?.modalities?.input,
       outputs: def?.modalities?.output,
       options: def?.options ?? {},
+      ...(Object.keys(requestHeaders).length > 0 ? { requestHeaders } : {}),
     };
   }
 
@@ -427,12 +523,59 @@ export class ProviderRegistry {
   /** True when the provider can be called: it has a credential, or needs none. */
   hasCredentials(providerId: string): boolean {
     const provider = this.describe(providerId);
+    if (provider.npm === '@ai-sdk/amazon-bedrock') {
+      // The AWS credential chain (environment, shared files, a named profile) counts.
+      return (
+        this.apiKey(provider) !== undefined ||
+        typeof provider.options.profile === 'string' ||
+        (typeof this.env.AWS_PROFILE === 'string' && this.env.AWS_PROFILE.trim() !== '') ||
+        providerId in this.overrides ||
+        providerId in (this.sources.extra?.() ?? {})
+      );
+    }
     return this.apiKey(provider) !== undefined || provider.env.length === 0;
   }
 
   /** The credential the provider would be called with, e.g. to re-list its models. */
   credentialFor(providerId: string): string | undefined {
     return this.apiKey(this.describe(providerId));
+  }
+
+  /**
+   * Headers a model listing sends for this provider: the gateway identity the SDK client
+   * sends (user-agent + the stable `x-opencode-session`), plus any configured provider
+   * headers. Gateways that refuse calls without the session refuse the listing too, so
+   * discovery must not go out bare. A provider instance that cannot be described yet
+   * (a first connect, named by its catalog id in the request) still gets the gateway
+   * headers by id/URL, with the catalog entry's configured headers.
+   */
+  discoveryHeaders(providerId: string, baseURL: string | undefined): Record<string, string> {
+    let configured: Record<string, string> = {};
+    for (const candidate of [providerId, providerId.replace(/-\d+$/, '')]) {
+      try {
+        const headers = this.describe(candidate).options.headers;
+        if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
+          configured = Object.fromEntries(
+            Object.entries(headers as Record<string, unknown>).filter(([, value]) => typeof value === 'string'),
+          ) as Record<string, string>;
+        }
+        break;
+      } catch {
+        // Not described (yet): fall through to the stripped id, then to no configured headers.
+      }
+    }
+    return { ...this.gatewayHeadersFor(baseURL, providerId), ...configured };
+  }
+
+  /** Gateway headers with this provider's stable session id (the same one the SDK client sends). */
+  private gatewayHeadersFor(baseURL: string | undefined, providerId: string): Record<string, string> {
+    const key = `${providerId}\n${baseURL ?? ''}`;
+    let session = this.gatewaySessions.get(key);
+    if (!session) {
+      session = randomUUID();
+      this.gatewaySessions.set(key, session);
+    }
+    return gatewayHeaders(baseURL, providerId, session);
   }
 
   private async loadSdk(provider: ResolvedProvider, npm: string, baseURL: string | undefined): Promise<ProviderSdk> {
@@ -450,8 +593,29 @@ export class ProviderRegistry {
         fetch: this.sources.chatgptPlan.authFetch,
       }) as unknown as ProviderSdk;
     }
+    // The plan branch only when actually signed in AND no explicit key was given: a
+    // COPILOT_GITHUB_TOKEN in the environment (or a key stored for this provider) is a
+    // credential in its own right and must stay usable while the plan is not signed in.
+    if (
+      provider.id === COPILOT_PLAN_ID &&
+      this.sources.copilotPlan?.connected &&
+      this.apiKey(provider) === undefined
+    ) {
+      // Same shape: the Copilot session token is fetched per call, never stored as a key.
+      // The model's own SDK package still decides the dialect when one ships with Mimi.
+      const factory = (BUNDLED[npm] ?? createOpenAICompatible) as unknown as ProviderFactory;
+      return factory({
+        name: provider.id,
+        apiKey: 'github-copilot',
+        baseURL: baseURL ?? COPILOT_PLAN_API,
+        fetch: this.sources.copilotPlan.authFetch,
+      }) as unknown as ProviderSdk;
+    }
+    const isBedrock = npm === '@ai-sdk/amazon-bedrock';
     const apiKey = this.apiKey(provider);
-    if (!apiKey && provider.env.length > 0) {
+    // Bedrock authenticates through the AWS credential chain (or a bearer token), so it
+    // needs no API key of ours; every other provider with env vars does.
+    if (!apiKey && provider.env.length > 0 && !isBedrock) {
       throw new Error(
         `No API key for ${provider.name}. Connect "${provider.id}" in the app's settings, or set ${provider.env.join(' or ')} in .env`,
       );
@@ -482,14 +646,32 @@ export class ProviderRegistry {
 
     const configured = provider.options.headers;
     const headers = {
-      ...gatewayHeaders(baseURL),
+      ...this.gatewayHeadersFor(baseURL, provider.id),
       ...(configured && typeof configured === 'object' ? (configured as Record<string, string>) : {}),
     };
+    const options: Record<string, unknown> = { ...provider.options };
+    if (isBedrock) {
+      // The SDK takes a credentialProvider function, not a profile name: resolve the
+      // named profile from the shared AWS files here (a bearer apiKey still wins).
+      // A profile/region the user did not set on the provider falls back to the AWS
+      // environment (AWS_PROFILE / AWS_REGION), matching the SDK's own chain.
+      const profile =
+        (typeof options.profile === 'string' && options.profile.trim() ? options.profile : undefined) ??
+        (this.env.AWS_PROFILE?.trim() || undefined);
+      delete options.profile;
+      if (profile && !apiKey) {
+        options.credentialProvider = () => Promise.resolve(bedrockProfileCredentials(profile, this.env));
+      }
+      if (typeof options.region !== 'string' || !options.region) {
+        const envRegion = this.env.AWS_REGION?.trim() || this.env.AWS_DEFAULT_REGION?.trim();
+        if (envRegion) options.region = envRegion;
+      }
+    }
 
     return factory({
       name: provider.id,
       ...(baseURL ? { baseURL } : {}),
-      ...provider.options,
+      ...options,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
       ...(apiKey ? { apiKey } : {}),
     });
@@ -498,6 +680,7 @@ export class ProviderRegistry {
   /** Drops cached provider clients, so credentials changed at runtime are picked up. */
   reset(): void {
     this.sdks.clear();
+    this.gatewaySessions.clear();
   }
 
   async languageModel(ref: ModelRef): Promise<LanguageModel> {
@@ -559,7 +742,8 @@ export class ProviderRegistry {
       }
       // Providers without any key requirement (local servers) only count when configured.
       const configured = id in this.overrides || id in extra;
-      if (!this.apiKey(provider) && !(configured && provider.env.length === 0)) continue;
+      const bedrockReady = configured && provider.npm === '@ai-sdk/amazon-bedrock';
+      if (!this.apiKey(provider) && !(configured && provider.env.length === 0) && !bedrockReady) continue;
       const offered = listed[id];
       const models = Object.entries(provider.models)
         .filter(([modelId, def]) => (offered ? offered.includes(modelId) : def.status !== 'deprecated'))

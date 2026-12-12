@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mimi — model dropdown + Hub logs mockup (ตัวอย่างให้ตรวจ)</title>
+<style>
+  :root{
+    --bg:#121315; --panel:#181a1d; --raised:#1f2226; --hover:#262a2f; --line:#2b2f35; --line-soft:#22252a;
+    --ink:#e7e4df; --ink-2:#b9bcc2; --muted:#7f858e; --faint:#5a6068;
+    --accent:#e08a5b; --accent-ink:#1a1512; --accent-soft:rgba(224,138,91,.14);
+    --ok:#74c991; --warn:#dfb25a; --bad:#ee8079; --info:#7db3e8; --violet:#b49cf0;
+    --ui:"Segoe UI","Leelawadee UI","Noto Sans Thai",system-ui,sans-serif;
+    --mono:"Cascadia Code","Cascadia Mono",Consolas,ui-monospace,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--ui)}
+  .mono{font-family:var(--mono);font-size:12.5px}.muted{color:var(--muted)}.faint{color:var(--faint)}
+  .topbar{position:sticky;top:0;z-index:30;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .topbar b{font-size:15px}.topbar .note{font-size:12px;color:var(--muted)}
+  .tabs{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
+  .tab{font-size:12.5px;padding:5px 13px;border-radius:999px;border:1px solid var(--line);color:var(--ink-2);cursor:pointer;background:transparent}
+  .tab.on{background:var(--accent-soft);border-color:rgba(224,138,91,.5);color:#f0b595}
+  main{max-width:1180px;margin:0 auto;padding:20px 18px 60px}
+  section.view{display:none} section.view.on{display:block}
+  h2{margin:0 0 4px;font-size:19px} .sub{color:var(--muted);margin:0 0 16px;font-size:13px}
+  .card{border:1px solid var(--line);background:var(--panel);border-radius:13px;padding:14px 16px;margin-bottom:14px}
+  .card h3{margin:0 0 8px;font-size:13px;letter-spacing:.4px}
+  .chip{font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap;display:inline-flex;gap:6px;align-items:center}
+  .chip.acc{border-color:rgba(224,138,91,.5);color:#f0b595}
+  .btn{font-size:12.5px;padding:5px 13px;border-radius:8px;border:1px solid var(--line);background:var(--raised);color:var(--ink);cursor:pointer}
+  .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+  .btn.on{background:var(--accent-soft);border-color:rgba(224,138,91,.5);color:#f0b595}
+  .add-btn{font-size:12px;padding:4px 11px;border-radius:8px;background:var(--accent-soft);color:#f0b595;border:1px solid rgba(224,138,91,.45);cursor:pointer;white-space:nowrap}
+  .logo{width:26px;height:26px;border-radius:7px;background:#fff;border:1px solid var(--line);display:grid;place-items:center;font:700 12px var(--mono);color:#fff;flex:none;overflow:hidden;position:relative}
+  /* รูปไอคอนย้อมขาวล้วน (silhouette) บนพื้นสีแบรนด์ ลดขนาดรวมจากเดิมราว 37% (18→11.3 / 15→9.5 / 28→17.6) */
+  .logo img{width:11.3px;height:11.3px;object-fit:contain;filter:brightness(0) invert(1)}
+  .logo.sm{width:22px;height:22px}.logo.sm img{width:9.5px;height:9.5px}
+  .logo.lg{width:40px;height:40px;font-size:17px}.logo.lg img{width:17.6px;height:17.6px}
+
+  /* ---------- model dropdown ---------- */
+  .demo-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .trigger{display:inline-flex;align-items:center;gap:8px;padding:6px 11px;border:1px solid var(--line);border-radius:9px;background:var(--raised);color:var(--ink);cursor:pointer;font-size:13px}
+  .trigger:hover{border-color:#3a3f46}
+  .trigger .eff{font-size:11.5px;color:#f0b595;border:1px solid rgba(224,138,91,.45);border-radius:999px;padding:0 8px;background:var(--accent-soft)}
+  .caret{color:var(--muted);font-size:11px}
+  .picker-wrap{position:relative;display:inline-block}
+  .picker{position:absolute;left:0;top:calc(100% + 6px);width:612px;max-width:92vw;background:var(--raised);border:1px solid #3a3f46;border-radius:13px;box-shadow:0 22px 60px rgba(0,0,0,.55);z-index:20;overflow:visible}
+  .picker[hidden]{display:none}
+  .picker .search{margin:10px 10px 6px;display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--muted);font-size:13px}
+  .picker .search input{flex:1;background:none;border:0;outline:none;color:var(--ink);font:13px var(--ui);min-width:0}
+  .picker .list{max-height:460px;overflow-y:auto;padding:2px 6px 8px}
+  .grp-h{font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:var(--faint);padding:10px 8px 4px;display:flex;gap:7px;align-items:center}
+  .grp-h .count{color:var(--muted);letter-spacing:0;text-transform:none}
+  .prov-h{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:none;border:0;color:var(--ink);padding:8px;cursor:pointer;font:600 13px var(--ui);border-radius:8px}
+  .prov-h:hover{background:var(--hover)}
+  .prov-h .cnt{margin-left:auto;font-size:11.5px;color:var(--faint);font-weight:400}
+  .mrow{display:grid;grid-template-columns:24px minmax(128px,1fr) 92px 68px 116px 24px 90px;gap:6px;align-items:center;padding:6px 8px;border-radius:8px;font-size:12.5px;cursor:pointer;position:relative}
+  .mrow:hover{background:var(--hover)}
+  .mrow.sel{background:var(--accent-soft);box-shadow:inset 2px 0 0 var(--accent)}
+  /* แถวในกลุ่ม provider: ไม่โชว์ชื่อผู้ให้บริการซ้ำ (หัวข้อกลุ่มบอกแล้ว) เหลือ icon model | ชื่อ | type | ราคา | ☆ | effort
+     + เยื้องขวาใต้หัวข้อกลุ่ม พร้อมเส้นไกด์แนวตั้ง จะได้เห็นทันทีว่าแถวไหนอยู่ใต้หัวข้อไหน */
+  .mrow.noprov{grid-template-columns:24px minmax(150px,1fr) 68px 116px 24px 90px;margin-left:24px}
+  .mrow.noprov::before{content:"";position:absolute;left:-13px;top:0;bottom:0;border-left:1px solid var(--line)}
+  .mrow .nm{font-family:var(--mono);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mrow .pv{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mrow .pr{text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--ink-2);white-space:nowrap}
+  .mrow .pr.unknown{color:var(--warn)}
+  .type{font-size:10.5px;padding:1px 7px;border-radius:5px;border:1px solid var(--line);white-space:nowrap;justify-self:start}
+  .type.chat{color:var(--info);border-color:rgba(125,179,232,.4)}.type.embedding{color:var(--violet);border-color:rgba(180,156,240,.4)}
+  .type.voice,.type.speech{color:var(--ok);border-color:rgba(116,201,145,.4)}.type.image{color:#f0b595;border-color:rgba(224,138,91,.4)}
+  .type.video{color:var(--bad);border-color:rgba(238,128,121,.4)}
+  .star{background:none;border:0;color:var(--faint);cursor:pointer;font-size:15px;padding:2px;line-height:1}
+  .star.on{color:var(--warn)}
+  .effort{font-size:11.5px;color:var(--ink-2);border:1px solid var(--line);border-radius:7px;padding:2px 7px;background:var(--panel);white-space:nowrap;justify-self:end}
+  .effort:hover{border-color:rgba(224,138,91,.55);color:#f0b595}
+  .effort.fixed{color:#f0b595;border-color:rgba(224,138,91,.45);background:var(--accent-soft);cursor:default}
+  .effort.none{color:var(--faint);border-color:transparent;background:none;cursor:default}
+  .efforts{position:absolute;left:calc(100% - 130px);top:34px;width:196px;background:#262a2f;border:1px solid #3f444c;border-radius:10px;box-shadow:0 16px 40px rgba(0,0,0,.55);padding:5px;z-index:30}
+  .efforts[hidden]{display:none}
+  .efforts .eh{font-size:10.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.5px;padding:5px 8px 3px}
+  .efforts button{display:flex;width:100%;justify-content:space-between;gap:8px;background:none;border:0;color:var(--ink-2);font:12.5px var(--ui);padding:6px 8px;border-radius:7px;cursor:pointer;text-align:left}
+  .efforts button:hover{background:var(--hover);color:var(--ink)}
+  .efforts button.on{color:#f0b595}.efforts .sub2{font-size:11px;color:var(--faint)}
+  .picker .foot{border-top:1px solid var(--line);padding:7px 12px;font-size:11.5px;color:var(--faint);display:flex;gap:14px}
+
+  /* ---------- hub presets + logs ---------- */
+  .tbl{display:grid;font-size:12.5px}
+  .tbl>div{display:grid;gap:10px;align-items:center;padding:7px 8px;border-bottom:1px solid var(--line-soft)}
+  .tbl>div.hd{color:var(--faint);font-size:10.5px;letter-spacing:.5px;text-transform:uppercase}
+  .tbl>div.sel{background:var(--raised);border-radius:8px;box-shadow:inset 2px 0 0 var(--accent)}
+  .tbl .num{font:12px var(--mono);color:var(--ink-2);text-align:right}
+  .presets>div{grid-template-columns:26px 150px minmax(180px,1fr) 130px 1fr}
+  .presets .pname{font-weight:700;font-size:13px}
+  .params{display:flex;gap:5px;flex-wrap:wrap}
+  .param{font:11px var(--mono);padding:1px 7px;border-radius:5px;background:var(--bg);border:1px solid var(--line-soft);color:var(--ink-2)}
+  .param b{color:#f0b595;font-weight:600}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .seg{display:inline-flex;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:3px}
+  .seg button{background:none;border:0;color:var(--muted);font:12.5px var(--ui);padding:4px 12px;border-radius:7px;cursor:pointer}
+  .seg button.on{background:var(--raised);color:var(--ink)}
+  .fchip{font-size:12px;padding:3px 11px;border-radius:999px;border:1px solid var(--line);color:var(--ink-2);background:transparent;cursor:pointer}
+  .fchip.on{background:var(--accent-soft);border-color:rgba(224,138,91,.5);color:#f0b595}
+  .fchip .c{color:var(--faint);font-size:11px;margin-left:4px}
+  .searchbox{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--muted);font-size:12.5px;margin-left:auto}
+  .searchbox input{background:none;border:0;outline:none;color:var(--ink);font:12.5px var(--ui);width:170px}
+  .summary{display:flex;gap:22px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);border:1px solid var(--line-soft);background:var(--bg);border-radius:10px;padding:9px 13px;margin-bottom:10px}
+  .summary b{color:var(--ink);font-family:var(--mono);font-weight:600}
+  .logs>div{grid-template-columns:128px 58px minmax(170px,1.3fr) 104px 92px 76px minmax(150px,1fr) 92px 22px}
+  .logs>div.hd{grid-template-columns:128px 58px minmax(170px,1.3fr) 104px 92px 76px minmax(150px,1fr) 92px 22px}
+  .logrow{cursor:pointer}.logrow:hover{background:var(--hover)}
+  .http{font:700 12px var(--mono);padding:1px 7px;border-radius:5px;justify-self:start;white-space:nowrap}
+  .http.ok{background:rgba(116,201,145,.14);color:var(--ok)}.http.warn{background:rgba(223,178,90,.15);color:var(--warn)}
+  .http.bad{background:rgba(238,128,121,.14);color:var(--bad)}.http.mut{background:var(--raised);color:var(--muted)}
+  .modelcell{display:flex;gap:8px;align-items:center;min-width:0}
+  .modelcell .mn{font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tok{font-family:var(--mono);font-size:11.5px;color:var(--ink-2)}
+  .tok small{display:block;color:var(--faint);font-size:10.5px}
+  .empty{padding:26px;text-align:center;color:var(--faint);font-size:13px}
+
+  /* ---------- detail popup ---------- */
+  .scrim{position:fixed;inset:0;background:rgba(8,9,10,.66);z-index:50;display:grid;place-items:center}
+  .scrim[hidden]{display:none}
+  .modal{width:min(640px,94vw);max-height:90vh;overflow-y:auto;background:var(--raised);border:1px solid #3a3f46;border-radius:15px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+  .modal .mh{display:flex;align-items:center;gap:12px;padding:16px 18px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--raised);z-index:2}
+  .modal .mh h3{margin:0;font-size:17px;font-family:var(--mono);font-weight:600;word-break:break-all}
+  .modal .mh .dur{margin-left:auto;text-align:right;flex:none}
+  .modal .mh .dur b{display:block;font:600 15px var(--mono)}
+  .modal .mh .dur span{font-size:11px;color:var(--faint)}
+  .x{background:none;border:1px solid var(--line);border-radius:8px;color:var(--ink-2);width:30px;height:30px;cursor:pointer;flex:none}
+  .msec{padding:12px 18px 4px}
+  .msec h4{margin:0 0 7px;font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:var(--faint)}
+  .kv{display:grid;grid-template-columns:150px 1fr;gap:5px 12px;font-size:12.5px;padding-bottom:10px}
+  .kv span:nth-child(odd){color:var(--muted)}
+  .kv span:nth-child(even){font-family:var(--mono);font-size:12px;word-break:break-all}
+  .kv .bad{color:var(--bad)} .kv .ok{color:var(--ok)} .kv .warn{color:var(--warn)}
+  .htable-wrap{border:1px solid var(--line-soft);border-radius:9px;overflow:hidden;margin-bottom:14px;background:var(--bg)}
+  .htable-wrap.scroll{overflow-x:auto}
+  .htable{width:100%;border-collapse:collapse;font:12px var(--mono)}
+  .htable th{background:var(--raised);color:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;text-align:left;padding:7px 11px;border-bottom:1px solid var(--line);white-space:nowrap}
+  .htable td{padding:7px 11px;border-bottom:1px solid var(--line-soft);color:var(--ink-2);word-break:break-all;vertical-align:top}
+  .htable tbody tr:last-child td{border-bottom:0}
+  .htable .hk{color:var(--info);white-space:nowrap;width:175px;font-weight:600}
+  .htable.horiz th,.htable.horiz td{min-width:150px;border-right:1px solid var(--line-soft)}
+  .htable.horiz th:last-child,.htable.horiz td:last-child{border-right:0}
+
+  .note-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:900px){.note-grid{grid-template-columns:1fr}.logs>div,.logs>div.hd{grid-template-columns:118px 54px minmax(150px,1fr) 84px 70px 84px 78px}}
+  .note-grid li{margin:4px 0;font-size:12.5px;color:var(--ink-2)}
+  .ok-t{color:var(--ok)} .warn-t{color:var(--warn)} .bad-t{color:var(--bad)}
+  .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#262a2f;border:1px solid #3f444c;color:var(--ink);border-radius:10px;padding:9px 16px;font-size:13px;z-index:60;box-shadow:0 16px 40px rgba(0,0,0,.5)}
+  .toast[hidden]{display:none}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <b>Mimi · ตัวอย่าง UI โมเดล</b>
+  <span class="note">mockup ให้ตรวจก่อน — ยังไม่แตะโค้ด production · ราคา/type เป็นข้อมูลตัวอย่างในรูปแบบเดียวกับ API จริง</span>
+  <div class="tabs">
+    <button class="tab on" data-view="picker">1 · Model dropdown</button>
+    <button class="tab" data-view="hub">2 · Hub: Presets</button>
+    <button class="tab" data-view="logs">3 · Hub: ประวัติการใช้งาน</button>
+    <button class="tab" data-view="notes">4 · หมายเหตุด้านข้อมูล</button>
+  </div>
+</div>
+
+<main>
+<!-- ============ 1. MODEL DROPDOWN ============ -->
+<section class="view on" id="view-picker">
+  <h2>รายการโมเดลแบบ dropdown</h2>
+  <p class="sub">ใช้ทุกจุดที่เลือกโมเดล: ใน Workspace (composer) และในกองโมเดล/ฟอร์ม agent — โครงเดียวกัน ต่างแค่จุดเปิด ลองกดเปิด กดค้นหา กด ★ และกดลูกศรข้าง effort ได้เลย (mockup โต้ตอบได้)</p>
+
+  <div class="card">
+    <h3>จุดที่ 1 — Workspace composer</h3>
+    <div class="demo-bar" id="demo1"></div>
+    <p class="muted" style="font-size:12px;margin:10px 0 0">แถว = <span class="mono">icon (ตระกูลโมเดล) | ชื่อโมเดล | ผู้ให้บริการ | ประเภท (จาก API) | ราคา USD/1M in·out (จาก API) | ☆โปรด | เลือก effort ›</span> · icon เป็น <b>SVG จาก devicons.io</b> (<span class="mono">packages/ui/assets/providers/</span> ชุดเดียวกับหน้าตั้งค่า provider ของจริง) tile พื้นขาวแบบ <span class="mono">.prov-logo</span> · <b>ในกลุ่มผู้ให้บริการ ชื่อ/โลโก้ผู้ให้บริการอยู่ที่หัวข้อกลุ่มเท่านั้น แถวไม่แสดงซ้ำ</b> (เหลือ icon model | ชื่อ | ประเภท | ราคา | ☆ | effort) ส่วนรายการโปรด/ล่าสุด/preset ที่ข้ามหลาย provider ยังแสดงชื่อผู้ให้บริการในแถว</p>
+  </div>
+
+  <div class="card">
+    <h3>จุดที่ 2 — กองโมเดล / ฟอร์ม agent ใน Hub</h3>
+    <div class="demo-bar" id="demo2"></div>
+    <p class="muted" style="font-size:12px;margin:10px 0 0">คอมโพเนนต์เดียวกัน เปิดจากฟอร์ม agent ได้เหมือนกัน — preset ในรายการนี้แสดง effort/temp/top-p ของ preset ติดตัว (แก้ได้ที่ Hub → Presets เท่านั้น)</p>
+  </div>
+</section>
+
+<!-- ============ 2. HUB PRESETS ============ -->
+<section class="view" id="view-hub">
+  <h2>Hub · Presets (กองโมเดล)</h2>
+  <p class="sub">แถว = <span class="mono">icon | ชื่อ preset | ชื่อโมเดล | ผู้ให้บริการ | พารามิเตอร์ที่ปรับแต่ง</span> — คลิกแถวเพื่อดู/แก้พารามิเตอร์ (ตัวอย่างเฉพาะแถวที่เลือก)</p>
+  <div class="card">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><b style="font-size:15px">Presets</b><span class="muted" style="font-size:12px">ชุดค่าโมเดลที่ตั้งชื่อไว้ · agent/skill อ้างชื่อนี้</span><span class="add-btn" style="margin-left:auto">+ เพิ่ม preset</span></div>
+    <div class="tbl presets" id="presetTable"></div>
+  </div>
+  <div class="card" id="presetEditor"></div>
+</section>
+
+<!-- ============ 3. HUB LOGS ============ -->
+<section class="view" id="view-logs">
+  <h2>Hub · ประวัติการใช้งานโมเดล</h2>
+  <p class="sub">แถว = <span class="mono">วันที่เวลา | HTTP status | icon+ชื่อโมเดล | ผู้ให้บริการ | agent | TTFT | tokens รวม (in+out+cache read) | ราคา</span> — คลิกแถวเพื่อดูรายละเอียดแบบ popup</p>
+  <div class="card">
+    <div class="toolbar">
+      <div class="seg" id="rangeSeg">
+        <button data-h="1">1 ชั่วโมง</button><button data-h="24" class="on">1 วัน</button><button data-h="168">7 วัน</button><button data-h="720">30 วัน</button>
+      </div>
+      <span id="statusChips"></span>
+      <label class="searchbox">⌕ <input id="logSearch" placeholder="ค้นหาโมเดล / provider / agent…"></label>
+    </div>
+    <div class="summary" id="logSummary"></div>
+    <div class="tbl logs" id="logTable"></div>
+    <p class="muted" style="font-size:12px;margin:10px 0 0">* ราคาไม่ครบเมื่อบาง call ไม่ทราบราคา (cost_unknown) — แสดงยอดรวมมี * เสมอ ไม่แสดงเป็น $0</p>
+  </div>
+</section>
+
+<!-- ============ 4. NOTES ============ -->
+<section class="view" id="view-notes">
+  <h2>หมายเหตุด้านข้อมูล (อิงโค้ดปัจจุบัน)</h2>
+  <p class="sub">เพื่อให้ตอนลงมือจริงไม่ต้องเดา — อะไรมีใน API แล้ว อะไรยังต้องเติมที่ core</p>
+  <div class="note-grid">
+    <div class="card"><h3 class="ok-t">✓ มีแล้ว ใช้ได้เลย</h3><ul>
+      <li><b>ประเภท + ราคา:</b> <span class="mono">settings.models[]</span> มี <span class="mono">type</span> และ <span class="mono">cost {input, output, cacheRead, cacheWrite}</span> (USD/1M) + <span class="mono">costUnknown / costSource</span> — ดึงจาก API/catalog/user อยู่แล้ว</li>
+      <li><b>Preset:</b> <span class="mono">PresetView</span> มี name/model/temperature/topP/topK/maxOutputTokens/reasoning (effort) ครบ</li>
+      <li><b>Recent 5:</b> Windows มี <span class="mono">RecentList.MaxModels = 5</span> + <span class="mono">layout.RecentModels</span> อยู่แล้ว</li>
+      <li><b>Logo provider/model:</b> SVG จาก <b>devicons.io</b> เก็บใน <span class="mono">packages/ui/assets/providers/*.svg</span> (ต้นทางคือ <span class="mono">scripts/fetch-provider-logos.mjs</span> ตาราง slug <span class="mono">id → devicons slug</span>) โหลดเป็น <span class="mono">&lt;img&gt;</span> ตรง ๆ เหมือน <span class="mono">feature-providers.js</span> — โหลดไม่ได้หรือ provider ที่ devicons ไม่มี slug (chutes/orcarouter/siliconflow/xiaomi) ค่อย fallback เป็น monogram ตัวอักษร · ฝั่ง Windows โชว์ PNG 64px ที่ render จาก SVG ชุดเดียวกัน (<span class="mono">scripts/render-provider-pngs.mjs</span>) เพราะ WinUI วาด SVG ไม่ได้ · แยก 2 ระดับ: <b>หัวข้อกลุ่ม</b>ใช้โลโก้ผู้ให้บริการ/gateway (เช่น OpenCode Go) แต่<b>ไอคอนแถวโมเดล</b>ใช้โลโก้ตระกูลโมเดล — DeepSeek เป็น<b>ปลาวาฬ</b> (devicon <span class="mono">deepseek</span> สีน้ำเงิน) ต่อผ่าน gateway ไหนก็ยังเป็นปลาวาฬ · Claude ใช้<b>ดาวกระจายสีส้มของ Claude</b> (devicon <span class="mono">claude-icon</span> ไฟล์ <span class="mono">claude-agent.svg</span>) ไม่ใช่ตัว A ของ Anthropic — ตัว A เก็บไว้ใช้ที่หัวข้อกลุ่มผู้ให้บริการเท่านั้น · ส่วน Gemini ใช้ <b>Google G สี่สี</b> (devicon <span class="mono">google-original</span>) แทน wordmark <span class="mono">google-gemini</span> ของเดิมที่ viewBox ยาว 600×135 ย่อลง tile แล้วอ่านไม่ออก — ใน<b>กลุ่มผู้ให้บริการ</b> ชื่อ/โลโก้ provider อยู่<b>ที่หัวข้อกลุ่มเท่านั้น</b> แถวโมเดลไม่แสดงชื่อผู้ให้บริการซ้ำ (ตัดคอลัมน์ออก เหลือ icon model | ชื่อ | ประเภท | ราคา | ☆ | effort) ส่วนรายการโปรด/ใช้ล่าสุด/preset ซึ่งข้ามหลาย provider ยังมีชื่อผู้ให้บริการในแถวเพื่อให้รู้ว่าเป็นของเจ้าไหน</li>
+      <li><b>Effort:</b> ชุดมาตรฐาน <span class="mono">none, minimal, low, medium, high, xhigh, max</span> (<span class="mono">REASONING_EFFORTS</span>)</li>
+    </ul></div>
+    <div class="card"><h3 class="warn-t">⚠ ยังไม่มี — ต้องเติมที่ core ก่อนหน้า logs/detail จะจริง</h3><ul>
+      <li><span class="mono">ModelUsageView</span> ปัจจุบันมีแค่ <span class="mono">id, createdAt, agent, provider, model, inputTokens, outputTokens, costUsd</span></li>
+      <li>ยังขาด: <b>HTTP status</b>, กลุ่มผลลัพธ์ (success/fail/reject/cancel), <b>TTFT</b>, reasoning tokens, cache-read tokens แยกแสดง, duration ต่อ call (มี <span class="mono">duration_ms</span> ใน DB แต่ไม่ส่งออก)</li>
+      <li>รายละเอียด popup ขาด: requestId (มี traceId ใน DB), stop reason, endpoint/method/streaming/protocol/product, session, user-agent, location, request headers — ต้องบันทึกตอนเรียก provider</li>
+      <li><b>รายการโปรด:</b> ยังไม่มีลิสต์โปรดระดับ dropdown ทั่วไป (มีแค่ <span class="mono">coding.models</span> สำหรับงานโค้ด) — ต้องเพิ่มที่เก็บฝั่ง client/core พร้อมปุ่ม ☆</li>
+    </ul></div>
+  </div>
+  <div class="card"><h3>Request headers — เปรียบเทียบแนวตั้ง / แนวนอน</h3>
+    <p class="muted" style="font-size:12.5px;margin:0 0 10px">ข้อมูลชุดเดียวกัน (แถวแรกในประวัติ) — ใน popup รายละเอียดจริง (หน้า 3 · คลิกแถว) มีปุ่มสลับ แนวตั้ง/แนวนอน อยู่หัวตารางนี้เช่นกัน</p>
+    <div class="note-grid">
+      <div><h4 style="margin:0 0 7px;font-size:12px">แบบแนวตั้ง (header | value ต่อแถว)</h4>
+        <div id="cmpVertical"></div>
+        <p class="muted" style="font-size:12px;margin:0">อ่านง่าย ค่า session ยาว ๆ ตัดบรรทัดได้ · เหมาะกับ popup แคบ/มือถือ และ header จำนวนมาก</p></div>
+      <div><h4 style="margin:0 0 7px;font-size:12px">แบบแนวนอน (header เป็นคอลัมน์)</h4>
+        <div id="cmpHorizontal"></div>
+        <p class="muted" style="font-size:12px;margin:0">เห็นครบในแถวเดียวถ้า header ไม่เยอะ · ถ้า header หรือค่ามันยาวจะล้น ต้องเลื่อนแนวนอน (ในกรอบขวาเลื่อนดูได้)</p></div>
+    </div>
+  </div>
+  <div class="card"><h3>คำถามที่ต้องยืนยันก่อนลงมือจริง</h3><ul style="margin:4px 0">
+    <li><span class="mono">Tift</span> = <b>TTFT</b> (time to first token) ใช่ไหม? ใน mockup ใช้ TTFT (ms)</li>
+    <li>ตัวกรอง <b>reject</b> หมายถึง call ที่ถูกปฏิเสธก่อนยิงจริง (เช่น งบหมด/ไม่มีสิทธิ์/โมเดลไม่รู้จัก) จึงไม่มี HTTP status — ใน mockup แสดง HTTP เป็น <span class="mono">—</span> · <b>cancel</b> = ผู้ใช้หยุดกลางทาง</li>
+    <li>ราคาในแถว dropdown แสดงแบบคู่ <span class="mono">in · out ต่อ 1M</span> พอไหม หรืออยากเห็น cache-read ด้วย (แถวจะยาวขึ้น)</li>
+    <li>Preset ใน dropdown: คลิกแล้วใช้ preset ทั้งชุด (รวม temp/top-p) เลย หรือคลิกเพื่อแตก effort อย่างเดียว?</li>
+  </ul></div>
+</section>
+</main>
+
+<!-- detail popup -->
+<div class="scrim" id="scrim" hidden><div class="modal" id="modal" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+/* ================= sample data (รูปแบบตรงกับ API จริง, ตัวเลขเป็นตัวอย่าง) ================= */
+/* สำเนาโลโก้ไว้ในโฟลเดอร์นี้เพื่อให้ mockup เปิดเดี่ยวได้ — ของจริงใช้ packages/ui/assets/providers/ ชุดเดียวกัน */
+const LOGO = id => `model-mockup-assets/providers/${id}.svg`;
+const PROVIDERS = {
+  "opencode-go":{name:"OpenCode Go", logo:"opencode-go", color:"#000000"},
+  "openai":{name:"OpenAI", logo:"openai", color:"#000000"},
+  "anthropic":{name:"Anthropic", logo:"anthropic", color:"#181818"},
+  "google":{name:"Google", logo:"google-g", color:"#4285F4"},
+  "deepseek":{name:"DeepSeek", logo:"deepseek", color:"#4D6BFE"},
+  "groq":{name:"Groq", logo:"groq", color:"#F55036"},
+};
+/* icon pattern เดียวกับของจริง (packages/ui/feature-providers.js providerLogo):
+   โหลด SVG จาก devicons เป็นหลัก, โหลดไม่ได้ค่อย fallback เป็นตัวอักษรตัวแรกใน tile เดียวกัน */
+/* ดันตัวโลโก้เข้ากึ่งกลางสายตา: วัด centroid (จุดศูนย์ถ่วงภาพ) ของ glyph แต่ละไฟล์แบบ contain แล้วเลื่อนกลับทิศตรงข้าม
+   (ขอบ bbox อยู่กลางอยู่แล้วทุกตัว ±0.2% — ที่เบี้ยวคือมวลภาพ เช่น ปลาวาฬ DeepSeek หนักซ้าย-บน, Groq หนักขวา-บน) */
+const ICON_SHIFT = {
+  deepseek:"translate(3.1%,3.1%)", claude:"translate(-1.6%,1.8%)", "google-g":"translate(1.4%,-1.8%)",
+  anthropic:"translate(1.2%,-2.3%)", groq:"translate(-2.3%,1.5%)", meta:"translate(0.9%,0.1%)",
+};
+const logoHtml = (pid, cls="logo sm") => {
+  const p = PROVIDERS[pid] || {name:pid, logo:pid};
+  const letter = ((p.name||"?")[0]||"?").toUpperCase();
+  /* OpenCode Go เป็นข้อยกเว้น: โลโก้เป็นสี่เหลี่ยมซ้อน 2 ชั้น พอแปลงขาวล้วนแล้วรายละเอียดหาย เป็นก้อนขาวตัน — คืนสีเดิมบนพื้นขาว */
+  const raw = pid==="opencode-go";
+  const imgStyle = (raw ? "filter:none" : "") + (ICON_SHIFT[p.logo] ? `transform:${ICON_SHIFT[p.logo]}` : "");
+  return `<span class="${cls}" title="${p.name}" style="background:${raw ? "#fff" : (p.color||"#444")}"><img src="${LOGO(p.logo)}" alt="" loading="lazy" style="${imgStyle}" onerror="this.parentNode.textContent='${letter}'"></span>`;
+};
+/* ไอคอนในแถวโมเดล = โลโก้ "ตระกูลโมเดล" ไม่ใช่โลโก้ gateway ที่ต่อ API:
+   DeepSeek = ปลาวาฬ (devicon `deepseek`) แม้ต่อผ่าน OpenCode Go ·
+   Claude = ดาวกระจายสีส้มของ Claude เอง (devicon `claude-icon` ไฟล์ claude-agent.svg) ไม่ใช่ตัว A ของ Anthropic (A เก็บไว้ที่หัวข้อกลุ่ม) ·
+   Gemini = Google G สี่สี (devicon `google-original`) ไม่ใช้ wordmark `google-gemini` (viewBox ยาว 600×135 ย่อลง tile แล้วอ่านไม่ออก) */
+/* สีพื้น tile = สีแบรนด์ (ยึดค่าสีในไฟล์ SVG ต้นฉบับเมื่อมี: DeepSeek #4D6BFE, Claude #D97757, Anthropic #181818, Meta #0082FB) */
+const BRANDS = {
+  deepseek:{name:"DeepSeek", file:"deepseek", color:"#4D6BFE"},
+  "google-g":{name:"Google (Gemini)", file:"google-g", color:"#4285F4"},
+  anthropic:{name:"Anthropic", file:"anthropic", color:"#181818"},
+  claude:{name:"Claude", file:"claude", color:"#D97757"},
+  openai:{name:"OpenAI", file:"openai", color:"#000000"},
+  meta:{name:"Meta", file:"meta", color:"#0082FB"},
+  zai:{name:"Z.ai", file:"zai", color:"#000000"},
+};
+function brandOf(m){
+  if(m.name.startsWith("deepseek")) return BRANDS.deepseek;
+  if(m.name.startsWith("gemini")) return BRANDS["google-g"];
+  if(m.name.startsWith("claude")) return BRANDS.claude;
+  if(m.name.startsWith("glm")) return BRANDS.zai;
+  if(m.name.startsWith("llama")) return BRANDS.meta;
+  const p = PROVIDERS[m.provider];
+  return p ? {name:p.name, file:p.logo, color:p.color} : {name:m.provider, file:m.provider, color:"#444444"};
+}
+function brandLogoHtml(m, cls="logo sm"){
+  const b = brandOf(m);
+  const letter = ((b.name||"?")[0]||"?").toUpperCase();
+  return `<span class="${cls}" title="${b.name}" style="background:${b.color||"#444"}"><img src="${LOGO(b.file)}" alt="" loading="lazy" style="${ICON_SHIFT[b.file] ? `transform:${ICON_SHIFT[b.file]}` : ""}" onerror="this.parentNode.textContent='${letter}'"></span>`;
+}
+const money = n => n==null ? null : "$"+n.toFixed(2);
+const priceText = m => m.cost ? `${money(m.cost.input)} · ${money(m.cost.output)}/1M` : null;
+
+/* models: {ref,name,provider,type,cost:{in,out,cacheRead}|null,reasoning} */
+const MODELS = [
+  {ref:"opencode-go/deepseek-v4-flash", name:"deepseek-v4-flash", provider:"opencode-go", type:"chat", cost:{input:0.27,output:1.09,cacheRead:0.03}, reasoning:true},
+  {ref:"opencode-go/deepseek-v4-pro", name:"deepseek-v4-pro", provider:"opencode-go", type:"chat", cost:{input:1.74,output:3.48,cacheRead:0.14}, reasoning:true},
+  {ref:"opencode-go/glm-5.2", name:"glm-5.2", provider:"opencode-go", type:"chat", cost:{input:1.40,output:4.40,cacheRead:0.26}, reasoning:true},
+  {ref:"opencode-go/gemini-4-argon", name:"gemini-4-argon", provider:"opencode-go", type:"chat", cost:{input:4.00,output:20.00,cacheRead:0.20}, reasoning:true},
+  {ref:"openai/gpt-5", name:"gpt-5", provider:"openai", type:"chat", cost:{input:1.25,output:10.00,cacheRead:0.125}, reasoning:true},
+  {ref:"openai/text-embedding-3-small", name:"text-embedding-3-small", provider:"openai", type:"embedding", cost:{input:0.02,output:null,cacheRead:null}, reasoning:false},
+  {ref:"openai/tts-1-mini", name:"tts-1-mini", provider:"openai", type:"voice", cost:null, reasoning:false},
+  {ref:"anthropic/claude-sonnet-4.5", name:"claude-sonnet-4.5", provider:"anthropic", type:"chat", cost:{input:3.00,output:15.00,cacheRead:0.30}, reasoning:true},
+  {ref:"anthropic/claude-haiku-4.5", name:"claude-haiku-4.5", provider:"anthropic", type:"chat", cost:{input:1.00,output:5.00,cacheRead:0.10}, reasoning:true},
+  {ref:"google/gemini-2.5-flash", name:"gemini-2.5-flash", provider:"google", type:"chat", cost:{input:0.30,output:2.50,cacheRead:0.075}, reasoning:true},
+  {ref:"google/gemini-embedding-001", name:"gemini-embedding-001", provider:"google", type:"embedding", cost:{input:0.15,output:null,cacheRead:null}, reasoning:false},
+  {ref:"google/gemini-2.5-flash-preview-tts", name:"gemini-2.5-flash-preview-tts", provider:"google", type:"voice", cost:null, reasoning:false},
+  {ref:"deepseek/deepseek-chat", name:"deepseek-chat", provider:"deepseek", type:"chat", cost:{input:0.27,output:1.10,cacheRead:0.07}, reasoning:false},
+  {ref:"groq/llama-3.3-70b", name:"llama-3.3-70b-versatile", provider:"groq", type:"chat", cost:{input:0.59,output:0.79,cacheRead:null}, reasoning:false},
+];
+const byRef = ref => MODELS.find(m=>m.ref===ref);
+const EFFORTS = ["default","none","minimal","low","medium","high","xhigh","max"];
+
+/* presets: PresetView จริง */
+const PRESETS = [
+  {name:"chat-flash", model:"opencode-go/deepseek-v4-flash", temperature:1, topP:0.95, reasoning:"high"},
+  {name:"pro", model:"opencode-go/deepseek-v4-pro", temperature:0.7, topP:0.9, maxOutputTokens:8192, reasoning:"xhigh"},
+  {name:"vision", model:"google/gemini-2.5-flash", temperature:0.4, topP:0.95, topK:40, maxOutputTokens:2048},
+  {name:"cheap-embed", model:"openai/text-embedding-3-small", temperature:0},
+  {name:"voice-th", model:"google/gemini-2.5-flash-preview-tts"},
+];
+
+/* state ร่วมของ mockup */
+const state = {
+  favorites:new Set(["opencode-go/deepseek-v4-flash","anthropic/claude-sonnet-4.5","google/gemini-2.5-flash"]),
+  recent:["openai/gpt-5","opencode-go/deepseek-v4-pro","opencode-go/glm-5.2","google/gemini-2.5-flash","deepseek/deepseek-chat"],
+  collapsed:new Set(), // provider ids ที่พับอยู่
+  openPicker:null,
+  efforts:{}, // ref -> effort ที่เลือกใน mockup
+};
+const toast = msg => { const t=document.getElementById("toast"); t.textContent=msg; t.hidden=false; clearTimeout(t._h); t._h=setTimeout(()=>t.hidden=true,2200); };
+
+/* ================= model picker (ใช้ซ้ำทุกจุด) ================= */
+function priceHtml(m){
+  if(!m.cost || m.cost.input==null) return `<span class="pr unknown" title="API/catalog ไม่ทราบราคา — ไม่ใช่ $0">ไม่ทราบราคา</span>`;
+  const out = m.cost.output==null ? "—" : money(m.cost.output);
+  return `<span class="pr" title="input ${money(m.cost.input)} · output ${out} · cache read ${m.cost.cacheRead==null?"—":money(m.cost.cacheRead)} ต่อ 1M tokens">${money(m.cost.input)} · ${out}/1M</span>`;
+}
+function effortCell(m, inst){
+  if(!m.reasoning) return `<span class="effort none" title="โมเดลนี้ไม่ใช้ reasoning effort">—</span>`;
+  const cur = state.efforts[m.ref] || "default";
+  return `<button class="effort" data-effort-for="${m.ref}" title="เลือก reasoning effort">effort: ${cur} ›</button>`;
+}
+function rowHtml(m, inst, extraCls="", showProvider=true){
+  const fav = state.favorites.has(m.ref);
+  const sel = inst.currentRef===m.ref ? " sel":"";
+  return `<div class="mrow${sel} ${extraCls}${showProvider?"":" noprov"}" data-ref="${m.ref}" role="option">
+    ${brandLogoHtml(m)}
+    <span class="nm" title="${m.ref}">${m.name}</span>
+    ${showProvider?`<span class="pv">${PROVIDERS[m.provider].name}</span>`:""}
+    <span class="type ${m.type}">${m.type}</span>
+    ${priceHtml(m)}
+    <button class="star${fav?" on":""}" data-fav="${m.ref}" title="${fav?"เอาออกจากรายการโปรด":"เพิ่มในรายการโปรด"}">${fav?"★":"☆"}</button>
+    ${effortCell(m,inst)}
+  </div>`;
+}
+function presetRowHtml(p, inst){
+  const m = byRef(p.model); if(!m) return "";
+  const params = [`effort: ${p.reasoning||"default"}`, ...(p.temperature!=null?[`temp ${p.temperature}`]:[]), ...(p.topP!=null?[`top-p ${p.topP}`]:[])].join(" · ");
+  return `<div class="mrow" data-preset="${p.name}" role="option">
+    ${brandLogoHtml(m)}
+    <span class="nm" title="preset: ${p.name} → ${m.ref}"><b style="font-family:var(--ui)">${p.name}</b> <span class="faint">→ ${m.name}</span></span>
+    <span class="pv">${PROVIDERS[m.provider].name}</span>
+    <span class="type ${m.type}">${m.type}</span>
+    ${priceHtml(m)}
+    <span></span>
+    <span class="effort fixed" title="${params}">${p.reasoning?`effort: ${p.reasoning}`:"effort: preset"}</span>
+  </div>`;
+}
+function pickerListHtml(inst, q=""){
+  const kw = q.trim().toLowerCase();
+  const match = m => !kw || (m.name+" "+m.ref+" "+PROVIDERS[m.provider].name+" "+m.type).toLowerCase().includes(kw);
+  let html = "";
+  const favs = MODELS.filter(m=>state.favorites.has(m.ref) && match(m));
+  if(favs.length) html += `<div class="grp-h">★ รายการโปรด <span class="count">${favs.length}</span></div>` + favs.map(m=>rowHtml(m,inst)).join("");
+  const pres = PRESETS.filter(p=>{ const mm=byRef(p.model); return mm && match(mm) || !kw && p.name.toLowerCase().includes(kw); });
+  if(pres.length) html += `<div class="grp-h">🎛 Preset <span class="count">${pres.length} ชุดค่า</span></div>` + pres.map(p=>presetRowHtml(p,inst)).join("");
+  const rec = (kw?[]:state.recent.slice(0,5)).map(byRef).filter(Boolean).filter(match);
+  if(rec.length) html += `<div class="grp-h">◷ ใช้ล่าสุด <span class="count">${rec.length} รายการ</span></div>` + rec.map(m=>rowHtml(m,inst)).join("");
+  for(const pid of Object.keys(PROVIDERS)){
+    const ms = MODELS.filter(m=>m.provider===pid && match(m));
+    if(!ms.length) continue;
+    const closed = state.collapsed.has(pid) && !kw;
+    html += `<button class="prov-h" data-prov="${pid}">${logoHtml(pid)}<span>${PROVIDERS[pid].name}</span><span class="cnt">${ms.length} โมเดล ${closed?"▸":"▾"}</span></button>`;
+    if(!closed) html += ms.map(m=>rowHtml(m,inst,"",false)).join("");
+  }
+  if(!html) html = `<div class="empty">ไม่พบโมเดลที่ตรงกับ “${q}”</div>`;
+  return html;
+}
+function renderPicker(inst){
+  const body = inst.listEl;
+  body.innerHTML = pickerListHtml(inst, inst.searchEl.value);
+  body.querySelectorAll(".mrow").forEach(row=>{
+    row.addEventListener("click", ev=>{
+      if(ev.target.closest("[data-fav],[data-effort-for]")) return;
+      const ref = row.dataset.ref, preset = row.dataset.preset;
+      if(preset){ const p = PRESETS.find(x=>x.name===preset); inst.currentRef=p.model; inst.currentPreset=preset; inst.effort=p.reasoning||"default"; toast(`ใช้ preset “${preset}” → ${p.model}`); }
+      else if(ref){ inst.currentRef=ref; inst.currentPreset=null; inst.effort=state.efforts[ref]||"default";
+        state.recent=[ref,...state.recent.filter(r=>r!==ref)].slice(0,5); toast(`เลือก ${ref} (effort: ${inst.effort})`); }
+      paintTrigger(inst); closePicker(inst); renderAllPickers();
+    });
+  });
+  body.querySelectorAll("[data-fav]").forEach(b=>b.addEventListener("click", ()=>{
+    const ref=b.dataset.fav;
+    state.favorites.has(ref)?state.favorites.delete(ref):state.favorites.add(ref);
+    toast(state.favorites.has(ref)?`เพิ่ม ${ref} ในรายการโปรด`:`เอา ${ref} ออกจากรายการโปรด`);
+    renderAllPickers();
+  }));
+  body.querySelectorAll("[data-prov]").forEach(b=>b.addEventListener("click", ()=>{
+    const pid=b.dataset.prov; state.collapsed.has(pid)?state.collapsed.delete(pid):state.collapsed.add(pid); renderAllPickers();
+  }));
+  body.querySelectorAll("[data-effort-for]").forEach(b=>b.addEventListener("click", ev=>{
+    ev.stopPropagation(); openEfforts(b, inst);
+  }));
+}
+function openEfforts(btn, inst){
+  document.querySelectorAll(".efforts").forEach(e=>e.remove());
+  const ref = btn.dataset.effortFor, m = byRef(ref);
+  const cur = state.efforts[ref]||"default";
+  const box = document.createElement("div"); box.className="efforts"; box.dataset.for=ref;
+  box.innerHTML = `<div class="eh">reasoning effort — ${m.name}</div>` + EFFORTS.map(e=>
+    `<button data-e="${e}" class="${e===cur?"on":""}"><span>${e==="default"?"ค่าเริ่มต้นของโมเดล":e}</span>${e===cur?"<span>✓</span>":""}</button>`).join("")
+    + `<div class="sub2" style="padding:4px 8px 6px">เฉพาะโมเดล reasoning · embedding/voice ไม่มี effort</div>`;
+  btn.closest(".mrow").appendChild(box);
+  box.querySelectorAll("[data-e]").forEach(o=>o.addEventListener("click", ev=>{
+    ev.stopPropagation();
+    const e=o.dataset.e; state.efforts[ref]=e; box.remove();
+    if(inst.currentRef===ref){ inst.effort=e; paintTrigger(inst); }
+    toast(`${m.name} → effort: ${e}`); renderAllPickers();
+  }));
+}
+function paintTrigger(inst){
+  const m = byRef(inst.currentRef);
+  inst.triggerEl.innerHTML = `${brandLogoHtml(m)}<span class="mono" style="font-size:12.5px">${inst.currentPreset?inst.currentPreset+" → ":""}${m.name}</span><span class="eff">${inst.currentPreset?"preset":"effort: "+inst.effort}</span><span class="caret">▾</span>`;
+}
+function closePicker(inst){ inst.pickerEl.hidden=true; if(state.openPicker===inst) state.openPicker=null; }
+function renderAllPickers(){ instances.forEach(renderPicker); }
+const instances = [];
+function mountPicker(containerId, currentRef){
+  const host = document.getElementById(containerId);
+  const wrap = document.createElement("span"); wrap.className="picker-wrap";
+  const trigger = document.createElement("button"); trigger.className="trigger";
+  const picker = document.createElement("div"); picker.className="picker"; picker.hidden=true;
+  picker.innerHTML = `<label class="search">⌕ <input placeholder="ค้นหาโมเดล / provider / ประเภท…"><span class="faint mono" style="font-size:11px">type + ราคา จาก API</span></label><div class="list"></div><div class="foot"><span>Enter เลือกแถวแรก</span><span>Esc ปิด</span><span style="margin-left:auto">ราคาเป็น USD ต่อ 1M tokens (in · out)</span></div>`;
+  wrap.append(trigger,picker); host.appendChild(wrap);
+  const inst = {triggerEl:trigger, pickerEl:picker, searchEl:picker.querySelector("input"), listEl:picker.querySelector(".list"),
+                currentRef, currentPreset:null, effort:state.efforts[currentRef]||"default"};
+  instances.push(inst); paintTrigger(inst);
+  trigger.addEventListener("click", ev=>{
+    ev.stopPropagation();
+    const willOpen = picker.hidden;
+    instances.forEach(closePicker);
+    if(willOpen){ picker.hidden=false; state.openPicker=inst; renderPicker(inst); inst.searchEl.focus(); }
+  });
+  inst.searchEl.addEventListener("input", ()=>renderPicker(inst));
+  picker.addEventListener("click", ev=>ev.stopPropagation());
+  return inst;
+}
+document.addEventListener("click", ()=>{ instances.forEach(closePicker); document.querySelectorAll(".efforts").forEach(e=>e.remove()); });
+document.addEventListener("keydown", e=>{ if(e.key==="Escape"){ instances.forEach(closePicker); closeModal(); }});
+mountPicker("demo1","opencode-go/deepseek-v4-flash");
+mountPicker("demo2","google/gemini-2.5-flash");
+
+/* ================= hub presets ================= */
+let selPreset = PRESETS[1].name;
+function paramChips(p){
+  const c=[];
+  if(p.temperature!=null) c.push(`temp <b>${p.temperature}</b>`);
+  if(p.topP!=null) c.push(`top-p <b>${p.topP}</b>`);
+  if(p.topK!=null) c.push(`top-k <b>${p.topK}</b>`);
+  if(p.maxOutputTokens!=null) c.push(`max <b>${p.maxOutputTokens}</b>`);
+  if(p.reasoning) c.push(`reasoning <b>${p.reasoning}</b>`);
+  return c.length?c.map(x=>`<span class="param">${x}</span>`).join(""):'<span class="muted">ค่าเริ่มต้นของโมเดล</span>';
+}
+function renderPresets(){
+  const t=document.getElementById("presetTable");
+  t.innerHTML = `<div class="hd"><span></span><span>Preset</span><span>โมเดล</span><span>ผู้ให้บริการ</span><span>พารามิเตอร์ที่ปรับแต่ง</span></div>` + PRESETS.map(p=>{
+    const m=byRef(p.model);
+    return `<div class="${p.name===selPreset?"sel":""}" data-preset="${p.name}" style="cursor:pointer">${brandLogoHtml(m)}<span class="pname">${p.name}</span><span class="mono">${m.name}</span><span class="muted">${PROVIDERS[m.provider].name}</span><span class="params">${paramChips(p)}</span></div>`;
+  }).join("");
+  t.querySelectorAll("[data-preset]").forEach(r=>r.addEventListener("click",()=>{ selPreset=r.dataset.preset; renderPresets(); }));
+  const p=PRESETS.find(x=>x.name===selPreset), m=byRef(p.model);
+  document.getElementById("presetEditor").innerHTML = `
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      ${brandLogoHtml(m,"logo")}<b class="mono" style="font-size:15px">${p.name}</b><span class="muted">→</span><span class="mono">${p.model}</span>
+      <span style="margin-left:auto;display:flex;gap:8px"><button class="btn" onclick="toast('ตัวอย่าง: เปิดฟอร์มแก้ preset')">แก้ไข preset</button><button class="btn pri" onclick="toast('ตัวอย่าง: ใช้ preset นี้กับ agent')">ใช้กับ agent…</button></span>
+    </div>
+    <div class="params" style="margin-top:10px">${paramChips(p)||'<span class="muted">ไม่มีพารามิเตอร์เฉพาะ — ใช้ค่าเริ่มต้นของโมเดล</span>'}</div>
+    ${p.reasoning?`<p class="muted" style="font-size:12px;margin:9px 0 0">effort ของ preset นี้คือ <b>${p.reasoning}</b> — ตอนเลือก preset ใน dropdown จะติดไปให้อัตโนมัติ เปลี่ยน effort เฉพาะครั้งไม่ได้ ต้องแก้ที่ preset</p>`:`<p class="muted" style="font-size:12px;margin:9px 0 0">preset นี้ไม่ได้ล็อก reasoning effort — โมเดลใช้ค่าเริ่มต้น (หรือ effort ที่เลือกตอนใช้โมเดลดิบ)</p>`}`;
+}
+renderPresets();
+
+/* ================= hub logs ================= */
+/* outcome: success | fail | reject | cancel ; http: number|null */
+const LOGS = [
+ {id:1, at:"12 ธ.ค. 14:02:11", ageH:0.2, http:200, outcome:"success", model:"opencode-go/deepseek-v4-flash", agent:"mimi", ttft:"842 ms", dur:"4.2 s", tok:{in:18240,out:964,reason:412,cache:15120}, cost:0.0061,
+  d:{reqId:"req_8f2c1a…", stop:"end_turn", endpoint:"https://opencode.ai/zen/go/v1/chat/completions", method:"POST", stream:"yes (SSE)", protocol:"OpenAI-compatible", product:"OpenCode Go", session:"ses_20261212_1402", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:2, at:"12 ธ.ค. 13:57:44", ageH:0.3, http:200, outcome:"success", model:"google/gemini-2.5-flash", agent:"mikang", ttft:"611 ms", dur:"2.8 s", tok:{in:8240,out:512,reason:0,cache:6200}, cost:0.0039,
+  d:{reqId:"req_77bd02…", stop:"end_turn", endpoint:"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent", method:"POST", stream:"yes (SSE)", protocol:"Google Generative Language", product:"Google AI", session:"ses_20261212_1355", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:3, at:"12 ธ.ค. 13:41:09", ageH:0.6, http:429, outcome:"fail", model:"openai/gpt-5", agent:"tim", ttft:"—", dur:"1.1 s", tok:{in:0,out:0,reason:0,cache:0}, cost:null,
+  d:{reqId:"req_51aa90…", stop:"— (error)", endpoint:"https://api.openai.com/v1/responses", method:"POST", stream:"yes (SSE)", protocol:"OpenAI Responses", product:"OpenAI API", session:"ses_20261212_1338", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:4, at:"12 ธ.ค. 13:12:37", ageH:1.1, http:402, outcome:"fail", model:"opencode-go/gemini-4-argon", agent:"mimi", ttft:"—", dur:"0.9 s", tok:{in:0,out:0,reason:0,cache:0}, cost:null,
+  d:{reqId:"req_3de811…", stop:"— (error)", endpoint:"https://opencode.ai/zen/go/v1/chat/completions", method:"POST", stream:"yes (SSE)", protocol:"OpenAI-compatible", product:"OpenCode Go", session:"ses_20261212_1310", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:5, at:"12 ธ.ค. 11:48:02", ageH:3.4, http:400, outcome:"fail", model:"anthropic/claude-sonnet-4.5", agent:"tim", ttft:"—", dur:"1.6 s", tok:{in:0,out:0,reason:0,cache:0}, cost:null,
+  d:{reqId:"req_19c4f7…", stop:"— (error)", endpoint:"https://api.anthropic.com/v1/messages", method:"POST", stream:"yes (SSE)", protocol:"Anthropic Messages", product:"Anthropic API", session:"ses_20261212_1145", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:6, at:"12 ธ.ค. 10:15:26", ageH:5.9, http:200, outcome:"success", model:"opencode-go/deepseek-v4-pro", agent:"tim", ttft:"1,204 ms", dur:"9.7 s", tok:{in:24110,out:1822,reason:1408,cache:19880}, cost:0.0522,
+  d:{reqId:"req_9b31e0…", stop:"end_turn", endpoint:"https://opencode.ai/zen/go/v1/chat/completions", method:"POST", stream:"yes (SSE)", protocol:"OpenAI-compatible", product:"OpenCode Go", session:"ses_20261212_1009", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:7, at:"11 ธ.ค. 22:03:58", ageH:19, http:null, outcome:"cancel", model:"opencode-go/glm-5.2", agent:"mimi", ttft:"—", dur:"3.3 s (หยุดเอง)", tok:{in:9100,out:0,reason:210,cache:7000}, cost:0.0014,
+  d:{reqId:"req_04fe66…", stop:"cancelled by user", endpoint:"https://opencode.ai/zen/go/v1/chat/completions", method:"POST", stream:"yes (SSE)", protocol:"OpenAI-compatible", product:"OpenCode Go", session:"ses_20261211_2201", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:8, at:"11 ธ.ค. 18:44:10", ageH:24, http:null, outcome:"reject", model:"groq/llama-3.3-70b", agent:"scout", ttft:"—", dur:"—", tok:{in:0,out:0,reason:0,cache:0}, cost:null,
+  d:{reqId:"— (ไม่ยิงจริง)", stop:"rejected: budget", endpoint:"—", method:"—", stream:"—", protocol:"—", product:"Groq", session:"ses_20261211_1844", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:9, at:"10 ธ.ค. 09:22:31", ageH:53, http:500, outcome:"fail", model:"opencode-go/deepseek-v4-flash", agent:"karlen", ttft:"—", dur:"2.2 s", tok:{in:0,out:0,reason:0,cache:0}, cost:null,
+  d:{reqId:"req_a812c3…", stop:"— (error)", endpoint:"https://opencode.ai/zen/go/v1/chat/completions", method:"POST", stream:"yes (SSE)", protocol:"OpenAI-compatible", product:"OpenCode Go", session:"ses_20261210_0920", ua:"Mimi-Windows/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+ {id:10, at:"6 ธ.ค. 20:15:44", ageH:150, http:200, outcome:"success", model:"openai/text-embedding-3-small", agent:"mimi", ttft:"— (embedding)", dur:"0.4 s", tok:{in:3120,out:0,reason:0,cache:0}, cost:0.0001,
+  d:{reqId:"req_52d9aa…", stop:"—", endpoint:"https://api.openai.com/v1/embeddings", method:"POST", stream:"no", protocol:"OpenAI-compatible", product:"OpenAI API", session:"background · memory", ua:"Mimi-Core/0.10.3", loc:"DESKTOP-TOP · Asia/Bangkok"}},
+];
+const FILTERS = [
+  {k:"success",label:"success"},{k:"fail",label:"fail"},{k:"reject",label:"reject"},{k:"cancel",label:"cancel"},
+  {k:"400",label:"400"},{k:"402",label:"402"},{k:"429",label:"429"},{k:"500",label:"500"},
+];
+let logRangeH = 24; const activeFilters = new Set();
+function outcomeOf(r){ return r.http!=null && /^\d+$/.test(String(r.http)) && String(r.http)==="200" ? "success" : r.outcome; }
+function fmt(n){ return n.toLocaleString("en-US"); }
+function httpBadge(r){
+  if(r.http==null) return `<span class="http mut" title="${r.outcome}">${r.outcome==="cancel"?"cancel":"reject"}</span>`;
+  const cls = r.http===200?"ok":(r.http===429||r.http===402)?"warn":"bad";
+  return `<span class="http ${cls}">${r.http}</span>`;
+}
+function renderLogChips(){
+  document.getElementById("statusChips").innerHTML = FILTERS.map(f=>{
+    const c = LOGS.filter(r=>r.ageH<=logRangeH && (f.k===outcomeOf(r)||String(r.http)===f.k)).length;
+    return `<button class="fchip${activeFilters.has(f.k)?" on":""}" data-filter="${f.k}">${f.label}<span class="c">${c}</span></button>`;
+  }).join(" ");
+  document.querySelectorAll("[data-filter]").forEach(b=>b.addEventListener("click",()=>{
+    const k=b.dataset.filter; activeFilters.has(k)?activeFilters.delete(k):activeFilters.add(k); renderLogs();
+  }));
+}
+function renderLogs(){
+  renderLogChips();
+  const q = document.getElementById("logSearch").value.trim().toLowerCase();
+  const rows = LOGS.filter(r=>r.ageH<=logRangeH)
+    .filter(r=>!activeFilters.size || [...activeFilters].some(k=>k===outcomeOf(r)||String(r.http)===k))
+    .filter(r=>!q || (r.model+" "+r.agent+" "+(byRef(r.model)?.provider||"")).toLowerCase().includes(q));
+  const totTok = rows.reduce((s,r)=>s+r.tok.in+r.tok.out+r.tok.cache,0);
+  const totCost = rows.reduce((s,r)=>s+(r.cost||0),0);
+  const incomplete = rows.some(r=>r.cost==null && r.outcome==="success");
+  const okN = rows.filter(r=>outcomeOf(r)==="success").length;
+  document.getElementById("logSummary").innerHTML =
+    `<span>calls <b>${rows.length}</b></span><span>success <b>${rows.length?Math.round(okN/rows.length*100):0}%</b></span><span>fail/reject/cancel <b>${rows.length-okN}</b></span><span>tokens รวม <b>${fmt(totTok)}</b></span><span>ค่าใช้จ่าย <b>$${totCost.toFixed(4)}${incomplete?" *":""}</b></span><span>ช่วงเวลา <b>${logRangeH===1?"1 ชม.":logRangeH===24?"1 วัน":logRangeH===168?"7 วัน":"30 วัน"}</b></span>`;
+  const t=document.getElementById("logTable");
+  t.innerHTML = `<div class="hd"><span>วันที่ · เวลา</span><span>HTTP</span><span>โมเดล</span><span>ผู้ให้บริการ</span><span>agent</span><span>TTFT</span><span>tokens (รวม · in/out/cache)</span><span>ราคา</span><span></span></div>`
+    + (rows.length ? rows.map(r=>{
+        const m = byRef(r.model);
+        const total = r.tok.in+r.tok.out+r.tok.cache;
+        return `<div class="logrow" data-log="${r.id}">
+          <span class="mono" style="font-size:11.5px">${r.at}</span>${httpBadge(r)}
+          <span class="modelcell">${m?brandLogoHtml(m):""}<span class="mn" title="${r.model}">${m?m.name:r.model}</span></span>
+          <span class="muted">${m?PROVIDERS[m.provider].name:r.model.split("/")[0]}</span>
+          <span>${r.agent}</span><span class="mono" style="font-size:11.5px">${r.ttft}</span>
+          <span class="tok">${fmt(total)}<small>in ${fmt(r.tok.in)} · out ${fmt(r.tok.out)} · cache ${fmt(r.tok.cache)}</small></span>
+          <span class="mono">${r.cost==null?(r.outcome==="success"?"ไม่ทราบราคา":"—"):"$"+r.cost.toFixed(4)}</span><span class="faint">›</span></div>`;
+      }).join("") : `<div class="empty">ไม่มีรายการในช่วงนี้ตามตัวกรอง — ลองขยายช่วงเวลาเป็น 7 วัน / 30 วัน</div>`);
+  t.querySelectorAll("[data-log]").forEach(el=>el.addEventListener("click",()=>openDetail(Number(el.dataset.log))));
+}
+document.querySelectorAll("#rangeSeg button").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("#rangeSeg button").forEach(x=>x.classList.remove("on")); b.classList.add("on");
+  logRangeH=Number(b.dataset.h); renderLogs();
+}));
+document.getElementById("logSearch").addEventListener("input", renderLogs);
+renderLogs();
+
+/* ================= detail popup ================= */
+function kv(pairs){
+  return pairs.map(([k,v,c=""])=>`<span>${k}</span><span class="${c}">${v}</span>`).join("");
+}
+/* Request headers เป็นตาราง: แนวตั้ง = header/value ต่อแถว · แนวนอน = header เป็นคอลัมน์ ค่าเป็นแถวเดียว (เลื่อนแนวนอนได้) */
+function headerTableHtml(pairs, mode){
+  if(mode==="h") return `<div class="htable-wrap scroll"><table class="htable horiz"><thead><tr>${pairs.map(([k])=>`<th>${k}</th>`).join("")}</tr></thead><tbody><tr>${pairs.map(([,v])=>`<td>${v}</td>`).join("")}</tr></tbody></table></div>`;
+  return `<div class="htable-wrap"><table class="htable"><thead><tr><th>Header</th><th>Value</th></tr></thead><tbody>${pairs.map(([k,v])=>`<tr><td class="hk">${k}</td><td>${v}</td></tr>`).join("")}</tbody></table></div>`;
+}
+function openDetail(id){
+  const r = LOGS.find(x=>x.id===id); if(!r) return;
+  const m = byRef(r.model);
+  const httpCls = r.http===200?"ok":(r.http===429||r.http===402)?"warn":(r.http==null?"":"bad");
+  const headerPairs = [
+    ["accept","application/json, text/event-stream"],
+    ["content-type","application/json"],
+    ["user-agent",r.d.ua],
+    ["x-opencode-session",r.d.session],
+  ];
+  document.getElementById("modal").innerHTML = `
+    <div class="mh">${m?brandLogoHtml(m,"logo lg"):""}
+      <div><h3>${m?m.name:r.model}</h3><div class="muted" style="font-size:12px">${r.model} · ${r.http==null?r.outcome:`HTTP ${r.http}${r.http===200?" · success":""}`} · ${r.at}</div></div>
+      <div class="dur"><b>${r.dur}</b><span>เวลาทั้ง turn นี้</span></div>
+      <button class="x" onclick="closeModal()" title="ปิด (Esc)">✕</button>
+    </div>
+    <div class="msec"><h4>Request</h4><div class="kv">${kv([
+      ["Request ID",r.d.reqId],["HTTP status",r.http==null?`— (${r.outcome})`:String(r.http),httpCls],["Stop reason",r.d.stop],
+      ["Endpoint",r.d.endpoint],["Method",r.d.method],["Streaming",r.d.stream],["Protocol",r.d.protocol],["Product",r.d.product],
+      ["Time to first token (TTFT)",r.ttft],
+    ])}</div></div>
+    <div class="msec"><h4>Model</h4><div class="kv">${kv([
+      ["Model name",m?m.name:r.model],["Provider",m?PROVIDERS[m.provider].name:r.model.split("/")[0]],
+      ["Type (จาก API)",m?m.type:"—"],["Reasoning tokens",fmt(r.tok.reason)],
+    ])}</div></div>
+    <div class="msec"><h4>Tokens</h4><div class="kv">${kv([
+      ["Input",fmt(r.tok.in)],["Output",fmt(r.tok.out)],["Reasoning",fmt(r.tok.reason)],["Cache read",fmt(r.tok.cache)],
+      ["รวม (in+out+cache read)",`<b>${fmt(r.tok.in+r.tok.out+r.tok.cache)}</b>`],
+      ["Cost",r.cost==null?(r.outcome==="success"?"ไม่ทราบราคา (cost_unknown)":"— (ไม่มีค่าใช้จ่าย)"):("$"+r.cost.toFixed(4))],
+    ])}</div></div>
+    <div class="msec"><h4>Identity / Client</h4><div class="kv">${kv([
+      ["Agent name",r.agent],["Session",r.d.session],["User agent",r.d.ua],["Location",r.d.loc],
+    ])}</div></div>
+    <div class="msec"><h4 style="display:flex;align-items:center;gap:10px">Request headers
+      <span class="seg" style="margin-left:auto" id="hmodeSeg"><button data-hmode="v" class="on">แนวตั้ง</button><button data-hmode="h">แนวนอน</button></span></h4>
+      <div id="headerTableHost">${headerTableHtml(headerPairs,"v")}</div></div>`;
+  document.getElementById("scrim").hidden=false;
+  document.querySelectorAll("#hmodeSeg button").forEach(b=>b.addEventListener("click",()=>{
+    document.querySelectorAll("#hmodeSeg button").forEach(x=>x.classList.remove("on")); b.classList.add("on");
+    document.getElementById("headerTableHost").innerHTML = headerTableHtml(headerPairs, b.dataset.hmode);
+  }));
+}
+function closeModal(){ document.getElementById("scrim").hidden=true; }
+document.getElementById("scrim").addEventListener("click", e=>{ if(e.target.id==="scrim") closeModal(); });
+
+/* comparison block ในหน้า notes: ข้อมูลชุดเดียวกับแถวแรกของ logs */
+(() => {
+  const r = LOGS[0];
+  const pairs = [
+    ["accept","application/json, text/event-stream"],
+    ["content-type","application/json"],
+    ["user-agent",r.d.ua],
+    ["x-opencode-session",r.d.session],
+  ];
+  document.getElementById("cmpVertical").innerHTML = headerTableHtml(pairs,"v");
+  document.getElementById("cmpHorizontal").innerHTML = headerTableHtml(pairs,"h");
+})();
+
+/* tabs */
+document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{
+  document.querySelectorAll(".tab").forEach(x=>x.classList.remove("on")); t.classList.add("on");
+  document.querySelectorAll("section.view").forEach(s=>s.classList.remove("on"));
+  document.getElementById("view-"+t.dataset.view).classList.add("on");
+  if(location.hash!=="#"+t.dataset.view) history.replaceState(null,"","#"+t.dataset.view);
+}));
+const h=location.hash.slice(1);
+if(["picker","hub","logs","notes"].includes(h)) document.querySelector(`[data-view="${h}"]`)?.click();
+</script>
+</body>
+</html>

@@ -65,9 +65,15 @@ test('server: runtimes and local servers are listed, connected as providers, ins
   const listed = await ask({ type: 'runtimes-list' }, 'runtimes');
   const byId = (reply: typeof listed, id: string) => reply.runtimes.find((entry) => entry.id === id)!;
   assert.deepEqual([byId(listed, 'gemini').installed, byId(listed, 'gemini').source, byId(listed, 'qwen').installed], [true, 'override', false]);
-  assert.deepEqual(listed.local.map((entry) => [entry.id, entry.running, entry.models, entry.connected]), [['ollama', true, ['llama:8b'], false], ['lmstudio', false, [], false]]);
+  assert.deepEqual(listed.local.map((entry) => [entry.id, entry.running, entry.models, entry.connected]), [['ollama', true, ['llama:8b'], false], ['lmstudio', false, [], false], ['vllm', false, [], false]]);
+
+  assert.equal(byId(listed, 'antigravity-cli').providerId, 'antigravity');
+  assert.equal(byId(listed, 'antigravity-cli').pathEnv, 'MIMI_ANTIGRAVITY_PATH');
 
   const settings = await ask({ type: 'runtime-connect', id: 'gemini' }, 'settings', (reply) => reply.saved === true);
+  assert.ok(settings.settings.curated?.some((entry) => entry.id === 'openai' && entry.category === 'apikey' && entry.logoSlug === 'openai-icon'));
+  assert.ok(settings.settings.curated?.some((entry) => entry.id === 'google-ultra' && entry.category === 'plan'));
+  assert.ok(settings.settings.curated?.some((entry) => entry.id === 'vllm' && entry.category === 'local'));
   assert.deepEqual(settings.settings.models.map((model) => model.ref).filter((ref) => ref.startsWith('gemini-cli/')), ['gemini-cli/default', 'gemini-cli/fast', 'gemini-cli/smart']);
 
   const local = await ask({ type: 'local-connect', id: 'ollama' }, 'runtimes', (reply) => reply.saved === true);

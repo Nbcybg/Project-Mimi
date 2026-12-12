@@ -121,7 +121,7 @@ public sealed record ChatMessageView(
 /// <summary>A pinned message, as the pin bar lists it (protocol.ts PinView).</summary>
 public sealed record PinView(long Id, long SessionId, string Role, string Agent = "", string Text = "", string CreatedAt = "");
 
-/// <summary>One model call from the usage log (the "which model answered" audit).</summary>
+/// <summary>One model call from the usage log (the "which model answered" audit; protocol.ts ModelUsageView).</summary>
 public sealed record ModelUsageView(
     long Id,
     string CreatedAt,
@@ -130,7 +130,31 @@ public sealed record ModelUsageView(
     string Model,
     long InputTokens,
     long OutputTokens,
-    double CostUsd);
+    double CostUsd,
+    bool CostUnknown = false,
+    bool CostUncertain = false,
+    /// <summary>success | fail | reject | cancel; null on rows recorded before outcome tracking.</summary>
+    string? Outcome = null,
+    /// <summary>HTTP status from the provider; null = never fired / stopped / unknown (old rows).</summary>
+    long? HttpStatus = null,
+    long? DurationMs = null,
+    /// <summary>Milliseconds to first streamed token; null for embedding/non-streaming/old rows.</summary>
+    long? TtftMs = null,
+    long? ReasoningTokens = null,
+    long? CacheReadTokens = null,
+    long? CacheWriteTokens = null,
+    string? RequestId = null,
+    string? StopReason = null,
+    string? Endpoint = null,
+    string? Method = null,
+    bool? Streaming = null,
+    string? Protocol = null,
+    string? Product = null,
+    string? SessionId = null,
+    string? UserAgent = null,
+    string? Location = null,
+    /// <summary>Allowlisted request headers only (accept, content-type, user-agent, x-opencode-session).</summary>
+    IReadOnlyDictionary<string, string>? Headers = null);
 
 /// <summary>One message found by <c>search</c>.</summary>
 public sealed record SearchHit(

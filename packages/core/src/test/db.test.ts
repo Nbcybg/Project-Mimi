@@ -12,7 +12,7 @@ after(async () => fs.promises.rm(tmp, { recursive: true, force: true, maxRetries
 
 test('a fresh database is created at the latest schema version', () => {
   const db = openDb(path.join(tmp, 'nested', 'fresh.db'));
-  assert.equal(db.pragma('user_version', { simple: true }), 38);
+  assert.equal(db.pragma('user_version', { simple: true }), 39);
   const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).all() as { name: string }[];
   for (const name of ['agent_messages', 'agent_runs', 'code_sessions', 'file_receipts', 'file_transfers', 'memories', 'messages', 'summaries', 'tasks', 'team_tasks', 'thread_state', 'triggers', 'turn_queue', 'usage_log']) {
     assert.ok(tables.some((table) => table.name === name), `missing table ${name}`);
@@ -30,7 +30,7 @@ test('a phase-1 database is upgraded in place and keeps its messages', () => {
   v1.close();
 
   const db = openDb(file);
-  assert.equal(db.pragma('user_version', { simple: true }), 38);
+  assert.equal(db.pragma('user_version', { simple: true }), 39);
   const [message] = new MessagesRepo(db).after('main', 0);
   assert.deepEqual(
     { text: message!.text, content: message!.content, context: message!.context },

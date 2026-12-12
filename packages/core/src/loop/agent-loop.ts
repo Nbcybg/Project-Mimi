@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import type {
   AgentEvent,
   AgentPermissionMode,
@@ -22,7 +23,7 @@ import {
 import { z } from 'zod';
 import { type AgentDefinition, type ShellPolicy, shellPolicyOf } from '../agents/loader.ts';
 import type { MessagesRepo } from '../db/messages-repo.ts';
-import { classifyError, formatError } from '../errors.ts';
+import { classifyError, formatError, httpStatusOf } from '../errors.ts';
 import type { HookEngine } from '../hooks/hooks.ts';
 import type { ThreadRepo } from '../db/thread-repo.ts';
 import type { MemoryStore } from '../memory/store.ts';
@@ -426,11 +427,23 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   const thread = input.thread ?? 'main';
   const traceId = input.traceId ?? randomUUID();
 
-  // Over the daily budget: refuse before anything is stored, like a config error.
-  const overBudget = deps.budgetCheck?.();
-  if (overBudget) throw new Error(overBudget);
   // Config errors (unknown tool or model, missing API key) surface before anything is stored.
   const withEffort = (ref: ModelRef): ModelRef => (input.reasoning ? { ...ref, params: { ...ref.params, reasoning: input.reasoning } } : ref);
+  // Over the daily budget: refuse before anything is stored besides the blocked attempt itself
+  // (a `reject` usage row: never fired at the provider, so httpStatus stays null).
+  const overBudget = deps.budgetCheck?.();
+  if (overBudget) {
+    try {
+      const info = deps.models.info(withEffort(deps.models.resolve('chat', agent.models)));
+      deps.usage.logCall({
+        runId: null, traceId, agent: agent.name, kind: 'chat', model: info,
+        inputTokens: 0, outputTokens: 0, cachedTokens: 0, durationMs: 0,
+        outcome: 'reject', httpStatus: null, stopReason: 'rejected: budget',
+        sessionId: thread, location: `${hostname()} · ${timeZoneName(deps.timezone)}`,
+      });
+    } catch { /* the budget refusal itself is the error the caller sees */ }
+    throw new Error(overBudget);
+  }
   const modelRef = withEffort(deps.models.resolve('chat', agent.models));
   const modelInfo = deps.models.info(modelRef);
   const failover = deps.models.failover;
@@ -685,6 +698,23 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   let providerOptions = providerOptionsFor(activeInfo);
 
   const runId = deps.usage.startRun({ traceId, agent: agent.name, model: activeRef });
+  // What this call actually used, recorded at the provider boundary — dialect/product from the
+  // resolved runtime, endpoint from the provider's configured base URL, identity from this machine.
+  const callLocation = `${hostname()} · ${timeZoneName(deps.timezone)}`;
+  const detailFor = (info: typeof activeInfo, extra: Record<string, unknown> = {}) => ({
+    streaming: true,
+    protocol: info.npm,
+    product: info.ref.provider,
+    endpoint: info.baseURL ?? null,
+    method: bridged ? null : 'POST',
+    sessionId: thread,
+    userAgent: 'Mimi-Core',
+    location: callLocation,
+    // The headers Mimi hands the SDK for this model (allowlist-filtered by the logger);
+    // absent for plain providers, whose rows keep request_headers NULL rather than guessed.
+    headers: info.requestHeaders,
+    ...extra,
+  });
   const startedAt = Date.now();
   const total: UsageSnapshot = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
   let rounds = 0;
@@ -768,6 +798,26 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       const calls: ToolCall[] = [];
       let usage: LanguageModelUsage | undefined;
       let aborted = false;
+      let ttftMs: number | null = null;
+      /** The first SDK-reported TTFT wins; later steps must not overwrite the first value. */
+      let sdkTtftMs: number | null = null;
+      let stopReason: string | null = null;
+      // One usage row per call, whichever exit (success, abort, error, stall) records it first.
+      let usageLogged = false;
+      const recordCall = (detail: Record<string, unknown>) => {
+        if (usageLogged) return undefined;
+        usageLogged = true;
+        return deps.usage.logCall({
+          runId, traceId, agent: agent.name, kind: 'chat', model: activeInfo,
+          inputTokens: usage?.inputTokens ?? 0,
+          outputTokens: usage?.outputTokens ?? 0,
+          cachedTokens: usage?.inputTokenDetails.cacheReadTokens ?? 0,
+          cacheWriteTokens: usage?.inputTokenDetails.cacheWriteTokens ?? 0,
+          reasoningTokens: usage?.outputTokenDetails.reasoningTokens ?? 0,
+          durationMs: Date.now() - callStartedAt,
+          ...detailFor(activeInfo, detail),
+        });
+      };
       // The voice direction line is metadata, not answer text; keep it out of the
       // live stream too so the CLI and any other client never show the brackets.
       const stream = {
@@ -811,6 +861,9 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
             continue;
           }
           const part = item.part;
+          if (ttftMs === null && (part.type === 'text-delta' || part.type === 'reasoning-delta' || part.type === 'tool-call' || part.type === 'tool-input-delta')) {
+            ttftMs = Date.now() - callStartedAt;
+          }
           if (part.type === 'text-delta') {
             text += part.text;
             const visible = stream.push(part.text);
@@ -821,6 +874,14 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
             calls.push({ id: part.toolCallId, name: part.toolName, input: part.input });
           } else if (part.type === 'finish-step') {
             usage = part.usage;
+            stopReason = part.rawFinishReason ?? part.finishReason ?? null;
+            // The SDK's own time-to-first-output for this step; the delta timing above is the fallback.
+            // Only the first SDK value sticks — a later step's is not the first output of the call.
+            const sdkTtft = (part as { performance?: { timeToFirstOutputMs?: number | null } }).performance?.timeToFirstOutputMs;
+            if (sdkTtftMs === null && typeof sdkTtft === 'number' && Number.isFinite(sdkTtft)) {
+              sdkTtftMs = Math.round(sdkTtft);
+              ttftMs = sdkTtftMs;
+            }
           } else if (part.type === 'abort') {
             aborted = true;
           } else if (part.type === 'error') {
@@ -828,6 +889,24 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
           }
         }
       } catch (caught) {
+        // Record the failed attempt at the boundary it died on: HTTP error = fail, stopped by
+        // the user = cancel, never got a status (local/config/abort before firing) = reject.
+        // A stalled (timed-out) call has no status either, but it did fire, so it is a fail.
+        const status = httpStatusOf(caught);
+        // Our own stall cut aborts the round too, but that is a timeout, never a user cancel.
+        const isAbort = !stalled && (aborted || signal?.aborted === true || (caught as { name?: string })?.name === 'AbortError');
+        // "Reached the provider" = any sign of life from it: a stall cut, a first token, or usage.
+        const fired = stalled || ttftMs !== null || usage !== undefined;
+        const errorUrl = (caught as { url?: unknown })?.url;
+        recordCall({
+          outcome: isAbort ? 'cancel' : status !== null || fired ? 'fail' : 'reject',
+          httpStatus: isAbort || stalled ? null : status,
+          ttftMs,
+          stopReason: stalled
+            ? 'timeout'
+            : stopReason ?? (isAbort ? 'cancelled by user' : status !== null || fired ? '— (error)' : classifyError(caught).code),
+          ...(typeof errorUrl === 'string' && errorUrl ? { endpoint: errorUrl } : {}),
+        });
         if (stalled) throw new Error(`E-TIMEOUT: the model sent nothing for ${Math.round(STALL_MS / 1000)} s, so the call was cut`);
         // Only a call that never reached a tool is safe to repeat. The switch is a user-visible event,
         // and the failed attempt does not use up a model round.
@@ -847,10 +926,16 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       } finally {
         stopWatching();
       }
-      if (stalled) throw new Error(`E-TIMEOUT: the model sent nothing for ${Math.round(STALL_MS / 1000)} s, so the call was cut`);
+      if (stalled) {
+        // The stream ended quietly instead of throwing: record the timed-out call once, here,
+        // before throwing — after the throw nothing would log it at all.
+        recordCall({ outcome: 'fail', httpStatus: null, ttftMs, stopReason: 'timeout' });
+        throw new Error(`E-TIMEOUT: the model sent nothing for ${Math.round(STALL_MS / 1000)} s, so the call was cut`);
+      }
       const rest = stream.flush();
       if (rest) yield { type: 'text-delta', text: rest };
       if (aborted) {
+        recordCall({ outcome: 'cancel', httpStatus: null, ttftMs, stopReason: stopReason ?? 'cancelled by user' });
         reason = 'aborted';
         break;
       }
@@ -881,18 +966,8 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         }
       }
 
-      const snapshot = deps.usage.logCall({
-        runId,
-        traceId,
-        agent: agent.name,
-        kind: 'chat',
-        model: activeInfo,
-        inputTokens: usage?.inputTokens ?? 0,
-        outputTokens: usage?.outputTokens ?? 0,
-        cachedTokens: usage?.inputTokenDetails.cacheReadTokens ?? 0,
-        cacheWriteTokens: usage?.inputTokenDetails.cacheWriteTokens ?? 0,
-        durationMs: Date.now() - callStartedAt,
-      });
+      // A completed stream answered: HTTP 200 at the boundary (the SDK would have thrown otherwise).
+      const snapshot = recordCall({ outcome: 'success', httpStatus: bridged ? null : 200, ttftMs, stopReason })!;
       total.inputTokens += snapshot.inputTokens;
       total.outputTokens += snapshot.outputTokens;
       total.cachedTokens += snapshot.cachedTokens;

@@ -258,8 +258,9 @@ public sealed partial class ManagePage : UserControl
     private void Reload()
     {
         if (!built.TryGetValue(current.Key, out var page)) return;
-        // One question per frame type: several lists may come from the same reply.
-        foreach (var load in page.Lists.Select(list => list.Def.Load).Where(load => load is not null).Distinct()) session.Send(load!);
+        // One question per frame: several lists may come from the same reply, and a list may
+        // override its frame (the usage history asks with its chosen window, not the default day).
+        foreach (var frame in page.Lists.Select(list => list.LoadFrame).Where(frame => frame is not null).Distinct()) session.Send(frame!);
     }
 
     private (FrameworkElement, List<EntityList>) Build(PageTab tab)
@@ -361,6 +362,10 @@ public sealed partial class ManagePage : UserControl
         var rows = new ItemsControl();
         AutomationProperties.SetAutomationId(rows, $"list-{def.Key}");
         panel.Children.Add(rows);
+        // The model-usage history gets its own filtered view (ManagePage.Usage.cs) instead of plain rows.
+        var usageHost = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(usageHost, "model-usage-view");
+        panel.Children.Add(usageHost);
         var empty = new TextBlock { Text = Loc.T("page.no_items_yet"), FontSize = 12, Foreground = Brush("MimiFaintBrush"), Visibility = Visibility.Collapsed };
         panel.Children.Add(empty);
 
@@ -426,6 +431,14 @@ public sealed partial class ManagePage : UserControl
                 empty.Visibility = list.Empty ? Visibility.Visible : Visibility.Collapsed;
                 return;
             }
+            if (def.Key == "model-usage")
+            {
+                rows.Visibility = Visibility.Collapsed;
+                usageHost.Visibility = Visibility.Visible;
+                empty.Visibility = Visibility.Collapsed;
+                PaintUsage(list, usageHost);
+                return;
+            }
             rows.Items.Clear();
             // A list that is only its buttons (the gateway account's 2FA and password) has nothing to open.
             if (def.Fields is { Count: 0 } && def.Save is null && def.Delete is null)
@@ -477,6 +490,19 @@ public sealed partial class ManagePage : UserControl
             rowContent.Children.Add(text);
             content = rowContent;
         }
+        else if (list.Def.Logo is not null)
+        {
+            var rowContent = new Grid { ColumnSpacing = 10 };
+            rowContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            // Preset and usage rows use the brand tile (white family glyph on the brand colour, 26px base).
+            rowContent.Children.Add(list.Def.Key is "presets" or "model-usage"
+                ? Workspace.BrandTile(row.Logo, row.Title, 26, 11.3)
+                : LogoTile(row));
+            Grid.SetColumn(text, 1);
+            rowContent.Children.Add(text);
+            content = rowContent;
+        }
         var button = new Button
         {
             Content = content,
@@ -491,6 +517,40 @@ public sealed partial class ManagePage : UserControl
         AutomationProperties.SetAutomationId(button, $"{list.Def.Key}-row-{row.Id}");
         button.Click += (_, _) => Safe(list, Edit(list, row));
         return button;
+    }
+
+    /// <summary>A provider's logo tile: the shipped PNG (`Assets/Providers/<id>.png`, next to the exe)
+    /// on a light tile (brand marks assume one), or the row's first letter when none ships.</summary>
+    private static FrameworkElement LogoTile(EntityRow row)
+    {
+        var tile = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(9),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.White),
+            BorderBrush = Brush("MimiLineBrush"),
+            BorderThickness = new Thickness(1),
+        };
+        var file = row.Logo.Length > 0 ? Path.Combine(AppContext.BaseDirectory, "Assets", "Providers", row.Logo + ".png") : "";
+        if (file.Length > 0 && File.Exists(file))
+        {
+            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 64, UriSource = new Uri(file) };
+            tile.Child = new Image { Source = bitmap, Stretch = Stretch.Uniform, Margin = new Thickness(5) };
+        }
+        else
+        {
+            tile.Child = new TextBlock
+            {
+                Text = Mimi.Core.Protocol.MessageFormat.Initial(row.Title),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Black),
+            };
+        }
+        AutomationProperties.SetName(tile, row.Title);
+        return tile;
     }
 
     // ---------- dialogs ----------
@@ -963,6 +1023,14 @@ public sealed partial class ManagePage : UserControl
             }
             if (answer.TryGetProperty("url", out var url) && Mimi.Core.Desktop.WebLinks.Safe(url.GetString()) is { } link)
             {
+                // A device flow (GitHub Copilot) also carries the code to type at that page: show it
+                // first, copyable, before the browser opens.
+                if (answer.TryGetProperty("deviceCode", out var deviceCode) && deviceCode.GetString() is { Length: > 0 } code)
+                {
+                    var shown = Loc.T("manage.copilot_device_code", ("code", code), ("url", link));
+                    list.Note = shown;
+                    await Tell(action.Label, shown);
+                }
                 Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
                 list.Note = Loc.T("page.opened_the_sign_in_page_in");
                 return;

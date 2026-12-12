@@ -57,6 +57,13 @@ public sealed class WorkspaceLayoutState
     public List<string> RecentModels { get; set; } = [];
     public List<string> RecentFolders { get; set; } = [];
 
+    /// <summary>The models the person starred (★) in a model picker, by ref. Client-local to this
+    /// machine (like <see cref="RecentModels"/>); deliberately separate from the coding favourites.</summary>
+    public List<string> FavoriteModels { get; set; } = [];
+
+    /// <summary>Reasoning effort chosen per model ref in a picker ("" = the model's default, not stored).</summary>
+    public Dictionary<string, string> ModelEfforts { get; set; } = [];
+
     /// <summary>The added folders a new session of each project folder starts with, by <see cref="CodeSessionRows.FolderKey"/> in lower case.</summary>
     public Dictionary<string, List<string>> ExtraFolders { get; set; } = [];
 
@@ -137,6 +144,8 @@ public sealed class WorkspaceLayoutState
         TranscriptOnly = TranscriptOnly,
         OutputStyle = OutputStyle,
         RecentModels = [.. RecentModels],
+        FavoriteModels = [.. FavoriteModels],
+        ModelEfforts = new Dictionary<string, string>(ModelEfforts),
         RecentFolders = [.. RecentFolders],
         ExtraFolders = ExtraFolders.ToDictionary(entry => entry.Key, entry => entry.Value.ToList()),
         OffExtensions = [.. OffExtensions],
@@ -144,6 +153,8 @@ public sealed class WorkspaceLayoutState
 
     public JsonObject ToJson()
     {
+        var efforts = new JsonObject();
+        foreach (var (modelRef, effort) in ModelEfforts) efforts[modelRef] = JsonValue.Create(effort);
         var json = new JsonObject
         {
             ["leftVisible"] = LeftVisible,
@@ -159,6 +170,8 @@ public sealed class WorkspaceLayoutState
             ["transcriptOnly"] = TranscriptOnly,
             ["outputStyle"] = OutputStyle,
             ["recentModels"] = new JsonArray(RecentModels.Select(item => (JsonNode)JsonValue.Create(item)!).ToArray()),
+            ["favoriteModels"] = new JsonArray(FavoriteModels.Select(item => (JsonNode)JsonValue.Create(item)!).ToArray()),
+            ["modelEfforts"] = efforts,
             ["recentFolders"] = new JsonArray(RecentFolders.Select(item => (JsonNode)JsonValue.Create(item)!).ToArray()),
             ["offExtensions"] = new JsonArray(OffExtensions.Select(item => (JsonNode)JsonValue.Create(item)!).ToArray()),
         };
@@ -202,6 +215,16 @@ public sealed class WorkspaceLayoutState
         state.OutputStyle = ChatStyles.Normalize(Text(json["outputStyle"]));
         state.ChatModel = Text(json["chatModel"]) is { Length: > 0 and <= 200 } model ? model : "";
         state.RecentModels = Strings(json["recentModels"], RecentList.MaxModels);
+        state.FavoriteModels = Strings(json["favoriteModels"], 200);
+        if (json["modelEfforts"] is JsonObject storedEfforts)
+        {
+            foreach (var (modelRef, effortNode) in storedEfforts)
+            {
+                var stored = Text(effortNode);
+                if (modelRef.Length is > 0 and <= 200 && stored is { Length: > 0 } && ChatEfforts.All.Contains(stored) && state.ModelEfforts.Count < 200)
+                    state.ModelEfforts[modelRef] = stored;
+            }
+        }
         state.RecentFolders = Strings(json["recentFolders"], RecentList.MaxFolders);
         state.OffExtensions = Strings(json["offExtensions"], ExtensionChoice.MaxOff);
         // Two wide panes leave the chat nothing: drop the sizes and start from the defaults.

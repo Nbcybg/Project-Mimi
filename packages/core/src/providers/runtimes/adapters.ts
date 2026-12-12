@@ -140,6 +140,21 @@ export const RUNTIME_ADAPTERS: readonly RuntimeAdapter[] = [
     loginHint: 'ตั้งค่าโมเดลของ goose บนเครื่องที่รัน Mimi (goose configure)',
     installHint: 'ติดตั้งจาก https://github.com/aaif-goose/goose แล้วตั้ง MIMI_GOOSE_PATH ถ้าไม่อยู่ใน PATH',
   },
+  {
+    // Google AI Ultra through Antigravity's own CLI: `agy acp` is Google's documented ACP
+    // server. There is no official npm package to pin (`agy` installs from Google's own
+    // installer), so like goose it is found on PATH / MIMI_ANTIGRAVITY_PATH and
+    // `runtime-install {connect: true}` connects it when it is already there.
+    id: 'antigravity-cli',
+    providerId: 'antigravity',
+    name: 'Google AI Ultra (Antigravity)',
+    bin: 'agy',
+    args: ['acp'],
+    pathEnv: 'MIMI_ANTIGRAVITY_PATH',
+    keyEnv: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+    loginHint: 'ล็อกอินบัญชี Google ส่วนตัวที่มี AI Ultra บนเครื่องที่รัน Mimi: agy acp --login',
+    installHint: 'ติดตั้ง Antigravity CLI จาก https://antigravity.google/docs/cli/install แล้วตั้ง MIMI_ANTIGRAVITY_PATH ถ้าไม่อยู่ใน PATH',
+  },
 ];
 
 export function isAcpRuntime(npm: string): boolean {

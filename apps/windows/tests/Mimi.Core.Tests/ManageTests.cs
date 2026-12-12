@@ -142,6 +142,46 @@ public class ManageTests
     }
 
     [Fact]
+    public void Usage_subtitle_counts_input_plus_output_only()
+    {
+        // Cache-read tokens already sit inside inputTokens: adding them again in the
+        // total would show 1600 for this row instead of the real 1200.
+        var reply = Element("""{"type":"model-usage","rows":[{"id":1,"createdAt":"2026-12-12T00:00:00Z","agent":"mimi","provider":"lab","model":"m1","httpStatus":200,"ttftMs":120,"inputTokens":1000,"outputTokens":200,"cacheReadTokens":400,"costUsd":0.01}]}""");
+        var subtitle = Catalog.ModelUsage.Subtitle!(Catalog.ModelUsage.Items(reply).Single());
+        Assert.Contains("Σ 1200", subtitle);
+        Assert.DoesNotContain("1600", subtitle);
+    }
+
+    [Fact]
+    public void The_model_usage_load_frame_carries_the_chosen_window()
+    {
+        // The definition's own load is the default day…
+        Assert.Equal(24, Parse(Catalog.ModelUsage.Load!).GetProperty("sinceHours").GetInt32());
+        // …but asking with a chosen window (the screen's 7 days) carries that window, bounded.
+        var frame = Parse(Catalog.ModelUsageLoad(168));
+        Assert.Equal("model-usage", frame.GetProperty("type").GetString());
+        Assert.Equal(168, frame.GetProperty("sinceHours").GetInt32());
+        Assert.Equal(200, frame.GetProperty("limit").GetInt32());
+        // No (or a nonsensical) window falls back to the default day instead of asking for everything.
+        Assert.Equal(24, Parse(Catalog.ModelUsageLoad(0)).GetProperty("sinceHours").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_list_with_a_load_override_asks_with_its_frame_on_refresh()
+    {
+        var (session, socket) = await Connect();
+        var list = new EntityList(session, Catalog.ModelUsage);
+        // The screen's chosen window (ManagePage.Usage): re-asking after leaving and returning
+        // must carry 168, not the definition's default 24.
+        list.LoadOverride = () => Catalog.ModelUsageLoad(168);
+        list.Refresh();
+        var sent = Parse(socket.Sent.Last());
+        Assert.Equal("model-usage", sent.GetProperty("type").GetString());
+        Assert.Equal(168, sent.GetProperty("sinceHours").GetInt32());
+        session.End();
+    }
+
+    [Fact]
     public async Task Ask_waits_for_the_reply_and_an_error_about_the_request_throws()
     {
         var (session, socket) = await Connect();
@@ -164,12 +204,20 @@ public class ManageTests
     {
         var (session, socket) = await Connect();
         var lookups = new Lookups(session);
-        socket.Push("""{"type":"settings","settings":{"models":[{"ref":"openai/gpt","label":"GPT"}],"presets":[{"name":"fast","model":"openai/gpt"}],"catalog":[{"id":"openai","name":"OpenAI"}]}}""");
+        socket.Push("""{"type":"settings","settings":{"providers":[{"id":"openai","name":"OpenAI"}],"models":[{"ref":"openai/gpt","label":"OpenAI · GPT (badges)","type":"chat","reasoning":true,"cost":{"input":1.25,"output":10,"cacheRead":0.125}},{"ref":"openai/embed","label":"Embed","costUnknown":true}],"presets":[{"name":"fast","model":"openai/gpt","reasoning":"high"}],"catalog":[{"id":"openai","name":"OpenAI"}]}}""");
         socket.Push("""{"type":"tools","tools":[{"name":"web_search","risk":"network"}],"presets":[],"custom":[],"secretKeys":{},"connectors":[{"key":"slack","label":"Slack"}]}""");
         socket.Push("""{"type":"agents","agents":[{"name":"mimi","displayName":"มิมิ"}],"tools":[],"defaultAgent":"mimi"}""");
         await Until(() => lookups.Get("agents").Count == 1 && lookups.Get("tools").Count == 1);
-        Assert.Equal([("fast", "🎛 fast → openai/gpt"), ("openai/gpt", "GPT (openai/gpt)")], lookups.Get("models"));
-        Assert.Equal([("openai/gpt", "GPT (openai/gpt)")], lookups.Get("models-only"));
+        Assert.Equal([("fast", "🎛 fast → openai/gpt"), ("openai/gpt", "OpenAI · GPT (badges) (openai/gpt)"), ("openai/embed", "Embed (openai/embed)")], lookups.Get("models"));
+        Assert.Equal([("openai/gpt", "OpenAI · GPT (badges) (openai/gpt)"), ("openai/embed", "Embed (openai/embed)")], lookups.Get("models-only"));
+        // The grouped picker's rows: bare model name, provider display name, type/price/reasoning from the view.
+        var pickerModels = lookups.PickerModels();
+        Assert.Equal(2, pickerModels.Count);
+        Assert.Equal(("openai/gpt", "gpt", "openai", "OpenAI", "chat", 1.25, 10.0, true),
+            (pickerModels[0].Ref, pickerModels[0].Label, pickerModels[0].Provider, pickerModels[0].ProviderLabel, pickerModels[0].Type, pickerModels[0].CostInput, pickerModels[0].CostOutput, pickerModels[0].Reasoning));
+        Assert.Null(pickerModels[1].CostInput);
+        Assert.Equal("—", pickerModels[1].Type);
+        Assert.Equal([("fast", "openai/gpt", "high")], lookups.PickerPresets().Select(preset => (preset.Name, preset.Model, preset.Reasoning)));
         Assert.Equal("slack", lookups.Get("connectors").Single().Value);
         Assert.Equal("มิมิ (mimi)", lookups.Get("agents").Single().Label);
         session.End();

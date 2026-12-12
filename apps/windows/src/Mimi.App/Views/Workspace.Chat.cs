@@ -38,6 +38,7 @@ internal sealed partial class Workspace
     private StackPanel projectList = new() { Spacing = 0 };
     private TextBox modelSearch = new();
     private TextBox projectSearch = new();
+    private readonly HashSet<string> collapsedModelProviders = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A plain button that shows a label and a small chevron, the way the composer's pickers look.</summary>
     private static Button Picker(UIElement content, string id, string tip, bool chevron = true)
@@ -167,10 +168,12 @@ internal sealed partial class Workspace
         var mode = session?.Mode ?? layout.ChatMode;
         modeLabel.Text = ModeLabel(mode);
         effortLabel.Text = EffortLabel(session?.Effort ?? layout.ChatEffort);
-        var (provider, name) = ModelParts(session?.Model ?? layout.ChatModel);
+        var modelRef = session?.Model ?? layout.ChatModel;
+        var (provider, name) = ModelParts(modelRef);
         modelProvider.Text = provider;
         modelProvider.Visibility = modelSlash.Visibility = provider.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         modelName.Text = name;
+        ToolTipService.SetToolTip(modelName, modelRef.Length > 0 ? modelRef : name);
         var folder = session?.Folder.Length > 0 ? session.Folder : root;
         pathLabel.Text = folder;
         ToolTipService.SetToolTip(pathLabel, folder);
@@ -192,20 +195,36 @@ internal sealed partial class Workspace
 
     private static string EffortLabel(string id) => id switch
     {
+        ChatEfforts.None => Loc.T("workspace.effort_none"),
+        ChatEfforts.Minimal => Loc.T("workspace.effort_minimal"),
         ChatEfforts.Low => Loc.T("workspace.effort_low"),
+        ChatEfforts.Medium => Loc.T("workspace.effort_medium"),
         ChatEfforts.High => Loc.T("workspace.effort_high"),
+        ChatEfforts.XHigh => Loc.T("workspace.effort_xhigh"),
         ChatEfforts.Max => Loc.T("workspace.effort_max"),
         "" => Loc.T("workspace.effort_default"),
-        // A level the menu does not offer (a favourite model's "medium"): shown as it is, not as the default.
+        // An unknown level (not one ChatEfforts offers): shown as it is, not as the default.
         _ => id,
     };
 
-    /// <summary>"provider" and "model" of a ref; no choice yet shows the default model's name alone.</summary>
+    /// <summary>"provider" and "model" of a ref; no choice yet shows the default model's name alone.
+    /// A preset name (no slash) shows as "preset → model", like the web picker's trigger.</summary>
     private (string Provider, string Name) ModelParts(string modelRef)
     {
         if (modelRef.Length == 0) return ("", Loc.T("workspace.model_default"));
         var provider = Mimi.Core.Desktop.ModelPicker.Provider(modelRef);
-        return (provider, provider.Length > 0 ? modelRef[(provider.Length + 1)..] : modelRef);
+        if (provider.Length > 0) return (provider, modelRef[(provider.Length + 1)..]);
+        var preset = lookups?.PickerPresets().FirstOrDefault(entry => string.Equals(entry.Name, modelRef, StringComparison.OrdinalIgnoreCase));
+        return ("", preset is not null ? $"{preset.Name} → {ModelLabel(preset.Model)}" : modelRef);
+    }
+
+    private string ModelLabel(string modelRef)
+    {
+        var models = lookups?.PickerModels() ?? [];
+        var model = models.FirstOrDefault(entry => string.Equals(entry.Ref, modelRef, StringComparison.OrdinalIgnoreCase));
+        if (model is not null) return model.Label;
+        var provider = Mimi.Core.Desktop.ModelPicker.Provider(modelRef);
+        return provider.Length > 0 ? modelRef[(provider.Length + 1)..] : modelRef;
     }
 
     private static FontIcon Tick(bool on) => new() { Glyph = on ? "" : "", FontSize = 12 };
@@ -356,35 +375,336 @@ internal sealed partial class Workspace
 
     private Flyout ModelPicker()
     {
-        modelFlyout = SearchFlyout(modelSearch, modelList, Loc.T("workspace.model_search"), 420, FillModels);
+        modelFlyout = SearchFlyout(modelSearch, modelList, Loc.T("workspace.model_search"), 640, FillModels);
+        // The default presenter caps a flyout near 456px, too narrow for the picker's columns.
+        var wide = FlatPopup();
+        wide.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 700));
+        modelFlyout.FlyoutPresenterStyle = wide;
         return modelFlyout;
+    }
+
+    /// <summary>A brand tile: the baked white glyph PNG on the brand colour (OpenCode Go keeps its
+    /// colours on white), or the label's first letter when no logo file ships.</summary>
+    internal static FrameworkElement BrandTile(string logoFile, string label, double tile, double glyph)
+    {
+        var raw = logoFile == "opencode-go";
+        var hex = raw ? "" : Mimi.Core.Hub.ProviderLogos.BrandColor(logoFile);
+        var brush = hex.Length == 7 && byte.TryParse(hex.AsSpan(1, 2), System.Globalization.NumberStyles.HexNumber, null, out var r)
+            && byte.TryParse(hex.AsSpan(3, 2), System.Globalization.NumberStyles.HexNumber, null, out var g)
+            && byte.TryParse(hex.AsSpan(5, 2), System.Globalization.NumberStyles.HexNumber, null, out var b)
+            ? new SolidColorBrush(Microsoft.UI.Colors.White) { Color = Windows.UI.Color.FromArgb(255, r, g, b) }
+            : raw ? new SolidColorBrush(Microsoft.UI.Colors.White) : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x44, 0x44, 0x44));
+        var border = new Border { Width = tile, Height = tile, CornerRadius = new CornerRadius(6), Background = brush, BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+        var file = logoFile.Length > 0 ? Path.Combine(AppContext.BaseDirectory, "Assets", "Providers", "Brand", logoFile + ".png") : "";
+        if (file.Length > 0 && File.Exists(file))
+        {
+            var (shiftX, shiftY) = Mimi.Core.Hub.ProviderLogos.OpticalShift(logoFile);
+            var image = new Image
+            {
+                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 64, UriSource = new Uri(file) },
+                Width = glyph, Height = glyph, Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            };
+            if (shiftX != 0 || shiftY != 0) image.RenderTransform = new TranslateTransform { X = shiftX * glyph, Y = shiftY * glyph };
+            border.Child = image;
+        }
+        else
+        {
+            border.Child = new TextBlock
+            {
+                Text = label.Length > 0 ? label[..1].ToUpperInvariant() : "?",
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                FontSize = tile * 0.45, FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        ToolTipService.SetToolTip(border, label);
+        return border;
+    }
+
+    private static string PriceText(PickerModel model)
+    {
+        if (model.CostInput is not { } input) return Loc.T("workspace.model_price_unknown");
+        var output = model.CostOutput is { } o ? FormattableString.Invariant($"${o:0.00}") : "—";
+        return FormattableString.Invariant($"${input:0.00} · {output}/1M");
     }
 
     private void FillModels()
     {
         modelList.Children.Clear();
-        var known = lookups?.Get("models-only") ?? [];
-        if (known.Count == 0)
+        var models = lookups?.PickerModels() ?? [];
+        if (models.Count == 0)
         {
-            modelList.Children.Add(Ui.Hint(Loc.T("workspace.model_none"), "Faint"));
+            // Before the settings view lands the plain list reads better than an empty tree.
+            var known = lookups?.Get("models-only") ?? [];
+            if (known.Count == 0)
+            {
+                modelList.Children.Add(Ui.Hint(Loc.T("workspace.model_none"), "Faint"));
+                return;
+            }
+            models = known.Select(entry => new PickerModel(entry.Value, entry.Label, Mimi.Core.Desktop.ModelPicker.Provider(entry.Value), Mimi.Core.Desktop.ModelPicker.Provider(entry.Value), "—", null, null, null, null)).ToList();
+        }
+        var presets = lookups?.PickerPresets() ?? [];
+        var current = OpenSessionView?.Model ?? layout.ChatModel;
+        var groups = Mimi.Core.Desktop.ModelPicker.GroupsDetailed(models, modelSearch.Text, layout.FavoriteModels, presets, layout.RecentModels,
+            collapsedModelProviders.ToList(),
+            Loc.T("workspace.model_favorites"), Loc.T("workspace.model_presets"), Loc.T("workspace.model_recent"));
+        if (groups.Count == 0)
+        {
+            // A search that matches nothing is not "no models": say which happened.
+            var empty = modelSearch.Text.Trim().Length > 0 ? Loc.T("workspace.model_search_none") : Loc.T("workspace.model_none");
+            modelList.Children.Add(Ui.Hint(empty, "Faint"));
             return;
         }
-        // The list shows each model's name; the ref (provider/model) is what is kept.
-        var models = known.Select(entry => (Ref: entry.Value, Label: entry.Label)).ToList();
-        foreach (var group in Mimi.Core.Desktop.ModelPicker.Groups(models, modelSearch.Text, layout.RecentModels, Loc.T("workspace.model_recent")))
+        foreach (var group in groups)
         {
-            if (group.Heading.Length > 0) modelList.Children.Add(Heading(group.Heading));
-            foreach (var (modelRef, label) in group.Models)
-                modelList.Children.Add(Row($"WorkspaceModel-{modelRef}", modelRef == (OpenSessionView?.Model ?? layout.ChatModel), label, null, () =>
+            if (group.Kind == "provider")
+            {
+                var head = ProviderHead(group);
+                modelList.Children.Add(head);
+                if (!group.Collapsed)
+                    foreach (var model in group.Models) modelList.Children.Add(ModelRow(model, showProvider: false, current));
+                continue;
+            }
+            var heading = Heading(group.Heading);
+            modelList.Children.Add(heading);
+            foreach (var model in group.Models) modelList.Children.Add(ModelRow(model, showProvider: true, current));
+            foreach (var preset in group.Presets) modelList.Children.Add(PresetRow(preset, models));
+        }
+    }
+
+    private FrameworkElement ProviderHead(ModelPickerGroup group)
+    {
+        var logo = Mimi.Core.Hub.ProviderLogos.ProviderLogo(group.ProviderId);
+        var text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(BrandTile(logo, group.Heading, 26, 11.3));
+        text.Children.Add(new TextBlock { Text = group.Heading, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), VerticalAlignment = VerticalAlignment.Center });
+        var count = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
+        count.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        count.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var total = group.TotalCount > 0 ? group.TotalCount : group.Models.Count;
+        var label = new TextBlock { Text = $"{Loc.T("workspace.model_count", ("count", total.ToString(System.Globalization.CultureInfo.InvariantCulture)))} {(group.Collapsed ? "▸" : "▾")}", FontSize = 11.5, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(label, 1);
+        count.Children.Add(label);
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.Children.Add(text);
+        Grid.SetColumn(count, 1);
+        grid.Children.Add(count);
+        var button = new Button
+        {
+            Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(8),
+        };
+        AutomationProperties.SetAutomationId(button, $"WorkspaceModelProvider-{group.ProviderId}");
+        AutomationProperties.SetName(button, group.Heading);
+        button.Click += (_, _) =>
+        {
+            if (collapsedModelProviders.Contains(group.ProviderId)) collapsedModelProviders.Remove(group.ProviderId);
+            else collapsedModelProviders.Add(group.ProviderId);
+            FillModels();
+        };
+        return button;
+    }
+
+    private FrameworkElement ModelRow(PickerModel model, bool showProvider, string current)
+    {
+        var content = ModelRowContent(model, showProvider, current);
+        if (showProvider) return content;
+        // Indented under its provider heading, with the tree guide line the mockup draws.
+        content.Margin = new Thickness(24, 0, 0, 0);
+        var host = new Grid();
+        var guide = new Border { Width = 1, Background = Theme.Brush("Line"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(11, 0, 0, 0) };
+        host.Children.Add(guide);
+        host.Children.Add(content);
+        return host;
+    }
+
+    private FrameworkElement ModelRowContent(PickerModel model, bool showProvider, string current)
+    {
+        var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(8, 6, 8, 6) };
+        // 0 = Auto: the effort column sizes to its (possibly Thai) text instead of clipping it at a fixed 84px.
+        double[] widths = showProvider ? [22, 1, 84, 56, 120, 22, 0] : [22, 1, 56, 120, 22, 0];
+        for (var i = 0; i < widths.Length; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = i == 1 ? new GridLength(1, GridUnitType.Star) : widths[i] == 0 ? GridLength.Auto : new GridLength(widths[i]) });
+        var col = 0;
+        var logo = Mimi.Core.Hub.ProviderLogos.FamilyForModel(model.Ref);
+        var tile = BrandTile(logo, model.Label, 22, 9.5);
+        Grid.SetColumn(tile, col++);
+        grid.Children.Add(tile);
+        var name = new TextBlock { Text = model.Label, FontSize = 12.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Theme.Brush("Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        ToolTipService.SetToolTip(name, model.Ref);
+        Grid.SetColumn(name, col++);
+        grid.Children.Add(name);
+        if (showProvider)
+        {
+            var provider = new TextBlock { Text = model.ProviderLabel, FontSize = 12, Foreground = Theme.Brush("Muted"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(provider, col++);
+            grid.Children.Add(provider);
+        }
+        var type = new TextBlock { Text = model.Type.Length > 0 ? model.Type : "—", FontSize = 11, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(type, col++);
+        grid.Children.Add(type);
+        var priceKnown = model.CostInput is not null;
+        var price = new TextBlock { Text = PriceText(model), FontSize = 11.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = priceKnown ? Theme.Brush("Ink2") : Theme.Brush("Warn"), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        if (priceKnown && model.CostCacheRead is { } cache) ToolTipService.SetToolTip(price, Loc.T("workspace.cache_read_price", ("price", FormattableString.Invariant($"{cache:0.00}"))));
+        Grid.SetColumn(price, col++);
+        grid.Children.Add(price);
+        var isFav = layout.FavoriteModels.Contains(model.Ref, StringComparer.OrdinalIgnoreCase);
+        var star = new Button { Content = isFav ? "★" : "☆", FontSize = 14, Foreground = isFav ? Theme.Brush("Warn") : Theme.Brush("Faint"), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAutomationId(star, $"WorkspaceModelFav-{model.Ref}");
+        star.Click += (_, _) =>
+        {
+            if (isFav) layout.FavoriteModels.RemoveAll(existing => string.Equals(existing, model.Ref, StringComparison.OrdinalIgnoreCase));
+            else layout.FavoriteModels.Add(model.Ref);
+            save();
+            FillModels();
+        };
+        Grid.SetColumn(star, col++);
+        grid.Children.Add(star);
+        var effortElement = EffortCell(model);
+        Grid.SetColumn(effortElement, col);
+        grid.Children.Add(effortElement);
+        var button = new Button
+        {
+            Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = model.Ref == current ? Theme.Brush("AccentSoft") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0), Padding = new Thickness(0), CornerRadius = new CornerRadius(8),
+        };
+        AutomationProperties.SetAutomationId(button, $"WorkspaceModel-{model.Ref}");
+        AutomationProperties.SetName(button, model.Ref);
+        button.Click += (_, _) => ChooseModel(model.Ref);
+        return button;
+    }
+
+    private void ChooseModel(string modelRef)
+    {
+        RecentList.Touch(layout.RecentModels, modelRef, RecentList.MaxModels);
+        var storedEffort = layout.ModelEfforts.TryGetValue(modelRef, out var effort) ? effort : null;
+        if (OpenSessionView is { } open)
+        {
+            board?.SetModel(open.Id, modelRef);
+            if (storedEffort is not null) board?.SetEffort(open.Id, storedEffort);
+        }
+        else
+        {
+            layout.ChatModel = modelRef;
+            if (storedEffort is not null) layout.ChatEffort = storedEffort;
+        }
+        save();
+        PaintComposer();
+        modelFlyout?.Hide();
+    }
+
+    private FrameworkElement EffortCell(PickerModel model)
+    {
+        if (model.Reasoning == false)
+            return new TextBlock { Text = "—", FontSize = 12, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+        var current = layout.ModelEfforts.TryGetValue(model.Ref, out var stored) ? stored : "";
+        var button = new Button
+        {
+            Content = Loc.T("workspace.effort_of", ("value", EffortLabel(current))), FontSize = 11.5,
+            Foreground = Theme.Brush("Ink2"), Padding = new Thickness(4, 2, 4, 2), CornerRadius = new CornerRadius(7),
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        AutomationProperties.SetAutomationId(button, $"WorkspaceModelEffort-{model.Ref}");
+        button.Click += (_, _) =>
+        {
+            var menu = new MenuFlyout { MenuFlyoutPresenterStyle = PopupStyle(typeof(MenuFlyoutPresenter)) };
+            foreach (var id in ChatEfforts.All)
+            {
+                var item = new MenuFlyoutItem
                 {
-                    RecentList.Touch(layout.RecentModels, modelRef, RecentList.MaxModels);
-                    if (OpenSessionView is { } open) board?.SetModel(open.Id, modelRef);
-                    else layout.ChatModel = modelRef;
+                    Text = id.Length == 0 ? Loc.T("workspace.effort_default_model") : EffortLabel(id),
+                    Foreground = Theme.Brush("Ink"),
+                    Icon = Tick(id == current),
+                };
+                AutomationProperties.SetAutomationId(item, $"WorkspaceModelEffort-{model.Ref}-{(id.Length > 0 ? id : "default")}");
+                item.Click += (_, _) =>
+                {
+                    if (id.Length == 0) layout.ModelEfforts.Remove(model.Ref);
+                    else layout.ModelEfforts[model.Ref] = id;
+                    // Choosing an effort never picks the row's model — unless it already is the current one.
+                    if (model.Ref == (OpenSessionView?.Model ?? layout.ChatModel))
+                    {
+                        if (OpenSessionView is { } open) board?.SetEffort(open.Id, id);
+                        else layout.ChatEffort = id;
+                    }
                     save();
                     PaintComposer();
-                    modelFlyout?.Hide();
-                }));
-        }
+                    FillModels();
+                };
+                menu.Items.Add(item);
+            }
+            menu.ShowAt(button);
+        };
+        return button;
+    }
+
+    private FrameworkElement PresetRow(PickerPreset preset, IReadOnlyList<PickerModel> models)
+    {
+        var model = models.FirstOrDefault(entry => string.Equals(entry.Ref, preset.Model, StringComparison.OrdinalIgnoreCase));
+        var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(8, 6, 8, 6) };
+        double[] widths = [22, 1, 84, 56, 120, 22, 0];
+        for (var i = 0; i < widths.Length; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = i == 1 ? new GridLength(1, GridUnitType.Star) : widths[i] == 0 ? GridLength.Auto : new GridLength(widths[i]) });
+        var logo = Mimi.Core.Hub.ProviderLogos.FamilyForModel(preset.Model);
+        var tile = BrandTile(logo, model?.Label ?? preset.Model, 22, 9.5);
+        grid.Children.Add(tile);
+        var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        name.Children.Add(new TextBlock { Text = preset.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), VerticalAlignment = VerticalAlignment.Center });
+        name.Children.Add(new TextBlock { Text = $"→ {model?.Label ?? preset.Model}", FontSize = 12.5, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(name, 1);
+        grid.Children.Add(name);
+        var provider = new TextBlock { Text = model?.ProviderLabel ?? Mimi.Core.Desktop.ModelPicker.Provider(preset.Model), FontSize = 12, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(provider, 2);
+        grid.Children.Add(provider);
+        var type = new TextBlock { Text = model?.Type ?? "—", FontSize = 11, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(type, 3);
+        grid.Children.Add(type);
+        var price = new TextBlock
+        {
+            Text = model is null ? Loc.T("workspace.model_price_unknown") : PriceText(model), FontSize = 11.5,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = model?.CostInput is null ? Theme.Brush("Warn") : Theme.Brush("Ink2"),
+            TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(price, 4);
+        grid.Children.Add(price);
+        var chip = new Border
+        {
+            CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), BorderBrush = Theme.Brush("Accent"),
+            Background = Theme.Brush("AccentSoft"), Padding = new Thickness(7, 2, 7, 2),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+        };
+        chip.Child = new TextBlock { Text = Loc.T("workspace.effort_chip", ("value", preset.Reasoning is { Length: > 0 } reasoning ? EffortLabel(reasoning) : Loc.T("workspace.effort_preset"))), FontSize = 11.5, Foreground = Theme.Brush("Accent") };
+        Grid.SetColumn(chip, 6);
+        grid.Children.Add(chip);
+        var button = new Button
+        {
+            Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(0), CornerRadius = new CornerRadius(8),
+        };
+        AutomationProperties.SetAutomationId(button, $"WorkspacePreset-{preset.Name}");
+        AutomationProperties.SetName(button, preset.Name);
+        button.Click += (_, _) =>
+        {
+            // Send the preset's name, not its model: the core resolves the whole preset
+            // (temperature/topP/topK/maxOutputTokens/minTokens/penalties, not just effort),
+            // exactly like the web picker. Setting effort separately would drop the rest.
+            if (OpenSessionView is { } open)
+            {
+                board?.SetModel(open.Id, preset.Name);
+            }
+            else
+            {
+                layout.ChatModel = preset.Name;
+            }
+            save();
+            PaintComposer();
+            modelFlyout?.Hide();
+        };
+        return button;
     }
 
     // ---------- the project ----------

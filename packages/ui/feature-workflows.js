@@ -741,10 +741,9 @@
   /** Model of the llm / classify / extract nodes: the agent's own models first, then the pool. */
   function modelField(field, value) {
     const current = String(value ?? '');
-    const select = M().modelSelect(current === '@small' ? '' : current, 'model หลักของ agent');
-    const small = el('option', '', '— small model ของ agent (ถูกและเร็ว) —');
-    small.value = '@small';
-    select.insertBefore(small, select.options[1] || null);
+    const select = M().modelSelect(current === '@small' ? '' : current, 'model หลักของ agent', undefined, true, [
+      { value: '@small', label: '— small model ของ agent (ถูกและเร็ว) —' },
+    ]);
     select.value = current;
     select.dataset.field = field.key;
     select.dataset.kind = 'string';

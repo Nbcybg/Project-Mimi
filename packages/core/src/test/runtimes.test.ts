@@ -15,7 +15,7 @@ import { ProviderRegistry } from '../providers/registry.ts';
 import { ModelRouter } from '../providers/routing.ts';
 import { isBridgedCall, permissionOption, renderPrompt } from '../providers/runtimes/acp-model.ts';
 import { adapterById, ACP_RUNTIME_NPM, RUNTIME_ADAPTERS, runtimeEnv } from '../providers/runtimes/adapters.ts';
-import { detectLocalServers, localModelDefs, ollamaRoot } from '../providers/runtimes/local-models.ts';
+import { detectLocalServers, localModelDefs, ollamaRoot, vllmRoot } from '../providers/runtimes/local-models.ts';
 import { findOnPath, launchFor, locateRuntime, shimTarget } from '../providers/runtimes/locate.ts';
 import { ManagedRuntimes, npmCli, type NpmRunner } from '../providers/runtimes/managed.ts';
 import { RuntimeService } from '../providers/runtimes/service.ts';
@@ -133,11 +133,11 @@ test('runtimes: a CLI gets its own keys and none of Mimi’s or anyone else’s'
   assert.deepEqual(Object.keys(env).sort(), ['GEMINI_API_KEY', 'HOME', 'PATH', 'TOKENIZERS_PARALLELISM']);
 });
 
-// ---------- Ollama and LM Studio ----------
+// ---------- Ollama, LM Studio and vLLM ----------
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 
-test('local models: Ollama and LM Studio are found, embeddings left out, windows planned safely', async () => {
+test('local models: Ollama, LM Studio and vLLM are found, embeddings left out, windows planned safely', async () => {
   const fetchFn = (async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === 'http://127.0.0.1:11434/api/tags') return json({ models: [{ name: 'llama:8b' }, { name: 'nomic-embed' }, { name: 'tiny' }] });
@@ -149,19 +149,27 @@ test('local models: Ollama and LM Studio are found, embeddings left out, windows
     }
     if (url === 'http://127.0.0.1:1234/api/v0/models') return new Response('no', { status: 404 });
     if (url === 'http://127.0.0.1:1234/v1/models') return json({ data: [{ id: 'gemma' }, { id: 'text-embedding-3' }] });
+    if (url === 'http://127.0.0.1:8000/health') return new Response('', { status: 200 });
+    if (url === 'http://127.0.0.1:8000/v1/models') return json({ data: [{ id: 'meta-llama/Llama-3.1-8B-Instruct' }] });
     throw new Error(`unexpected ${url}`);
   }) as typeof fetch;
-  const [ollama, lmstudio] = await detectLocalServers({ env: {}, fetchFn });
+  const [ollama, lmstudio, vllm] = await detectLocalServers({ env: {}, fetchFn });
   assert.deepEqual(ollama!.models, [
     { id: 'llama:8b', contextLimit: 32768, maxContext: 131072, tools: true, vision: true },
     { id: 'tiny', contextLimit: 4096, maxContext: 32000, tools: false, vision: false },
   ]);
   assert.equal(ollama!.baseURL, 'http://127.0.0.1:11434/v1');
   assert.deepEqual([lmstudio!.running, lmstudio!.models], [true, [{ id: 'gemma' }]]);
+  // vLLM's list says nothing about capabilities, so tools start disabled.
+  assert.deepEqual([vllm!.running, vllm!.baseURL, vllm!.models], [true, 'http://127.0.0.1:8000/v1', [{ id: 'meta-llama/Llama-3.1-8B-Instruct', tools: false }]]);
+  assert.deepEqual(localModelDefs(vllm!.models)['meta-llama/Llama-3.1-8B-Instruct'], { tool_call: false });
   assert.deepEqual(localModelDefs(ollama!.models)['llama:8b'], { limit: { context: 32768 }, tool_call: true, modalities: { input: ['text', 'image'], output: ['text'] } });
 
   const down = await detectLocalServers({ env: {}, fetchFn: (async () => { throw new Error('refused'); }) as typeof fetch });
-  assert.deepEqual(down.map((server) => server.running), [false, false]);
+  assert.deepEqual(down.map((server) => server.running), [false, false, false]);
+  assert.equal(vllmRoot({}), 'http://127.0.0.1:8000/v1');
+  assert.equal(vllmRoot({ MIMI_VLLM_URL: 'http://gpu-box:9000' }), 'http://gpu-box:9000/v1');
+  assert.equal(vllmRoot({ MIMI_VLLM_URL: 'http://gpu-box:9000/v1/' }), 'http://gpu-box:9000/v1');
 });
 
 test('local models: OLLAMA_HOST in all its forms', () => {
@@ -190,6 +198,7 @@ test('local models: a connected server becomes a provider that needs no key', as
   assert.deepEqual(registry.available().map((entry) => [entry.id, entry.models.map((model) => model.ref.model)]), [['ollama', ['llama:8b']]]);
   assert.equal(registry.info({ provider: 'ollama', model: 'llama:8b' }).baseURL, 'http://127.0.0.1:11434/v1');
   await assert.rejects(runtimes.localProvider('lmstudio'), /not answering/);
+  await assert.rejects(runtimes.localProvider('vllm'), /vLLM is not answering/);
 });
 
 // ---------- permissions ----------

@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { openDb } from '../db/db.ts';
 import { estimateCost } from '../providers/pricing.ts';
 import type { ModelCost, ModelInfo } from '../providers/registry.ts';
-import { UsageLogger } from '../usage/logger.ts';
+import { UsageLogger, outcomeForCall, sanitizeUsageHeaders } from '../usage/logger.ts';
+import { httpStatusOf } from '../errors.ts';
 import { costByDayAndAgent, formatCallsTable, formatCostTable, recentCalls } from '../usage/report.ts';
 
 const cost: ModelCost = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 };
@@ -79,6 +80,99 @@ test('logger writes one usage row per call and closes the run', () => {
   const calls = recentCalls(db, 5);
   assert.deepEqual(calls.map((call) => call.kind), ['memory', 'chat']);
   assert.match(formatCallsTable(calls), /deepseek\/m.*40%/);
+});
+
+test('usage detail: outcome/http/ttft/reasoning/cache are stored and sent back, headers are allowlisted', () => {
+  const db = openDb(':memory:');
+  const logger = new UsageLogger(db);
+  logger.logCall({
+    runId: null, traceId: 'trace-1', agent: 'mimi', kind: 'chat', model,
+    inputTokens: 1000, cachedTokens: 400, cacheWriteTokens: 10, outputTokens: 200, reasoningTokens: 50,
+    durationMs: 842,
+    outcome: 'success', httpStatus: 200, ttftMs: 120, stopReason: 'end_turn',
+    endpoint: 'https://example.com/v1/chat', method: 'POST', streaming: true,
+    protocol: '@ai-sdk/openai-compatible', product: 'deepseek', sessionId: 'ses-1',
+    userAgent: 'Mimi-Core', location: 'HOST · Asia/Bangkok',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: 'Bearer secret', 'x-opencode-session': 'ses-1', 'x-other': 'drop' },
+  });
+  logger.logCall({
+    runId: null, traceId: 'trace-2', agent: 'mimi', kind: 'chat', model,
+    inputTokens: 0, outputTokens: 0, cachedTokens: 0, durationMs: 30,
+    outcome: 'fail', httpStatus: 429, ttftMs: null, stopReason: '— (error)',
+  });
+  logger.logCall({
+    runId: null, traceId: 'trace-3', agent: 'tim', kind: 'chat', model,
+    inputTokens: 0, outputTokens: 0, cachedTokens: 0, durationMs: 0,
+    outcome: 'reject', httpStatus: null, stopReason: 'rejected: budget',
+  });
+
+  const rows = logger.recentModels(10);
+  assert.equal(rows.length, 3);
+  const [reject, fail, success] = rows as any[];
+  assert.equal(success.outcome, 'success');
+  assert.equal(success.httpStatus, 200);
+  assert.equal(success.ttftMs, 120);
+  assert.equal(success.durationMs, 842);
+  assert.equal(success.reasoningTokens, 50);
+  assert.equal(success.cacheReadTokens, 400);
+  assert.equal(success.cacheWriteTokens, 10);
+  assert.equal(success.requestId, 'trace-1');
+  assert.equal(success.stopReason, 'end_turn');
+  assert.equal(success.streaming, true);
+  assert.deepEqual(success.headers, { accept: 'application/json', 'content-type': 'application/json', 'x-opencode-session': 'ses-1' });
+  assert.ok(!JSON.stringify(rows).includes('secret'), 'Authorization must never be stored or sent');
+  assert.ok(!JSON.stringify(rows).includes('drop'), 'non-allowlisted headers must be dropped');
+  assert.equal(fail.outcome, 'fail');
+  assert.equal(fail.httpStatus, 429);
+  assert.equal(reject.outcome, 'reject');
+  assert.equal(reject.httpStatus, null);
+  assert.equal(reject.ttftMs, null);
+});
+
+test('usage detail: outcome classification and http status extraction', () => {
+  assert.equal(outcomeForCall({ httpStatus: 500 }), 'fail');
+  assert.equal(outcomeForCall({ httpStatus: 200 }), 'success');
+  assert.equal(outcomeForCall({ rejected: true }), 'reject');
+  assert.equal(outcomeForCall({ aborted: true }), 'cancel');
+  assert.equal(outcomeForCall({ outcome: 'cancel', httpStatus: 200 }), 'cancel');
+  assert.equal(httpStatusOf(Object.assign(new Error('rate'), { statusCode: 429 })), 429);
+  assert.equal(httpStatusOf(Object.assign(new Error('bad'), { response: { status: 400 } })), 400);
+  assert.equal(httpStatusOf(new Error('plain')), null);
+  assert.deepEqual(sanitizeUsageHeaders({ Authorization: 'Bearer x', 'User-Agent': 'Mimi' }), { 'user-agent': 'Mimi' });
+  assert.deepEqual(sanitizeUsageHeaders(new Headers({ accept: 'text/event-stream', authorization: 'Bearer y' })), { accept: 'text/event-stream' });
+});
+
+test('usage detail: a failed call with no tokens does not mark spending incomplete, a successful unknown-price call does', () => {
+  const db = openDb(':memory:');
+  const logger = new UsageLogger(db);
+  const freeModel = { ...model, cost: null };
+  logger.logCall({ runId: null, traceId: 'f1', agent: 'mimi', kind: 'chat', model: freeModel, inputTokens: 0, outputTokens: 0, cachedTokens: 0, durationMs: 5, outcome: 'fail', httpStatus: 500 });
+  logger.logCall({ runId: null, traceId: 'rn1', agent: 'mimi', kind: 'chat', model: freeModel, inputTokens: 0, outputTokens: 0, cachedTokens: 0, durationMs: 5, outcome: 'reject', httpStatus: null });
+  const rows = logger.recentModels(10) as any[];
+  assert.equal(rows.find((r) => r.requestId === 'f1').costUnknown, undefined, 'a fail billed nothing: not an unknown price');
+  assert.equal(rows.find((r) => r.requestId === 'rn1').costUnknown, undefined, 'a reject billed nothing either: not an unknown price');
+  // A successful call at an unknown price is the one that must stay flagged.
+  logger.logCall({ runId: null, traceId: 'ok1', agent: 'mimi', kind: 'chat', model: freeModel, inputTokens: 100, outputTokens: 10, cachedTokens: 0, durationMs: 5, outcome: 'success', httpStatus: 200 });
+  const after = logger.recentModels(10) as any[];
+  assert.equal(after.find((r) => r.requestId === 'ok1').costUnknown, true, 'unknown price on a real answer stays unknown, never $0');
+  assert.equal(logger.spentSinceDetailed('1970-01-01').incomplete, true);
+});
+
+test('recentModels filters by sinceHours on the server side', () => {
+  const db = openDb(':memory:');
+  const logger = new UsageLogger(db);
+  logger.logCall({ runId: null, traceId: 'now', agent: 'mimi', kind: 'chat', model, inputTokens: 10, outputTokens: 1, cachedTokens: 0, durationMs: 1 });
+  const threeHoursAgo = new Date(Date.now() - 3 * 3600_000).toISOString();
+  db.prepare(`INSERT INTO usage_log (trace_id, agent, capability, provider, model, input_tokens, output_tokens, cached_tokens, cost_usd, created_at) VALUES ('old', 'mimi', 'chat', 'deepseek', 'm', 10, 1, 0, 0, ?)`)
+    .run(threeHoursAgo);
+  assert.deepEqual(logger.recentModels({ limit: 10, sinceHours: 1 }).map((r) => r.requestId), ['now']);
+  assert.equal(logger.recentModels({ limit: 10, sinceHours: 24 }).length, 2);
+  assert.equal(logger.recentModels(10).length, 2, 'the plain numeric form still works (old clients)');
+  // Legacy rows without detail fields read back as nulls, never guessed values.
+  const legacy = logger.recentModels({ limit: 10, sinceHours: 24 }).find((r) => r.requestId === 'old') as any;
+  assert.equal(legacy.httpStatus, null);
+  assert.equal(legacy.ttftMs, null);
+  assert.equal(legacy.outcome, 'success');
 });
 
 test('report groups by local day and agent', () => {

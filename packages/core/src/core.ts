@@ -73,6 +73,7 @@ import { type TaskAgentStepInput, TaskRunner } from './tasks/runner.ts';
 import { createTaskTools } from './tasks/tools.ts';
 import { AuthStore } from './providers/auth-store.ts';
 import { ChatGptPlan } from './providers/chatgpt-plan.ts';
+import { CopilotPlan } from './providers/copilot-plan.ts';
 import { loadCatalog, type ModelCatalog } from './providers/catalog.ts';
 import { ProviderStore } from './providers/provider-store.ts';
 import { RuntimeService } from './providers/runtimes/service.ts';
@@ -200,6 +201,8 @@ export interface Core {
   auth: AuthStore;
   /** The user's ChatGPT plan, when signed in (the `chatgpt-plan` provider). */
   chatgptPlan: ChatGptPlan;
+  /** The user's GitHub Copilot plan, when signed in (the `github-copilot` provider). */
+  copilotPlan: CopilotPlan;
   /** Connected providers as syncable files under `providers/`. */
   providers: ProviderStore;
   /** Prices/limits providers reported over their APIs, cached in the user's data folder. */
@@ -425,10 +428,12 @@ export async function createCore(
   const providerStore = new ProviderStore(config.providersDir);
   const providerPricing = new ProviderPriceCache(config.providerPricingPath);
   const chatgptPlan = new ChatGptPlan(path.join(path.dirname(config.authPath), 'chatgpt-plan.json'));
+  const copilotPlan = new CopilotPlan(path.join(path.dirname(config.authPath), 'copilot-plan.json'));
   const runtimes = options.runtimes ?? new RuntimeService({ dir: config.runtimesDir, cwd: () => config.allowedDirs[0]! });
   const registry = new ProviderRegistry(catalog, settings.provider, process.env, {
     auth,
     chatgptPlan,
+    copilotPlan,
     runtimeModel: (providerId, modelId) => runtimes.model(providerId, modelId),
     claudeProvider: () => runtimes.claudeProvider(),
     // Provider files win over the legacy app-settings store.
@@ -2399,6 +2404,7 @@ export async function createCore(
     registry,
     auth,
     chatgptPlan,
+    copilotPlan,
     providers: providerStore,
     providerPricing,
     runtimes,

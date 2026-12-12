@@ -195,9 +195,12 @@ public sealed record EntityDef(
     /// <summary>Other frame types that mean "ask for the list again".</summary>
     IReadOnlyList<string>? ReloadOn = null,
     /// <summary>Something the whole reply says about the list (where it came from, what is wrong with it).</summary>
-    Func<JsonElement, string>? ReplyNote = null);
+    Func<JsonElement, string>? ReplyNote = null,
+    /// <summary>The shipped logo id for a row's tile (`Assets/Providers/<id>.png`); "" draws a monogram.
+    /// Null (the default) leaves the row as plain text, as every list without logos does.</summary>
+    Func<JsonElement, string>? Logo = null);
 
-public sealed record EntityRow(string Id, string Title, string Subtitle, JsonElement Item);
+public sealed record EntityRow(string Id, string Title, string Subtitle, JsonElement Item, string Logo = "");
 
 /// <summary>A list of one <see cref="EntityDef"/>, kept current from the socket.</summary>
 public sealed partial class EntityList : ObservableObject
@@ -229,9 +232,17 @@ public sealed partial class EntityList : ObservableObject
 
     public bool Empty => Loaded && Rows.Count == 0;
 
+    /// <summary>A frame that replaces <see cref="EntityDef.Load"/> when this list asks again: the
+    /// usage history's chosen window lives in the screen (ManagePage.Usage), not in the definition,
+    /// so its reload must carry that window. Null (the default) asks with the definition's frame.</summary>
+    public Func<string?>? LoadOverride { get; set; }
+
+    /// <summary>The frame asking for this list now: the override's, else the definition's.</summary>
+    public string? LoadFrame => LoadOverride?.Invoke() ?? Def.Load;
+
     public void Refresh()
     {
-        if (Def.Load is not null) session.Send(Def.Load);
+        if (LoadFrame is { } frame) session.Send(frame);
     }
 
     private void OnRaw(string type, JsonElement json)
@@ -258,7 +269,7 @@ public sealed partial class EntityList : ObservableObject
         var rows = new List<EntityRow>();
         try
         {
-            foreach (var item in Def.Items(reply)) rows.Add(new EntityRow(Def.Id(item), Def.Title(item), Def.Subtitle?.Invoke(item) ?? "", item));
+            foreach (var item in Def.Items(reply)) rows.Add(new EntityRow(Def.Id(item), Def.Title(item), Def.Subtitle?.Invoke(item) ?? "", item, Def.Logo?.Invoke(item) ?? ""));
         }
         catch (Exception problem) when (problem is InvalidOperationException or KeyNotFoundException or FormatException)
         {

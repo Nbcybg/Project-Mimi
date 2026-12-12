@@ -931,6 +931,31 @@ export interface StorageView {
   retentionDays: number;
 }
 
+/** One curated provider card (see `packages/core/src/providers/curated.ts`): API key, plan or local. */
+export interface CuratedProviderView {
+  id: string;
+  name: string;
+  category: 'apikey' | 'plan' | 'local';
+  /** devicons slug of the card's logo; null/absent = draw a monogram. The logo file ships with the app. */
+  logoSlug?: string | null;
+  keyUrl?: string;
+  /** Extra connect behaviour: `azure-resource-name`, `bedrock-profile-region`, `copilot-plan`, … */
+  special?: string;
+  /** Provider id the card's models are saved under, when it differs from the card id. */
+  providerId?: string;
+  runtimeId?: string;
+  baseURL: string | null;
+  /** Connected provider ids belonging to this card (multi-key instances included). */
+  instances: Array<{
+    id: string;
+    name: string;
+    connected: boolean;
+    modelCount: number;
+    /** Catalog id of the card this instance was connected from, for `openai-2`-style ids. */
+    canonical?: string;
+  }>;
+}
+
 /** What the settings screen shows. Secrets never travel in this direction: only "is it set". */
 export interface SettingsView {
   /** Providers that are connected (have a credential) or were added in the app. */
@@ -945,9 +970,22 @@ export interface SettingsView {
     models: number;
     /** The model ids it offers, for the edit form. */
     modelIds: string[];
+    /** Catalog id this instance was connected from (`openai-2` → `openai`); absent for a first/own provider. */
+    canonical?: string;
+    /** Curated card category this provider belongs to, when it has one. */
+    category?: 'apikey' | 'plan' | 'local';
+    /** Curated card whose logo identifies this provider (instances share their card's). */
+    logoId?: string;
+    /** Azure resource name stored for this provider (never a secret). */
+    azureResourceName?: string;
+    /** AWS profile / region stored for a Bedrock provider (never secrets). */
+    awsProfile?: string;
+    awsRegion?: string;
   }>;
   /** Every provider of the models.dev catalog, to pick from when adding one. */
   catalog: Array<{ id: string; name: string; baseURL: string | null }>;
+  /** The curated provider cards, in display order. Absent on an older core. */
+  curated?: CuratedProviderView[];
   /**
    * Models of the connected providers, with what each can take and make (`text`, `image`,
    * `audio`, `video`, `pdf`). `input` / `output` are absent when the catalog does not say:
@@ -1135,7 +1173,7 @@ export interface RuntimeView {
   problem?: string;
 }
 
-/** A model server on the core's machine (Ollama, LM Studio). */
+/** A model server on the core's machine (Ollama, LM Studio, vLLM). */
 export interface LocalServerView {
   id: string;
   name: string;
@@ -1155,6 +1193,12 @@ export interface LocalServerView {
 export interface ProviderConnect {
   /** Catalog id (e.g. "opencode", "deepseek") or a new id for a custom provider. */
   id: string;
+  /**
+   * Catalog id this instance was connected from, when `id` is a new instance of it
+   * (`openai-2` with `catalogId: "openai"`): the catalog entry of that id supplies the
+   * SDK, models, limits and costs, and the instance is stored with `canonical` set.
+   */
+  catalogId?: string;
   /** Display name for a custom provider. */
   name?: string;
   /** API base URL. Required for a custom provider; overrides the catalog's URL otherwise. */
@@ -1163,6 +1207,12 @@ export interface ProviderConnect {
   apiKey?: string;
   /** Model ids typed by hand, for endpoints that cannot list their models. */
   models?: string[];
+  /** Azure only: the resource name (`https://<name>.openai.azure.com`); falls back to `AZURE_RESOURCE_NAME`. */
+  azureResourceName?: string;
+  /** Amazon Bedrock only: the AWS profile whose shared credentials to use (empty clears it). */
+  awsProfile?: string;
+  /** Amazon Bedrock only: AWS region; defaults to `us-east-1`. */
+  awsRegion?: string;
 }
 
 export interface SettingsChange {
@@ -1186,6 +1236,9 @@ export interface SettingsChange {
   fallback?: { models?: string[]; cooldownSeconds?: number };
 }
 
+/** How one model call ended. `reject` never reached the provider (httpStatus null); `cancel` was stopped by the user. */
+export type ModelUsageOutcome = 'success' | 'fail' | 'reject' | 'cancel';
+
 /** One model call from the usage log, for the "which model actually answered" audit. */
 export interface ModelUsageView {
   id: number;
@@ -1199,6 +1252,33 @@ export interface ModelUsageView {
   /** No known price for this call; the cost is unknown, not $0. */
   costUnknown?: boolean;
   costUncertain?: boolean;
+  /** Outcome of this call; absent on rows recorded before outcome tracking (treat as success when tokens were billed). */
+  outcome?: ModelUsageOutcome;
+  /** HTTP status from the provider; null = never fired (reject) or stopped (cancel), or unknown for old rows. */
+  httpStatus?: number | null;
+  /** Wall-clock duration of this call in ms; null when not recorded. */
+  durationMs?: number | null;
+  /** Milliseconds to first streamed token; null for embedding/non-streaming/old rows. UI shows "—". */
+  ttftMs?: number | null;
+  reasoningTokens?: number | null;
+  /** Cache-read tokens (also counted in inputTokens by most providers; shown separately in the detail). */
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  /** Trace id of the run this call belonged to. */
+  requestId?: string | null;
+  stopReason?: string | null;
+  endpoint?: string | null;
+  method?: string | null;
+  streaming?: boolean | null;
+  /** Wire protocol / product name as the provider runtime reports it (e.g. "OpenAI-compatible"). */
+  protocol?: string | null;
+  product?: string | null;
+  sessionId?: string | null;
+  userAgent?: string | null;
+  /** Machine / time-zone the core knows, e.g. "DESKTOP-X · Asia/Bangkok"; null when unknown. */
+  location?: string | null;
+  /** Request headers kept under a strict allowlist (accept, content-type, user-agent, x-opencode-session) — never Authorization. */
+  headers?: Record<string, string>;
 }
 
 export interface MemoryView {
@@ -1267,17 +1347,19 @@ export type ClientMessage =
   | { type: 'history'; beforeId?: number; limit?: number }
   /** Asks for the active triggers so the device can set its own alarms. */
   | { type: 'triggers-sync' }
-  /** Asks for the recent model calls, to see which model actually answered. */
-  | { type: 'model-usage'; limit?: number }
+  /** Asks for the recent model calls, to see which model actually answered. Filtered server-side by `sinceHours` when given. */
+  | { type: 'model-usage'; limit?: number; sinceHours?: number }
   | { type: 'settings-get' }
   | ({ type: 'settings-save' } & SettingsChange)
   | ({ type: 'provider-connect' } & ProviderConnect)
-  /** Edits a provider without touching its credential: name, base URL, model list. */
-  | { type: 'provider-update'; id: string; name?: string; baseURL?: string; models?: string[] }
+  /** Edits a provider without touching its credential: name, base URL, model list, Azure/Bedrock fields. */
+  | { type: 'provider-update'; id: string; name?: string; catalogId?: string; baseURL?: string; models?: string[]; azureResourceName?: string; awsProfile?: string; awsRegion?: string }
   /** Forgets the credential and, for a provider added in the app, the provider itself. */
   | { type: 'provider-remove'; id: string }
   /** Starts the ChatGPT plan sign-in; the core answers with `provider-auth-url`. */
   | { type: 'chatgpt-plan-connect' }
+  /** Starts the GitHub Copilot sign-in (device flow); the core answers with `provider-auth-url` carrying the device code. */
+  | { type: 'copilot-plan-connect' }
   /** Starts the Google sign-in; the core answers with the link to open. */
   | { type: 'google-connect' }
   /** Starts the Microsoft sign-in; the core answers with the link to open. */
@@ -1336,7 +1418,7 @@ export type ClientMessage =
   | { type: 'runtime-uninstall'; id: string }
   /** Starts the CLI once and, when it answers, saves it as a provider (`provider-remove` disconnects). */
   | { type: 'runtime-connect'; id: string }
-  /** Saves a running Ollama or LM Studio as a provider with the models it has now. */
+  /** Saves a running Ollama, LM Studio or vLLM as a provider with the models it has now. */
   | { type: 'local-connect'; id: string }
   /** Checks (preview) or installs a catalog pack (`id`) or a pack file (`source`, JSON); answered with `pack-report`. */
   | { type: 'pack-preview' | 'pack-install'; reqId?: number; id?: string; source?: string; url?: string; sha256?: string }
@@ -1763,7 +1845,7 @@ export type ServerMessage =
   /** Sign-in link for one account; `accountId` tells the hub where to show it. */
   | { type: 'oauth-auth-url'; accountId: string; service: 'google' | 'microsoft'; url: string }
   /** Sign-in link for a model provider that signs in with an account (the ChatGPT plan). */
-  | { type: 'provider-auth-url'; id: string; url: string }
+  | { type: 'provider-auth-url'; id: string; url: string; /** Device-flow code to type at `url` (GitHub Copilot). */ deviceCode?: string }
   /** Connector connections plus the specs they belong to. */
   | { type: 'connector-connections'; connections: ConnectorConnectionView[]; connectors: ConnectorView[]; saved?: boolean }
   /** The provider page for a generic OAuth2 connection; the callback stores the tokens. */

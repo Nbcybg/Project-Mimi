@@ -8,6 +8,8 @@ export interface TokenUsage {
   cachedTokens: number;
   /** Input tokens written to the prompt cache (billed at a premium by some providers). */
   cacheWriteTokens?: number;
+  /** Reasoning/thinking tokens the provider reported inside the output, when it separates them. */
+  reasoningTokens?: number;
   /** When the call happened (the provider bills by this clock); defaults to now. */
   at?: Date | number | string;
   /** A batch/background call, which some providers bill at a discount. */

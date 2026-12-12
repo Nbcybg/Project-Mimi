@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Mimi.Core.Desktop;
+using Mimi.Core.Hub;
 using Mimi.Core.Net;
 using Mimi.Core.Protocol;
 
@@ -820,6 +821,73 @@ public class WorkspaceChatTests
         Assert.Equal([("opencode", 1)], found.Select(group => (group.Heading, group.Models.Count)));
         Assert.Empty(ModelPicker.Groups(models, "nothing here", [], "Recent"));
         Assert.Equal("", ModelPicker.Provider("plain"));
+    }
+
+    [Fact]
+    public void The_grouped_picker_orders_favorites_presets_recent_then_providers_and_hides_recent_while_searching()
+    {
+        PickerModel M(string modelRef, string provider, string type, bool? reasoning = true, double? costIn = 1, double? costOut = 2) =>
+            new(modelRef, modelRef[(provider.Length + 1)..], provider, provider, type, costIn, costOut, null, reasoning);
+        var models = new[]
+        {
+            M("opencode-go/deepseek-v4-flash", "opencode-go", "chat"),
+            M("opencode-go/glm-5.2", "opencode-go", "chat"),
+            M("openai/gpt-5", "openai", "chat"),
+            M("openai/text-embedding-3-small", "openai", "embedding", reasoning: false),
+            M("anthropic/claude-sonnet-4.5", "anthropic", "chat", costIn: null, costOut: null),
+        };
+        var presets = new[] { new PickerPreset("chat-flash", "opencode-go/deepseek-v4-flash", "high") };
+        var all = ModelPicker.GroupsDetailed(models, "", ["anthropic/claude-sonnet-4.5"], presets,
+            ["openai/gpt-5", "opencode-go/glm-5.2", "anthropic/claude-sonnet-4.5"], [], "Favorites", "Presets", "Recent");
+        Assert.Equal(["favorites", "presets", "recent", "provider", "provider", "provider"], all.Select(group => group.Kind));
+        Assert.True(all[0].ShowProvider);
+        Assert.Equal(["chat-flash"], all[1].Presets.Select(preset => preset.Name));
+        Assert.True(all.Skip(3).All(group => !group.ShowProvider), "inside a provider group the row carries no provider name");
+        Assert.Equal(["anthropic", "openai", "opencode-go"], all.Skip(3).Select(group => group.ProviderId).OrderBy(id => id, StringComparer.OrdinalIgnoreCase));
+
+        var searched = ModelPicker.GroupsDetailed(models, "deepseek", [], presets, ["openai/gpt-5"], [], "Favorites", "Presets", "Recent");
+        Assert.DoesNotContain(searched, group => group.Kind == "recent");
+        Assert.Equal(["opencode-go/deepseek-v4-flash"], searched.SelectMany(group => group.Models).Select(model => model.Ref));
+
+        var folded = ModelPicker.GroupsDetailed(models, "", [], [], [], ["openai"], "Favorites", "Presets", "Recent");
+        var openai = folded.Single(group => group.ProviderId == "openai");
+        Assert.True(openai.Collapsed);
+        Assert.Empty(openai.Models);
+        Assert.Equal(2, openai.TotalCount);
+    }
+
+    [Fact]
+    public void Model_family_logos_and_brand_colours_follow_the_model_not_the_gateway()
+    {
+        Assert.Equal("deepseek", ProviderLogos.FamilyForModel("opencode-go/deepseek-v4-flash"));
+        Assert.Equal("claude-agent", ProviderLogos.FamilyForModel("anthropic/claude-sonnet-4.5"));
+        Assert.Equal("google-g", ProviderLogos.FamilyForModel("google/gemini-2.5-flash"));
+        Assert.Equal("openai", ProviderLogos.FamilyForModel("openai/gpt-5"));
+        Assert.Equal("openai", ProviderLogos.FamilyForModel("openai/text-embedding-3-small"));
+        Assert.Equal("zai", ProviderLogos.FamilyForModel("zai/glm-5.2"));
+        Assert.Equal("meta", ProviderLogos.FamilyForModel("groq/llama-3.3-70b"));
+        Assert.Equal("anthropic", ProviderLogos.FamilyForModel("anthropic/some-other-model"));
+        Assert.Equal("", ProviderLogos.FamilyForModel("acme/thing-1"));
+        Assert.Equal("#4D6BFE", ProviderLogos.BrandColor("deepseek"));
+        Assert.Equal("#D97757", ProviderLogos.BrandColor("claude-agent"));
+        Assert.Equal("#4285F4", ProviderLogos.BrandColor("google-g"));
+        Assert.Equal("#181818", ProviderLogos.BrandColor("anthropic"));
+        Assert.Equal("google-g", ProviderLogos.ProviderLogo("google"));
+        Assert.Equal(["", "none", "minimal", "low", "medium", "high", "xhigh", "max"], ChatEfforts.All);
+    }
+
+    [Fact]
+    public void Layout_keeps_favorite_models_and_per_model_efforts()
+    {
+        var state = new WorkspaceLayoutState
+        {
+            FavoriteModels = ["openai/gpt-5", "opencode-go/deepseek-v4-flash"],
+            ModelEfforts = new Dictionary<string, string> { ["openai/gpt-5"] = "high", ["bad/ref"] = "bogus" },
+        };
+        var back = WorkspaceLayoutState.FromJson(System.Text.Json.Nodes.JsonNode.Parse(state.ToJson().ToJsonString()));
+        Assert.Equal(["openai/gpt-5", "opencode-go/deepseek-v4-flash"], back.FavoriteModels);
+        Assert.Equal("high", back.ModelEfforts["openai/gpt-5"]);
+        Assert.False(back.ModelEfforts.ContainsKey("bad/ref"), "an effort outside REASONING_EFFORTS is dropped, not kept");
     }
 }
 

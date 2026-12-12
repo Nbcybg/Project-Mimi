@@ -74,6 +74,43 @@ Hub → **Node & Tools** → **+ นำเข้า OpenAPI**
 - operation ที่นำเข้าเป็นเนื้อหาจากบุคคลที่สาม (untrusted) จึงใช้ร่วมกับ agent ที่มี shell ไม่ได้ และเพิ่ม trigger ไม่ได้
 - สูงสุด 50 imported connectors / 200 operations ต่อ connector; ไม่ได้สร้าง pagination / rate limit / trigger ให้จาก spec
 
+## ผู้ให้บริการโมเดล: การ์ด 3 กลุ่มและหลายคีย์
+
+หน้า **ตั้งค่า → ผู้ให้บริการโมเดล** แสดงผู้ให้บริการเป็นการ์ด แบ่งเป็น 3 กลุ่ม:
+
+- **API Key (Pay as you go)** — Anthropic, OpenAI, Google, Azure, Amazon Bedrock, xAI, DeepSeek, Groq, OpenRouter ฯลฯ (31 เจ้า) ใส่ API key ของเจ้าตัวนั้น แล้ว Mimi จะดึงรายชื่อโมเดลให้
+- **แบบรายเดือน (Plan)** — Claude Agent, ChatGPT, GitHub Copilot, OpenCode Go และ Google AI Ultra (Antigravity) ใช้โควตาของแพ็กเกจที่คุณจ่ายอยู่ (ดูแต่ละหัวข้อด้านล่าง)
+- **Local** — Ollama, LM Studio และ vLLM บนเครื่องที่รัน Mimi ไม่ต้องใช้ API key
+
+กดการ์ดเพื่อกางดูรายการที่เชื่อมต่อไว้ · ปุ่ม **เพิ่ม key** (หรือ **เชื่อมต่อ** สำหรับคีย์แรก) เปิดฟอร์มเดิมที่กรอกผู้ให้บริการนั้นไว้ให้แล้ว
+
+**หลายคีย์ของผู้ให้บริการเดียวกัน:** เพิ่ม key ที่สองได้ เช่น OpenAI จะกลายเป็นรายการแยก `openai` และ `openai-2` (คีย์ที่สามคือ `openai-3`) แต่ละรายการมีคีย์และรายชื่อโมเดลของตัวเอง เลือกโมเดลเป็น `openai-2/<โมเดล>` ได้เลย · แก้ไข / ดึงโมเดลใหม่ / ลบ ทำทีละรายการ ไม่กระทบเพื่อน
+
+ข้อยกเว้นสองเจ้าในกลุ่ม API Key:
+
+- **Microsoft Azure** ต้องใส่ **ชื่อ resource** (ส่วน `<name>` ใน `https://<name>.openai.azure.com`) ด้วย · โมเดลที่เรียกได้คือ deployment ที่สร้างไว้ใน Azure ของคุณเอง ใส่ชื่อ deployment ในช่องโมเดลได้ถ้าระบบอ่านรายการให้ไม่ครบ
+- **Amazon Bedrock** ไม่ใช้ API key ตรง ๆ: ใส่ **AWS profile** (ชื่อใน `~/.aws/credentials` บนเครื่องที่รัน Mimi เว้นว่าง = ใช้ค่าเริ่มต้น) และ **region** (ค่าเริ่มต้น `us-east-1`) แล้ว Mimi จะใช้ credential chain ของ AWS ให้ (หรือใส่ bearer token ในช่อง API key ถ้ามี)
+
+### GitHub Copilot แบบรายเดือน
+
+1. การ์ด **GitHub Copilot → เชื่อมต่อ** แล้วกด **เชื่อมต่อ GitHub Copilot**
+2. เปิดหน้า GitHub ที่ Mimi ให้ แล้วกรอกรหัสอุปกรณ์ที่ขึ้นบนหน้าจอให้เสร็จ และกดอนุญาต
+3. Mimi จะแลกเปลี่ยนบัญชี GitHub ของคุณเป็นโทเค็น Copilot และดึงรายชื่อโมเดลของบัญชีให้ทันที (โทเค็นเก็บในไฟล์ `copilot-plan.json` ในเครื่องนี้เท่านั้น ไม่ถูก sync และไม่เก็บในไฟล์ผู้ให้บริการ)
+
+ใช้ได้เมื่อ Mimi รันบนเครื่องของคุณเองเท่านั้น (เซิร์ฟเวอร์สาธารณะจะถูกปฏิเสธเหมือน ChatGPT plan) และบัญชีต้องมี Copilot อยู่จริง
+
+### OpenCode Go
+
+OpenCode Go เป็นแพ็กเกจรายเดือนของ OpenCode: สมัครที่ [opencode.ai/console/go](https://opencode.ai/console/go) แล้วนำ API key ที่ได้มาวางในการ์ด **OpenCode Go** (เพิ่ม key ที่สองได้เหมือนผู้ให้บริการอื่น)
+
+### Google AI Ultra (Antigravity)
+
+Google AI Ultra เชื่อมต่อผ่าน **Antigravity CLI** ของ Google เอง ไม่ได้ล็อกอิน Google ผ่าน Mimi โดยตรง (Google จำกัดการล็อกอินแบบนั้นไว้เฉพาะแอปที่ขึ้นทะเบียนไว้):
+
+1. ติดตั้ง Antigravity CLI บนเครื่องที่รัน Mimi จาก [antigravity.google/docs/cli/install](https://antigravity.google/docs/cli/install) (ถ้าไม่อยู่ใน PATH ตั้ง `MIMI_ANTIGRAVITY_PATH` ชี้ไปที่ไฟล์ `agy`)
+2. ล็อกอินบัญชี Google ส่วนตัวที่มี AI Ultra ข้างในโปรแกรมด้วยคำสั่ง `agy acp --login` ครั้งเดียวในเทอร์มินัลของเครื่องนั้น
+3. การ์ด **Google AI Ultra (Antigravity) → ติดตั้งและเชื่อมต่อ** แล้วเลือกโมเดล `antigravity/<โมเดล>` ให้ agent
+
 ## ใช้ Claude แบบรายเดือนแทน API key (ทางเลือกที่มีความเสี่ยง)
 
 **แนะนำ API key เป็นทางหลักเสมอ** — ใช้ได้กับผู้ให้บริการทุกเจ้า เงื่อนไขชัดเจน และแยกบัญชีได้
@@ -114,11 +151,13 @@ Hub → **Node & Tools** → **+ นำเข้า OpenAPI**
 ข้อจำกัด: ถ้ารอบนั้นเรียกเครื่องมือไปแล้ว Mimi จะไม่สลับและไม่รันซ้ำ (กันผลข้างเคียงซ้ำ) · โมเดลแบบ CLI/Claude plan ไม่สลับกลางรอบ ·
 การสลับอาจเสีย prompt cache และโมเดลใหม่อาจมี context window เล็กกว่า
 
-## ใช้โมเดลในเครื่อง (Ollama / LM Studio)
+## ใช้โมเดลในเครื่อง (Ollama / LM Studio / vLLM)
 
-เปิด Ollama หรือ LM Studio (เปิด local server) บน**เครื่องที่รัน Mimi** แล้วไปที่ ตั้งค่า → ผู้ให้บริการโมเดล →
-"โมเดลในเครื่อง" กด **เชื่อมต่อ** (ตัวช่วยตั้งค่าครั้งแรกของแอป Windows ก็เสนอให้เอง) ไม่ต้องมี API key
+เปิด Ollama, LM Studio หรือ vLLM (เปิด local server) บน**เครื่องที่รัน Mimi** แล้วไปที่ ตั้งค่า → ผู้ให้บริการโมเดล →
+กลุ่ม **Local** กด **เชื่อมต่อ** (ตัวช่วยตั้งค่าครั้งแรกของแอป Windows ก็เสนอให้เอง) ไม่ต้องมี API key
 Mimi บนโฮสต์ (Railway ฯลฯ) มองไม่เห็นโมเดลบนคอมของคุณ
+
+vLLM ถูกตรวจหาที่ `http://127.0.0.1:8000/v1` เป็นค่าเริ่มต้น (เปลี่ยนได้ด้วย `MIMI_VLLM_URL`) · รายการโมเดลของ vLLM ไม่บอกว่าโมเดลไหนใช้เครื่องมือ (tools) ได้ Mimi จึงเริ่มทุกโมเดลของ vLLM ไว้แบบปิด tools
 
 **ขนาด context:** Mimi อ่านค่าจากเซิร์ฟเวอร์ (`num_ctx` / `loaded_context_length` / `OLLAMA_CONTEXT_LENGTH`)
 ถ้าไม่มีค่าให้อ่าน จะวางแผนไว้ไม่เกิน 32,768 โทเคน ถ้า Ollama ของคุณตั้งไว้เล็กกว่านั้น มันจะตัดต้นบทสนทนาทิ้งเงียบ ๆ
@@ -127,7 +166,8 @@ Mimi บนโฮสต์ (Railway ฯลฯ) มองไม่เห็นโ
 ## ใช้ CLI เป็นโมเดลของ agent (ACP)
 
 CLI ที่พูด [Agent Client Protocol](https://agentclientprotocol.com) ใช้เป็นโมเดลได้ ได้แก่ Claude Agent, Codex,
-Gemini CLI, opencode, Qwen Code, GitHub Copilot CLI และ goose (ยังไม่ได้ลองกับ CLI ตัวจริง ทดสอบกับตัวจำลองเท่านั้น)
+Gemini CLI, opencode, Qwen Code, GitHub Copilot CLI, goose และ Antigravity (`agy acp` ของ Google สำหรับ AI Ultra)
+(ยังไม่ได้ลองกับ CLI ตัวจริง ทดสอบกับตัวจำลองเท่านั้น)
 
 1. ตั้งค่า → ผู้ให้บริการโมเดล → "CLI ที่ใช้เป็นโมเดล" แล้วกด **ติดตั้งผ่าน Mimi** (ดาวน์โหลดจาก npm เวอร์ชันที่กำหนดไว้
    และต้องมี Node.js + npm ในเครื่อง) หรือติดตั้งเอง / ตั้ง `MIMI_*_PATH` (goose ต้องติดตั้งเอง)

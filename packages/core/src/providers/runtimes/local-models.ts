@@ -1,7 +1,7 @@
 import type { ModelDef } from '../settings.ts';
 
 /**
- * Model servers on this machine (Ollama, LM Studio): asked on their usual addresses, with a
+ * Model servers on this machine (Ollama, LM Studio, vLLM): asked on their usual addresses, with a
  * short timeout. "This machine" is the one the core runs on, so a hosted core finds nothing.
  */
 
@@ -16,7 +16,7 @@ export interface LocalModel {
 }
 
 export interface LocalServer {
-  id: 'ollama' | 'lmstudio';
+  id: 'ollama' | 'lmstudio' | 'vllm';
   name: string;
   /** The OpenAI-compatible base URL, ending in `/v1`. */
   baseURL: string;
@@ -62,6 +62,16 @@ export function ollamaRoot(env: NodeJS.ProcessEnv): string {
 export function lmStudioRoot(env: NodeJS.ProcessEnv): string {
   const raw = env.MIMI_LMSTUDIO_URL?.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
   return raw && /^https?:\/\//i.test(raw) ? raw : 'http://127.0.0.1:1234';
+}
+
+/**
+ * The vLLM OpenAI-compatible base URL. `MIMI_VLLM_URL` may name the server root or the
+ * `/v1` base itself; either way the result ends in `/v1`, its default port included.
+ */
+export function vllmRoot(env: NodeJS.ProcessEnv): string {
+  const raw = env.MIMI_VLLM_URL?.trim().replace(/\/+$/, '');
+  if (!raw || !/^https?:\/\//i.test(raw)) return 'http://127.0.0.1:8000/v1';
+  return raw.endsWith('/v1') ? raw : `${raw}/v1`;
 }
 
 async function getJson(options: DetectOptions, url: string, body?: unknown): Promise<unknown> {
@@ -144,13 +154,46 @@ async function detectLmStudio(options: DetectOptions): Promise<LocalServer> {
   return server;
 }
 
+interface VllmModel {
+  id?: string;
+}
+
+async function detectVLLM(options: DetectOptions): Promise<LocalServer> {
+  const baseURL = vllmRoot(options.env ?? process.env);
+  const server: LocalServer = { id: 'vllm', name: 'vLLM', baseURL, running: false, models: [] };
+  const root = baseURL.replace(/\/v1$/, '');
+  // `/health` answers a bare 200 with no JSON body, so it is checked by status, not parsed.
+  let healthy = false;
+  try {
+    const response = await (options.fetchFn ?? fetch)(`${root}/health`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    });
+    healthy = response.ok;
+  } catch {
+    return server;
+  }
+  if (!healthy) return server;
+  const listed = (await getJson(options, `${baseURL}/models`)) as { data?: VllmModel[] } | null;
+  if (!listed || !Array.isArray(listed.data)) return server;
+  server.running = true;
+  // vLLM's list carries no capability or window information, so its models start with
+  // tools disabled (the safe assumption) and no planned window beyond the default cap.
+  server.models = listed.data
+    .filter((model) => model.id && !/embed/i.test(model.id))
+    .map((model) => ({ id: model.id!, tools: false }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return server;
+}
+
 /** Where this server is looked for. */
 export function localBaseURL(id: LocalServer['id'], env: NodeJS.ProcessEnv): string {
+  if (id === 'vllm') return vllmRoot(env);
   return `${id === 'ollama' ? ollamaRoot(env) : lmStudioRoot(env)}/v1`;
 }
 
 export function detectLocalServers(options: DetectOptions = {}): Promise<LocalServer[]> {
-  return Promise.all([detectOllama(options), detectLmStudio(options)]);
+  return Promise.all([detectOllama(options), detectLmStudio(options), detectVLLM(options)]);
 }
 
 /** The provider file entry for a detected server's models. */

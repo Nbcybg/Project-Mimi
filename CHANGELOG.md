@@ -1,7 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 - 2026-12-12
 
+- **Providers: cards in three groups, several keys per provider, and three new ways in.** The settings screen
+  (web and Windows) now shows curated provider cards — API Key (pay as you go), monthly plans, and Local — each
+  with its logo shipped in the app (devicons; offline). A second key is its own provider (`openai`, `openai-2`, …)
+  defined by its catalog entry, so models pick as `openai-2/<model>`. Azure takes its resource name, Amazon
+  Bedrock an AWS profile + region (the AWS credential chain, not a plain key). New: GitHub Copilot by device-flow
+  sign-in, OpenCode Go with a console API key, Google AI Ultra through the Antigravity CLI (`agy acp`), and vLLM
+  detected as a local server at `127.0.0.1:8000`.
 - **Server in Docker: plan files live in the user folder.** `MIMI_PLAN_DIR` is `/app/user/plan` in the image. Without
   it the core aimed at root's home folder, which its user cannot write and which does not survive a new deploy.
 

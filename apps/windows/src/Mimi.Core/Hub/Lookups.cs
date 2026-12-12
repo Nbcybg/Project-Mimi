@@ -72,6 +72,36 @@ public sealed class Lookups
             .ToList();
     }
 
+    /// <summary>The connected models with type/price/reasoning from the settings view, for the grouped picker.</summary>
+    public IReadOnlyList<Mimi.Core.Desktop.PickerModel> PickerModels()
+    {
+        if (Settings.ValueKind != JsonValueKind.Object) return [];
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in Settings.A("providers")) names[provider.S("id")] = provider.S("name").Length > 0 ? provider.S("name") : provider.S("id");
+        static double? Num(JsonElement item, string path) => item.At(path).ValueKind == JsonValueKind.Number && item.At(path).TryGetDouble(out var value) ? value : null;
+        return Settings.A("models").Select(model =>
+        {
+            var modelRef = model.S("ref");
+            var provider = Mimi.Core.Desktop.ModelPicker.Provider(modelRef);
+            // The row shows the bare model name (settings labels carry badges/prices after it).
+            var name = provider.Length > 0 ? modelRef[(provider.Length + 1)..] : modelRef;
+            return new Mimi.Core.Desktop.PickerModel(
+                modelRef, name.Length > 0 ? name : modelRef, provider,
+                names.TryGetValue(provider, out var shown) ? shown : provider,
+                model.S("type").Length > 0 ? model.S("type") : "—",
+                model.B("costUnknown") ? null : Num(model, "cost.input"),
+                model.B("costUnknown") ? null : Num(model, "cost.output"),
+                model.B("costUnknown") ? null : Num(model, "cost.cacheRead"),
+                model.At("reasoning").ValueKind is JsonValueKind.True or JsonValueKind.False ? model.B("reasoning") : null);
+        }).ToList();
+    }
+
+    /// <summary>The model presets (name → model ref + its locked effort), for the picker's Preset section.</summary>
+    public IReadOnlyList<Mimi.Core.Desktop.PickerPreset> PickerPresets() =>
+        Settings.ValueKind != JsonValueKind.Object ? [] :
+        Settings.A("presets").Select(preset => new Mimi.Core.Desktop.PickerPreset(
+            preset.S("name"), preset.S("model"), preset.S("reasoning").Length > 0 ? preset.S("reasoning") : null)).ToList();
+
     private readonly Dictionary<string, bool> reasoning = new(StringComparer.Ordinal);
 
     /// <summary>Whether a model has a reasoning mode (<c>provider/model</c>); null when the catalog does not say, and for "" the core's default model.</summary>

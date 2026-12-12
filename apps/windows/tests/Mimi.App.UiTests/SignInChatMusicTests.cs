@@ -20,6 +20,25 @@ public sealed class CoreFactAttribute : FactAttribute
     }
 }
 
+/// <summary>Skips unless the local core was given <b>and</b> seeded model data is promised
+/// (<c>MIMI_UI_TEST_MODEL_DATA=1</c>: the core has a connected provider/model and usage
+/// history). Model-picker tests must not wait on, or fail for, whatever a bare core holds;
+/// with the gate unset they skip at discovery instead of timing out inside the test.</summary>
+public sealed class SeededModelDataFactAttribute : FactAttribute
+{
+    public SeededModelDataFactAttribute()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MIMI_UI_TEST_CORE")) || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MIMI_UI_TEST_TOKEN")))
+        {
+            Skip = "set MIMI_UI_TEST_CORE and MIMI_UI_TEST_TOKEN (a core on this computer with a test agent; apps/windows/README.md)";
+        }
+        else if (Environment.GetEnvironmentVariable("MIMI_UI_TEST_MODEL_DATA") != "1")
+        {
+            Skip = "set MIMI_UI_TEST_MODEL_DATA=1 only when the test core has a connected model/provider and usage history to exercise";
+        }
+    }
+}
+
 /// <summary>Skips a test that needs a local core and Firefox when either is missing.</summary>
 public sealed class FirefoxFactAttribute : FactAttribute
 {

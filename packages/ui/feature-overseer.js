@@ -74,7 +74,7 @@
     const select = M().modelSelect(view.model || '', null, 'chat');
     select.disabled = connected.length === 0;
     // With no saved model yet, start on the first real option so Save is usable.
-    if (!select.value && select.options.length > 0) select.selectedIndex = 0;
+    if (!select.value && select._firstValue) select.value = select._firstValue();
     const save = button('btn pri', 'บันทึกโมเดล', () => {
       if (!select.value) return M().toast('เลือกโมเดลก่อน', null, true);
       M().ui.overseerDirty = false;

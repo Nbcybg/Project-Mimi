@@ -289,6 +289,11 @@ public sealed partial class CatalogTests
         Assert.Contains("lab/pro", saved);
         Assert.Equal("model-usage", Catalog.ModelUsage.Reply);
         Assert.Contains(Catalog.HubTabs, tab => tab.Key == "models" && tab.Lists.Any(list => list.Key == "model-usage"));
+        // The history is window-filtered on the server and carries the detail fields the popup shows.
+        Assert.Contains("sinceHours", Catalog.ModelUsage.Load!);
+        Assert.Contains(Catalog.ModelUsage.Fields!, field => field.Path == "ttftMs");
+        Assert.Contains(Catalog.ModelUsage.Fields!, field => field.Path == "headers.accept");
+        Assert.Contains(Catalog.ModelUsage.Fields!, field => field.Path == "httpStatus");
         Loc.Set(Loc.DefaultLanguage);
     }
 

@@ -325,6 +325,17 @@ test('a model that goes silent mid-answer is cut with E-TIMEOUT instead of holdi
     assert.equal(finish.errorCode, 'E-TIMEOUT');
     assert.ok(Date.now() - started < 5000);
     assert.equal(runRow(harness.db).status, 'error');
+    // The timed-out call reached the provider, so it is logged once as a fail — not a
+    // user cancel (our own stall abort looks like one) and not missing entirely.
+    const logged = harness.db.prepare('SELECT outcome, http_status, stop_reason, ttft_ms FROM usage_log').all() as Array<{
+      outcome: string; http_status: number | null; stop_reason: string | null; ttft_ms: number | null;
+    }>;
+    assert.equal(logged.length, 1, 'exactly one usage row for the stalled call');
+    assert.deepEqual(
+      { outcome: logged[0]!.outcome, httpStatus: logged[0]!.http_status, stopReason: logged[0]!.stop_reason },
+      { outcome: 'fail', httpStatus: null, stopReason: 'timeout' },
+    );
+    assert.ok(logged[0]!.ttft_ms !== null, 'the first chunk arrived before the stall, so TTFT is recorded');
   } finally {
     if (before === undefined) delete process.env.MIMI_MODEL_STALL_SECONDS;
     else process.env.MIMI_MODEL_STALL_SECONDS = before;
@@ -343,6 +354,9 @@ test('stop still ends a run as aborted, not as a timeout', async () => {
   });
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 150);
-  const events = await collect(runAgent(makeHarness(model).deps, { agent: makeAgent(), userText: 'hi', signal: controller.signal }));
+  const harness = makeHarness(model);
+  const events = await collect(runAgent(harness.deps, { agent: makeAgent(), userText: 'hi', signal: controller.signal }));
   assert.equal(eventsOf(events, 'run-finish')[0]!.reason, 'aborted');
+  const logged = harness.db.prepare('SELECT outcome FROM usage_log').all() as Array<{ outcome: string }>;
+  assert.deepEqual(logged.map((row) => row.outcome), ['cancel'], 'a user stop is one cancel row, never a fail or a duplicate');
 });

@@ -57,7 +57,7 @@
   // PC opening the same chat look the same. The pattern also covers pictures/backgrounds.
   const CHAT_PREF_KEY = /^mimi\.chat\.-?\d+\.(textSize|bubbles|character|theme|background|backgroundRules)$/;
   // Node presets (Hub → Node) are shared too, one key each (feature-tools.js).
-  const synced = (key) => SYNCED_KEYS.has(key) || CHAT_PREF_KEY.test(key) || /^mimi\.(view|bubbles|character|nodePreset)\./.test(key);
+  const synced = (key) => SYNCED_KEYS.has(key) || CHAT_PREF_KEY.test(key) || /^mimi\.(view|bubbles|character|nodePreset|modelPick)\./.test(key);
   const store = {
     get(key) {
       try {
@@ -4566,8 +4566,25 @@
     ],
   ];
   const CAPABILITIES = CAPABILITY_GROUPS.flatMap(([, items]) => items);
-  /** A model picker: presets from the model pool first, then the models that fit this input / output. */
-  function modelSelect(current, emptyLabel, capability, withPresets = true) {
+  /** A model picker: the grouped dropdown (feature-models.js) — favorites/presets/recent/providers.
+   *  It returns an element with a `.value` like the old <select>, so every form keeps reading it the same way. */
+  function modelSelect(current, emptyLabel, capability, withPresets = true, extraChoices = [], pickerOpts = {}) {
+    const hook = window.MimiHooks?.models;
+    if (hook?.createPicker) {
+      const picker = hook.createPicker({
+        current: current || '',
+        emptyLabel,
+        withPresets,
+        extraChoices,
+        defaultFirst: pickerOpts.defaultFirst,
+        fits: (model) => fitsCapability(model, capability),
+      });
+      // The picker's actual starting value is the baseline for "did the user change it?":
+      // a form that auto-selects the first option (no empty choice) must not report that
+      // auto-selection as a change when the user merely saves the page as opened.
+      picker.dataset.initial = picker.value || '';
+      return picker;
+    }
     const select = el('select');
     const view = state.settings || { models: [], presets: [] };
     const add = (value, text) => {
@@ -4897,7 +4914,7 @@
     // One save for the button and for the automatic save after typing stops.
     const save = (quiet = false) => {
         const chosen = {};
-        for (const select of models.querySelectorAll('select')) if (select.value) chosen[select.dataset.capability] = select.value;
+        for (const select of models.querySelectorAll('select, [data-modelpick]')) if (select.value) chosen[select.dataset.capability] = select.value;
         if (!quiet) flash('กำลังบันทึก…');
         const charHook = window.MimiHooks && window.MimiHooks.character;
         const character = (charHook && charHook.form && charHook.form()) || {};
@@ -5139,10 +5156,27 @@
       provider.append(option);
     }
     provider.value = startProvider;
-    const model = el('select');
+    const modelsHook = window.MimiHooks?.models;
+    const model = modelsHook?.createPicker
+      ? modelsHook.createPicker({
+          current: source ? source.model : '',
+          emptyLabel: null,
+          withPresets: false,
+          fits: (entry) => providerOf(entry.ref) === provider.value,
+        })
+      : el('select');
     const fillModels = () => {
-      model.replaceChildren();
       const choices = view.models.filter((entry) => providerOf(entry.ref) === provider.value);
+      if (modelsHook?.createPicker) {
+        // The picker reads the provider live through `fits`; keep its value inside this provider when it drifts out.
+        if (source && providerOf(source.model) === provider.value && !choices.some((entry) => entry.ref === source.model)) {
+          model.value = choices.length ? choices[0].ref : source.model;
+        } else if (!choices.some((entry) => entry.ref === model.value)) {
+          model.value = choices.length ? choices[0].ref : '';
+        }
+        return;
+      }
+      model.replaceChildren();
       if (source && providerOf(source.model) === provider.value && !choices.some((entry) => entry.ref === source.model)) {
         const option = el('option', '', `${source.model} (ไม่อยู่ในรายการแล้ว)`);
         option.value = source.model;
@@ -5246,35 +5280,50 @@
       button('btn pri', '+ เพิ่ม preset', () => presetEditor(null)),
       ...Kit.ioButtons({ onImport: importPresets, onExport: view.presets.length ? exportPresets : null }),
     ]));
-    const table = el('div', 'mtable');
+    const modelsHook = window.MimiHooks?.models;
+    const table = el('div', 'mtable mp-presets');
     const head = el('div', 'hd');
-    for (const label of ['ชื่อ', 'ผู้ให้บริการ', 'โมเดล', 'temp', 'top_p', 'top_k', 'max', 'effort', '']) head.append(el('span', label === 'ชื่อ' || label === 'ผู้ให้บริการ' || label === 'โมเดล' || !label ? '' : 'num', label));
+    for (const label of ['', 'Preset', 'โมเดล', 'ผู้ให้บริการ', 'พารามิเตอร์ที่ปรับแต่ง']) head.append(el('span', '', label));
     table.append(head);
     for (const entry of view.presets) {
       const row = el('div', 'row');
       row.onclick = (event) => {
         if (!event.target.closest('button')) presetEditor(entry);
       };
-      const nameCell = el('span', 'nm', entry.name);
+      row.append(modelsHook?.familyTileForRef ? modelsHook.familyTileForRef(entry.model, 'base') : el('span', ''));
+      const nameCell = el('span', 'nm pname', entry.name);
       const extras = ['minTokens', 'presencePenalty', 'frequencyPenalty', 'repetitionPenalty'].filter((key) => entry[key] !== undefined);
       if (extras.length > 0) nameCell.title = extras.map((key) => `${key}: ${entry[key]}`).join('\n');
-      row.append(nameCell, el('span', 'prov', providerName(providerOf(entry.model))));
+      row.append(nameCell);
       const modelCell = el('span', 'mono', entry.model.slice(entry.model.indexOf('/') + 1));
       modelCell.title = entry.model;
-      row.append(modelCell);
-      for (const key of ['temperature', 'topP', 'topK', 'maxOutputTokens', 'reasoning']) {
-        const value = entry[key];
-        row.append(el('span', `num${value === undefined ? ' def' : ''}`, value === undefined ? 'ค่าเริ่มต้น' : String(value)));
+      row.append(modelCell, el('span', 'prov', providerName(providerOf(entry.model))));
+      const params = el('span', 'mp-params');
+      const chips = modelsHook?.paramChips ? modelsHook.paramChips(entry) : [];
+      if (chips.length > 0) {
+        for (const [key, value] of chips) {
+          const chip = el('span', 'mp-param', `${key} `);
+          chip.append(el('b', '', String(value)));
+          params.append(chip);
+        }
+      } else {
+        params.append(el('span', 'muted', 'ค่าเริ่มต้นของโมเดล'));
       }
-      const acts = el('span', 'acts');
-      acts.append(button('btn ghost sm', 'แก้ไข', () => presetEditor(entry)), button('btn danger sm', 'ลบ', () => deletePreset(entry)));
-      row.append(acts);
+      row.append(params);
+      // No inline actions column: clicking the row opens the editor (which carries delete/copy),
+      // so the parameter chips get the width the mockup gives them.
       table.append(row);
     }
     const panel = el('div', 'panel');
     panel.append(table);
     if (view.presets.length === 0) panel.append(el('div', 'empty mk-empty', 'ยังไม่มี preset — กด "+ เพิ่ม preset" เพื่อสร้างชุดแรก (เช่น "creative" = โมเดลเดิมแต่ temperature สูง)'));
     wrap.append(panel);
+    // Model-usage history (feature-models.js): window/status/search filters, click a row for the detail popup.
+    if (window.MimiHooks?.models?.renderUsage) {
+      const usagePanel = el('div', 'panel');
+      window.MimiHooks.models.renderUsage(usagePanel);
+      wrap.append(usagePanel);
+    }
     if (view.models.length === 0) wrap.append(el('p', 'hint', 'ยังไม่มีโมเดลให้เลือก: เชื่อมต่อผู้ให้บริการที่หน้า "ตั้งค่า" ก่อน'));
     // ราคาต่อโมเดล (§7.4/§7.5): ผู้ใช้กรอกเองชนะทุกแหล่ง เก็บในค่าตั้งค่า `ui` ของผู้ใช้
     // (ซิงก์ข้ามอุปกรณ์ผ่าน core ไม่ได้อยู่ใน repo) เว้นว่าง = ใช้ราคาจาก API ผู้ให้บริการ
@@ -6158,6 +6207,12 @@
                       : 'ใช้โมเดลหลัก — ไม่ประหยัด'
                     : 'ให้ core อ่านเอง',
             key,
+            true,
+            [],
+            // The main-model field has no empty choice, but it must not silently adopt the
+            // first model when the page is merely saved — unlike the Overseer screen, which
+            // deliberately starts on the first option (feature-overseer.js sets it itself).
+            key === 'model' ? { defaultFirst: false } : {},
           );
           select.dataset.default = key;
           defaults.append(labelled(label, select));
@@ -6265,7 +6320,7 @@
         for (const field of googleKeys) if (field.value.trim()) keys[field.dataset.key] = field.value.trim();
         if (Object.keys(keys).length) change.keys = keys;
         const chosen = {};
-        for (const select of defaults.querySelectorAll('select')) if (select.value !== select.dataset.initial) chosen[select.dataset.default] = select.value;
+        for (const select of defaults.querySelectorAll('select, [data-modelpick]')) if (select.value !== select.dataset.initial) chosen[select.dataset.default] = select.value;
         if (Object.keys(chosen).length) change.defaults = chosen;
         const session = {};
         if (idleField.value !== String(view.sessionIdleMinutes)) session.idleMinutes = Number(idleField.value) || 0;
@@ -6892,6 +6947,11 @@
       case 'provider-auth-url':
         window.MimiHooks?.providers?.onMessage(message);
         break;
+      case 'runtimes':
+        // Local servers / agent CLIs for the providers screen's Plan and Local cards.
+        state.runtimes = message;
+        window.MimiHooks?.providers?.onMessage(message);
+        break;
       case 'settings': {
         const same = repeated('settings', message.settings);
         state.settings = message.settings;
@@ -6951,6 +7011,10 @@
         }
         if (state.view === 'hub' && !same && !ui.skillDirty && !ui.presetDirty && !ui.toolDirty && !ui.triggerDirty && !ui.workflowDirty) rerender(renderHub);
         bootstrap();
+        break;
+      }
+      case 'model-usage': {
+        window.MimiHooks?.models?.onUsage?.(message);
         break;
       }
       case 'skills': {
@@ -7094,7 +7158,19 @@
         // A chat that could not be opened must not keep later histories off the screen.
         if (openingChatId !== null && (message.chatId === undefined || message.chatId === openingChatId)) openingChatId = null;
         const code = message.code || 'E-INTERNAL';
-        toast(`ผิดพลาด [${code}]`, message.message, true);
+        // A failed provider connection gets its own Thai headline; the core's technical
+        // detail (and its E-… code) stays attached, untranslated, for diagnosis.
+        const connecting = [
+          'provider-connect',
+          'provider-update',
+          'local-connect',
+          'runtime-connect',
+          'runtime-install',
+          'chatgpt-plan-connect',
+          'copilot-plan-connect',
+        ].includes(message.requestType);
+        const errorLabel = connecting ? 'เชื่อมต่อไม่สำเร็จ' : 'ผิดพลาด';
+        toast(`${errorLabel} [${code}]`, message.message, true);
         // Only the send that failed goes back into the composer; other chats keep their bubbles.
         const failed = message.clientId
           ? state.pendingEchoes.filter((pending) => pending.clientId === message.clientId)
@@ -7106,7 +7182,7 @@
           if (state.view === 'chat' && state.chat && message.chatId === state.chat.id) restoreEntries(entries, text);
         }
         if (state.view === 'chat' && state.chat && (message.chatId === undefined || message.chatId === state.chat.id)) {
-          add(el('div', 'note bad', `ผิดพลาด [${code}]: ${message.message}`));
+          add(el('div', 'note bad', `${errorLabel} [${code}]: ${message.message}`));
         }
         break;
       }

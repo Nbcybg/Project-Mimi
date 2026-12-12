@@ -240,6 +240,28 @@ test('settings over the socket: the fallback order is saved and the model audit 
     assert.ok(audit.rows.length >= 1, JSON.stringify(audit.rows));
     assert.ok(audit.rows.some((row) => row.model === 'mimi'), 'the answering model is in the audit');
     assert.ok(audit.rows.every((row) => row.costUsd >= 0));
+    const answered = audit.rows.find((row) => row.model === 'mimi') as any;
+    assert.equal(answered.outcome, 'success');
+    assert.equal(answered.httpStatus, 200);
+    assert.equal(typeof answered.durationMs, 'number');
+    assert.ok('ttftMs' in answered && (answered.ttftMs === null || typeof answered.ttftMs === 'number'));
+    assert.equal(answered.requestId.length > 0, true);
+    assert.equal(answered.sessionId.length > 0, true);
+    // The window filter is applied by the core, not by cutting a month down on the client:
+    // seed a genuinely old row, then prove the 1-hour window excludes it while 24h keeps it.
+    const threeHoursAgo = new Date(Date.now() - 3 * 3600_000).toISOString();
+    app.server.core.db
+      .prepare(
+        `INSERT INTO usage_log (trace_id, agent, capability, provider, model, input_tokens, output_tokens, cached_tokens, cost_usd, created_at)
+         VALUES ('ancient-trace', 'mimi', 'chat', 'lab', 'ancient-model', 10, 1, 0, 0, ?)`,
+      )
+      .run(threeHoursAgo);
+    const lastHour = await app.ask({ type: 'model-usage', limit: 50, sinceHours: 1 }, 'model-usage');
+    assert.ok(lastHour.rows.some((row) => row.model === 'mimi'));
+    assert.ok(!lastHour.rows.some((row) => row.model === 'ancient-model'), 'the 1-hour window excludes the seeded old row');
+    assert.ok(lastHour.rows.every((row) => new Date(row.createdAt).getTime() >= Date.now() - 3600_000 - 60_000));
+    const lastDay = await app.ask({ type: 'model-usage', limit: 50, sinceHours: 24 }, 'model-usage');
+    assert.ok(lastDay.rows.some((row) => row.model === 'ancient-model'), 'the 24-hour window still includes it');
   } finally {
     await app.stop();
   }

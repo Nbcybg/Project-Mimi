@@ -71,7 +71,9 @@ import { serveCalendarPush } from '../calendar/push.ts';
 import { serveAssetLinks } from './assetlinks.ts';
 import { CHATGPT_PLAN_ID, CHATGPT_PLAN_NPM } from '../providers/chatgpt-plan.ts';
 import { CLAUDE_SUBSCRIPTION_ID } from '../providers/claude-subscription.ts';
-import { type DiscoveredModel, discoverModels } from '../providers/discovery.ts';
+import { COPILOT_PLAN_API, COPILOT_PLAN_ID, COPILOT_PLAN_NPM } from '../providers/copilot-plan.ts';
+import { buildCuratedView, curatedForProvider } from '../providers/curated.ts';
+import { type DiscoveredModel, DiscoveryError, discoverModels } from '../providers/discovery.ts';
 import { adapterByProvider } from '../providers/runtimes/adapters.ts';
 import { queuedView, TurnQueueStore } from '../chat/turn-queue.ts';
 import type { ProviderDef } from '../providers/settings.ts';
@@ -265,7 +267,12 @@ export async function startServer(
         continue;
       }
       const result = await core.providerPricing.refresh(id, () =>
-        discoverModels({ npm: resolved.npm, baseURL: resolved.api, apiKey: core.registry.credentialFor(id) }),
+        discoverModels({
+          npm: resolved.npm,
+          baseURL: resolved.api,
+          apiKey: core.registry.credentialFor(id),
+          headers: core.registry.discoveryHeaders(id, resolved.api),
+        }),
       );
       if (!result.ok) console.warn(`provider-pricing: refresh of "${id}" failed (${result.error}); keeping cached prices`);
       else core.registry.reset();
@@ -849,21 +856,37 @@ export async function startServer(
       ...Object.keys(stored),
       ...Object.keys(appSettings.providers),
     ]);
+    const optionString = (id: string, key: string): string | undefined => {
+      const options = stored[id]?.def.options ?? appSettings.providers[id]?.def.options ?? core.settings.provider[id]?.options;
+      const value = options?.[key];
+      return typeof value === 'string' && value ? value : undefined;
+    };
+    const providerViews = [...shown].sort().map((id) => {
+      const provider = core.registry.describe(id);
+      const modelIds = stored[id]?.models ?? appSettings.providers[id]?.models ?? [];
+      const card = curatedForProvider(id, provider.canonical);
+      const azureResourceName = optionString(id, 'resourceName');
+      const awsProfile = optionString(id, 'profile');
+      const awsRegion = optionString(id, 'region');
+      return {
+        id,
+        name: provider.name,
+        baseURL: provider.api ?? null,
+        connected: hasKey(id),
+        custom: provider.canonical ? false : !inCatalog.has(id),
+        models: available.find((entry) => entry.id === id)?.models.length ?? modelIds.length,
+        modelIds,
+        ...(provider.canonical ? { canonical: provider.canonical } : {}),
+        ...(card ? { category: card.category, logoId: card.id } : {}),
+        ...(azureResourceName ? { azureResourceName } : {}),
+        ...(awsProfile ? { awsProfile } : {}),
+        ...(awsRegion ? { awsRegion } : {}),
+      };
+    });
     return {
-      providers: [...shown].sort().map((id) => {
-        const provider = core.registry.describe(id);
-        const modelIds = stored[id]?.models ?? appSettings.providers[id]?.models ?? [];
-        return {
-          id,
-          name: provider.name,
-          baseURL: provider.api ?? null,
-          connected: hasKey(id),
-          custom: !inCatalog.has(id),
-          models: available.find((entry) => entry.id === id)?.models.length ?? modelIds.length,
-          modelIds,
-        };
-      }),
+      providers: providerViews,
       catalog,
+      curated: buildCuratedView(providerViews, (catalogId) => catalog.find((entry) => entry.id === catalogId)?.baseURL ?? null),
       models: available.flatMap((provider) =>
         provider.models.map((model) => {
           const badges = model.inputs
@@ -978,14 +1001,21 @@ export async function startServer(
       await connectChatGptPlan();
       return;
     }
+    if (id === COPILOT_PLAN_ID && !request.apiKey?.trim()) {
+      // "Fetch models again" for the signed-in plan; signing in goes through copilot-plan-connect.
+      // An explicit API key instead connects as a plain provider (below), signed-in plan or not.
+      if (!core.copilotPlan.connected) throw new Error('Sign in with GitHub Copilot first.');
+      await connectCopilotPlan();
+      return;
+    }
     if (adapterByProvider(id)) {
       // "Fetch models again" for an agent CLI: it is asked, not an HTTP endpoint.
       await connectRuntime(id);
       return;
     }
-    // Ollama / LM Studio without an address or a key: use the one found on this machine. One the
+    // Ollama / LM Studio / vLLM without an address or a key: use the one found on this machine. One the
     // user pointed at another address keeps it (that goes the ordinary way below).
-    if ((id === 'ollama' || id === 'lmstudio') && !request.baseURL?.trim() && !request.apiKey?.trim() && !(request.models ?? []).length) {
+    if ((id === 'ollama' || id === 'lmstudio' || id === 'vllm') && !request.catalogId?.trim() && !request.baseURL?.trim() && !request.apiKey?.trim() && !(request.models ?? []).length) {
       const address = core.providers.get(id)?.def.api ?? appSettings.providers[id]?.def.api ?? core.settings.provider[id]?.api;
       if (!address || address === core.runtimes.localBaseURL(id)) {
         await connectLocalServer(id);
@@ -996,40 +1026,140 @@ export async function startServer(
       await connectRuntime(id);
       return;
     }
-    let known: ResolvedProvider | null = null;
-    try {
-      known = core.registry.describe(id);
-    } catch {
-      // a provider of the user's own
+    const previous = core.providers.get(id)?.def ?? appSettings.providers[id]?.def ?? core.settings.provider[id];
+    const catalogIdRaw = request.catalogId?.trim().toLowerCase() || undefined;
+    if (catalogIdRaw && !/^[a-z0-9][a-z0-9._-]*$/.test(catalogIdRaw)) {
+      throw new Error('Catalog id: use lowercase letters, digits, "-", "_" or ".", e.g. "openai".');
     }
-    const baseURL = request.baseURL?.trim().replace(/\/+$/, '') || known?.api;
-    if (!known && !baseURL) throw new Error(`"${id}" is not in the catalog: give its API base URL, e.g. https://example.com/v1`);
+    let knownSelf: ResolvedProvider | null = null;
+    try {
+      knownSelf = core.registry.describe(id);
+    } catch {
+      // a provider of the user's own, or a new instance whose canonical is only in the request
+    }
+    let known: ResolvedProvider | null = null;
+    if (catalogIdRaw) {
+      try {
+        known = core.registry.describe(catalogIdRaw);
+      } catch {
+        known = null;
+      }
+    }
+    known ??= knownSelf;
+    const effectiveCatalogId =
+      catalogIdRaw ?? previous?.canonical ?? knownSelf?.canonical ?? (core.registry.catalogProviders().some((entry) => entry.id === id) ? id : undefined);
+    const isAzure = effectiveCatalogId === 'azure';
+    const isBedrock = effectiveCatalogId === 'amazon-bedrock';
+    const canonicalToStore = effectiveCatalogId && effectiveCatalogId !== id ? effectiveCatalogId : undefined;
+    const previousOptions = previous?.options ?? {};
+    const azureResourceName = isAzure
+      ? request.azureResourceName?.trim() ||
+        (typeof previousOptions.resourceName === 'string' && previousOptions.resourceName ? previousOptions.resourceName : undefined) ||
+        process.env.AZURE_RESOURCE_NAME?.trim() ||
+        undefined
+      : undefined;
+    // Bedrock: what the user did not set clearly falls back to the AWS environment
+    // (AWS_PROFILE / AWS_REGION), never to a hardcoded region written over it.
+    const awsProfile = isBedrock
+      ? request.awsProfile?.trim() ||
+        (typeof previousOptions.profile === 'string' && previousOptions.profile ? previousOptions.profile : undefined) ||
+        process.env.AWS_PROFILE?.trim() ||
+        undefined
+      : undefined;
+    const awsRegion = isBedrock
+      ? request.awsRegion?.trim() ||
+        (typeof previousOptions.region === 'string' && previousOptions.region ? previousOptions.region : undefined) ||
+        process.env.AWS_REGION?.trim() ||
+        process.env.AWS_DEFAULT_REGION?.trim() ||
+        undefined
+      : undefined;
+    let baseURL = request.baseURL?.trim().replace(/\/+$/, '') || undefined;
+    // Azure: a form prefilled with the stored def.api (or no URL at all) must follow a
+    // changed resource name — @ai-sdk/azure lets baseURL win over resourceName, so the
+    // old URL would silently keep pointing at the old resource. A different URL the
+    // user typed on purpose is respected.
+    const baseURLFromStored = !baseURL || baseURL === previous?.api;
+    baseURL ||= known?.api;
+    if (isAzure && azureResourceName && baseURLFromStored) {
+      baseURL = `https://${azureResourceName}.openai.azure.com/openai/v1`;
+    }
+    if (!known && !baseURL) {
+      throw new Error(
+        catalogIdRaw
+          ? `"${catalogIdRaw}" is not in the catalog: connect a catalog provider, or give this provider's API base URL, e.g. https://example.com/v1`
+          : `"${id}" is not in the catalog: give its API base URL, e.g. https://example.com/v1`,
+      );
+    }
+    if (isAzure && !azureResourceName && !request.baseURL?.trim()) {
+      throw new Error('Azure needs the resource name (the <name> in https://<name>.openai.azure.com), or AZURE_RESOURCE_NAME in .env.');
+    }
     if (baseURL && !/^https?:\/\//i.test(baseURL)) throw new Error('The base URL must start with http:// or https://');
 
     const npm = known?.npm ?? CUSTOM_PROVIDER_NPM;
-    const apiKey = request.apiKey?.trim() || (known ? core.registry.credentialFor(id) : undefined);
-    if (known && known.env.length > 0 && !apiKey) throw new Error(`${known.name} needs an API key.`);
+    const existingKey = (() => {
+      try {
+        return core.registry.credentialFor(id);
+      } catch {
+        return undefined;
+      }
+    })();
+    const apiKey = request.apiKey?.trim() || existingKey;
+    if (known && known.env.length > 0 && !apiKey && !isBedrock) throw new Error(`${known.name} needs an API key.`);
     const manual = (request.models ?? []).map((model) => String(model).trim()).filter(Boolean);
+    const catalogModels = (): DiscoveredModel[] =>
+      Object.entries(known?.models ?? {})
+        .filter(([, def]) => def.status !== 'deprecated')
+        .map(([modelId, def]) => ({ id: modelId, ...(def.name ? { name: def.name } : {}) }));
     let discovered: DiscoveredModel[];
     if (manual.length > 0) {
       discovered = manual.map((model) => ({ id: model }));
+    } else if (isBedrock) {
+      // Bedrock has no OpenAI-style model list to ask: the catalog's models are the offer,
+      // and the AWS credential chain is only exercised by a real call.
+      discovered = catalogModels();
+      if (discovered.length === 0) throw new Error('The provider catalog has no Amazon Bedrock models. List the model ids by hand.');
     } else {
       try {
-        discovered = await discoverModels({ npm, baseURL, apiKey });
+        discovered = await discoverModels({ npm, baseURL, apiKey, headers: core.registry.discoveryHeaders(id, baseURL) });
       } catch (error) {
-        // A failed re-list keeps serving the prices/limits cached from the last good one.
-        const cached = core.providerPricing.all()[id];
-        if (cached && Object.keys(cached).length > 0 && (core.providers.get(id) || appSettings.providers[id])) {
-          console.warn(`provider-pricing: refresh of "${id}" failed (${(error as Error).message}); keeping the cached prices`);
-          return;
+        // A refused key (401/403) is an answer, not a listing problem: never fall back
+        // around it, and never store the key that was just refused.
+        const authRefused =
+          error instanceof DiscoveryError && (error.status === 401 || error.status === 403)
+            ? true
+            : /rejected the API key \(HTTP (401|403)\)/.test((error as Error).message);
+        // Azure serves deployments, not catalog models: when its list cannot be read
+        // (or the resource has no deployments listed that way), the catalog's models
+        // are the fallback the user can rename deployments to.
+        if (isAzure && !authRefused && catalogModels().length > 0) {
+          console.warn(`azure: listing deployments for "${id}" failed (${(error as Error).message}); using the catalog models`);
+          discovered = catalogModels();
+        } else {
+          // A failed re-list keeps serving the prices/limits cached from the last good one —
+          // but only when the user sent no new key. With a new key, silently keeping the old
+          // prices while reporting "saved" would lose the key they just typed.
+          const cached = core.providerPricing.all()[id];
+          if (!request.apiKey?.trim() && cached && Object.keys(cached).length > 0 && (core.providers.get(id) || appSettings.providers[id])) {
+            console.warn(`provider-pricing: refresh of "${id}" failed (${(error as Error).message}); keeping the cached prices`);
+            return;
+          }
+          throw error;
         }
-        throw error;
       }
     }
 
     // Everything checked out: create the credential and remember the provider.
     if (request.apiKey?.trim()) core.auth.set(id, request.apiKey.trim());
-    const previous = core.providers.get(id)?.def ?? appSettings.providers[id]?.def;
+    const optionsToStore: Record<string, unknown> = { ...previousOptions };
+    if (isAzure && azureResourceName) optionsToStore.resourceName = azureResourceName;
+    if (isBedrock) {
+      // No region was set anywhere (form, stored, environment): store none, so the AWS
+      // SDK's own default applies at call time instead of a hardcoded us-east-1 snapshot.
+      if (awsRegion) optionsToStore.region = awsRegion;
+      else delete optionsToStore.region;
+      if (awsProfile) optionsToStore.profile = awsProfile;
+      else delete optionsToStore.profile;
+    }
     // The prices/limits the provider itself reported go to the user's own cache file
     // (data/provider-pricing.json), never into any shipped config.
     if (manual.length === 0) core.providerPricing.record(id, discovered);
@@ -1038,7 +1168,10 @@ export async function startServer(
         ...previous,
         name: request.name?.trim() || previous?.name || known?.name || id,
         ...(known && !previous?.npm ? {} : { npm }),
-        ...(baseURL && baseURL !== core.registry.catalogProviders().find((entry) => entry.id === id)?.baseURL ? { api: baseURL } : {}),
+        ...(canonicalToStore ? { canonical: canonicalToStore } : {}),
+        ...(isBedrock ? { env: [] } : {}),
+        ...(Object.keys(optionsToStore).length > 0 ? { options: optionsToStore } : {}),
+        ...(baseURL && baseURL !== core.registry.catalogProviders().find((entry) => entry.id === (effectiveCatalogId ?? id))?.baseURL ? { api: baseURL } : {}),
         models: Object.fromEntries(
           discovered.map((model) => [
             model.id,
@@ -1093,19 +1226,82 @@ export async function startServer(
     core.registry.reset();
   };
 
-  /** Edits a provider without touching its credential: display name, base URL, model list. */
-  const updateProvider = (request: { id: string; name?: string; baseURL?: string; models?: string[] }) => {
+  /** After a GitHub Copilot sign-in: remember the provider with the models the account may use. */
+  const connectCopilotPlan = async () => {
+    const listed = await core.copilotPlan.listModels();
+    if (listed.length === 0) throw new Error('This GitHub account has no GitHub Copilot models available.');
+    core.providerPricing.record(COPILOT_PLAN_ID, listed);
+    core.providers.save(COPILOT_PLAN_ID, {
+      def: {
+        name: 'GitHub Copilot',
+        npm: COPILOT_PLAN_NPM,
+        api: COPILOT_PLAN_API,
+        env: [],
+        models: Object.fromEntries(
+          listed.map((model) => [
+            model.id,
+            {
+              ...(model.name ? { name: model.name } : {}),
+              ...(model.contextLimit || model.outputLimit
+                ? { limit: { ...(model.contextLimit ? { context: model.contextLimit } : {}), ...(model.outputLimit ? { output: model.outputLimit } : {}) } }
+                : {}),
+            },
+          ]),
+        ),
+      },
+      models: listed.map((model) => model.id),
+    });
+    core.registry.reset();
+  };
+
+  /** Edits a provider without touching its credential: display name, base URL, model list, Azure/Bedrock fields. */
+  const updateProvider = (request: { id: string; name?: string; catalogId?: string; baseURL?: string; models?: string[]; azureResourceName?: string; awsProfile?: string; awsRegion?: string }) => {
     const id = String(request.id ?? '').trim().toLowerCase();
     const existing = core.providers.get(id);
     const legacy = appSettings.providers[id];
     if (!existing && !legacy) throw new Error(`No provider "${id}".`);
     const def: Record<string, unknown> = { ...(existing?.def ?? legacy?.def ?? {}) };
     if (request.name !== undefined && String(request.name).trim()) def.name = String(request.name).trim();
+    if (request.catalogId !== undefined && String(request.catalogId).trim()) {
+      const catalogId = String(request.catalogId).trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]*$/.test(catalogId)) throw new Error('Catalog id: use lowercase letters, digits, "-", "_" or ".", e.g. "openai".');
+      // Re-pointing an instance at another catalog entry (or back at itself, which clears
+      // the stored canonical) is what the field promises; the registry resolves models,
+      // limits and costs through it from the next describe().
+      if (catalogId === id) delete def.canonical;
+      else def.canonical = catalogId;
+    }
     if (request.baseURL !== undefined) {
       const base = String(request.baseURL).trim().replace(/\/+$/, '');
       if (base && !/^https?:\/\//i.test(base)) throw new Error('The base URL must start with http:// or https://');
       if (base) def.api = base;
       else delete def.api;
+    }
+    if (request.azureResourceName !== undefined || request.awsProfile !== undefined || request.awsRegion !== undefined) {
+      const options: Record<string, unknown> = { ...((def.options as Record<string, unknown> | undefined) ?? {}) };
+      if (request.azureResourceName !== undefined) {
+        const resourceName = String(request.azureResourceName).trim();
+        if (resourceName) {
+          options.resourceName = resourceName;
+          // The stored endpoint must follow: @ai-sdk/azure lets baseURL win over the
+          // resource name, so an api still pointing at the old resource would silently
+          // keep using it. A custom (non-Azure) endpoint the user set is left alone.
+          const currentApi = typeof def.api === 'string' ? def.api : undefined;
+          if (!currentApi || /^https:\/\/[^/]+\.openai\.azure\.com(\/|$)/i.test(currentApi)) {
+            def.api = `https://${resourceName}.openai.azure.com/openai/v1`;
+          }
+        } else delete options.resourceName;
+      }
+      if (request.awsProfile !== undefined) {
+        if (String(request.awsProfile).trim()) options.profile = String(request.awsProfile).trim();
+        else delete options.profile;
+      }
+      if (request.awsRegion !== undefined) {
+        if (String(request.awsRegion).trim()) options.region = String(request.awsRegion).trim();
+        else delete options.region;
+      }
+      if (Object.keys(options).length > 0) def.options = options;
+      else delete def.options;
     }
     let models = existing?.models ?? legacy?.models ?? [];
     if (request.models) {
@@ -1122,6 +1318,7 @@ export async function startServer(
   const removeProvider = (rawId: string) => {
     const id = String(rawId).trim().toLowerCase();
     if (id === CHATGPT_PLAN_ID) void core.chatgptPlan.disconnect();
+    if (id === COPILOT_PLAN_ID) core.copilotPlan.disconnect();
     core.auth.remove(id);
     core.providers.remove(id);
     appSettings.removeProvider(id);
@@ -2001,7 +2198,7 @@ export async function startServer(
         reply({ type: 'history', messages: core.history(message.beforeId, Math.min(message.limit ?? 50, 200)) });
         break;
       case 'model-usage':
-        reply({ type: 'model-usage', rows: core.usage.recentModels(message.limit) });
+        reply({ type: 'model-usage', rows: core.usage.recentModels({ limit: message.limit, sinceHours: message.sinceHours }) });
         break;
       case 'triggers-sync': {
         const triggers = core.triggers.list('active');
@@ -2082,6 +2279,30 @@ export async function startServer(
             reply({ type: 'provider-auth-url', id: CHATGPT_PLAN_ID, url: flow.url });
             flow.done
               .then(() => connectChatGptPlan())
+              .then(
+                () => broadcast({ type: 'settings', settings: settingsView(), saved: true }),
+                (error: Error) => reply({ type: 'error', message: error.message }),
+              );
+          },
+          (error: Error) => reply({ type: 'error', message: error.message }),
+        );
+        break;
+      case 'copilot-plan-connect':
+        // The Copilot session is tied to this machine's sign-in; a public deployment must not start it for someone else.
+        if (publicUrl || tunnel.url()) {
+          reply({
+            type: 'error',
+            message: publicUrl
+              ? 'GitHub Copilot plan sign-in works only when Mimi runs on your own computer, not on a hosted server.'
+              : 'GitHub Copilot plan sign-in works only while Mimi is not open to the internet: stop the tunnel first.',
+          });
+          break;
+        }
+        core.copilotPlan.start().then(
+          (flow) => {
+            reply({ type: 'provider-auth-url', id: COPILOT_PLAN_ID, url: flow.url, deviceCode: flow.deviceCode });
+            flow.done
+              .then(() => connectCopilotPlan())
               .then(
                 () => broadcast({ type: 'settings', settings: settingsView(), saved: true }),
                 (error: Error) => reply({ type: 'error', message: error.message }),

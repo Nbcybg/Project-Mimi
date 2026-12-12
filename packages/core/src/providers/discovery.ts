@@ -30,20 +30,40 @@ export interface DiscoveryRequest {
   baseURL: string | undefined;
   apiKey: string | undefined;
   fetchFn?: typeof fetch;
+  /** Extra headers merged over the dialect's (e.g. a gateway user agent). */
+  headers?: Record<string, string>;
 }
 
+/**
+ * The fixed address of each vendor SDK that carries one (the catalog entry has no `api`
+ * for these: OpenAI, xAI, Groq…), so connecting one needs only its key. Azure (per-resource)
+ * and Bedrock (no such list) are handled by their callers instead.
+ */
 const DEFAULT_BASE_URL: Record<string, string> = {
   '@ai-sdk/deepseek': 'https://api.deepseek.com',
   '@ai-sdk/anthropic': 'https://api.anthropic.com/v1',
   '@ai-sdk/google': 'https://generativelanguage.googleapis.com/v1beta',
+  '@ai-sdk/openai': 'https://api.openai.com/v1',
+  '@ai-sdk/xai': 'https://api.x.ai/v1',
+  '@ai-sdk/cohere': 'https://api.cohere.ai/compatibility/v1',
+  '@ai-sdk/cerebras': 'https://api.cerebras.ai/v1',
+  '@ai-sdk/groq': 'https://api.groq.com/openai/v1',
+  '@ai-sdk/mistral': 'https://api.mistral.ai/v1',
+  '@ai-sdk/togetherai': 'https://api.together.xyz/v1',
+  '@ai-sdk/gateway': 'https://ai-gateway.vercel.sh/v1',
+  '@openrouter/ai-sdk-provider': 'https://openrouter.ai/api/v1',
+  'venice-ai-sdk-provider': 'https://api.venice.ai/api/v1',
 };
 const TIMEOUT_MS = 15_000;
 
 /** A failed model listing; the message says what the user should check. */
 export class DiscoveryError extends Error {
-  constructor(message: string) {
+  /** HTTP status the provider answered with, when it answered at all (401/403 = the key was refused). */
+  readonly status?: number;
+  constructor(message: string, status?: number) {
     super(message);
     this.name = 'DiscoveryError';
+    this.status = status;
   }
 }
 
@@ -161,17 +181,24 @@ export async function discoverModels(request: DiscoveryRequest): Promise<Discove
   const base = (request.baseURL ?? DEFAULT_BASE_URL[request.npm] ?? '').replace(/\/+$/, '');
   if (!base) throw new DiscoveryError('This provider needs a base URL, e.g. https://example.com/v1');
   const key = request.apiKey ?? '';
-  const url = `${base}/models`;
+  // Azure OpenAI: the models list lives under the versioned path and takes the key as
+  // `api-key`, not a bearer token. The ids it returns are deployment names.
+  const isAzure = request.npm === '@ai-sdk/azure';
+  const url = isAzure ? (base.endsWith('/v1') ? `${base}/models` : `${base}/models?api-version=2024-10-21`) : `${base}/models`;
 
   // Three dialects of the same question: OpenAI-style (nearly everyone), Anthropic, Google.
-  const headers: Record<string, string> =
-    request.npm === '@ai-sdk/anthropic'
+  const headers: Record<string, string> = {
+    ...(request.npm === '@ai-sdk/anthropic'
       ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
       : request.npm === '@ai-sdk/google'
         ? { 'x-goog-api-key': key }
-        : key
-          ? { authorization: `Bearer ${key}` }
-          : {};
+        : isAzure
+          ? { 'api-key': key }
+          : key
+            ? { authorization: `Bearer ${key}` }
+            : {}),
+    ...(request.headers ?? {}),
+  };
 
   let response: Response;
   try {
@@ -180,10 +207,10 @@ export async function discoverModels(request: DiscoveryRequest): Promise<Discove
     throw new DiscoveryError(`Could not reach ${url}: ${(error as Error).message}`);
   }
   if (response.status === 401 || response.status === 403) {
-    throw new DiscoveryError(`${url} rejected the API key (HTTP ${response.status}).`);
+    throw new DiscoveryError(`${url} rejected the API key (HTTP ${response.status}).`, response.status);
   }
   if (!response.ok) {
-    throw new DiscoveryError(`${url} answered HTTP ${response.status}. Check the base URL, or list the model ids by hand.`);
+    throw new DiscoveryError(`${url} answered HTTP ${response.status}. Check the base URL, or list the model ids by hand.`, response.status);
   }
 
   let body: unknown;

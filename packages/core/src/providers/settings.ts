@@ -43,8 +43,10 @@ export const ModelDefSchema = z.object({
   modalities: z
     .object({ input: z.array(z.string()).default([]), output: z.array(z.string()).default([]) })
     .optional(),
+  // models.dev sends 0 for models that do not count tokens that way (image, video,
+  // speech, embedding…); 0 means "unknown limit", never a reason to drop the provider.
   limit: z
-    .object({ context: z.number().positive(), output: z.number().positive().optional() })
+    .object({ context: z.number().nonnegative(), output: z.number().nonnegative().optional() })
     .partial()
     .optional(),
   cost: CostSchema.partial().optional(),
@@ -57,6 +59,12 @@ export type ModelDef = z.infer<typeof ModelDefSchema>;
 
 export const ProviderDefSchema = z.object({
   name: z.string().optional(),
+  /**
+   * Catalog id this stored provider is an instance of (multi-key: `openai-2` has
+   * `canonical: "openai"`). The catalog definition of that id supplies the models,
+   * limits and costs; the instance supplies its own credential and model list.
+   */
+  canonical: z.string().optional(),
   /** AI SDK provider package, e.g. `@ai-sdk/openai-compatible`. */
   npm: z.string().optional(),
   /** Base URL for OpenAI-compatible providers. */

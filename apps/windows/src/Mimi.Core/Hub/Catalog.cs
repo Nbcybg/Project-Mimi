@@ -129,7 +129,8 @@ public static class Catalog
         reply => reply.A("settings.presets"),
         preset => preset.S("name"),
         preset => preset.S("name"),
-        preset => J.Join([preset.S("model"), preset.S("temperature") is { Length: > 0 } temperature ? $"temp {temperature}" : "", preset.S("topP") is { Length: > 0 } topP ? $"top_p {topP}" : "", preset.S("topK") is { Length: > 0 } topK ? $"top_k {topK}" : ""], " · "),
+        // Only the knobs this preset actually sets (no chip for a default): temp/top-p/top-k/max/reasoning.
+        preset => J.Join([preset.S("model"), preset.S("temperature") is { Length: > 0 } temperature ? $"temp {temperature}" : "", preset.S("topP") is { Length: > 0 } topP ? $"top-p {topP}" : "", preset.S("topK") is { Length: > 0 } topK ? $"top-k {topK}" : "", preset.S("maxOutputTokens") is { Length: > 0 } max ? $"max {max}" : "", preset.S("reasoning") is { Length: > 0 } reasoning ? $"reasoning {reasoning}" : ""], " · "),
         New: () => J.O(("name", N("")), ("model", N(""))),
         Save: (preset, before) => F("preset-save", ("preset", preset), ("renameFrom", before is not null ? N(before) : null)),
         Delete: preset => F("preset-delete", ("name", N(preset.S("name")))),
@@ -138,7 +139,9 @@ public static class Catalog
             new("name", Loc.T("common.preset_name")),
             new("model", Loc.T("manage.model"), FieldKind.Choice, OptionsFrom: "models-only"),
         ],
-        Requests: ["preset-save", "preset-delete"]));
+        Requests: ["preset-save", "preset-delete"],
+        // The row tile is the preset model's family mark (a DeepSeek preset shows the whale).
+        Logo: preset => ProviderLogos.FamilyForModel(preset.S("model"))));
     public static EntityDef Presets => wordsPresets.Value;
 
     /// <summary>
@@ -1029,36 +1032,140 @@ public static class Catalog
 
     // ---------- Settings ----------
 
+    /// <summary>The catalog id a provider form item belongs to: the picked catalog entry, else the
+    /// instance's stored canonical, else its own id. Drives the Azure/Bedrock-only fields.</summary>
+    private static string ProviderCatalogOf(JsonObject item)
+    {
+        var catalog = item.Str("catalogId");
+        if (catalog.Length > 0) return catalog.ToLowerInvariant();
+        var canonical = item.Str("canonical");
+        return (canonical.Length > 0 ? canonical : item.Str("id")).ToLowerInvariant();
+    }
+
+    private static bool IsAzureItem(JsonObject item)
+    {
+        var catalog = ProviderCatalogOf(item);
+        return catalog == "azure" || catalog.StartsWith("azure-", StringComparison.Ordinal);
+    }
+
+    private static bool IsBedrockItem(JsonObject item)
+    {
+        var catalog = ProviderCatalogOf(item);
+        return catalog == "amazon-bedrock" || catalog.StartsWith("amazon-bedrock-", StringComparison.Ordinal);
+    }
+
+    private static int ProviderCategoryRank(string category) => category switch
+    {
+        "apikey" => 0,
+        "plan" => 1,
+        "local" => 2,
+        _ => 3,
+    };
+
+    private static string ProviderCategoryLabel(string category) => category switch
+    {
+        "apikey" => Loc.T("manage.category_api_key"),
+        "plan" => Loc.T("manage.category_plan"),
+        "local" => Loc.T("manage.category_local"),
+        _ => "",
+    };
+
+    /// <summary>A provider list title that tells instances apart: a second key of the same
+    /// catalog (canonical != id) shows its own id, e.g. "OpenAI (openai-2)", not a bare "OpenAI".</summary>
+    private static string ProviderTitle(JsonElement provider)
+    {
+        var id = provider.S("id");
+        var name = provider.S("name") is { Length: > 0 } shown ? shown : id;
+        var canonical = provider.S("canonical");
+        return canonical.Length > 0 && canonical != id ? $"{name} ({id})" : name;
+    }
+
+    private static string ProviderSubtitle(JsonElement provider) => J.Join(
+    [
+        ProviderCategoryLabel(provider.S("category")),
+        provider.S("canonical").Length > 0 ? Loc.T("manage.instance_of", ("canonical", provider.S("canonical"))) : "",
+        provider.B("connected") ? Loc.T("manage.connected") : Loc.T("manage.no_key_yet"),
+        Loc.T("manage.model_s", ("models", provider.S("models"))),
+        provider.S("baseURL"),
+        provider.B("custom") ? Loc.T("manage.added_by_you") : "",
+    ], " · ");
+
+    /// <summary>A key (or a new item) connects and lists models; otherwise the edit only updates fields.
+    /// Multi-key instances carry their catalog id so the core stores them under its canonical entry;
+    /// Azure/Bedrock carry their extra fields on either frame.</summary>
+    private static string ProviderSave(JsonObject provider, string? before)
+    {
+        var id = provider.Str("id").ToLowerInvariant();
+        var catalogId = provider.Str("catalogId");
+        var isAzure = IsAzureItem(provider);
+        var isBedrock = IsBedrockItem(provider);
+        var azure = provider.Str("azureResourceName");
+        var profile = provider.Str("awsProfile");
+        var region = provider.Str("awsRegion");
+        if (provider.Str("apiKey").Length > 0 || before is null)
+        {
+            return F("provider-connect",
+                ("id", N(id)),
+                ("catalogId", catalogId.Length > 0 && catalogId.ToLowerInvariant() != id ? N(catalogId.ToLowerInvariant()) : null),
+                ("name", provider.Str("name") is { Length: > 0 } name ? N(name) : null),
+                ("baseURL", provider.Str("baseURL") is { Length: > 0 } url ? N(url) : null),
+                ("apiKey", provider.Str("apiKey") is { Length: > 0 } key ? N(key) : null),
+                ("azureResourceName", isAzure && azure.Length > 0 ? N(azure) : null),
+                ("awsProfile", isBedrock ? N(profile) : null),
+                ("awsRegion", isBedrock && region.Length > 0 ? N(region) : null),
+                ("models", provider["modelIds"] is JsonArray ids && ids.Count > 0 ? ids.DeepClone() : null));
+        }
+        // catalogId rides along on updates too (including one equal to the id, which clears
+        // a stored canonical): editing it must do something, not silently keep the old catalog.
+        return F("provider-update",
+            ("id", N(provider.Str("id"))),
+            ("catalogId", catalogId.Length > 0 ? N(catalogId.ToLowerInvariant()) : null),
+            ("name", N(provider.Str("name"))),
+            ("baseURL", provider.Str("baseURL") is { Length: > 0 } url2 ? N(url2) : null),
+            ("azureResourceName", isAzure ? N(azure) : null),
+            ("awsProfile", isBedrock ? N(profile) : null),
+            ("awsRegion", isBedrock ? N(region) : null),
+            ("models", provider["modelIds"] is JsonArray ids2 ? ids2.DeepClone() : null));
+    }
+
     private static readonly PerLanguage<EntityDef> wordsProviders = new(() => new(
         "providers", Loc.T("manage.model_providers"), Loc.T("manage.pick_from_the_list_or_add"),
         F("settings-get"), "settings",
-        reply => reply.A("settings.providers"),
+        // Grouped as the web cards are: API key, then plan, then local, then the rest.
+        reply => reply.A("settings.providers")
+            .OrderBy(provider => ProviderCategoryRank(provider.S("category")))
+            .ThenBy(provider => provider.S("id"), StringComparer.Ordinal),
         provider => provider.S("id"),
-        provider => provider.S("name") is { Length: > 0 } name ? name : provider.S("id"),
-        provider => J.Join([provider.B("connected") ? Loc.T("manage.connected") : Loc.T("manage.no_key_yet"), Loc.T("manage.model_s", ("models", provider.S("models"))), provider.S("baseURL"), provider.B("custom") ? Loc.T("manage.added_by_you") : ""], " · "),
-        New: () => J.O(("id", N("")), ("name", N("")), ("baseURL", N("")), ("apiKey", N("")), ("modelIds", new JsonArray())),
-        Save: (provider, before) => provider.Str("apiKey").Length > 0 || before is null
-            ? F("provider-connect", ("id", N(provider.Str("id").ToLowerInvariant())), ("name", provider.Str("name") is { Length: > 0 } name ? N(name) : null),
-                ("baseURL", provider.Str("baseURL") is { Length: > 0 } url ? N(url) : null), ("apiKey", provider.Str("apiKey") is { Length: > 0 } key ? N(key) : null),
-                ("models", provider["modelIds"] is JsonArray ids && ids.Count > 0 ? ids.DeepClone() : null))
-            : F("provider-update", ("id", N(provider.Str("id"))), ("name", N(provider.Str("name"))), ("baseURL", provider.Str("baseURL") is { Length: > 0 } url2 ? N(url2) : null),
-                ("models", provider["modelIds"] is JsonArray ids2 ? ids2.DeepClone() : null)),
+        ProviderTitle,
+        ProviderSubtitle,
+        New: () => J.O(("id", N("")), ("catalogId", N("")), ("name", N("")), ("baseURL", N("")), ("apiKey", N("")), ("azureResourceName", N("")), ("awsProfile", N("")), ("awsRegion", N("")), ("modelIds", new JsonArray())),
+        Save: ProviderSave,
         Delete: provider => F("provider-remove", ("id", N(provider.S("id")))),
         Fields:
         [
             new("id", Loc.T("manage.provider_id"), Hint: Loc.T("manage.an_id_from_the_list_such"), OptionsFrom: "catalog"),
+            new("catalogId", Loc.T("manage.provider_catalog_id"), Hint: Loc.T("manage.catalog_id_hint"), OptionsFrom: "catalog"),
             new("name", Loc.T("common.display_name")),
             new("baseURL", "API base URL", Hint: Loc.T("manage.required_when_you_add_your_own")),
             new("apiKey", "API key", FieldKind.Secret, Loc.T("manage.empty_keep_the_current_key")),
+            new("azureResourceName", Loc.T("manage.azure_resource_name"), ShowWhen: IsAzureItem),
+            new("awsProfile", Loc.T("manage.aws_profile"), Hint: Loc.T("manage.aws_bedrock_hint"), ShowWhen: IsBedrockItem),
+            new("awsRegion", Loc.T("manage.aws_region"), Hint: Loc.T("manage.aws_bedrock_hint"), ShowWhen: IsBedrockItem),
             new("modelIds", Loc.T("manage.model_names_one_per_line"), FieldKind.List, Loc.T("manage.for_endpoints_that_cannot_list_their")),
         ],
-        Requests: ["provider-connect", "provider-update", "provider-remove", "chatgpt-plan-connect"],
+        Requests: ["provider-connect", "provider-update", "provider-remove", "chatgpt-plan-connect", "copilot-plan-connect"],
         Actions:
         [
             new(Loc.T("manage.connect_a_chatgpt_monthly_plan"), (_, _) => F("chatgpt-plan-connect"), Reply: "provider-auth-url", ForItem: false, Confirm: Loc.T("manage.monthly_plan_risk")),
+            new(Loc.T("manage.connect_github_copilot_plan"), (_, _) => F("copilot-plan-connect"), Reply: "provider-auth-url", ForItem: false, Confirm: Loc.T("manage.monthly_plan_risk")),
+            new(Loc.T("manage.connect_opencode_go"), (_, input) => F("provider-connect", ("id", N("opencode-go")), ("apiKey", input.Str("apiKey") is { Length: > 0 } key ? N(key) : null)),
+                Ask: [new("apiKey", "API key", FieldKind.Secret, Loc.T("manage.opencode_go_hint"))], ForItem: false),
+            new(Loc.T("manage.install_and_connect_antigravity"), (_, _) => F("runtime-install", ("id", N("antigravity-cli")), ("connect", JsonValue.Create(true))),
+                ForItem: false, Confirm: Loc.T("manage.antigravity_hint")),
             new(Loc.T("manage.install_and_connect_a_claude_monthly"), (_, _) => InstallClaude(), ForItem: false, Confirm: ClaudeDisclosure),
             new(Loc.T("manage.fetch_the_model_list_again"), (provider, _) => F("provider-connect", ("id", N(provider.S("id"))))),
-        ]));
+        ],
+        Logo: provider => ProviderLogos.ForId(provider.S("logoId").Length > 0 ? provider.S("logoId") : provider.S("canonical").Length > 0 ? provider.S("canonical") : provider.S("id"))));
     public static EntityDef Providers => wordsProviders.Value;
 
     // ---------- agent CLIs (ACP) and model servers on the core's machine ----------
@@ -1128,7 +1235,10 @@ public static class Catalog
                 Confirm: Loc.T("manage.remove_this_clis_models_from_the"),
                 When: runtime => runtime.B("connected")),
         ],
-        ReloadOn: ["settings"]));
+        ReloadOn: ["settings"],
+        // The Antigravity row (Google AI Ultra) arrives with the server's runtimes list like every
+        // other CLI; its tile aliases through its provider id to the google-ultra logo.
+        Logo: runtime => ProviderLogos.ForId(runtime.S("providerId").Length > 0 ? runtime.S("providerId") : runtime.S("id"))));
     public static EntityDef Runtimes => wordsRuntimes.Value;
 
     private static readonly PerLanguage<EntityDef> wordsLocalServers = new(() => new(
@@ -1150,16 +1260,41 @@ public static class Catalog
             new(Loc.T("manage.disconnect"), (server, _) => F("provider-remove", ("id", N(server.S("id")))),
                 Confirm: Loc.T("manage.remove_this_servers_local_models_from"), When: server => server.B("connected")),
         ],
-        ReloadOn: ["settings"]));
+        ReloadOn: ["settings"],
+        // Ollama, LM Studio and vLLM rows alike; the tile is their own logo file.
+        Logo: server => ProviderLogos.ForId(server.S("id"))));
     public static EntityDef LocalServers => wordsLocalServers.Value;
+
+    /// <summary>One usage row's detail line: HTTP/outcome, agent, TTFT and the token split (old rows show "—").</summary>
+    private static string UsageSubtitle(JsonElement row)
+    {
+        static long Num(JsonElement row, string path) => row.At(path).ValueKind == JsonValueKind.Number && row.At(path).TryGetInt64(out var n) ? n : 0;
+        var total = Num(row, "inputTokens") + Num(row, "outputTokens");
+        var http = row.S("httpStatus") is { Length: > 0 } status ? status : row.S("outcome") is { Length: > 0 } outcome ? outcome : "—";
+        var ttft = row.S("ttftMs") is { Length: > 0 } ms ? $"{ms} ms" : "—";
+        return J.Join([
+            http, row.S("agent"), $"TTFT {ttft}",
+            Loc.T("manage.usage_tokens", ("input", Num(row, "inputTokens").ToString(System.Globalization.CultureInfo.InvariantCulture)), ("output", Num(row, "outputTokens").ToString(System.Globalization.CultureInfo.InvariantCulture))),
+            Loc.T("usage.tokens_total", ("total", total.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+            row.B("costUnknown") ? Loc.T("manage.price_unknown") : "",
+        ], " · ");
+    }
+
+    /// <summary>The frame asking for the usage history in one window. The window is the screen's
+    /// choice, not the definition's, so re-asking after leaving and returning keeps that window
+    /// instead of silently falling back to the default day. A missing window means the default day.</summary>
+    public static string ModelUsageLoad(int sinceHours) =>
+        F("model-usage", ("limit", JsonValue.Create(200)), ("sinceHours", JsonValue.Create(sinceHours > 0 ? sinceHours : 24)));
 
     private static readonly PerLanguage<EntityDef> wordsModelUsage = new(() => new(
         "model-usage", Loc.T("manage.model_usage_audit"), Loc.T("manage.which_model_actually_answered"),
-        F("model-usage", ("limit", JsonValue.Create(50))), "model-usage",
+        // The history screen filters by window on the server (default: the last day, bounded rows);
+        // ManagePage re-asks with ModelUsageLoad(ui.Hours) once the person has picked a window.
+        ModelUsageLoad(24), "model-usage",
         reply => reply.A("rows"),
         row => row.At("id").GetRawText(),
         row => $"{row.S("provider")}/{row.S("model")}",
-        row => $"{row.S("agent")} · {row.S("createdAt")} · {Loc.T("manage.usage_tokens", ("input", row.At("inputTokens").GetRawText()), ("output", row.At("outputTokens").GetRawText()))}{(row.B("costUnknown") ? " · " + Loc.T("manage.price_unknown") : "")}",
+        UsageSubtitle,
 
         Fields:
         [
@@ -1167,11 +1302,33 @@ public static class Catalog
             new("agent", Loc.T("manage.which_agent"), FieldKind.ReadOnly),
             new("provider", Loc.T("manage.provider_id"), FieldKind.ReadOnly),
             new("model", Loc.T("manage.model"), FieldKind.ReadOnly),
+            new("outcome", Loc.T("usage.outcome"), FieldKind.ReadOnly),
+            new("httpStatus", Loc.T("usage.http_status"), FieldKind.ReadOnly),
+            new("durationMs", Loc.T("usage.duration_ms"), FieldKind.ReadOnly),
+            new("ttftMs", Loc.T("usage.ttft_ms"), FieldKind.ReadOnly),
             new("inputTokens", Loc.T("manage.input_tokens"), FieldKind.ReadOnly),
             new("outputTokens", Loc.T("manage.output_tokens"), FieldKind.ReadOnly),
+            new("reasoningTokens", Loc.T("usage.reasoning_tokens"), FieldKind.ReadOnly),
+            new("cacheReadTokens", Loc.T("usage.cache_read"), FieldKind.ReadOnly),
+            new("cacheWriteTokens", Loc.T("usage.cache_write"), FieldKind.ReadOnly),
             new("costUsd", Loc.T("manage.cost_usd"), FieldKind.ReadOnly),
+            new("requestId", Loc.T("usage.request_id"), FieldKind.ReadOnly),
+            new("stopReason", Loc.T("usage.stop_reason"), FieldKind.ReadOnly),
+            new("endpoint", Loc.T("usage.endpoint"), FieldKind.ReadOnly),
+            new("method", Loc.T("usage.method"), FieldKind.ReadOnly),
+            new("streaming", Loc.T("usage.streaming"), FieldKind.ReadOnly),
+            new("protocol", Loc.T("usage.protocol"), FieldKind.ReadOnly),
+            new("product", Loc.T("usage.product"), FieldKind.ReadOnly),
+            new("sessionId", Loc.T("usage.session"), FieldKind.ReadOnly),
+            new("userAgent", Loc.T("usage.user_agent"), FieldKind.ReadOnly),
+            new("location", Loc.T("usage.location"), FieldKind.ReadOnly),
+            new("headers.accept", "accept", FieldKind.ReadOnly),
+            new("headers.content-type", "content-type", FieldKind.ReadOnly),
+            new("headers.user-agent", "user-agent", FieldKind.ReadOnly),
+            new("headers.x-opencode-session", "x-opencode-session", FieldKind.ReadOnly),
         ],
-        Requests: ["model-usage"]));
+        Requests: ["model-usage"],
+        Logo: row => ProviderLogos.FamilyForModel($"{row.S("provider")}/{row.S("model")}")));
     public static EntityDef ModelUsage => wordsModelUsage.Value;
 
     /// <summary>

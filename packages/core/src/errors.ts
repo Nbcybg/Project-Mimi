@@ -22,8 +22,18 @@ function statusOf(error: ErrorShape): number | null {
     const status = Number(value);
     if (Number.isInteger(status) && status >= 400 && status <= 599) return status;
   }
+  // AI SDK APICallError carries the status on `response.status` too.
+  const response = (error as { response?: { status?: unknown } }).response;
+  const fromResponse = Number(response?.status);
+  if (Number.isInteger(fromResponse) && fromResponse >= 100 && fromResponse <= 599) return fromResponse;
   const cause = error.cause as ErrorShape | undefined;
   return cause && cause !== error ? statusOf(cause) : null;
+}
+
+/** The HTTP status a provider error carries (APICallError and friends), or null when it never got one. */
+export function httpStatusOf(error: unknown): number | null {
+  if (!error || typeof error !== 'object') return null;
+  return statusOf(error as ErrorShape);
 }
 
 function rawCodeOf(error: ErrorShape): string | null {

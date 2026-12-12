@@ -324,7 +324,7 @@ test('connect a provider the opencode way: URL + key -> models fetched, credenti
   const connected = await client.ask({ type: 'provider-connect', id: 'OpenCode', apiKey: GOOD_KEY }, 'settings');
   assert.ok(!JSON.stringify(connected).includes(GOOD_KEY), 'the key is never sent back');
   assert.deepEqual(connected.settings.providers, [
-    { id: 'opencode', name: 'OpenCode', baseURL: provider.url, connected: true, custom: false, models: 3, modelIds: ['brand-new', 'deepseek-v4-flash', 'kimi-k3'] },
+    { id: 'opencode', name: 'OpenCode', baseURL: provider.url, connected: true, custom: false, models: 3, modelIds: ['brand-new', 'deepseek-v4-flash', 'kimi-k3'], category: 'apikey', logoId: 'opencode' },
   ]);
   assert.deepEqual(
     connected.settings.models.map((model) => model.ref).sort(),

@@ -85,7 +85,9 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
-    private long lastClick = long.MinValue;
+    // Not long.MinValue: now - long.MinValue overflows to a negative number, so the first
+    // click (and every click after, since it never updated) was swallowed.
+    private long lastClick = -400;
 
     /// <summary>
     /// With NOTIFYICON_VERSION_4 one left click arrives twice (WM_LBUTTONUP and NIN_SELECT). The click toggles the

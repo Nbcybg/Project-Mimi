@@ -191,7 +191,7 @@ public sealed class JsonForm : StackPanel
             FieldKind.Multiline => Text(field, multiline: true),
             FieldKind.Number => Number(field),
             FieldKind.Bool => Toggle(field),
-            FieldKind.Choice => field.OptionsFrom is "models" ? ModelChoice(field) : Choice(field),
+            FieldKind.Choice => field.OptionsFrom is "models" or "models-only" ? ModelChoice(field) : Choice(field),
             FieldKind.List => List(field),
             FieldKind.Json => Json(field),
             FieldKind.Secret => Secret(field),

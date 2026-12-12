@@ -22,7 +22,7 @@
   };
   const BRAND_COLORS = {
     deepseek: '#4D6BFE', 'claude-agent': '#D97757', 'google-g': '#4285F4', anthropic: '#181818',
-    meta: '#0082FB', openai: '#000000', chatgpt: '#000000', zai: '#000000', 'opencode-go': '#000000', groq: '#F55036',
+    meta: '#0082FB', openai: '#000000', chatgpt: '#000000', zai: '#000000', 'opencode-go': '#000000', opencode: '#000000', groq: '#F55036',
   };
   const providerOf = (ref) => {
     const text = String(ref || '');
@@ -40,7 +40,7 @@
   function providerLogoFile(providerId) {
     let id = stripInstance(providerId || '');
     const aliases = {
-      'chatgpt-plan': 'chatgpt', 'claude-subscription': 'anthropic', 'claude-acp': 'anthropic', 'claude-plan': 'anthropic',
+      'chatgpt-plan': 'chatgpt', 'claude-subscription': 'claude-agent', 'claude-acp': 'claude-agent', 'claude-plan': 'claude-agent',
       antigravity: 'google-g', 'antigravity-cli': 'google-g', 'gemini-cli': 'google-g', 'codex-acp': 'openai', 'copilot-cli': 'github-copilot',
       google: 'google-g', 'google-ultra': 'google-g',
     };
@@ -61,11 +61,10 @@
     return { file: providerLogoFile(provider), label: provider || '' };
   }
 
-  /** A brand tile: white glyph (web filter) on the brand colour; OpenCode Go keeps its colours on white. */
+  /** A brand tile: white glyph on the brand colour (the same rule in the Windows app). */
   function brandTile(file, label, sizeClass = 'sm') {
-    const raw = file === 'opencode-go';
-    const box = el('span', `mp-logo ${sizeClass}${raw ? ' raw' : ''}`);
-    box.style.background = raw ? '#fff' : BRAND_COLORS[file] || '#444444';
+    const box = el('span', `mp-logo ${sizeClass}`);
+    box.style.background = BRAND_COLORS[file] || '#444444';
     box.title = label || file || '';
     const letter = ((label || file || '?')[0] || '?').toUpperCase();
     if (file) {
@@ -73,7 +72,7 @@
       img.src = `assets/providers/${encodeURIComponent(file)}.svg`;
       img.alt = '';
       img.loading = 'lazy';
-      if (!raw && ICON_SHIFT[file]) img.style.transform = ICON_SHIFT[file];
+      if (ICON_SHIFT[file]) img.style.transform = ICON_SHIFT[file];
       img.onerror = () => { img.remove(); box.textContent = letter; box.style.color = '#fff'; };
       box.append(img);
     } else {

@@ -383,17 +383,16 @@ internal sealed partial class Workspace
         return modelFlyout;
     }
 
-    /// <summary>A brand tile: the baked white glyph PNG on the brand colour (OpenCode Go keeps its
-    /// colours on white), or the label's first letter when no logo file ships.</summary>
+    /// <summary>A brand tile: the baked white glyph PNG on the brand colour (no exceptions), or the
+    /// label's first letter when no logo file ships.</summary>
     internal static FrameworkElement BrandTile(string logoFile, string label, double tile, double glyph)
     {
-        var raw = logoFile == "opencode-go";
-        var hex = raw ? "" : Mimi.Core.Hub.ProviderLogos.BrandColor(logoFile);
+        var hex = Mimi.Core.Hub.ProviderLogos.BrandColor(logoFile);
         var brush = hex.Length == 7 && byte.TryParse(hex.AsSpan(1, 2), System.Globalization.NumberStyles.HexNumber, null, out var r)
             && byte.TryParse(hex.AsSpan(3, 2), System.Globalization.NumberStyles.HexNumber, null, out var g)
             && byte.TryParse(hex.AsSpan(5, 2), System.Globalization.NumberStyles.HexNumber, null, out var b)
             ? new SolidColorBrush(Microsoft.UI.Colors.White) { Color = Windows.UI.Color.FromArgb(255, r, g, b) }
-            : raw ? new SolidColorBrush(Microsoft.UI.Colors.White) : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x44, 0x44, 0x44));
+            : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x44, 0x44, 0x44));
         var border = new Border { Width = tile, Height = tile, CornerRadius = new CornerRadius(6), Background = brush, BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
         var file = logoFile.Length > 0 ? Path.Combine(AppContext.BaseDirectory, "Assets", "Providers", "Brand", logoFile + ".png") : "";
         if (file.Length > 0 && File.Exists(file))

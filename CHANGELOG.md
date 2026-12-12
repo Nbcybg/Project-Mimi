@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-- **Windows app: the answering line stays beside the slow-link rate.** While an answer streamed over a
-  slow link the status showed only "เครือข่ายช้า (~n KB/s)"; it now shows "กำลังตอบ · เครือข่ายช้า" so both
-  are visible (a unit test covers it, and the FlaUI status test passes).
 - **In-app guide and custom tooltips (Windows app).** A searchable **คู่มือการใช้งาน / User guide** page (☰ menu,
   tray menu, a `?` in the window header that opens the current page's topic, also on the sign-in page and the
   character chat) with 14 topics in Thai and English, related-topic buttons and a button to each topic's page.

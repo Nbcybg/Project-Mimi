@@ -476,10 +476,6 @@ public sealed partial class ChatViewModel : ObservableObject
             if (Stopping && stoppingChat == ChatId) looks.Add(Loc.T("chat.stopping"));
             if (Viewing) looks.Add(Loc.T("chat.looking_at_the_pictures"));
             if (Transcribing) looks.Add(Loc.T("chat.transcribing"));
-            var slow = session.SlowLink ? Loc.T("chat.slow_network", ("rate", Math.Max(1, Math.Round(session.BytesPerSecond / 1024)))) : null;
-            // A streaming answer on a slow link shows both ("กำลังตอบ · เครือข่ายช้า"), not the rate alone.
-            if (Busy && slow is not null && looks.Count == 0) return $"{Answering()} · {slow}";
-            if (slow is not null) looks.Add(slow);
             if (looks.Count > 0) return string.Join(" · ", looks);
             return Busy ? Answering() : "";
         }

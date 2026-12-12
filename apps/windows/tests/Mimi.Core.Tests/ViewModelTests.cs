@@ -611,7 +611,7 @@ public class ChatViewModelTests
     }
 
     [Fact]
-    public async Task A_streaming_answer_on_a_slow_link_shows_the_answer_line_and_the_rate()
+    public async Task A_streaming_answer_on_a_slow_link_keeps_the_answer_line_and_hides_the_rate()
     {
         var (session, socket) = await Online();
         var chat = new ChatViewModel(session);
@@ -628,7 +628,7 @@ public class ChatViewModelTests
         }
         Assert.True(session.SlowLink);
         Assert.Contains("กำลังตอบ", chat.Status);
-        Assert.Contains("เครือข่ายช้า", chat.Status);
+        Assert.DoesNotContain("เครือข่ายช้า", chat.Status);
         session.End();
     }
 

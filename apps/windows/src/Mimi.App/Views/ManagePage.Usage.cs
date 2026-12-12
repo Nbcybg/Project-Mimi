@@ -24,6 +24,9 @@ public sealed partial class ManagePage
     private sealed class UsageUi
     {
         public int Hours = 24;
+        /// <summary>The page of the filtered rows on screen (the server sends up to 200 rows once).</summary>
+        public int Page;
+        public const int PageSize = 20;
         /// <summary>A window was asked for and its rows have not arrived yet: the old window's
         /// rows must not sit under the new window's label while waiting.</summary>
         public bool AwaitingRows;
@@ -98,6 +101,7 @@ public sealed partial class ManagePage
             toggle.Checked += (_, _) =>
             {
                 ui.Hours = hours;
+                ui.Page = 0;
                 // The old window's rows leave at once: until the new window arrives, they
                 // would sit under the new window's label (the summary names ui.Hours).
                 ui.AwaitingRows = true;
@@ -115,7 +119,7 @@ public sealed partial class ManagePage
         host.Children.Add(ui.Chips);
         var search = new TextBox { PlaceholderText = Loc.T("usage.search_placeholder"), Text = ui.Query };
         AutomationProperties.SetAutomationId(search, "usage-search");
-        search.TextChanged += (_, _) => { ui.Query = search.Text; PaintUsageRows(list, ui); };
+        search.TextChanged += (_, _) => { ui.Query = search.Text; ui.Page = 0; PaintUsageRows(list, ui); };
         host.Children.Add(search);
         ui.Summary = new TextBlock { FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetAutomationId(ui.Summary, "usage-summary");
@@ -145,6 +149,7 @@ public sealed partial class ManagePage
             {
                 if (ui.Filters.Contains(key)) ui.Filters.Remove(key); else ui.Filters.Add(key);
                 chip.IsChecked = ui.Filters.Contains(key);
+                ui.Page = 0;
                 PaintUsageChips(list, ui);
                 PaintUsageRows(list, ui);
             };
@@ -196,9 +201,36 @@ public sealed partial class ManagePage
             ui.RowsHost.Children.Add(new TextBlock { Text = Loc.T("usage.empty"), FontSize = 12, Foreground = Brush("MimiFaintBrush"), Padding = new Thickness(8, 14, 8, 14) });
             return;
         }
-        foreach (var row in rows) ui.RowsHost.Children.Add(UsageRowButton(row));
+        var pages = Math.Max(1, (rows.Count + UsageUi.PageSize - 1) / UsageUi.PageSize);
+        ui.Page = Math.Clamp(ui.Page, 0, pages - 1);
+        foreach (var row in rows.Skip(ui.Page * UsageUi.PageSize).Take(UsageUi.PageSize)) ui.RowsHost.Children.Add(UsageRowButton(row));
         if (incomplete)
             ui.RowsHost.Children.Add(new TextBlock { Text = Loc.T("usage.cost_incomplete"), FontSize = 11, Foreground = Brush("MimiFaintBrush") });
+        if (pages > 1) ui.RowsHost.Children.Add(UsagePager(list, ui, pages));
+    }
+
+    /// <summary>Page buttons under the rows: the server sends the window once (up to 200 rows), cut here.</summary>
+    private FrameworkElement UsagePager(EntityList list, UsageUi ui, int pages)
+    {
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 2) };
+        var prev = new Button { Content = "‹", IsEnabled = ui.Page > 0, Padding = new Thickness(12, 4, 12, 4) };
+        var next = new Button { Content = "›", IsEnabled = ui.Page < pages - 1, Padding = new Thickness(12, 4, 12, 4) };
+        AutomationProperties.SetAutomationId(prev, "usage-page-prev");
+        AutomationProperties.SetAutomationId(next, "usage-page-next");
+        AutomationProperties.SetName(prev, Loc.T("usage.page_prev"));
+        AutomationProperties.SetName(next, Loc.T("usage.page_next"));
+        var label = new TextBlock
+        {
+            Text = Loc.T("usage.page_of", ("page", (ui.Page + 1).ToString(CultureInfo.InvariantCulture)), ("pages", pages.ToString(CultureInfo.InvariantCulture))),
+            FontSize = 12, Foreground = Brush("MimiMutedBrush"), VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetAutomationId(label, "usage-page-label");
+        prev.Click += (_, _) => { if (ui.Page > 0) { ui.Page--; PaintUsageRows(list, ui); } };
+        next.Click += (_, _) => { if (ui.Page < pages - 1) { ui.Page++; PaintUsageRows(list, ui); } };
+        bar.Children.Add(prev);
+        bar.Children.Add(label);
+        bar.Children.Add(next);
+        return bar;
     }
 
     private static string FmtWhen(string iso) =>

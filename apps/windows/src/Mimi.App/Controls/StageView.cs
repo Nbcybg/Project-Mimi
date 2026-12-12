@@ -227,12 +227,12 @@ internal sealed partial class StageView : Grid
         return (Math.Max(1, (int)Math.Ceiling(Math.Max(ActualWidth, 1) * scale)), Math.Max(1, (int)Math.Ceiling(Math.Max(ActualHeight, 1) * scale)));
     }
 
-    /// <summary>A local picture decoded at the size it is shown (WP4 S1).</summary>
+    /// <summary>A local picture decoded at the size it is shown (WP4 S1). One side only, so the aspect stays.</summary>
     private static BitmapImage LocalPicture(string file, int widthPx, int heightPx)
     {
         var bitmap = new BitmapImage();
         if (widthPx > 0) bitmap.DecodePixelWidth = Mimi.Core.Net.ImageRequest.Bucket(widthPx);
-        if (heightPx > 0) bitmap.DecodePixelHeight = Mimi.Core.Net.ImageRequest.Bucket(heightPx);
+        else if (heightPx > 0) bitmap.DecodePixelHeight = Mimi.Core.Net.ImageRequest.Bucket(heightPx);
         bitmap.UriSource = new Uri(file);
         return bitmap;
     }

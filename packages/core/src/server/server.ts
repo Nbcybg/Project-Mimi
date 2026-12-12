@@ -258,7 +258,11 @@ export async function startServer(
   // Provider prices cached from an earlier listing go stale after 6–24 hours; refresh them
   // in the background at startup. A failed refresh keeps serving the cached copy.
   const refreshStalePricing = async () => {
-    for (const id of Object.keys(core.providerPricing.all())) {
+    // Every connected provider, not only the ones already cached: a provider connected
+    // before this cache existed (or whose cache was cleared) must still get the prices
+    // its own API reports. Without this an empty cache stays empty forever.
+    const ids = new Set([...Object.keys(core.providerPricing.all()), ...core.providers.ids()]);
+    for (const id of ids) {
       if (!core.providerPricing.isStale(id)) continue;
       let resolved: ResolvedProvider;
       try {

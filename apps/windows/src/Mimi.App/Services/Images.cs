@@ -69,9 +69,11 @@ internal sealed class Images(Func<MimiApi> api)
             await stream.WriteAsync(bytes.AsBuffer());
             stream.Seek(0);
             var bitmap = new BitmapImage();
-            // Also when the core ignores ?w=: the decoder keeps only what is shown (both sides, WP4 S1).
+            // Also when the core ignores ?w=: the decoder keeps only what is shown. One side only:
+            // a BitmapImage given both sizes is decoded to exactly that box and stretches the picture
+            // (a tall stage made characters look stretched); one side keeps the file's own aspect.
             if (width is > 0) bitmap.DecodePixelWidth = ImageRequest.Bucket(width.Value);
-            if (height is > 0) bitmap.DecodePixelHeight = ImageRequest.Bucket(height.Value);
+            else if (height is > 0) bitmap.DecodePixelHeight = ImageRequest.Bucket(height.Value);
             await bitmap.SetSourceAsync(stream);
             return bitmap;
         }

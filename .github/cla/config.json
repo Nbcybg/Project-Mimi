@@ -1,0 +1,7 @@
+{
+  "branch": "cla-signatures",
+  "file": "signatures.json",
+  "exemptIds": [324374259],
+  "exemptBots": ["dependabot[bot]"],
+  "allowedCoauthorEmails": ["noreply@anthropic.com"]
+}

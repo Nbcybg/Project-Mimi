@@ -1,0 +1,426 @@
+{
+  "recordedAt": "2026-12-11T21:25:03Z",
+  "note": "Trimmed recordings of public GET /models responses (descriptions/api blocks dropped). Prices/context/multipliers verbatim from the responses on that date; tests must not hit the network.",
+  "sources": {
+    "openrouter": "https://openrouter.ai/api/v1/models",
+    "opencodeGo": "https://opencode.ai/zen/go/v1/models",
+    "opencodeZen": "https://opencode.ai/zen/v1/models"
+  },
+  "openrouter": {
+    "data": [
+      {
+        "id": "deepseek/deepseek-chat",
+        "name": "DeepSeek: DeepSeek V3",
+        "context_length": 163840,
+        "top_provider": {
+          "context_length": 163840,
+          "max_completion_tokens": 16384,
+          "is_moderated": false
+        },
+        "pricing": {
+          "prompt": "0.00000032",
+          "completion": "0.00000089"
+        }
+      },
+      {
+        "id": "openai/gpt-4o-mini",
+        "name": "OpenAI: GPT-4o-mini",
+        "context_length": 128000,
+        "top_provider": {
+          "context_length": 128000,
+          "max_completion_tokens": 16384,
+          "is_moderated": true
+        },
+        "pricing": {
+          "prompt": "0.00000015",
+          "completion": "0.0000006",
+          "input_cache_read": "0.000000075"
+        }
+      },
+      {
+        "id": "openrouter/auto",
+        "name": "Auto Router",
+        "context_length": 2000000,
+        "top_provider": {
+          "context_length": null,
+          "max_completion_tokens": 128000,
+          "is_moderated": false
+        },
+        "pricing": {
+          "prompt": "-1",
+          "completion": "-1"
+        }
+      }
+    ]
+  },
+  "opencodeGo": {
+    "data": [
+      {
+        "id": "deepseek-v4.1-flash",
+        "name": "DeepSeek V4.1 Flash 1017",
+        "limit": {
+          "context": 1000000,
+          "output": 384000
+        },
+        "cost": {
+          "text": {
+            "input": {
+              "price": 0.15,
+              "cache": {
+                "read": 0.003
+              }
+            },
+            "output": {
+              "price": 0.6
+            }
+          },
+          "multipliers": [
+            {
+              "when": {
+                "utc_days": {
+                  "in": [
+                    "mon",
+                    "tue",
+                    "wed",
+                    "thu",
+                    "fri"
+                  ]
+                },
+                "any": [
+                  {
+                    "all": [
+                      {
+                        "utc_hours": {
+                          "gte": "01:00"
+                        }
+                      },
+                      {
+                        "utc_hours": {
+                          "lt": "04:00"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "utc_hours": {
+                          "gte": "06:00"
+                        }
+                      },
+                      {
+                        "utc_hours": {
+                          "lt": "10:00"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              "factor": 2
+            }
+          ]
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "image",
+            "image",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        }
+      },
+      {
+        "id": "glm-5.3-flash",
+        "name": "GLM-5.3-Flash",
+        "limit": {
+          "context": 1000000,
+          "output": 131072
+        },
+        "cost": {
+          "text": {
+            "input": {
+              "price": 0.15,
+              "cache": {
+                "read": 0.03
+              }
+            },
+            "output": {
+              "price": 0.5
+            }
+          }
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "image",
+            "video",
+            "video",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        }
+      },
+      {
+        "id": "mimo-v2.6-flash",
+        "name": "MiMo-V2.6-Flash",
+        "limit": {
+          "context": 1048576,
+          "output": 131072
+        },
+        "cost": {
+          "text": {
+            "input": {
+              "price": 0.14,
+              "cache": {
+                "read": 0.0028
+              }
+            },
+            "output": {
+              "price": 0.28
+            }
+          }
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "image",
+            "image",
+            "image",
+            "image",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "video",
+            "video",
+            "video",
+            "video"
+          ],
+          "output": [
+            "text"
+          ]
+        }
+      }
+    ]
+  },
+  "opencodeZen": {
+    "data": [
+      {
+        "id": "claude-opus-4-8",
+        "name": "Claude Opus 4.8",
+        "limit": {
+          "context": 1000000,
+          "output": 128000
+        },
+        "cost": {
+          "text": {
+            "input": {
+              "price": 5,
+              "cache": {
+                "read": 0.5,
+                "write": 6.25
+              }
+            },
+            "output": {
+              "price": 25
+            }
+          },
+          "multipliers": [
+            {
+              "when": {
+                "service_tier": {
+                  "equals": "fast"
+                }
+              },
+              "factor": {
+                "text": 2
+              }
+            },
+            {
+              "when": {
+                "batch": {
+                  "equals": true
+                }
+              },
+              "factor": {
+                "text": 0.5
+              }
+            }
+          ]
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "image",
+            "image",
+            "image",
+            "application"
+          ],
+          "output": [
+            "text"
+          ]
+        }
+      },
+      {
+        "id": "gemini-4-argon",
+        "name": "Gemini 4 Argon",
+        "limit": {
+          "context": 1048576,
+          "output": 65536
+        },
+        "cost": {
+          "text": {
+            "input": {
+              "price": 4,
+              "cache": {
+                "read": 0.2
+              }
+            },
+            "output": {
+              "price": 20
+            }
+          },
+          "audio": {
+            "input": {
+              "price": 4
+            }
+          },
+          "multipliers": [
+            {
+              "when": {
+                "date": {
+                  "lt": "2026-12-01"
+                }
+              },
+              "factor": 0.5
+            },
+            {
+              "when": {
+                "batch": {
+                  "equals": true
+                }
+              },
+              "factor": {
+                "text": 0.5,
+                "audio": 0.5
+              }
+            }
+          ]
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "image",
+            "image",
+            "image",
+            "image",
+            "video",
+            "video",
+            "video",
+            "video",
+            "video",
+            "video",
+            "video",
+            "video",
+            "video",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "audio",
+            "application"
+          ],
+          "output": [
+            "text"
+          ]
+        }
+      },
+      {
+        "id": "gpt-5",
+        "name": "GPT-5",
+        "limit": {
+          "context": 400000,
+          "input": 272000,
+          "output": 128000
+        },
+        "cost": {
+          "text": {
+            "input": {
+              "price": 1.07,
+              "cache": {
+                "read": 0.107
+              }
+            },
+            "output": {
+              "price": 8.5
+            }
+          },
+          "multipliers": [
+            {
+              "when": {
+                "service_tier": {
+                  "equals": "priority"
+                }
+              },
+              "factor": {
+                "text": 2
+              }
+            },
+            {
+              "when": {
+                "service_tier": {
+                  "equals": "flex"
+                }
+              },
+              "factor": {
+                "text": 0.5
+              }
+            },
+            {
+              "when": {
+                "batch": {
+                  "equals": true
+                }
+              },
+              "factor": {
+                "text": 0.5
+              }
+            }
+          ]
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "image",
+            "image",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        }
+      }
+    ]
+  }
+}

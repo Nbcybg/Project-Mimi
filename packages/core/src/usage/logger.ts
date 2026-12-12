@@ -1,0 +1,254 @@
+import type { Capability, ModelUsageView, RunFinishReason, UsageSnapshot } from '@mimi/shared';
+import type { Db } from '../db/db.ts';
+import { estimateCostDetailed, type TokenUsage } from '../providers/pricing.ts';
+import type { ModelInfo, ModelRef } from '../providers/registry.ts';
+
+/** What a model call was for. Background jobs are logged next to chat calls. */
+export type UsageKind = Capability | 'memory' | 'embedding';
+
+export interface RunStart {
+  traceId: string;
+  agent: string;
+  model: ModelRef;
+}
+
+export interface CallRecord extends TokenUsage {
+  /** Null for background jobs that are not part of an agent run. */
+  runId: number | null;
+  traceId: string;
+  agent: string;
+  kind: UsageKind;
+  model: ModelInfo;
+  durationMs: number;
+}
+
+export interface RunEnd {
+  status: RunFinishReason;
+  rounds: number;
+  usage: UsageSnapshot;
+  durationMs: number;
+  error?: string;
+}
+
+export interface ToolCallRecord {
+  traceId: string;
+  agent: string;
+  tool: string;
+  risk: string;
+  ok: boolean;
+  durationMs: number;
+  error?: string;
+  /** One line on what the call was asked to do (the tool's own summary). */
+  input?: string;
+}
+
+export interface ToolStat {
+  tool: string;
+  calls: number;
+  errors: number;
+  errorRate: number;
+  avgMs: number;
+  lastError?: string;
+}
+
+/** Writes `agent_runs` (one row per run) and `usage_log` (one row per model call). */
+export class UsageLogger {
+  private readonly db: Db;
+
+  constructor(db: Db) {
+    this.db = db;
+    // "Unknown price" is not $0: keep it in its own columns so totals, the daily budget
+    // and reports can say the money figures are incomplete instead of quietly undercounting.
+    const columns = (db.pragma('table_info(usage_log)') as Array<{ name: string }>).map((column) => column.name);
+    if (!columns.includes('cost_unknown')) db.exec('ALTER TABLE usage_log ADD COLUMN cost_unknown INTEGER NOT NULL DEFAULT 0');
+    if (!columns.includes('cost_uncertain')) db.exec('ALTER TABLE usage_log ADD COLUMN cost_uncertain INTEGER NOT NULL DEFAULT 0');
+    // The per-call tool log is for recent diagnosis, not an archive.
+    db.prepare(`DELETE FROM tool_calls WHERE datetime(created_at) < datetime('now', '-90 days')`).run();
+  }
+
+  /** Estimated cost of every call since `sinceIso` (a UTC timestamp). */
+  spentSince(sinceIso: string): number {
+    return this.spentSinceDetailed(sinceIso).total;
+  }
+
+  /** What was spent since `sinceIso`, and whether any of it could not be priced at all. */
+  spentSinceDetailed(sinceIso: string): { total: number; unknownCalls: number; uncertainCalls: number; incomplete: boolean } {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(cost_usd), 0) AS total,
+                COALESCE(SUM(CASE WHEN cost_unknown = 1 THEN 1 ELSE 0 END), 0) AS unknownCalls,
+                COALESCE(SUM(CASE WHEN cost_uncertain = 1 THEN 1 ELSE 0 END), 0) AS uncertainCalls
+           FROM usage_log WHERE created_at >= ?`,
+      )
+      .get(sinceIso) as { total: number; unknownCalls: number; uncertainCalls: number };
+    return { total: row.total, unknownCalls: row.unknownCalls, uncertainCalls: row.uncertainCalls, incomplete: row.unknownCalls > 0 };
+  }
+
+  startRun(run: RunStart): number {
+    const result = this.db
+      .prepare(`INSERT INTO agent_runs (trace_id, agent, provider, model) VALUES (?, ?, ?, ?)`)
+      .run(run.traceId, run.agent, run.model.provider, run.model.model);
+    return Number(result.lastInsertRowid);
+  }
+
+  /** Records one model call and returns its usage with the cost estimate filled in. */
+  logCall(call: CallRecord): UsageSnapshot {
+    // The call's own time/batch drive any conditional provider pricing; an unknown price
+    // is stored as unknown (cost_usd 0 in the row, flagged), never presented as free.
+    const estimate = estimateCostDetailed(call.model.cost, call);
+    const costUsd = estimate.costUsd ?? 0;
+    this.db
+      .prepare(
+        `INSERT INTO usage_log
+           (run_id, trace_id, agent, capability, provider, model,
+            input_tokens, output_tokens, cached_tokens, cache_write_tokens, cost_usd, cost_unknown, cost_uncertain, duration_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        call.runId,
+        call.traceId,
+        call.agent,
+        call.kind,
+        call.model.ref.provider,
+        call.model.ref.model,
+        call.inputTokens,
+        call.outputTokens,
+        call.cachedTokens,
+        call.cacheWriteTokens ?? 0,
+        costUsd,
+        estimate.unknown ? 1 : 0,
+        estimate.uncertain ? 1 : 0,
+        call.durationMs,
+      );
+    return {
+      inputTokens: call.inputTokens,
+      outputTokens: call.outputTokens,
+      cachedTokens: call.cachedTokens,
+      costUsd,
+      ...(estimate.unknown ? { costUnknown: true } : {}),
+      ...(estimate.uncertain ? { costUncertain: true } : {}),
+    };
+  }
+
+  /** Recent model calls, newest first: which model actually answered, with its cost. */
+  recentModels(limit = 50): ModelUsageView[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, created_at, agent, provider, model, input_tokens, output_tokens, cost_usd, cost_unknown, cost_uncertain
+           FROM usage_log ORDER BY id DESC LIMIT ?`,
+      )
+      .all(Math.max(1, Math.min(Math.floor(limit), 200))) as Array<{
+      id: number;
+      created_at: string;
+      agent: string;
+      provider: string;
+      model: string;
+      input_tokens: number;
+      output_tokens: number;
+      cost_usd: number;
+      cost_unknown: number;
+      cost_uncertain: number;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      createdAt: row.created_at,
+      agent: row.agent,
+      provider: row.provider,
+      model: row.model,
+      inputTokens: row.input_tokens,
+      outputTokens: row.output_tokens,
+      costUsd: row.cost_usd,
+      ...(row.cost_unknown ? { costUnknown: true } : {}),
+      ...(row.cost_uncertain ? { costUncertain: true } : {}),
+    }));
+  }
+
+  /** One row per tool call, so the Overseer can see what is used and what fails. */
+  logToolCall(call: ToolCallRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO tool_calls (trace_id, agent, tool, risk, ok, duration_ms, error, input)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(call.traceId, call.agent, call.tool, call.risk, call.ok ? 1 : 0, Math.round(call.durationMs), call.error?.slice(0, 500) ?? null, call.input?.slice(0, 300) ?? null);
+  }
+
+  /** Tokens (in + out) and estimated cost of every model call one agent made; `unknownCalls` had no known price. */
+  totalsOf(agent: string): { tokens: number; costUsd: number; unknownCalls: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens,
+                COALESCE(SUM(cost_usd), 0) AS cost,
+                COALESCE(SUM(CASE WHEN cost_unknown = 1 THEN 1 ELSE 0 END), 0) AS unknownCalls
+           FROM usage_log WHERE agent = ?`,
+      )
+      .get(agent) as { tokens: number; cost: number; unknownCalls: number };
+    return { tokens: row.tokens, costUsd: row.cost, unknownCalls: row.unknownCalls };
+  }
+
+  /** The newest tool calls of one agent, newest first. */
+  toolCallsOf(agent: string, limit = 200): Array<{ at: string; tool: string; risk: string; ok: boolean; durationMs: number; error?: string; input?: string }> {
+    const rows = this.db
+      .prepare(`SELECT created_at, tool, risk, ok, duration_ms, error, input FROM tool_calls WHERE agent = ? ORDER BY id DESC LIMIT ?`)
+      .all(agent, Math.max(1, Math.min(500, Math.floor(limit)))) as Array<{ created_at: string; tool: string; risk: string | null; ok: number; duration_ms: number; error: string | null; input: string | null }>;
+    return rows.map((row) => ({
+      at: row.created_at,
+      tool: row.tool,
+      risk: row.risk ?? '',
+      ok: row.ok === 1,
+      durationMs: row.duration_ms,
+      ...(row.error ? { error: row.error } : {}),
+      ...(row.input ? { input: row.input } : {}),
+    }));
+  }
+
+  /** Tool use and failure counts since `days` ago, busiest first. */
+  toolStats(days = 7): ToolStat[] {
+    const rows = this.db
+      .prepare(
+        `SELECT tool,
+                COUNT(*) AS calls,
+                SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS errors,
+                AVG(duration_ms) AS avgMs
+           FROM tool_calls
+          WHERE datetime(created_at) >= datetime('now', ?)
+          GROUP BY tool
+          ORDER BY calls DESC, tool`,
+      )
+      .all(`-${Math.max(1, Math.floor(days))} days`) as Array<{ tool: string; calls: number; errors: number; avgMs: number }>;
+    return rows.map((row) => {
+      const last = this.db
+        .prepare(`SELECT error FROM tool_calls WHERE tool = ? AND ok = 0 AND error IS NOT NULL ORDER BY id DESC LIMIT 1`)
+        .get(row.tool) as { error: string } | undefined;
+      return {
+        tool: row.tool,
+        calls: Number(row.calls),
+        errors: Number(row.errors),
+        errorRate: row.calls > 0 ? Number(row.errors) / Number(row.calls) : 0,
+        avgMs: Math.round(Number(row.avgMs) || 0),
+        ...(last?.error ? { lastError: last.error } : {}),
+      };
+    });
+  }
+
+  finishRun(runId: number, end: RunEnd): void {
+    this.db
+      .prepare(
+        `UPDATE agent_runs
+            SET status = ?, rounds = ?, input_tokens = ?, output_tokens = ?, cached_tokens = ?,
+                cost_usd = ?, duration_ms = ?, error = ?
+          WHERE id = ?`,
+      )
+      .run(
+        end.status,
+        end.rounds,
+        end.usage.inputTokens,
+        end.usage.outputTokens,
+        end.usage.cachedTokens,
+        end.usage.costUsd,
+        end.durationMs,
+        end.error ?? null,
+        runId,
+      );
+  }
+}

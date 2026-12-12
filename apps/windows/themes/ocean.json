@@ -1,0 +1,29 @@
+{
+  "name": "Ocean",
+  "base": "dark",
+  "colors": {
+    "Bg": "#0E1620",
+    "Panel": "#14202D",
+    "Raised": "#1B2A3A",
+    "Hover": "#223448",
+    "Line": "#2D4258",
+    "LineSoft": "#21324A",
+    "LineStrong": "#3A5470",
+    "Ink": "#E8F1F8",
+    "Ink2": "#C0D2E0",
+    "Muted": "#94AABC",
+    "Faint": "#8399AB",
+    "Accent": "#5FB8E8",
+    "AccentInk": "#06202F",
+    "AccentText": "#9AD4F2",
+    "AccentSoft": "#245FB8E8",
+    "User": "#1D3447",
+    "UserLine": "#2F5370",
+    "Code": "#0A1119",
+    "Strong": "#E8F1F8",
+    "StrongInk": "#06202F",
+    "Glow1": "#4D1F7FB8",
+    "Glow2": "#331F9F9F",
+    "Glow3": "#262F5FC8"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@mimi/desktop",
+  "version": "0.10.3",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "commonjs",
+  "main": "main.cjs",
+  "description": "The native window of Mimi: tray icon and the chat windows, around the local core.",
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron": "^44.9.1",
+    "node-pty": "^1.1.0"
+  }
+}

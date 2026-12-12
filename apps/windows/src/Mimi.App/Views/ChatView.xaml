@@ -1,0 +1,440 @@
+<UserControl
+    x:Class="Mimi.App.Views.ChatView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tr="using:Mimi.App.Controls"
+    xmlns:vm="using:Mimi.Core.ViewModels"
+    xmlns:core="using:Mimi.Core.Protocol"
+    xmlns:controls="using:Mimi.App.Controls"
+    xmlns:local="using:Mimi.App.Views"
+    FontFamily="XamlAutoFontFamily"
+    AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+    <!-- The chat is read at length: it is set in Windows' own font, not the app's Kanit. The rows and the message
+         box name it again below, because their default styles would bring Kanit back. -->
+    <UserControl.Resources>
+        <DataTemplate x:Key="TextPartTemplate" x:DataType="x:String">
+            <controls:MessageText Text="{x:Bind}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" />
+        </DataTemplate>
+
+        <DataTemplate x:Key="ToolPartTemplate" x:DataType="vm:ToolRow">
+            <controls:ToolRowView Row="{x:Bind}" Visibility="{x:Bind local:ChatView.ToolRowVisibility(IsChecklist)}" />
+        </DataTemplate>
+
+        <DataTemplate x:Key="FileTemplate" x:DataType="vm:FileItem">
+            <controls:AttachmentView File="{x:Bind}" />
+        </DataTemplate>
+
+        <!-- A component the agent showed (a product comparison); an unknown one draws its markdown fallback. -->
+        <DataTemplate x:Key="CardTemplate" x:DataType="core:CardView">
+            <controls:CardControl Card="{x:Bind}" Margin="0,2" />
+        </DataTemplate>
+
+        <local:PartSelector x:Key="PartSelector" Text="{StaticResource TextPartTemplate}" Tool="{StaticResource ToolPartTemplate}" File="{StaticResource FileTemplate}" Card="{StaticResource CardTemplate}" />
+        <!-- A message stored on the server. -->
+        <DataTemplate x:Key="MessageTemplate" x:DataType="vm:MessageItem">
+            <StackPanel Margin="0,6" MaxWidth="840" Spacing="8" Visibility="{x:Bind local:ChatView.MessageBlockVisibility(IsUser, HasText, HasFiles, HasCards, HasApproval, HasQuote, HasForwarded)}">
+                <Border Visibility="{x:Bind HasDay}" HorizontalAlignment="Center" Padding="12,3" CornerRadius="10" Background="{StaticResource MimiRaisedBrush}">
+                    <TextBlock Text="{x:Bind Day}" FontSize="11" Foreground="{StaticResource MimiMutedBrush}" ContextFlyout="{x:Null}" />
+                </Border>
+                <Grid HorizontalAlignment="{x:Bind local:ChatView.Side(IsUser)}" MaxWidth="680">
+                <StackPanel Spacing="3" HorizontalAlignment="{x:Bind local:ChatView.Side(IsUser)}">
+                    <Border Background="{x:Bind local:ChatView.Bubble(IsUser)}" BorderBrush="{x:Bind local:ChatView.BubbleLine(IsUser)}" BorderThickness="1"
+                            CornerRadius="{x:Bind local:ChatView.BubbleRadius(IsUser)}" Padding="{x:Bind local:ChatView.BubblePadding(IsUser)}" Tag="{x:Bind}" ContextRequested="OnMessageContext" Tapped="OnMessageTapped">
+                        <StackPanel Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind local:ChatView.NameRow(IsUser)}">
+                                <local:Avatar Path="{x:Bind Face}" Initial="{x:Bind FaceText}" Size="22" Visibility="{x:Bind HasFace}" />
+                                <TextBlock VerticalAlignment="Center" Text="{x:Bind Who}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" ContextFlyout="{x:Null}" />
+                                <TextBlock VerticalAlignment="Center" Text="{x:Bind Mood}" FontSize="12" Foreground="{StaticResource MimiMutedBrush}" ContextFlyout="{x:Null}" />
+                                <TextBlock VerticalAlignment="Center" Text="{x:Bind Answers}" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" Visibility="{x:Bind HasAnswers}" ContextFlyout="{x:Null}" />
+                            </StackPanel>
+                            <TextBlock Text="{x:Bind Forwarded}" Style="{StaticResource MimiCaption}" FontStyle="Italic" Visibility="{x:Bind HasForwarded}" ContextFlyout="{x:Null}" />
+                            <Border BorderBrush="{StaticResource MimiAccentBrush}" BorderThickness="2,0,0,0" Background="{StaticResource MimiAccentSoftBrush}" CornerRadius="6"
+                                    Padding="9,4" Visibility="{x:Bind HasQuote}" Tag="{x:Bind}" Tapped="OnQuoteTapped">
+                                <TextBlock Text="{x:Bind Quote}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" ContextFlyout="{x:Null}" />
+                            </Border>
+                            <controls:MessageText Text="{x:Bind Text}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" TextBrush="{x:Bind local:ChatView.InkFor(IsUser)}" Visibility="{x:Bind HasText}" Loaded="OnMessageTextLoaded" />
+                            <ItemsControl ItemsSource="{x:Bind Files}" ItemTemplate="{StaticResource FileTemplate}" />
+                            <ItemsControl ItemsSource="{x:Bind CardList}" ItemTemplate="{StaticResource CardTemplate}" Visibility="{x:Bind HasCards}" />
+                            <TextBlock Text="{x:Bind Tools}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind local:ChatView.ToolsVisibility(HasTools)}" ContextFlyout="{x:Null}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind WaitsForApproval}">
+                                <Button Content="{x:Bind local:ChatView.WordApprove()}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnApprove" />
+                                <Button Content="{x:Bind local:ChatView.WordReject()}" Tag="{x:Bind}" Click="OnReject" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <!-- Under the bubble, as the web's .mrow: left for the agent, right for the user. -->
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="{x:Bind local:ChatView.Side(IsUser)}">
+                        <ItemsControl ItemsSource="{x:Bind ReactionList}" Tag="{x:Bind}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="4" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Content="{x:Bind}" Padding="6,1" MinHeight="0" FontSize="13" CornerRadius="10" Click="OnReactionChip"
+                                            tr:Tr.Tip="chat.remove_this_reaction" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="📌" FontSize="12" VerticalAlignment="Center" Visibility="{x:Bind Pinned}" />
+                        <TextBlock Text="{x:Bind Time}" FontSize="11" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" VerticalAlignment="Center" ContextFlyout="{x:Null}" />
+                        <Button Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Padding="4,1" MinHeight="0"
+                                Background="Transparent" BorderThickness="0" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" Click="OnAnswerAgain" Visibility="{x:Bind CanRegenerate}"
+                                tr:Tr.Name="chat.answer_again" tr:Tr.Tip="chat.answer_again" />
+                        <Button Content="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Padding="4,1" MinHeight="0"
+                                Background="Transparent" BorderThickness="0" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" Tag="{x:Bind}" Click="OnMessageMore"
+                                tr:Tr.Name="chat.message_options" tr:Tr.Tip="chat.reply_forward_copy_pin_or_right" />
+                    </StackPanel>
+                </StackPanel>
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- Sent by this device, not echoed yet. -->
+        <DataTemplate x:Key="PendingTemplate" x:DataType="vm:PendingItem">
+            <Grid Margin="0,6" MaxWidth="840">
+                <Grid HorizontalAlignment="Right" MaxWidth="680" Opacity="0.75">
+                <Border Background="{x:Bind local:ChatView.UserBubble()}" BorderBrush="{x:Bind local:ChatView.UserBubbleLine()}" BorderThickness="1" CornerRadius="{x:Bind local:ChatView.UserRadius()}" Padding="{x:Bind local:ChatView.UserPadding()}">
+                    <StackPanel Spacing="4">
+                        <controls:MessageText Text="{x:Bind Text}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" TextBrush="{x:Bind local:ChatView.UserInk()}" />
+                        <TextBlock Text="{x:Bind Files}" Style="{StaticResource MimiCaption}" />
+                        <TextBlock Text="{x:Bind Status}" FontSize="11" Foreground="{x:Bind local:ChatView.UserTime()}" Visibility="{x:Bind local:ChatView.Not(HasFailed)}" />
+                        <TextBlock Text="{x:Bind Status}" FontSize="12" Foreground="{StaticResource MimiBadBrush}" TextWrapping="Wrap" Visibility="{x:Bind HasFailed}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind HasFailed}">
+                            <Button Content="{x:Bind local:ChatView.WordSendAgain()}" FontSize="12" Padding="10,3" Tag="{x:Bind}" Click="OnSendAgain" AutomationProperties.AutomationId="SendAgain" />
+                            <Button Content="{x:Bind local:ChatView.WordBackToBox()}" FontSize="12" Padding="10,3" Tag="{x:Bind}" Click="OnBackToBox" AutomationProperties.AutomationId="BackToBox" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                </Grid>
+            </Grid>
+        </DataTemplate>
+
+        <!-- The answer streaming in now. -->
+        <DataTemplate x:Key="LiveTemplate" x:DataType="vm:LiveItem">
+            <Grid Margin="0,6" MaxWidth="840" Visibility="{x:Bind local:ChatView.LiveBubbleVisibility(Parts, Thinking)}">
+                <Grid HorizontalAlignment="Left" MaxWidth="680">
+                <Border Background="{x:Bind local:ChatView.AgentBubble()}" BorderBrush="{x:Bind local:ChatView.AgentBubbleLine()}" BorderThickness="1" CornerRadius="{x:Bind local:ChatView.AgentRadius()}" Padding="{x:Bind local:ChatView.AgentPadding()}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="{x:Bind Who}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" Visibility="{x:Bind local:ChatView.AgentNameRow()}" />
+                        <ProgressRing IsActive="{x:Bind Thinking}" Width="18" Height="18" HorizontalAlignment="Left" Visibility="{x:Bind Thinking}" />
+                        <ItemsControl ItemsSource="{x:Bind Parts}" ItemTemplateSelector="{StaticResource PartSelector}" />
+                        <TextBlock Text="{x:Bind Helper}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind local:ChatView.HelperVisibility(Helper)}" />
+                    </StackPanel>
+                </Border>
+                </Grid>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="NoteTemplate" x:DataType="vm:NoteItem">
+            <TextBlock Text="{x:Bind Text}" Margin="0,4" HorizontalAlignment="Center" TextWrapping="Wrap" FontSize="12"
+                       Foreground="{x:Bind local:ChatView.NoteBrush(Bad)}" Visibility="{x:Bind local:ChatView.NoteVisibility(Detail)}" />
+        </DataTemplate>
+
+        <!-- A tool asks before it runs (realtime.md 5). -->
+        <DataTemplate x:Key="PermissionTemplate" x:DataType="vm:PermissionItem">
+            <Border Margin="0,6" MaxWidth="840" Background="{StaticResource MimiRaisedBrush}" BorderBrush="{StaticResource MimiWarnBrush}" BorderThickness="1" CornerRadius="12" Padding="12,10">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{x:Bind Who}" FontSize="12" Foreground="{StaticResource MimiWarnBrush}" FontWeight="SemiBold" />
+                    <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
+                    <TextBlock Text="{x:Bind Detail}" Style="{StaticResource MimiCaption}" MaxLines="4" IsTextSelectionEnabled="True" />
+                    <!-- Sending mail: show the draft itself. "Always allow" is hidden by CanGrant. -->
+                    <StackPanel Spacing="4" Visibility="{x:Bind local:ChatView.Show(IsEmail)}">
+                        <TextBlock Text="{x:Bind MailTo}" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
+                        <TextBlock Text="{x:Bind MailBody}" IsTextSelectionEnabled="True" TextWrapping="Wrap" MaxLines="12" Foreground="{StaticResource MimiInkBrush}" />
+                        <TextBlock Text="{x:Bind MailAttachments}" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
+                        <TextBlock Text="{x:Bind local:ChatView.MailConfirmHint()}" Style="{StaticResource MimiCaption}" Foreground="{StaticResource MimiWarnBrush}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Content="{x:Bind AllowLabel}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnAllowOnce" AutomationProperties.AutomationId="AllowOnce" />
+                        <DropDownButton Content="{x:Bind local:ChatView.WordAllowMore()}" Visibility="{x:Bind CanGrant}">
+                            <DropDownButton.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordForTask()}" Tag="{x:Bind}" Click="OnAllowTask" />
+                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordForSession()}" Tag="{x:Bind}" Click="OnAllowSession" />
+                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordAlways()}" Tag="{x:Bind}" Click="OnAllowAlways" />
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                        <Button Content="{x:Bind DenyLabel}" Tag="{x:Bind}" Click="OnDeny" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- The agent asks and waits (ask_user): one tab per question. -->
+        <DataTemplate x:Key="QuestionTemplate" x:DataType="vm:QuestionItem">
+            <local:QuestionCard Margin="0,6" MaxWidth="840" Draft="{x:Bind Draft}" Who="{x:Bind Who}" Loaded="OnQuestionCardLoaded" />
+        </DataTemplate>
+
+        <!-- A task card: goal, status, steps, plan / receipt, and its buttons (feature-inventory #10). -->
+        <DataTemplate x:Key="TaskTemplate" x:DataType="vm:TaskItem">
+            <Border Margin="0,6" MaxWidth="840" Background="{StaticResource MimiRaisedBrush}" BorderBrush="{StaticResource MimiInfoBrush}" BorderThickness="1" CornerRadius="12" Padding="12,10">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{x:Bind Goal}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind StatusLabel}" FontSize="12" Foreground="{StaticResource MimiInfoBrush}" Margin="8,0,0,0" />
+                    </Grid>
+                    <TextBlock Text="{x:Bind Steps}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextWrapping="Wrap" Visibility="{x:Bind HasSteps}" />
+                    <TextBlock Text="{x:Bind Summary}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind HasSummary}" IsTextSelectionEnabled="True" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Content="{x:Bind local:ChatView.WordPause()}" Tag="{x:Bind}" Click="OnTaskPause" Visibility="{x:Bind CanPause}" />
+                        <Button Content="{x:Bind local:ChatView.WordResume()}" Tag="{x:Bind}" Click="OnTaskResume" Visibility="{x:Bind CanResume}" Style="{StaticResource AccentButtonStyle}" />
+                        <Button Content="{x:Bind local:ChatView.WordCancel()}" Tag="{x:Bind}" Click="OnTaskCancel" Visibility="{x:Bind CanCancel}" />
+                        <Button Content="{x:Bind local:ChatView.WordPutBack()}" Tag="{x:Bind}" Click="OnTaskUndo" Visibility="{x:Bind CanUndo}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <local:RowSelector x:Key="RowSelector" Message="{StaticResource MessageTemplate}" Pending="{StaticResource PendingTemplate}" Live="{StaticResource LiveTemplate}"
+                           Note="{StaticResource NoteTemplate}" Permission="{StaticResource PermissionTemplate}" Task="{StaticResource TaskTemplate}" Question="{StaticResource QuestionTemplate}" />
+    </UserControl.Resources>
+
+    <Grid RowDefinitions="Auto,*,Auto,Auto">
+        <StackPanel x:Name="ChatHeader">
+            <!-- The session on screen, its context meter, and the chat's menu. -->
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="4" Padding="12,5,6,5" Background="{StaticResource MimiPanelBrush}"
+                  BorderBrush="{StaticResource MimiLineBrush}" BorderThickness="0,0,0,1">
+                <StackPanel VerticalAlignment="Center" Spacing="2">
+                    <TextBlock AutomationProperties.AutomationId="SessionLabel" Text="{x:Bind ViewModel.SessionLabel, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <ProgressBar x:Name="ContextMeter" Width="56" Height="4" MinHeight="4" VerticalAlignment="Center" Maximum="100" Visibility="Collapsed" />
+                        <TextBlock x:Name="ContextPct" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind ViewModel.ContextLabel, Mode=OneWay}" />
+                        <Button x:Name="ModelButton" Style="{StaticResource MimiGhostButton}" Padding="6,0" MinHeight="0" FontSize="10.5" Visibility="Collapsed"
+                                AutomationProperties.AutomationId="ModelButton" tr:Tr.Tip="chat.model_for_this_chat">
+                            <Button.Flyout>
+                                <MenuFlyout x:Name="ModelMenu" Opening="OnModelMenuOpening" />
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+                <!-- Icon-only, like the sessions and menu buttons beside them: words here took a different width
+                     in every language and left the row looking pasted together. The hint names each one. -->
+                <Button Grid.Column="1" Content="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource MimiGhostButton}" Padding="8,3" FontSize="12" MinWidth="34" Command="{x:Bind ViewModel.NewSessionCommand}"
+                        AutomationProperties.AutomationId="NewSessionButton" tr:Tr.Name="chat.new_session" tr:Tr.Tip="chat.start_a_new_session_yourself_the" />
+                <ToggleButton x:Name="CharacterButton" Grid.Column="2" Content="&#xE77B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Padding="8,3" FontSize="13" MinWidth="34" CornerRadius="8" Click="OnCharacter"
+                              AutomationProperties.AutomationId="CharacterButton" tr:Tr.Name="chat.character" tr:Tr.Tip="chat.show_or_hide_the_character_behind" />
+                <Button x:Name="RailButton" Grid.Column="3" Content="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource MimiGhostButton}" Padding="8,3" FontSize="13" MinWidth="34" Click="OnRail"
+                        AutomationProperties.AutomationId="RailButton" tr:Tr.Name="chat.info" tr:Tr.Tip="chat.this_chats_info_status_and_look" />
+                <DropDownButton x:Name="SessionsButton" Grid.Column="4" Content="&#xE81C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Padding="8,4" AutomationProperties.AutomationId="SessionsButton"
+                                tr:Tr.Name="chat.session_section" tr:Tr.Tip="chat.this_chats_sessions">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout x:Name="SessionsMenu" Opening="OnSessionsOpening" />
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <DropDownButton x:Name="ConnectorButton" Grid.Column="5" Content="🔌" FontSize="12" Padding="8,4" AutomationProperties.AutomationId="ConnectorButton"
+                                tr:Tr.Tip="chat.connectors">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout x:Name="ConnectorMenu" Opening="OnConnectorMenuOpening" />
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <Button x:Name="ChatMenuButton" Grid.Column="6" Style="{StaticResource MimiHeaderButton}" Content="&#xE712;" AutomationProperties.AutomationId="ChatMenuButton"
+                        tr:Tr.Name="chat.chat_options" tr:Tr.Tip="chat.chat_options">
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="ChatMenu" Opening="OnChatMenuOpening" />
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+            <!-- Pinned messages (feature-chat.js renderPins): click = go to it and show the next. -->
+            <Grid ColumnDefinitions="*,Auto" Background="{StaticResource MimiRaisedBrush}" Visibility="{x:Bind ViewModel.HasPins, Mode=OneWay}">
+                <Button AutomationProperties.AutomationId="PinBar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent"
+                        BorderThickness="0" Padding="12,4" Command="{x:Bind ViewModel.NextPinCommand}">
+                    <StackPanel>
+                        <TextBlock Text="{x:Bind ViewModel.PinLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.PinText, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="PinsMore" Grid.Column="1" Style="{StaticResource MimiHeaderButton}" FontSize="12" Click="OnPinsMore"
+                        Content="{x:Bind local:ChatView.PinsGlyph(ViewModel.ManyPins), Mode=OneWay}" tr:Tr.Name="chat.all_pins" tr:Tr.Tip="chat.all_pins_unpin" />
+            </Grid>
+            <!-- The server's turn queue for this chat: hold, resume or drop what has not been answered. -->
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4" Padding="12,2,6,2" Background="{StaticResource MimiRaisedBrush}"
+                  Visibility="{x:Bind ViewModel.HasQueue, Mode=OneWay}">
+                <TextBlock AutomationProperties.AutomationId="QueueText" Text="{x:Bind ViewModel.QueueText, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="1" AutomationProperties.AutomationId="QueueList" Content="{x:Bind local:ChatView.WordQueueList()}" Style="{StaticResource MimiGhostButton}" Padding="8,2" FontSize="12" Click="OnQueueList" />
+                <Button Grid.Column="2" AutomationProperties.AutomationId="QueuePause" Content="{x:Bind local:ChatView.WordQueuePause()}" Style="{StaticResource MimiGhostButton}" Padding="8,2" FontSize="12" Click="OnQueuePause"
+                        Visibility="{x:Bind ViewModel.QueueCanPause, Mode=OneWay}" />
+                <Button Grid.Column="3" AutomationProperties.AutomationId="QueueResume" Content="{x:Bind local:ChatView.WordResume()}" Padding="8,2" FontSize="12" Click="OnQueueResume"
+                        Visibility="{x:Bind ViewModel.QueueCanResume, Mode=OneWay}" />
+            </Grid>
+            <!-- An older session (a search hit, a pin): new messages go to the newest one. -->
+            <Grid ColumnDefinitions="*,Auto" Padding="12,2" Background="{StaticResource MimiPanelBrush}" Visibility="{x:Bind ViewModel.OlderSession, Mode=OneWay}">
+                <TextBlock x:Name="OlderNote" tr:Tr.Text="chat.viewing_an_older_session" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
+                <HyperlinkButton x:Name="BackToLatestLink" Grid.Column="1" tr:Tr.Content="chat.back_to_the_latest_session" FontSize="12" Command="{x:Bind ViewModel.BackToLatestCommand}" />
+            </Grid>
+        </StackPanel>
+
+        <!-- The stage keeps its left and right: the character's saved position is measured on them. -->
+        <Grid x:Name="StageHost" Grid.Row="1" FlowDirection="LeftToRight" />
+        <ListView x:Name="Messages" Grid.Row="1" AutomationProperties.AutomationId="Messages" ItemsSource="{x:Bind ViewModel.Items}" ItemTemplateSelector="{StaticResource RowSelector}"
+                  SelectionMode="None" IsItemClickEnabled="False" Padding="10,6,10,6" Background="Transparent">
+            <ListView.Header>
+                <HyperlinkButton x:Name="LoadOlderLink" tr:Tr.Content="chat.load_earlier_messages" HorizontalAlignment="Center" Command="{x:Bind ViewModel.LoadOlderCommand}" Visibility="{x:Bind ViewModel.HasMore, Mode=OneWay}" />
+            </ListView.Header>
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="MinHeight" Value="0" />
+                    <Setter Property="FontFamily" Value="XamlAutoFontFamily" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" VerticalAlignment="Bottom" />
+                </ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+        </ListView>
+
+        <StackPanel x:Name="BottomDock" Grid.Row="2" Grid.RowSpan="2" MaxWidth="840" VerticalAlignment="Stretch" Spacing="0">
+        <!-- Up in the list while reading older words; floats over it, taking no height of its own. -->
+        <Button x:Name="JumpButton" HorizontalAlignment="Right" Height="36" MinWidth="36" CornerRadius="18" Padding="10,0" Margin="0,-44,14,8" Visibility="Collapsed"
+                Background="{StaticResource MimiRaisedBrush}" BorderBrush="{StaticResource MimiLineBrush}" Click="OnJumpToLatest"
+                AutomationProperties.AutomationId="JumpToLatest" tr:Tr.Name="chat.jump_to_latest" tr:Tr.Tip="chat.jump_to_latest">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock x:Name="JumpCount" FontSize="12" Foreground="{StaticResource MimiAccentTextBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                <FontIcon Glyph="&#xE74B;" FontSize="13" />
+            </StackPanel>
+        </Button>
+        <StackPanel Padding="12,0" Spacing="4">
+            <!-- The web's typing chip (.typing-chip.bottom): a rounded glass card above the message box with
+                 an accent dot — "กำลังตอบ…", "กำลังถอดเสียง…", "กำลังดูรูป…", a handoff, a sub-agent. -->
+            <Border CornerRadius="10" Padding="12,7" Background="{StaticResource MimiGlassBrush}" BorderBrush="{StaticResource MimiGlassButtonLineBrush}"
+                    BorderThickness="1" HorizontalAlignment="Center" AutomationProperties.AutomationId="StatusChip" Visibility="{x:Bind ViewModel.HasStatus, Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Ellipse Width="6" Height="6" Fill="{StaticResource MimiAccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontSize="12.5" Foreground="{StaticResource MimiGlassInkBrush}"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="520" />
+                </StackPanel>
+            </Border>
+            <TextBlock AutomationProperties.AutomationId="ChatError" Text="{x:Bind ViewModel.Error, Mode=OneWay}" Foreground="{StaticResource MimiBadBrush}" FontSize="12" TextWrapping="Wrap" />
+            <TextBlock AutomationProperties.AutomationId="ChatInfo" Text="{x:Bind ViewModel.Info, Mode=OneWay}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind ViewModel.HasInfo, Mode=OneWay}" />
+            <!-- The message the next one answers (feature-chat.js reply bar). -->
+            <Grid ColumnDefinitions="*,Auto" Padding="8,4" Background="{StaticResource MimiRaisedBrush}" CornerRadius="6" BorderBrush="{StaticResource MimiAccentBrush}"
+                  BorderThickness="3,0,0,0" Visibility="{x:Bind ViewModel.HasReply, Mode=OneWay}">
+                <TextBlock AutomationProperties.AutomationId="ReplyBar" Text="{x:Bind ViewModel.ReplyLabel, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Padding="6,3" Background="Transparent" BorderThickness="0"
+                        tr:Tr.Name="chat.cancel_reply" Command="{x:Bind ViewModel.CancelReplyCommand}" />
+            </Grid>
+            <ItemsControl ItemsSource="{x:Bind ViewModel.Staged}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="core:AttachmentView">
+                        <Button Tag="{x:Bind}" Click="OnUnstage" Padding="8,3" tr:Tr.Tip="common.remove">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="{x:Bind Name}" MaxWidth="160" TextTrimming="CharacterEllipsis" FontSize="12" />
+                                <FontIcon Glyph="&#xE711;" FontSize="10" />
+                            </StackPanel>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- The web's composer (.composer .box): text on top, attach / mic / emoji / send under it. -->
+        <StackPanel x:Name="ComposerArea" Padding="10,4,10,8" Spacing="3">
+            <Border x:Name="ComposerBox" Background="{StaticResource MimiPanelBrush}" BorderBrush="{StaticResource MimiLineBrush}" BorderThickness="1" CornerRadius="28" Padding="8,7">
+                <!-- The web's mobile order: mic, attach, text, emoji, send; no send while there is nothing to send. -->
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="2">
+                    <ToggleButton x:Name="MicButton" Content="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Background="Transparent" BorderThickness="0" Width="38" Height="38" CornerRadius="19"
+                                  tr:Tr.Tip="chat.record_a_voice_message_press_again" tr:Tr.Name="chat.record_audio" Click="OnMic" VerticalAlignment="Bottom"
+                                  Visibility="{x:Bind local:ChatView.MicVisibility(ViewModel.CanSend, ViewModel.Busy), Mode=OneWay}" />
+                    <Button x:Name="AttachButton" Grid.Column="1" Style="{StaticResource MimiHeaderButton}" Content="&#xE723;" tr:Tr.Tip="chat.attach_a_file" tr:Tr.Name="chat.attach_a_file" VerticalAlignment="Bottom"
+                            Foreground="{StaticResource MimiMutedBrush}">
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="AttachMenu" Opening="OnAttachMenuOpening" Placement="Top" />
+                        </Button.Flyout>
+                    </Button>
+                    <!-- No x:Bind on Text on purpose: a TwoWay binding writes .Text back on every keystroke,
+                         which lands in the middle of the Windows text services' Thai composition and kills
+                         input (typing จำ คำ นำ on a second line froze the box). SetUpComposer keeps the box
+                         and ViewModel.Draft in step by hand, and never writes the same text back. -->
+                    <TextBox Grid.Column="2" x:Name="Composer" AutomationProperties.AutomationId="Composer" tr:Tr.Name="chat.type_a_message_2"
+                             tr:Tr.Placeholder="chat.type_a_message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160" BorderThickness="0" Background="Transparent"
+                             PreviewKeyDown="OnComposerKey" IsSpellCheckEnabled="False" FontFamily="XamlAutoFontFamily" />
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Bottom">
+                    <ToggleButton x:Name="QueueToggle" Content="⌃↵" Width="34" Height="32" CornerRadius="16" Padding="0"
+                                  FontSize="13" tr:Tr.Tip="chat.ctrl_enter_toggle" Click="OnQueueToggle" VerticalAlignment="Bottom" />
+                    <Button x:Name="EmojiButton" Content="🙂" Background="Transparent" BorderThickness="0" Padding="6,4" FontSize="16" Width="38" Height="38" VerticalAlignment="Bottom"
+                            tr:Tr.Name="common.emoji" tr:Tr.Tip="chat.emoji_or_press_win">
+                        <Button.Flyout>
+                            <Flyout x:Name="EmojiFlyout" Placement="Top">
+                                <GridView x:Name="EmojiGrid" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnEmoji" MaxWidth="330" MaxHeight="260" />
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    </StackPanel>
+                    <Grid x:Name="SendHost" Grid.Column="4" VerticalAlignment="Bottom">
+                        <!-- Always present (dimmed while there is nothing to send): vanishing left the emoji
+                             stranded at the box's edge, looking pasted on. -->
+                        <Button x:Name="SendButton" AutomationProperties.AutomationId="SendButton" Style="{StaticResource AccentButtonStyle}" Content="&#xE724;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                Width="40" Height="40" CornerRadius="20" Padding="0" tr:Tr.Name="chat.send" tr:Tr.Tip="chat.send" Command="{x:Bind ViewModel.SendCommand}" IsEnabled="{x:Bind ViewModel.CanSend, Mode=OneWay}"
+                                Visibility="{x:Bind local:ChatView.SendVisibility(ViewModel.CanSend, ViewModel.Busy), Mode=OneWay}" />
+                        <Button x:Name="StopButton" AutomationProperties.AutomationId="StopButton" Content="&#xE71A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" tr:Tr.Name="chat.stop"
+                                Width="40" Height="40" CornerRadius="20" Padding="0" tr:Tr.Tip="chat.stop" Command="{x:Bind ViewModel.StopCommand}" Visibility="{x:Bind ViewModel.Busy, Mode=OneWay}" />
+                    </Grid>
+                </Grid>
+            </Border>
+            <TextBlock x:Name="ComposerHint" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" Margin="8,0,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+        </StackPanel>
+
+        <!-- Character chat (web .solo): the stage runs behind everything; glass buttons and pins float on top. -->
+        <StackPanel x:Name="SoloBar" Grid.Row="1" Grid.RowSpan="3" Padding="12,10,12,0" VerticalAlignment="Top" Spacing="8" Visibility="Collapsed">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                <Button x:Name="SoloBack" Style="{StaticResource MimiGlassCircleButton}" Content="&#x2039;" FontFamily="Segoe UI" FontSize="26"
+                        AutomationProperties.AutomationId="BackButton" tr:Tr.Name="common.back_2" tr:Tr.Tip="chat.back_to_the_chat_list" Click="OnSoloBack" />
+                <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0" Padding="18,9" CornerRadius="20"
+                        Background="{StaticResource MimiPanelBrush}" BorderBrush="{StaticResource MimiLineSoftBrush}" BorderThickness="1">
+                    <!-- Solid, not glass: messages scroll behind it. -->
+                    <TextBlock AutomationProperties.AutomationId="SoloTitle" Text="{x:Bind ViewModel.Title, Mode=OneWay}" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{StaticResource MimiInkBrush}" TextTrimming="CharacterEllipsis" />
+                </Border>
+                <Button x:Name="SoloSettings" Grid.Column="2" Style="{StaticResource MimiGlassCircleButton}" Content="&#xE713;"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" AutomationProperties.AutomationId="RailButton"
+                        tr:Tr.Name="chat.info" tr:Tr.Tip="chat.this_chats_info_and_look" Click="OnRail" />
+                <!-- The header is hidden on this screen, so its sessions menu (new / pin / fork / nest …) and the chat's menu live here. -->
+                <Button x:Name="SoloMore" Grid.Column="3" Style="{StaticResource MimiGlassCircleButton}" Content="&#xE712;"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" AutomationProperties.AutomationId="SoloMoreButton"
+                        tr:Tr.Name="chat.this_chats_sessions" tr:Tr.Tip="chat.this_chats_sessions">
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="SoloMenu" Opening="OnSoloMenuOpening" />
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+            <!-- The pin bar of the normal header, the same data, floating over the stage (mobile .solo .pinbar). -->
+            <Border Background="{StaticResource MimiGlassPanelBrush}" BorderBrush="{StaticResource MimiGlassButtonLineBrush}" BorderThickness="1"
+                    CornerRadius="16" Visibility="{x:Bind ViewModel.HasPins, Mode=OneWay}">
+                <Grid ColumnDefinitions="*,Auto">
+                    <Button AutomationProperties.AutomationId="PinBar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent"
+                            BorderThickness="0" Padding="12,4" Command="{x:Bind ViewModel.NextPinCommand}">
+                        <StackPanel>
+                            <TextBlock Text="{x:Bind ViewModel.PinLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.PinText, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" Style="{StaticResource MimiHeaderButton}" FontSize="12" Click="OnPinsMore"
+                            Content="{x:Bind local:ChatView.PinsGlyph(ViewModel.ManyPins), Mode=OneWay}" tr:Tr.Name="chat.all_pins" tr:Tr.Tip="chat.all_pins_unpin" />
+                </Grid>
+            </Border>
+            <Border Background="{StaticResource MimiGlassPanelBrush}" BorderBrush="{StaticResource MimiGlassButtonLineBrush}" BorderThickness="1"
+                    CornerRadius="16" Padding="12,2,6,2" Visibility="{x:Bind ViewModel.HasQueue, Mode=OneWay}">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
+                    <TextBlock Text="{x:Bind ViewModel.QueueText, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="1" Content="{x:Bind local:ChatView.WordQueueList()}" Style="{StaticResource MimiGhostButton}" Padding="8,2" FontSize="12" Click="OnQueueList" />
+                    <Button Grid.Column="2" Content="{x:Bind local:ChatView.WordQueuePause()}" Style="{StaticResource MimiGhostButton}" Padding="8,2" FontSize="12" Click="OnQueuePause"
+                            Visibility="{x:Bind ViewModel.QueueCanPause, Mode=OneWay}" />
+                    <Button Grid.Column="3" Content="{x:Bind local:ChatView.WordResume()}" Padding="8,2" FontSize="12" Click="OnQueueResume" Visibility="{x:Bind ViewModel.QueueCanResume, Mode=OneWay}" />
+                </Grid>
+            </Border>
+        </StackPanel>
+    </Grid>
+</UserControl>

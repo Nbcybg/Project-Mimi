@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sparse package ของ Mimi (Windows App SDK) — ยังเป็น "แม่แบบ" ยังไม่ถูกใช้ใน build ปกติ
+  แทน {{...}} ด้วยค่าจริงแล้วให้ MakeAppx/SignTool ของ Windows SDK ตรวจอีกครั้ง
+  (ดู apps/windows/package/README.md และ scripts/windows-sparse-package.mjs)
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 rescap">
+
+  <Identity Name="{{PACKAGE_NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="{{ARCH}}" />
+
+  <Properties>
+    <DisplayName>Mimi</DisplayName>
+    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
+    <Logo>Assets\Mimi.png</Logo>
+    <!-- แอปจริงอยู่ข้างนอกกล่อง (zip/setup.exe เดิม) จึงต้องอนุญาต external content -->
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="Mimi" Executable="Mimi.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Mimi"
+        Description="Mimi"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Mimi.png"
+        Square44x44Logo="Assets\Mimi.png" />
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

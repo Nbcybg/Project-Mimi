@@ -1,0 +1,27 @@
+{
+  "default_agent": "mimi",
+  "provider": {},
+  "permission": {},
+  "compaction": {
+    "auto": true,
+    "threshold": 0.65,
+    "keep_recent": 0.25,
+    "summary_budget": 0.15
+  },
+  "memory": {
+    "auto_write": true,
+    "profile_max_chars": 4000
+  },
+  "mesh": {
+    "max_hops": 8,
+    "max_trace_tokens": 2000000,
+    "max_trace_rounds": 80,
+    "max_trace_ms": 900000,
+    "reply_timeout_ms": 300000,
+    "in_chat": true
+  },
+  "session": {
+    "idle_minutes": 240,
+    "max_tokens": 200000
+  }
+}

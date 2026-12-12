@@ -1,0 +1,15 @@
+{
+  "name": "@mimi/pc-agent",
+  "version": "0.10.3",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mimi/shared": "*",
+    "pdf-lib": "^1.17.1",
+    "zod": "^4.6.6"
+  }
+}

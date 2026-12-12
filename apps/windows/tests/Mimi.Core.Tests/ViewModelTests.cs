@@ -611,6 +611,28 @@ public class ChatViewModelTests
     }
 
     [Fact]
+    public async Task A_streaming_answer_on_a_slow_link_shows_the_answer_line_and_the_rate()
+    {
+        var (session, socket) = await Online();
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        socket.Push("""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[],"hasMore":false}""");
+        await Until(() => chat.Timeline.Loaded);
+        socket.Push("""{"type":"busy","chatId":1}""");
+        await Until(() => chat.Busy);
+        // ~12 KB/s over 2.5 s: under the 20 KB/s line, so the slow-link note is on.
+        for (var i = 0; i < 10; i++)
+        {
+            socket.PushBytes(3072);
+            await Task.Delay(250);
+        }
+        Assert.True(session.SlowLink);
+        Assert.Contains("กำลังตอบ", chat.Status);
+        Assert.Contains("เครือข่ายช้า", chat.Status);
+        session.End();
+    }
+
+    [Fact]
     public async Task A_permission_card_is_answered_over_the_socket()
     {
         var (session, socket) = await Online();

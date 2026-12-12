@@ -466,7 +466,7 @@ public sealed partial class ChatViewModel : ObservableObject
         Draft = text;
         return true;
     }
-    // app.js (chat header): looking / transcribing first, then "<agent> กำลังตอบ…" while the answer is coming.
+    // app.js (chat header): the answer line while it streams, beside the slow-link rate when both are true.
     public string Status
     {
         get
@@ -476,19 +476,27 @@ public sealed partial class ChatViewModel : ObservableObject
             if (Stopping && stoppingChat == ChatId) looks.Add(Loc.T("chat.stopping"));
             if (Viewing) looks.Add(Loc.T("chat.looking_at_the_pictures"));
             if (Transcribing) looks.Add(Loc.T("chat.transcribing"));
-            if (session.SlowLink) looks.Add(Loc.T("chat.slow_network", ("rate", Math.Max(1, Math.Round(session.BytesPerSecond / 1024)))));
+            var slow = session.SlowLink ? Loc.T("chat.slow_network", ("rate", Math.Max(1, Math.Round(session.BytesPerSecond / 1024)))) : null;
+            // A streaming answer on a slow link shows both ("กำลังตอบ · เครือข่ายช้า"), not the rate alone.
+            if (Busy && slow is not null && looks.Count == 0) return $"{Answering()} · {slow}";
+            if (slow is not null) looks.Add(slow);
             if (looks.Count > 0) return string.Join(" · ", looks);
-            if (!Busy) return "";
-            if (timeline.HandoffTo is { } to)
-            {
-                return $"{session.AgentName(timeline.HandoffFrom ?? to)} {Loc.T("chat.is_handing_to")} {session.AgentName(to)}…";
-            }
-            if (timeline.SubAgent is { } sub && timeline.Live is { } main)
-            {
-                return $"{session.AgentName(main.Agent)} → {session.AgentName(sub)} {Loc.T("chat.is_working")}";
-            }
-            return timeline.Live is { Finished: false } live ? $"{session.AgentName(live.Agent)} {Loc.T("common.replying")}" : Loc.T("common.replying");
+            return Busy ? Answering() : "";
         }
+    }
+
+    /// <summary>The line that says who is answering, or what the answer is doing (handoff, sub-agent).</summary>
+    private string Answering()
+    {
+        if (timeline.HandoffTo is { } to)
+        {
+            return $"{session.AgentName(timeline.HandoffFrom ?? to)} {Loc.T("chat.is_handing_to")} {session.AgentName(to)}…";
+        }
+        if (timeline.SubAgent is { } sub && timeline.Live is { } main)
+        {
+            return $"{session.AgentName(main.Agent)} → {session.AgentName(sub)} {Loc.T("chat.is_working")}";
+        }
+        return timeline.Live is { Finished: false } live ? $"{session.AgentName(live.Agent)} {Loc.T("common.replying")}" : Loc.T("common.replying");
     }
     public bool HasStatus => Status.Length > 0;
     /// <summary>A message of this chat is still waiting to reach the core (WP2b's cancel is about it).</summary>

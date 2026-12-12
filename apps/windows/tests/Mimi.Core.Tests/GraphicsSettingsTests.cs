@@ -23,7 +23,6 @@ public class GraphicsSettingsTests
         Assert.False(settings.Antialias);
         Assert.True(settings.PauseWhenHidden);
         Assert.False(settings.WinUiAnimations);
-        Assert.False(settings.MovingBackground);
         Assert.Equal(96 * MB, settings.ImageCacheBytes);
         Assert.True(settings.Matches(GraphicsPreset.Low));
     }
@@ -38,7 +37,6 @@ public class GraphicsSettingsTests
         Assert.False(settings.Antialias);
         Assert.True(settings.PauseWhenHidden);
         Assert.True(settings.WinUiAnimations);
-        Assert.True(settings.MovingBackground);
         Assert.Equal(150 * MB, settings.ImageCacheBytes);
         Assert.True(settings.Matches(GraphicsPreset.Medium));
         Assert.False(settings.Matches(GraphicsPreset.High));

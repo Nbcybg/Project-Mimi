@@ -1575,7 +1575,6 @@
   "settings.gfx_goal_medium": "Balanced for a small graphics card",
   "settings.gfx_machine": "This computer: {gpu}",
   "settings.gfx_motion_title": "Motion and saving",
-  "settings.gfx_moving": "Moving background (the character breathes)",
   "settings.gfx_now_gpu": "GPU: {percent}% 3D · {memory} MB VRAM",
   "settings.gfx_now_note": "The 3D character's GPU work runs in its WebView2 child process; the numbers above are this app's own process.",
   "settings.gfx_now_ram": "Memory: {private} MB private · {working} MB working set",

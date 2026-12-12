@@ -304,11 +304,6 @@ internal static class SettingsSections
                 {
                     graphics.WinUiAnimations = value;
                     Touch();
-                }),
-                Toggle(Loc.T("settings.gfx_moving"), graphics.MovingBackground, true, value =>
-                {
-                    graphics.MovingBackground = value;
-                    Touch();
                 })));
 
             // The decoded-picture cache budget (its entries are sized when decoded, WP4 S2).

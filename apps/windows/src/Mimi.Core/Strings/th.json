@@ -1575,7 +1575,6 @@
   "settings.gfx_goal_medium": "สมดุลสำหรับการ์ดจอเล็ก",
   "settings.gfx_machine": "เครื่องนี้: {gpu}",
   "settings.gfx_motion_title": "การเคลื่อนไหวและการประหยัด",
-  "settings.gfx_moving": "พื้นหลังเคลื่อนไหว (ตัวละครหายใจ)",
   "settings.gfx_now_gpu": "GPU: {percent}% (3D) · {memory} MB VRAM",
   "settings.gfx_now_note": "งาน GPU ของตัวละคร 3D อยู่ในโปรเซสลูก WebView2 ของมัน ตัวเลขข้างบนเป็นของตัวแอปเอง",
   "settings.gfx_now_ram": "หน่วยความจำ: {private} MB (private) · {working} MB (working set)",

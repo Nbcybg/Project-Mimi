@@ -451,6 +451,8 @@ public sealed partial class ChatView
 
     private void OnSoloBack(object sender, RoutedEventArgs e) => App.Instance?.ShowChats();
 
+    private void OnSoloHelp(object sender, RoutedEventArgs e) => App.Instance?.ShowHelp("chat");
+
     /// <summary>The web's status tab: search, sessions, context/token, and the agent's live status.</summary>
     private void StatusPanel(StackPanel panel)
     {

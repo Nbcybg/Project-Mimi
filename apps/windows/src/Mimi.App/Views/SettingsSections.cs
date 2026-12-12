@@ -22,7 +22,7 @@ internal static class SettingsSections
     {
         var where = Ui.Hint("");
         var card = Ui.Card(
-            Ui.Section(Loc.T("settings.account")),
+            Ui.SectionWithHelp(Loc.T("settings.account"), Loc.T("settings.signing_out_on_this_computer_you"), topic: "settings"),
             where,
             Ui.Hint(Loc.T("settings.signing_out_on_this_computer_you")),
             Ui.Row(8,
@@ -40,7 +40,7 @@ internal static class SettingsSections
     private static FrameworkElement Language(App app)
     {
         return Ui.Card(
-            Ui.Section(Loc.T("settings.language")),
+            Ui.SectionWithHelp(Loc.T("settings.language"), Loc.T("settings.the_language_of_the_apps_screens"), topic: "settings"),
             Ui.Hint(Loc.T("settings.the_language_of_the_apps_screens")),
             Ui.Seg<string>(Loc.Languages.Select(language => (language.Code, language.Name)).ToList(), Loc.Language, code =>
             {
@@ -250,7 +250,7 @@ internal static class SettingsSections
                 presets.Children.Add(card);
             }
             panel.Children.Add(Ui.Card(
-                Ui.Section(Loc.T("settings.graphics")),
+                Ui.SectionWithHelp(Loc.T("settings.graphics"), Loc.T("settings.graphics_hint"), topic: "settings"),
                 Ui.Hint(Loc.T("settings.graphics_hint")),
                 presets,
                 Ui.Hint(Loc.T("settings.gfx_2d3d_note"), "Faint")));

@@ -104,7 +104,7 @@ public static class Tr
         Slot.Placeholder => element switch { TextBox field => field.PlaceholderText, PasswordBox secret => secret.PlaceholderText, ComboBox box => box.PlaceholderText, _ => null },
         Slot.OnContent => (element as ToggleSwitch)?.OnContent as string,
         Slot.OffContent => (element as ToggleSwitch)?.OffContent as string,
-        Slot.Tip => ToolTipService.GetToolTip(element) as string,
+        Slot.Tip => HelpTip.WordsOf(element),
         _ => AutomationProperties.GetName(element),
     };
 
@@ -123,7 +123,7 @@ public static class Tr
             case (Slot.Placeholder, ComboBox box): box.PlaceholderText = text; break;
             case (Slot.OnContent, ToggleSwitch toggle): toggle.OnContent = text; break;
             case (Slot.OffContent, ToggleSwitch toggle): toggle.OffContent = text; break;
-            case (Slot.Tip, _): ToolTipService.SetToolTip(element, text); break;
+            case (Slot.Tip, _): HelpTip.Set(element, text); break; // the app's custom tooltip (Controls/HelpTip.cs)
             case (Slot.Name, _): AutomationProperties.SetName(element, text); break;
             default: throw new InvalidOperationException($"Tr.{slot} does not fit a {element.GetType().Name}");
         }

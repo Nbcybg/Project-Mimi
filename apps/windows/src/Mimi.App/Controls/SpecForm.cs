@@ -126,14 +126,18 @@ internal sealed partial class SpecForm : StackPanel
             };
         }
         if (type == "boolean") return Hinted(control, hint);
-        return Ui.Field(label, control, hint);
+        // The field's description also rides the "?" beside its label (Controls/HelpTip.cs).
+        return hint.Length > 0 ? Ui.Field(label, control, hint, hint) : Ui.Field(label, control, hint);
     }
 
     private static FrameworkElement Hinted(FrameworkElement control, string hint)
     {
         if (hint.Length == 0) return control;
         var stack = new StackPanel { Spacing = 2 };
-        stack.Children.Add(control);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        row.Children.Add(control);
+        row.Children.Add(HelpTip.Icon(hint));
+        stack.Children.Add(row);
         stack.Children.Add(Ui.Hint(hint));
         return stack;
     }

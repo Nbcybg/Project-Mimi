@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Mimi.App.Services;
+using Mimi.Core;
 
 namespace Mimi.App.Controls;
 
@@ -65,7 +66,7 @@ internal static class Ui
             Style = Style(kind switch { "pri" => "MimiPrimaryButton", "ghost" => "MimiGhostButton", _ => "MimiButton" }),
         };
         if (id is not null) AutomationProperties.SetAutomationId(button, id);
-        if (tip is not null) ToolTipService.SetToolTip(button, tip);
+        if (tip is not null) HelpTip.Set(button, tip);
         button.Click += (_, _) => click();
         return button;
     }
@@ -90,7 +91,7 @@ internal static class Ui
         };
         AutomationProperties.SetName(button, name);
         if (id is not null) AutomationProperties.SetAutomationId(button, id);
-        ToolTipService.SetToolTip(button, tip ?? name);
+        HelpTip.Set(button, tip ?? name);
         button.Click += (_, _) => click();
         return button;
     }
@@ -142,7 +143,7 @@ internal static class Ui
                 IsChecked = Equals(value, current),
             };
             if (button.IsChecked == true) selected = button;
-            if (tipFor?.Invoke(value) is { } tip) ToolTipService.SetToolTip(button, tip);
+            if (tipFor?.Invoke(value) is { } tip) HelpTip.Set(button, tip);
             if (id is not null) AutomationProperties.SetAutomationId(button, $"{id}-{value}");
             // Checked, not Click: UI Automation toggles the button, and a programmatic toggle must pick too.
             button.Checked += (_, _) =>
@@ -169,15 +170,29 @@ internal static class Ui
         };
     }
 
-    /// <summary>A label above a control, with an optional hint under it.</summary>
-    public static StackPanel Field(string label, UIElement control, string? hint = null)
+    /// <summary>A label above a control, with an optional hint under it. With <paramref name="helpTip"/> the label gets the small "?" button (Controls/HelpTip.cs): hover shows the custom tooltip, click runs <paramref name="helpClick"/> or opens the guide at <paramref name="helpTopic"/> (null = this page's topic).</summary>
+    public static StackPanel Field(string label, UIElement control, string? hint = null, string? helpTip = null, Action? helpClick = null, string? helpTopic = null)
     {
         var box = new StackPanel { Spacing = 4 };
-        box.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink2"), TextWrapping = TextWrapping.Wrap });
+        box.Children.Add(helpTip is { Length: > 0 } || helpClick is not null || helpTopic is not null
+            ? HelpTip.Label(label, helpTip ?? "", helpClick, topic: helpTopic)
+            : new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink2"), TextWrapping = TextWrapping.Wrap });
         box.Children.Add(control);
         if (hint is { Length: > 0 }) box.Children.Add(Hint(hint));
         return box;
     }
+
+    /// <summary>A section heading with its "?" beside it, for cards whose fields have no label of their own.</summary>
+    public static StackPanel SectionWithHelp(string text, string body, Action? click = null, string? topic = null)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        row.Children.Add(new TextBlock { Text = text, Style = Style("MimiSectionTitle") });
+        if (body.Length > 0 || click is not null || topic is not null) row.Children.Add(HelpTip.Icon(body, click, topic: topic));
+        return row;
+    }
+
+    /// <summary>The "?" help button on its own (beside a control that is not a label).</summary>
+    public static Button HelpButton(string body, Action? click = null, string? title = null, string? topic = null) => HelpTip.Icon(body, click, title, topic: topic);
 
     /// <summary>
     /// The web's status pill (<c>.pill ok/todo/bad/warn</c>): a 14% tinted background, all-round corners, 11px text.

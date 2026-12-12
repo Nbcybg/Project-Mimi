@@ -80,6 +80,9 @@ public sealed partial class App : Application
     private StageData stageData = null!;
     private WorkflowEditor workflowEditor = null!;
     private SetupWizard setup = null!;
+    private HelpView helpView = null!;
+    private Page? helpReturn;
+    private long? helpReturnChat;
     private bool setupOffered;
     private Speaker? speaker;
     private ThemePalette? palette;
@@ -157,6 +160,8 @@ public sealed partial class App : Application
         // Events cannot be set in Application XAML; the shared text menu is hooked here instead. Not in the
         // constructor: reading the Application's resources there fails (E_UNEXPECTED) before the app has launched.
         (Resources["MimiTextMenu"] as MenuFlyout)?.Opening += OnTextMenuOpening;
+        // Every "?" beside a label opens the guide (at its topic, or the current page's) — see Controls/HelpTip.cs.
+        HelpTip.OpenGuide = topic => ShowHelp(topic);
         ui = new WinUiDispatcher(DispatcherQueue.GetForCurrentThread());
         // WebView2 (Workspace browser, 3D character, terminal) keeps its profile with the app's other local data,
         // which signing out wipes — not beside Mimi.exe.
@@ -287,6 +292,8 @@ public sealed partial class App : Application
         setup = new SetupWizard(this, Session, lookups);
         window.AddPage(Page.Setup, setup);
         setup.Closed += ShowChats;
+        helpView = new HelpView(ShowHelpPage);
+        window.AddPage(Page.Help, helpView);
         Session.Raw += (type, json) =>
         {
             // The first start that cannot chat yet opens the wizard once (feature-setup.js), unless it was done on any device.
@@ -855,6 +862,9 @@ public sealed partial class App : Application
             case Page.MimiSettings when managed[Page.MimiSettings].Back():
                 // from a page of the settings to the list of cards
                 break;
+            case Page.Help:
+                BackFromHelp();
+                break;
             default:
                 ShowChats();
                 break;
@@ -889,6 +899,9 @@ public sealed partial class App : Application
                 break;
             case "settings":
                 ShowSettings();
+                break;
+            case "help":
+                ShowHelp();
                 break;
         }
     }
@@ -1230,6 +1243,98 @@ public sealed partial class App : Application
         settingsView.Refresh();
         managed[Page.MimiSettings].SelectKey(tab);
         ApplyTheme();
+    }
+
+    /// <summary>The guide topic for a page — what the header "?" button opens.</summary>
+    private static string HelpTopicFor(Page page) => page switch
+    {
+        Page.Connect => "connect",
+        Page.Chats => "chats",
+        Page.Chat => "chat",
+        Page.Search => "alerts",
+        Page.Inbox => "alerts",
+        Page.Agents => "agents",
+        Page.Hub => "hub",
+        Page.Workflows or Page.WorkflowEditor => "workflows",
+        Page.Overseer => "overseer",
+        Page.MimiSettings => "settings",
+        Page.Setup => "start",
+        _ => "start",
+    };
+
+    /// <summary>
+    /// The user guide (Page.Help): with no topic it opens at the current page's topic, which is how the
+    /// header "?" reaches it from every page. The page it came from is remembered, so Back returns there
+    /// (a chat reopens at the same chat). Works signed out too — the guide explains signing in.
+    /// </summary>
+    internal void ShowHelp(string? topic = null)
+    {
+        if (HoldForUnsaved(() => ShowHelp(topic))) return;
+        var from = window.CurrentPage;
+        if (from != Page.Help)
+        {
+            helpReturn = from;
+            helpReturnChat = from == Page.Chat && chat.ChatId != 0 ? chat.ChatId : null;
+            if (from == Page.Chat) chat.Close();
+        }
+        window.Show(Page.Help);
+        helpView.Open(topic ?? HelpTopicFor(from != Page.Help ? from : helpReturn ?? Page.Chats));
+        ApplyTheme();
+    }
+
+    /// <summary>Back from the guide: to the page it was opened from (the chat reopens at the same chat).</summary>
+    private void BackFromHelp()
+    {
+        var back = helpReturn;
+        helpReturn = null;
+        switch (back)
+        {
+            case Page.Chat when helpReturnChat is { } chatId:
+                helpReturnChat = null;
+                OpenChat(chatId);
+                break;
+            case Page.Search:
+                ShowSearch();
+                break;
+            case Page.Inbox:
+                ShowInbox();
+                break;
+            case Page.Agents or Page.Hub or Page.Workflows or Page.Overseer or Page.MimiSettings:
+                ShowManage(back.Value);
+                break;
+            case Page.Setup:
+                ShowSetup();
+                break;
+            case Page.Connect when current is null:
+                window.Show(Page.Connect);
+                break;
+            default:
+                ShowChats();
+                break;
+        }
+    }
+
+    /// <summary>Where a guide topic's "open page" button goes ("hub:models" is the Hub at one tab).</summary>
+    private void ShowHelpPage(string key)
+    {
+        var parts = key.Split(':', 2);
+        switch (parts[0])
+        {
+            case "hub":
+                if (parts.Length > 1) ShowHub(parts[1]);
+                else ShowManage(Page.Hub);
+                break;
+            case "agents": ShowManage(Page.Agents); break;
+            case "workflows": ShowManage(Page.Workflows); break;
+            case "overseer": ShowManage(Page.Overseer); break;
+            case "settings": ShowSettings(); break;
+            case "workspace": ShowWorkspace(); break;
+            case "setup": ShowSetup(); break;
+            case "inbox": ShowInbox(); break;
+            case "search": ShowSearch(); break;
+            case "chats": ShowChats(); break;
+            default: ShowChats(); break;
+        }
     }
 
     internal void SetOnTop(bool onTop)
@@ -1647,6 +1752,11 @@ public sealed partial class App : Application
             items.Add(new TrayItem(Loc.T("common.open_mimis_browser"), () => ui.Post(OpenAgentBrowser)));
             items.Add(new TrayItem(Loc.T("app.tray_workspace"), () => ui.Post(ShowWorkspace)));
         }
+        items.Add(new TrayItem(Loc.T("help.title"), () => ui.Post(() =>
+        {
+            ShowWindow();
+            ShowHelp();
+        })));
         items.Add(TrayItem.Separator);
         items.Add(new TrayItem(Loc.T("common.let_mimi_use_this_computer_pc"), () => ui.Post(() => _ = SetPcAgent(!Config.PcAgent.Enabled)), Checked: Config.PcAgent.Enabled));
         items.Add(new TrayItem(Loc.T("app.status", ("pcStatus", PcStatus)), Enabled: false));

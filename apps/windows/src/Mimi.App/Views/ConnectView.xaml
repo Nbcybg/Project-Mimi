@@ -45,6 +45,9 @@
                 <HyperlinkButton tr:Tr.Content="connect.change_server" Command="{x:Bind ViewModel.BackCommand}" HorizontalAlignment="Center" />
             </StackPanel>
 
+            <!-- The connect page has no window header, so its "?" is a link of its own. -->
+            <HyperlinkButton AutomationProperties.AutomationId="ConnectHelpButton" tr:Tr.Content="help.title" tr:Tr.Tip="help.open_tip" Click="OnHelp" HorizontalAlignment="Center" />
+
             <ProgressRing IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Width="24" Height="24" />
             <TextBlock AutomationProperties.AutomationId="ConnectError" Text="{x:Bind ViewModel.Error, Mode=OneWay}" Foreground="{StaticResource MimiBadBrush}"
                        TextWrapping="Wrap" Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}" />

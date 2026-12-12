@@ -54,11 +54,14 @@
                             <MenuFlyoutItem tr:Tr.Text="main.chat_with_the_setup_assistant" Click="OnOverseerChat"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BD;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="common.files_and_browser" Click="OnWorkspace"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="main.setup_wizard" Click="OnSetup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE82F;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="help.title" Click="OnHelp"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem tr:Tr.Text="main.mimi_settings" Click="OnMimiSettings"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
+                <Button x:Name="HelpButton" Style="{StaticResource MimiHeaderButton}" Content="?" FontFamily="Segoe UI" FontSize="16" FontWeight="SemiBold" AutomationProperties.AutomationId="HelpButton"
+                        tr:Tr.Name="help.title" tr:Tr.Tip="help.open_tip" Click="OnHelp" />
                 <Button x:Name="SettingsButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE713;" AutomationProperties.AutomationId="SettingsButton"
                         tr:Tr.Name="common.settings" tr:Tr.Tip="common.settings" Click="OnSettings" />
             </StackPanel>

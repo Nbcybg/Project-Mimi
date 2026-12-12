@@ -28,6 +28,7 @@ public enum Page
     MimiSettings,
     WorkflowEditor,
     Setup,
+    Help,
 }
 
 /// <summary>
@@ -181,6 +182,7 @@ public sealed partial class MainWindow : Window
             Page.Overseer => Loc.T("common.setup_assistant"),
             Page.MimiSettings => Loc.T("common.settings"),
             Page.WorkflowEditor => Loc.T("common.automation"),
+            Page.Help => Loc.T("help.title"),
             _ => "Mimi",
         };
         RefreshAttention();
@@ -478,4 +480,5 @@ public sealed partial class MainWindow : Window
     public FrameworkElement RootElement => Root;
     private void OnChats(object sender, RoutedEventArgs e) => app.ShowChats();
     private void OnSettings(object sender, RoutedEventArgs e) => app.ShowSettings();
+    private void OnHelp(object sender, RoutedEventArgs e) => app.ShowHelp();
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **In-app guide and custom tooltips (Windows app).** A searchable **คู่มือการใช้งาน / User guide** page (☰ menu,
+  tray menu, a `?` in the window header that opens the current page's topic, also on the sign-in page and the
+  character chat) with 14 topics in Thai and English, related-topic buttons and a button to each topic's page.
+  Hints now render as the app's own tooltip (`Controls/HelpTip.cs`, themed, wrapping, optional title) instead of
+  plain text — `tr:Tr.Tip` and the shared button helpers write through it — and fields with a hint get a small
+  `?` beside their label (hover shows the hint, click opens the guide at that page's topic).
+
 ## 0.11.0 - 2026-12-12
 
 - **Providers: cards in three groups, several keys per provider, and three new ways in.** The settings screen

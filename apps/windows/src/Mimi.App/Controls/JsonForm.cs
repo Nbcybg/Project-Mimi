@@ -152,8 +152,16 @@ public sealed class JsonForm : StackPanel
     private FrameworkElement Group(FieldSpec field)
     {
         var stack = new StackPanel { Spacing = 10 };
-        stack.Children.Add(new TextBlock { Text = field.Label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiAccentTextBrush") });
-        if (field.Hint is { Length: > 0 } hint) stack.Children.Add(Caption(hint));
+        // The group's hint rides the "?" beside its heading, like a field's (BuildField).
+        if (field.Hint is { Length: > 0 } groupHint)
+        {
+            var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+            heading.Children.Add(new TextBlock { Text = field.Label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiAccentTextBrush") });
+            heading.Children.Add(HelpTip.Icon(groupHint));
+            stack.Children.Add(heading);
+            stack.Children.Add(Caption(groupHint));
+        }
+        else stack.Children.Add(new TextBlock { Text = field.Label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiAccentTextBrush") });
         foreach (var child in field.Children ?? []) stack.Children.Add(Build(child with { Path = $"{field.Path}.{child.Path}" }));
         return new Border
         {
@@ -170,9 +178,14 @@ public sealed class JsonForm : StackPanel
     {
         if (field.Kind == FieldKind.Group) return Group(field);
         var box = new StackPanel { Spacing = 4 };
-        var label = new TextBlock { Text = field.Label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInk2Brush"), TextWrapping = TextWrapping.Wrap };
-        if (field.Kind != FieldKind.Bool) box.Children.Add(label);
-        box.Children.Add(field.Kind switch
+        var hint = field.Hint is { Length: > 0 } shown ? shown : null;
+        // A field with a hint gets the "?" beside its label (Controls/HelpTip.cs): the hint stays as
+        // caption text below, and the same words ride the custom tooltip for anyone who hovers/taps "?".
+        if (field.Kind != FieldKind.Bool)
+            box.Children.Add(hint is not null
+                ? HelpTip.Label(field.Label, hint)
+                : new TextBlock { Text = field.Label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInk2Brush"), TextWrapping = TextWrapping.Wrap });
+        var control = field.Kind switch
         {
             FieldKind.Multiline => Text(field, multiline: true),
             FieldKind.Number => Number(field),
@@ -186,8 +199,16 @@ public sealed class JsonForm : StackPanel
             FieldKind.Rows => Rows(field),
             FieldKind.Audience => Audience(field),
             _ => field.OptionsFrom is not null || field.Options is not null ? Choice(field) : Text(field, multiline: false),
-        });
-        if (field.Hint is { Length: > 0 } hint) box.Children.Add(Caption(hint));
+        };
+        if (field.Kind == FieldKind.Bool && hint is not null)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+            row.Children.Add(control);
+            row.Children.Add(HelpTip.Icon(hint));
+            box.Children.Add(row);
+        }
+        else box.Children.Add(control);
+        if (hint is not null) box.Children.Add(Caption(hint));
         return box;
     }
 

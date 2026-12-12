@@ -66,4 +66,6 @@ public sealed partial class ConnectView : UserControl, INotifyPropertyChanged
     {
         if (e.Key == VirtualKey.Enter && ViewModel.Idle) _ = ViewModel.SignIn();
     }
+
+    private void OnHelp(object sender, RoutedEventArgs e) => App.Instance?.ShowHelp("connect");
 }

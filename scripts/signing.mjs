@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,22 @@ import path from 'node:path';
 //   APPLE_ID, APPLE_APP_PASSWORD (app-specific password), APPLE_TEAM_ID  for notarytool
 
 const log = (line) => console.log(`[sign] ${line}`);
+// GitHub Actions shows a `::warning::` line as an annotation on the run.
+const warn = (line) => console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : '[sign] WARNING: '}${line}`);
+
+/**
+ * Runs signtool without letting the password reach an error message. execFileSync would put the whole
+ * command line (including /p <password>) into its "Command failed" text, and the build prints that.
+ */
+function runSigntool(signtool, args, secret) {
+  const result = spawnSync(signtool, args, { encoding: 'utf8', windowsHide: true });
+  if (result.error) throw new Error(`signtool could not start (${result.error.code ?? 'error'})`);
+  if (result.status === 0) return;
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
+    .split(secret ? secret : '\u0000').join('***')
+    .split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-6).join(' | ');
+  throw new Error(`signtool ${args[0]} failed (exit ${result.status ?? result.signal})${output ? `: ${output}` : ''}`);
+}
 
 function findSigntool(env = process.env) {
   const candidates = [env.SIGNTOOL, ...String(env.PATH ?? '').split(path.delimiter).map((dir) => dir && path.join(dir, 'signtool.exe'))];
@@ -33,7 +49,7 @@ function findSigntool(env = process.env) {
 /** Signs Windows executables in place; returns false (and signs nothing) when no certificate is set. */
 export function signWindows(files, env = process.env) {
   if (!env.WIN_CSC_FILE && !env.WIN_CSC_BASE64) {
-    log('no WIN_CSC_FILE / WIN_CSC_BASE64: Windows files stay unsigned (SmartScreen will warn)');
+    warn('no WIN_CSC_FILE / WIN_CSC_BASE64: Windows files stay unsigned (SmartScreen will warn)');
     return false;
   }
   const signtool = findSigntool(env);
@@ -47,10 +63,11 @@ export function signWindows(files, env = process.env) {
   }
   try {
     const timestamp = env.WIN_TIMESTAMP_URL || 'http://timestamp.digicert.com';
+    const password = env.WIN_CSC_PASSWORD ?? '';
     for (const file of files) {
-      // stdio is not inherited: signtool would echo nothing secret, but the command line holds the password.
-      execFileSync(signtool, ['sign', '/fd', 'sha256', '/tr', timestamp, '/td', 'sha256', '/f', pfx, '/p', env.WIN_CSC_PASSWORD ?? '', file], { stdio: 'pipe' });
-      execFileSync(signtool, ['verify', '/pa', file], { stdio: 'pipe' });
+      // signtool takes the password only on its command line; runSigntool keeps it out of any error text.
+      runSigntool(signtool, ['sign', '/fd', 'sha256', '/tr', timestamp, '/td', 'sha256', '/f', pfx, '/p', password, file], password);
+      runSigntool(signtool, ['verify', '/pa', file], '');
       log(`signed ${path.basename(file)}`);
     }
   } finally {

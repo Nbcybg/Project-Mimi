@@ -100,6 +100,27 @@ railway volume files download /backups/<ไฟล์ล่าสุด>-auto.tar
 | `APPLE_CERT_BASE64`, `APPLE_CERT_PASSWORD`, `APPLE_SIGN_IDENTITY` | ใบรับรอง "Developer ID Application" (.p12 เป็น base64) และชื่อ identity เช่น `Developer ID Application: ชื่อ (TEAMID)` ลงนามแบบ hardened runtime ด้วย `scripts/mac-entitlements.plist` |
 | `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID` | notarize กับ Apple (app-specific password) แล้ว staple ticket ลง Mimi.app |
 
+### ตั้ง code signing ของ Windows (`WIN_CSC_*`)
+
+1. **ได้ใบรับรอง Authenticode ก่อน** (OV หรือ EV) — ชื่อใน subject ต้องคงเดิมทุกปี ไม่งั้นแอปเดิมจะไม่ยอมอัปเดต
+   - ⚠️ ตั้งแต่มิ.ย. 2023 CA ส่วนใหญ่บังคับให้เก็บคีย์ของใบรับรอง code signing ใน hardware token หรือ cloud HSM จึงมักออกไฟล์ `.pfx` ให้ไม่ได้ ก่อนซื้อให้ถามผู้ขายว่า "ส่งออกเป็น .pfx ได้ไหม" ถ้าไม่ได้ ต้องเปลี่ยน `scripts/signing.mjs` ให้เรียก client ของผู้ขาย (ยังไม่ได้ทำ)
+   - ใบรับรองทดสอบที่สร้างเองไว้ใช้ตรวจ pipeline ได้ แต่ Windows ไม่เชื่อถือ (Status `UnknownError`) และห้ามใส่เป็น secret ของ release
+2. **แปลงไฟล์ .pfx เป็น base64** (PowerShell; คัดลอกไปที่ clipboard ไม่มีการบันทึกลงไฟล์):
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\path\to\mimi-signing.pfx')) | Set-Clipboard
+   ```
+3. **ตั้ง secret** (ต้องมีสิทธิ์ admin ของ repo; `gh` จะถามค่าให้วาง):
+   ```powershell
+   gh secret set WIN_CSC_BASE64 --repo <owner>/<repo>
+   gh secret set WIN_CSC_PASSWORD --repo <owner>/<repo>
+   ```
+4. **ทดสอบด้วย tag `-rc`** (ไม่ใช่ `workflow_dispatch`: job `release` จะสร้าง release จากชื่อ branch ได้): `git tag v0.11.0-rc1` แล้ว push tag นั้น ใน log ของ job `windows` ต้องมีบรรทัด `[sign] signed Mimi.exe` และ `[sign] signed Mimi-0.11.0-win-x64-setup.exe` (ไม่ใช่ `WARNING: ... stay unsigned`) จากนั้นดาวน์โหลด zip มาตรวจ:
+   ```powershell
+   Get-AuthenticodeSignature -LiteralPath .\Mimi\Mimi.exe | Format-List Status, SignerCertificate
+   ```
+   Status ต้องเป็น `Valid` และ subject เป็นชื่อผู้เผยแพร่ของเรา
+5. ไม่มี `WIN_CSC_*` = build ยังออกได้ แต่ไม่ลงนาม (job จะแจ้งเตือนใน log) และ SmartScreen จะเตือนผู้ใช้ทุกคนก่อนเปิดครั้งแรก
+
 การตรวจตอนอัปเดต (`packages/desktop/updater.cjs`):
 - zip ต้องตรงกับขนาดและ SHA-256 ใน `SHA256SUMS.txt` ของ release นั้น ไม่ตรง = ไม่ติดตั้ง (release ที่ไม่มีไฟล์นี้อัปเดตอัตโนมัติไม่ได้)
 - ถ้าแอปที่ติดตั้งอยู่ลงนามโดยผู้เผยแพร่แล้ว (Windows: subject ของ Authenticode, Mac: Team ID) ตัวใหม่ต้องลงนามถูกต้องโดยผู้เผยแพร่เดียวกัน

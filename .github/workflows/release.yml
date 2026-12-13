@@ -104,6 +104,10 @@ jobs:
   release:
     needs: [windows, mac]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -111,10 +115,68 @@ jobs:
           merge-multiple: true
       # The desktop updater checks the zip it downloads against this file.
       - run: cd assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # Build provenance (Sigstore attestation) for every asset incl. SHA256SUMS.txt, so a
+      # download can be proven to come from this workflow run:
+      #   gh attestation verify <file> --repo Nbcybg/Project-Mimi
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: assets/*
+      # Release page body (prototype, unsigned, open source): install steps with the
+      # SmartScreen "More info -> Run anyway" flow, a SHA-256 table of every asset,
+      # provenance verification, and the known limitations. The sparse MSIX (WNS) is
+      # deliberately not part of this release: it needs a trusted signing certificate.
+      - name: Release notes with checksums
+        run: |
+          {
+            cat <<'EOF'
+          ## Mimi (prototype release)
+
+          Open-source prototype build. The Windows app is now the native WinUI 3 app; the Electron shell is no longer used on Windows. This build is **unsigned** (see below).
+
+          ### Install — Windows
+          - Easiest: download `Mimi-<version>-win-x64-setup.exe` and run it. Per-user install (no admin), to `%LOCALAPPDATA%\Programs\Mimi` — the same folder as before, so it installs over an existing install.
+          - Or download `Mimi-<version>-win-x64.zip`, extract it to a permanent folder (for example `%LOCALAPPDATA%\Programs\Mimi`), and run `Mimi.exe`.
+          - Upgrading from the Electron app: you will need to sign in once more on first launch (the old session token cannot be read). Settings in `%APPDATA%\Mimi` are kept.
+
+          ### "Windows protected your PC" — SmartScreen (unsigned build)
+          This prototype is not code-signed, so SmartScreen shows a blue warning on first run:
+          1. Click **More info**.
+          2. Click **Run anyway**.
+
+          Then the installer/app starts as normal. If you want to be sure the file is the one published here, verify its SHA-256 against the table below (or its build provenance) before running it.
+
+          ### Install — macOS
+          Download the zip for your chip, unpack it, move `Mimi.app` to Applications, and open it. If Gatekeeper blocks it, right-click the app and choose **Open**.
+
+          ### SHA-256 checksums
+
+          Every installer file in this release (the same list is in the `SHA256SUMS.txt` asset, which the in-app updater uses):
+          EOF
+            echo
+            echo '| File | SHA-256 |'
+            echo '| --- | --- |'
+            while read -r hash file; do file="${file#\*}"; file="${file#assets/}"; echo "| \`$file\` | \`$hash\` |"; done < assets/SHA256SUMS.txt
+            cat <<'EOF'
+
+          Verify a download in PowerShell: `Get-FileHash .\<file> -Algorithm SHA256` and compare with the table.
+
+          ### Build provenance
+          Every asset in this release (including `SHA256SUMS.txt`) carries a GitHub Actions build-provenance attestation from the workflow run that built it. Verify any file with the GitHub CLI:
+
+          `gh attestation verify <file> --repo Nbcybg/Project-Mimi`
+
+          ### Known limitations of this prototype
+          - **Unsigned**: SmartScreen warns on first run (steps above). The in-app updater accepts unsigned updates for this prototype as long as the zip matches `SHA256SUMS.txt`.
+          - **No Windows push while the app is closed, no Windows widget** in this release: the sparse MSIX package needs a trusted signing certificate and is deliberately not shipped here.
+          - **Windows 10 and arm64 have not been verified** on real hardware; Windows 11 x64 is the tested target.
+          - Thai text in search snippets may start mid-syllable.
+          EOF
+          } > release-notes.md
+          cat release-notes.md
       - uses: softprops/action-gh-release@v2
         with:
           files: assets/*
-          generate_release_notes: true
+          body_path: release-notes.md
           # The apps' update checks use GitHub's "latest release", which skips pre-releases.
           # So v0.7.3-prototype is a normal release; only an explicit -rc / -beta tag is held back.
           prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}

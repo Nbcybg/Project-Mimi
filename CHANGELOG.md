@@ -9,6 +9,20 @@
   plain text — `tr:Tr.Tip` and the shared button helpers write through it — and fields with a hint get a small
   `?` beside their label (hover shows the hint, click opens the guide at that page's topic).
 
+## 0.11.1 - 2026-12-13
+
+- **Prototype unsigned release process (Windows + macOS).** The release workflow now puts a SHA-256
+  checksum table of every installer file on the release page (the same `SHA256SUMS.txt` the updater
+  verifies), attaches a GitHub Actions build-provenance attestation to every asset
+  (`gh attestation verify <file> --repo Nbcybg/Project-Mimi`), and writes the SmartScreen
+  "More info → Run anyway" steps for the unsigned build. The sparse MSIX package (WNS push while
+  the app is closed, Windows widget) is deliberately not in this prototype: it needs a trusted
+  signing certificate.
+- **Fixed: the Electron updater's Windows swap script could hang forever.** `startSwap` spawned
+  `update.cmd` detached, and a detached cmd hangs on the script's `tasklist | find` pipeline, so
+  files were never swapped. The win32 spawn is no longer detached (`child.unref()` remains); both
+  the native and Electron updaters now pass a sandbox end-to-end (download, checksum, swap, relaunch).
+
 ## 0.11.0 - 2026-12-12
 
 - **Providers: cards in three groups, several keys per provider, and three new ways in.** The settings screen

@@ -1,45 +1,67 @@
 # Mimi for Windows `<version>` — release notes (draft)
 
-> ร่างสำหรับ GitHub release · เติม `<version>` ตอน tag · ข้อจำกัดด้านล่างเป็นจริง ณ 2026-12-12
-> (ที่มา: `docs/native/windows-release-checklist.md`, HANDOFF รอบ 42, `apps/windows/README.md`)
+> ร่างสำหรับ GitHub release · เติม `<version>` ตอน tag · body จริงบน GitHub สร้างโดย job `release`
+> ใน `.github/workflows/release.yml` (ตาราง SHA-256 เติมอัตโนมัติจากไฟล์จริงทุกชิ้น + provenance attestation)
+> ข้อจำกัดด้านล่างเป็นจริง ณ 2026-12-13: **prototype แบบ unsigned, ไม่รวม sparse MSIX/WNS ในรอบนี้**
 
-Mimi for Windows is now the **native WinUI 3 app** (Windows App SDK + C#/.NET 10; WebView2 only for
-the workspace browser, the terminal and the 3D character). The Electron shell is no longer used on
-Windows.
+## Mimi (prototype release)
 
-## Install / upgrade
+Open-source prototype build. The Windows app is now the native WinUI 3 app; the Electron shell
+is no longer used on Windows. This build is **unsigned** (see below).
 
-- Download `Mimi-<version>-win-x64.zip` or `Mimi-<version>-win-x64-setup.exe`.
-- The installer is per user (no admin) and uses `%LOCALAPPDATA%\Programs\Mimi` — the same folder,
-  registry entry and uninstaller name as the Electron app, so it installs over it.
-- **You will need to sign in once after upgrading from the Electron app**: its session token is
-  encrypted with Chromium's key and cannot be read. Settings in `%APPDATA%\Mimi` are kept.
-- The updater uses the same zip layout (`Mimi/Mimi.exe`) and `SHA256SUMS.txt` as before.
+### Install — Windows
 
-## Highlights
+- Easiest: download `Mimi-<version>-win-x64-setup.exe` and run it. Per-user install (no admin), to
+  `%LOCALAPPDATA%\Programs\Mimi` — the same folder as before, so it installs over an existing install.
+- Or download `Mimi-<version>-win-x64.zip`, extract it to a permanent folder (for example
+  `%LOCALAPPDATA%\Programs\Mimi`), and run `Mimi.exe`.
+- Upgrading from the Electron app: you will need to sign in once more on first launch (the old
+  session token cannot be read). Settings in `%APPDATA%\Mimi` are kept.
 
-- **Chat**: streaming, tool rows, approvals, attachments and voice messages, search across chats,
-  pins, reactions, reply / forward / rewind, group chats, task cards and sessions.
-- **Agents and Hub**: agents, skills, hooks, MCP, connectors, triggers, accounts, secrets, knowledge,
-  wardrobe, backgrounds and packs; the workflow editor; the AI Overseer; settings.
-- **Workspace**: files, Firefox browser, terminal, changes, and code sessions.
-- **Desktop**: tray menu, Windows toast notifications, auto-start, auto-lock, and the in-app guide
-  (14 topics) with themed tooltips.
-- **Self-contained**: .NET, the Windows App SDK, the PC agent and the core for "server on this
-  computer" are included.
+### "Windows protected your PC" — SmartScreen (unsigned build)
 
-## Known limitations
+This prototype is not code-signed, so SmartScreen shows a blue warning on first run:
 
-- **Push while the app is closed is not available yet (WNS).** Toast notifications work while the
-  app runs in the tray; the Windows 11 widget is not available either (both need a package identity
-  and a signing certificate).
-- **The build is unsigned** until a code-signing certificate is configured: SmartScreen warns on
-  the first run ("More info" → "Run anyway").
-- **Windows 10 and arm64 have not been verified** on real hardware; Windows 11 x64 is what has been
-  tested.
-- Thai text in search snippets may start mid-syllable (the snippet is cut at the core).
-- The first launch after the Electron app asks you to sign in again.
+1. Click **More info**.
+2. Click **Run anyway**.
 
-## Requirements
+Then the installer/app starts as normal. If you want to be sure the file is the one published here,
+verify its SHA-256 against the table below (or its build provenance) before running it.
+
+### Install — macOS
+
+Download the zip for your chip, unpack it, move `Mimi.app` to Applications, and open it. If
+Gatekeeper blocks it, right-click the app and choose **Open**.
+
+### SHA-256 checksums
+
+Every installer file in this release (the same list is in the `SHA256SUMS.txt` asset, which the
+in-app updater uses):
+
+| File | SHA-256 |
+| --- | --- |
+| `<เติมอัตโนมัติทุกไฟล์>` | `<จาก SHA256SUMS.txt>` |
+
+Verify a download in PowerShell: `Get-FileHash .\<file> -Algorithm SHA256` and compare with the table.
+
+### Build provenance
+
+Every asset in this release (including `SHA256SUMS.txt`) carries a GitHub Actions build-provenance
+attestation from the workflow run that built it. Verify any file with the GitHub CLI:
+
+`gh attestation verify <file> --repo Nbcybg/Project-Mimi`
+
+### Known limitations of this prototype
+
+- **Unsigned**: SmartScreen warns on first run (steps above). The in-app updater accepts unsigned
+  updates for this prototype as long as the zip matches `SHA256SUMS.txt`.
+- **No Windows push while the app is closed, no Windows widget** in this release: the sparse MSIX
+  package needs a trusted signing certificate and is deliberately not shipped here.
+- **Windows 10 and arm64 have not been verified** on real hardware; Windows 11 x64 is the tested target.
+- Thai text in search snippets may start mid-syllable.
+- First launch after the Electron app asks you to sign in again (see Install above).
+
+### Requirements
 
 - Windows 10 1809+ or Windows 11 · x64 (an arm64 build exists but has not been run on arm64 hardware)
+- macOS: the zip for your chip (arm64 or x64)

@@ -124,14 +124,14 @@ internal sealed class HelpView : UserControl
             tipBox.Children.Add(new TextBlock
             {
                 Text = Loc.T("help.tip_title"),
-                FontSize = 11.5,
+                FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = Theme.Brush("AccentText"),
             });
             tipBox.Children.Add(new TextBlock
             {
                 Text = tip,
-                FontSize = 12.5,
+                FontSize = 13,
                 Foreground = Theme.Brush("Ink2"),
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
@@ -152,7 +152,7 @@ internal sealed class HelpView : UserControl
             body.Children.Add(new TextBlock
             {
                 Text = Loc.T("help.related"),
-                FontSize = 11.5,
+                FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = Theme.Brush("Muted"),
                 Margin = new Thickness(0, 4, 0, 0),

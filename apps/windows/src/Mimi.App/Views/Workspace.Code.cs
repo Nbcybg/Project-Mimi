@@ -24,7 +24,7 @@ internal sealed partial class Workspace
     private readonly CodeSessionBoard? board;
     private readonly CodeChat? code;
     private readonly StackPanel sessionRows = new() { Spacing = 1 };
-    private readonly TextBox sessionSearch = new() { FontSize = 12.5, BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+    private readonly TextBox sessionSearch = new() { FontSize = 13, BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly StackPanel timelineStack = new() { Spacing = 10, Padding = new Thickness(18, 14, 18, 14), MaxWidth = 900 };
     private readonly ScrollViewer timelineScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled };
     private readonly TextBlock chatTitle = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -121,10 +121,10 @@ internal sealed partial class Workspace
         foreach (var job in open)
         {
             var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            words.Children.Add(new TextBlock { Text = Loc.T("workspace.job_title", ("title", job.Title)), FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            words.Children.Add(new TextBlock { Text = Loc.T("workspace.job_title", ("title", job.Title)), FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
             var used = Loc.T("workspace.job_used", ("round", job.Round), ("tokens", job.Tokens.ToString("N0")), ("max", job.MaxTokens.ToString("N0")));
             var money = job.CostUsd > 0 ? $" · ${job.CostUsd:0.00}" : "";
-            words.Children.Add(new TextBlock { Text = $"{JobState(job)} · {used}{money}", FontSize = 11.5, Foreground = Theme.Brush(job.State == "paused" ? "Warn" : "Muted"), TextWrapping = TextWrapping.Wrap });
+            words.Children.Add(new TextBlock { Text = $"{JobState(job)} · {used}{money}", FontSize = 12, Foreground = Theme.Brush(job.State == "paused" ? "Warn" : "Muted"), TextWrapping = TextWrapping.Wrap });
             ToolTipService.SetToolTip(words, job.Folder);
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -410,7 +410,7 @@ internal sealed partial class Workspace
         {
             case CodeLine.User user:
             {
-                var words = new TextBlock { Text = user.Text, FontSize = 13.5, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Theme.Brush(user.Failed is not null ? "Bad" : user.Mine ? "Muted" : "Ink"), FontWeight = FontWeights.SemiBold };
+                var words = new TextBlock { Text = user.Text, FontSize = 14, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Theme.Brush(user.Failed is not null ? "Bad" : user.Mine ? "Muted" : "Ink"), FontWeight = FontWeights.SemiBold };
                 var mark = new TextBlock { Text = "›", FontSize = 14, Foreground = Theme.Brush("Accent"), FontWeight = FontWeights.Bold };
                 var row = new Grid { ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -426,7 +426,7 @@ internal sealed partial class Workspace
             }
             case CodeLine.Reply reply:
             {
-                var text = MarkdownView(reply.Text, 13.5);
+                var text = MarkdownView(reply.Text, 14);
                 AutomationProperties.SetAutomationId(text, "WorkspaceLine-reply");
                 // UI Automation reads the words of the reply as one piece (the blocks are only how it is drawn).
                 AutomationProperties.SetName(text, reply.Text);
@@ -435,7 +435,7 @@ internal sealed partial class Workspace
             case CodeLine.Command command:
             {
                 var state = command.Ok switch { true => "Ok", false => "Bad", _ => "Faint" };
-                var head = Ui.Mono($"$ {command.Line}", 12.5);
+                var head = Ui.Mono($"$ {command.Line}", 13);
                 head.Foreground = Theme.Brush(command.Ok == false ? "Bad" : "Ink2");
                 head.FontWeight = FontWeights.SemiBold;
                 var stack = new StackPanel { Spacing = 3 };
@@ -473,7 +473,7 @@ internal sealed partial class Workspace
     private FrameworkElement PermissionCard(PermissionRequest request)
     {
         var what = request.Summary.Length > 0 ? request.Summary : request.Tool;
-        var title = Ui.Mono($"{request.Tool}  ·  {what}", 12.5);
+        var title = Ui.Mono($"{request.Tool}  ·  {what}", 13);
         title.FontWeight = FontWeights.SemiBold;
         title.Foreground = Theme.Brush("Ink");
         var buttons = Ui.Row(8,

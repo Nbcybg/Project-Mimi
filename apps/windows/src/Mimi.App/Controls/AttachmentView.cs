@@ -74,6 +74,26 @@ public sealed class AttachmentView : ContentControl
         var isImage = file.Kind == "image" && file.Mime is "image/png" or "image/jpeg" or "image/webp" or "image/gif";
         var plays = file.Kind is "audio" or "video" && Mimi.Core.Desktop.DownloadedFiles.CanOpen(Mimi.Core.Desktop.DownloadedFiles.SafeName(file.Name));
         if (plays) ToolTipService.SetToolTip(open, Loc.T("chat.play"));
+        // Dragged out to Explorer or another program, it goes as the file itself (fetched only if really dragged).
+        open.CanDrag = true;
+        open.DragStarting += async (_, args) =>
+        {
+            if (App.Instance is not { } app) return;
+            var deferral = args.GetDeferral();
+            try
+            {
+                args.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+                args.Data.SetStorageItems([await app.FileToDrag(file)]);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException)
+            {
+                args.Cancel = true;
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        };
         BitmapImage? shown = null;
         open.Click += async (_, _) =>
         {
@@ -105,9 +125,9 @@ public sealed class AttachmentView : ContentControl
             else open.Content = new TextBlock { Text = $"🖼 {file.Name}" };
             return;
         }
-        var icon = plays ? "▶" : file.Kind switch { "audio" => "🎵", "video" => "🎬", "image" => "🖼", _ => "📄" };
+        var icon = plays ? Ui.GlyphPlay : file.Kind switch { "audio" => Ui.GlyphAudio, "video" => Ui.GlyphVideo, "image" => Ui.GlyphPicture, _ => Ui.GlyphDocument };
         var label = new StackPanel { Spacing = 2 };
-        label.Children.Add(new TextBlock { Text = $"{icon} {file.Name}", FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 320 });
+        label.Children.Add(Ui.Row(8, new FontIcon { Glyph = icon, FontSize = 14 }, new TextBlock { Text = file.Name, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 290 }));
         if (file.Caption.Length > 0) label.Children.Add(new TextBlock { Text = file.Caption, FontSize = 11, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, MaxWidth = 320 });
         open.Content = label;
         Content = open;

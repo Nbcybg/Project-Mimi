@@ -17,6 +17,20 @@ internal static class Ui
     public const string GlyphCancel = "\uE711";
     public const string GlyphInfo = "\uE946";
     public const string GlyphPeople = "\uE77B";
+    public const string GlyphBack = "\uE72B";
+    public const string GlyphPrevious = "\uE76B";
+    public const string GlyphNext = "\uE76C";
+    public const string GlyphDown = "\uE70D";
+    public const string GlyphRefresh = "\uE72C";
+    public const string GlyphCheck = "\uE73E";
+    public const string GlyphPlay = "\uE768";
+    public const string GlyphDockLeft = "\uE90C";
+    public const string GlyphDockRight = "\uE90D";
+    public const string GlyphAudio = "\uE8D6";
+    public const string GlyphVideo = "\uE714";
+    public const string GlyphPicture = "\uE8B9";
+    public const string GlyphDocument = "\uE8A5";
+    public const string GlyphMore = "\uE712";
 
     public static Style Style(string key) => (Style)Application.Current.Resources[key];
 

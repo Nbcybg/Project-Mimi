@@ -691,6 +691,7 @@ public sealed partial class ChatViewModel : ObservableObject
         if (ChatId == 0) return;
         var before = timeline;
         timeline = timeline.Reduce(frame);
+        NoteToolCalls();
         if (frame is ServerFrame.ChatEvent { Event: AgentEvent.RunFinish } ended && ended.ChatId == ChatId)
         {
             // A turn ended: a stop meant for it is done, and must not hit the next turn.
@@ -1125,6 +1126,21 @@ public sealed partial class ChatViewModel : ObservableObject
         return Mentions.Options(members, typing.Typed);
     }
 
+    /// <summary>The tool calls seen in this chat's session since the app started (past turns are stored without them).</summary>
+    public IReadOnlyList<ToolCallSeen> ToolCallsSeen => toolCalls.TryGetValue((ChatId, timeline.Session?.Id ?? 0), out var seen) ? seen.Values.ToList() : [];
+
+    private readonly Dictionary<(long Chat, long Session), Dictionary<string, ToolCallSeen>> toolCalls = [];
+
+    private void NoteToolCalls()
+    {
+        foreach (var tool in timeline.Live?.Segments.OfType<LiveSegment.Tool>() ?? [])
+        {
+            var key = (ChatId, timeline.Session?.Id ?? 0);
+            if (!toolCalls.TryGetValue(key, out var seen)) toolCalls[key] = seen = [];
+            seen[tool.Id] = new ToolCallSeen(tool.Name, tool.Arg);
+        }
+    }
+
     /// <summary>สกิลของ agent ในแชตนี้ (ใช้แสดงคำใบ้ "/ชื่อสกิล" ใต้ช่องพิมพ์)</summary>
     public bool HasSkillCommands => ChatSkills().Count > 0;
 
@@ -1138,7 +1154,7 @@ public sealed partial class ChatViewModel : ObservableObject
         return Mentions.SlashOptions(ChatSkills(), typed);
     }
 
-    private List<string> ChatSkills()
+    public IReadOnlyList<string> ChatSkills()
     {
         var names = new List<string>();
         if (Chat is not { } chat) return names;

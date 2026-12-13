@@ -542,7 +542,7 @@ public sealed class JsonForm : StackPanel
                 var head = new Grid();
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                head.Children.Add(new TextBlock { Text = entry.Str("label") is { Length: > 0 } title ? title : $"#{index + 1}", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiAccentTextBrush"), VerticalAlignment = VerticalAlignment.Center });
+                head.Children.Add(new TextBlock { Text = entry.Str("label") is { Length: > 0 } title ? title : $"#{index + 1}", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiAccentTextBrush"), VerticalAlignment = VerticalAlignment.Center });
                 var remove = Small("✕", Loc.T("form.delete", ("label", field.Label), ("number", index + 1)), () =>
                 {
                     List().RemoveAt(index);
@@ -627,15 +627,19 @@ public sealed class JsonForm : StackPanel
     private FrameworkElement ReadOnly(FieldSpec field)
     {
         var text = Show(Get(field.Path));
-        return new TextBlock
+        // A yes/no reads as words, not as the JSON's "true"/"false".
+        if (text is "true" or "false") text = Loc.T(text == "true" ? "tools.yes" : "tools.no");
+        var shown = new TextBlock
         {
             Text = text.Length == 0 ? "—" : text,
             IsTextSelectionEnabled = true,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Foreground = Brush("MimiInkBrush"),
-            FontFamily = new FontFamily(text.StartsWith('{') || text.StartsWith('[') ? "Cascadia Mono, Consolas" : "Segoe UI Variable Text, Segoe UI"),
             MaxLines = 40,
         };
+        // Data reads in a fixed-width font; words stay in the app's own.
+        if (text.StartsWith('{') || text.StartsWith('[')) shown.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+        return shown;
     }
 }

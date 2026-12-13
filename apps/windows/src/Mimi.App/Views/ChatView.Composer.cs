@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Mimi.Core.Chat;
 using Mimi.Core.ViewModels;
+using Mimi.Core.Hub;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
@@ -22,6 +23,7 @@ namespace Mimi.App.Views;
 public sealed partial class ChatView
 {
     private StackPanel? mentionList;
+    private Controls.SlashList? slashList;
     private Border? mentionBox;
 
     /// <summary>Called once from the constructor, after InitializeComponent.</summary>
@@ -39,7 +41,13 @@ public sealed partial class ChatView
             Visibility = Visibility.Collapsed,
         };
         AutomationProperties.SetAutomationId(mentionBox, "MentionList");
-        if (ComposerBox.Parent is Panel composer) composer.Children.Insert(0, mentionBox);
+        slashList = new Controls.SlashList();
+        slashList.Picked += PickSlash;
+        // By name, not ComposerBox.Parent: that is still empty while the view is being built.
+        ComposerArea.Children.Insert(0, mentionBox);
+        ComposerArea.Children.Insert(0, slashList);
+        // Files dropped on the box would be refused by the box itself and never reach the chat.
+        Composer.AllowDrop = false;
         // The draft is synced by hand, both ways, and never written back with the value the box
         // already holds: a programmatic .Text assignment during Thai composition (ำ of จำ คำ นำ)
         // cancels it and the box stops taking input — the x:Bind TwoWay echo used to do exactly that.
@@ -67,7 +75,9 @@ public sealed partial class ChatView
         Composer.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             // A click on a name moves the focus there first; the list goes once the focus is elsewhere.
-            if (FocusManager.GetFocusedElement(XamlRoot) is not Button { Tag: "mention" or "slash" }) HideMention();
+            var focused = FocusManager.GetFocusedElement(XamlRoot);
+            if (focused is not Button { Tag: "mention" }) HideMention();
+            if (focused != Composer) slashList?.Hide();
         });
         Composer.Paste += OnComposerPaste;
         Messages.ContainerContentChanging += OnPendingContainer;
@@ -172,23 +182,19 @@ public sealed partial class ChatView
     {
         if (mentionList is null || mentionBox is null) return;
         RefreshComposerHint();
-        // "/ชื่อสกิล" ต้นข้อความมาแทนรายการ @ชื่อ เมื่ออยู่ในโหมดคำสั่งลัด (app.js renderMention)
-        var slash = ViewModel.SlashOptions(Composer.Text, Composer.SelectionStart);
-        IReadOnlyList<(string Name, string Shown)> options = slash.Count > 0 ? [] : ViewModel.MentionOptions(Composer.Text, Composer.SelectionStart);
+        // "/" at the start of the message is a command or a skill; it takes the place of the @ list.
+        var slash = Mentions.SlashTyping(Composer.Text, Composer.SelectionStart);
+        if (slash is null) slashList?.Hide();
+        else slashList?.Show(SlashMenu.Filter(SlashChoices(), slash));
+        IReadOnlyList<(string Name, string Shown)> options = slash is not null ? [] : ViewModel.MentionOptions(Composer.Text, Composer.SelectionStart);
         mentionList.Children.Clear();
-        foreach (var name in slash)
-        {
-            var row = Row("slash", $"/{name}", "", $"/{name}");
-            row.Click += (_, _) => PickSlash(name);
-            mentionList.Children.Add(row);
-        }
         foreach (var (name, shown) in options)
         {
             var row = Row("mention", shown, $"@{name}", $"{shown} @{name}");
             row.Click += (_, _) => PickMention(name);
             mentionList.Children.Add(row);
         }
-        mentionBox.Visibility = slash.Count > 0 || options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        mentionBox.Visibility = options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>แถวหนึ่งของรายการเหนือช่องพิมพ์: ชื่อที่เห็น และคำใบ้จาง ๆ (สกิลหรือ @ชื่อ)</summary>
@@ -227,14 +233,55 @@ public sealed partial class ChatView
         Composer.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>เติม "/ชื่อสกิล " ไว้ต้นข้อความ (สกิลของ agent ที่เปิดแชตอยู่)</summary>
-    private void PickSlash(string name)
+    /// <summary>What "/" offers: the app's commands, the skills this chat's agents have, then the installed ones they do not.</summary>
+    private List<SlashItem> SlashChoices()
     {
-        var (text, caret) = Mentions.SlashApply(Composer.Text, Composer.SelectionStart, name);
-        Composer.Text = text;
-        Composer.Select(caret, 0);
-        HideMention();
-        Composer.Focus(FocusState.Programmatic);
+        var items = new List<SlashItem> { new(SlashKind.Command, "new", Loc.T("slash.cmd_new")) };
+        if (ViewModel.CanPickModel) items.Add(new(SlashKind.Command, "model", Loc.T("slash.cmd_model")));
+        items.Add(new(SlashKind.Command, "attach", Loc.T("slash.cmd_attach")));
+        items.Add(new(SlashKind.Command, "tools", Loc.T("slash.cmd_tools")));
+        items.Add(new(SlashKind.Command, "help", Loc.T("slash.cmd_help")));
+        var mine = ViewModel.ChatSkills();
+        var installed = App.Instance?.ConnectorLookups?.Items("skills") ?? [];
+        foreach (var name in mine)
+        {
+            var entry = installed.FirstOrDefault(skill => skill.S("name") == name);
+            items.Add(new(SlashKind.Skill, name, entry.ValueKind == System.Text.Json.JsonValueKind.Object ? entry.S("description") : "", State: Loc.T("slash.ready")));
+        }
+        foreach (var skill in installed)
+        {
+            var name = skill.S("name");
+            if (name.Length == 0 || mine.Contains(name)) continue;
+            items.Add(new(SlashKind.Skill, name, skill.S("description"), Ready: false, State: Loc.T("slash.not_given")));
+        }
+        return items;
+    }
+
+    private void PickSlash(SlashItem item)
+    {
+        // A skill the agent does not have cannot run: its form is where it is switched on.
+        if (item.Kind == SlashKind.Skill && !item.Ready)
+        {
+            app?.ShowManage(Page.Agents);
+            return;
+        }
+        if (item.Kind == SlashKind.Skill)
+        {
+            var (text, caret) = Mentions.SlashApply(Composer.Text, Composer.SelectionStart, item.Name);
+            Composer.Text = text;
+            Composer.Select(caret, 0);
+            Composer.Focus(FocusState.Programmatic);
+            return;
+        }
+        Composer.Text = "";
+        switch (item.Name)
+        {
+            case "new": ViewModel.NewSession(); break;
+            case "model": modelList.Flyout.ShowAt(Composer); break;
+            case "attach": _ = AttachFiles(); break;
+            case "tools": OpenToolsPage(); break;
+            case "help": app?.ShowHelp(); break;
+        }
     }
 
     /// <summary>คำใบ้ใต้ช่องพิมพ์: บอกว่าพิมพ์ "/ชื่อสกิล" ได้เมื่อ agent ในแชตนี้มีสกิล (เหมือนเว็บ)</summary>
@@ -242,19 +289,17 @@ public sealed partial class ChatView
     {
         QueueToggle.IsChecked = ViewModel.CtrlEnterQueues;
         var hint = ViewModel.EnterHint;
-        ComposerHint.Text = ViewModel.HasSkillCommands ? $"{hint} · {Loc.T("chat.type_slash_skill_name_to_run_the")}" : hint;
+        ComposerHint.Text = $"{hint} · {Loc.T("slash.hint")}";
     }
 
     /// <summary>Keys the composer handles before the text box: Tab/Enter pick the first name of the list, Esc closes it or stops the reply.</summary>
     private bool ComposerKey(KeyRoutedEventArgs e)
     {
+        // Shift+Enter is still a new line while a list is up.
+        var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (!(shift && e.Key == VirtualKey.Enter) && slashList?.Key(e.Key) == true) return true;
         if (MentionShown && e.Key is VirtualKey.Tab or VirtualKey.Enter)
         {
-            if (ViewModel.SlashOptions(Composer.Text, Composer.SelectionStart) is [var skill, ..])
-            {
-                PickSlash(skill);
-                return true;
-            }
             if (ViewModel.MentionOptions(Composer.Text, Composer.SelectionStart) is [var first, ..])
             {
                 PickMention(first.Name);

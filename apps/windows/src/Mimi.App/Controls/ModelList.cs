@@ -146,7 +146,7 @@ internal sealed class ModelList
                 foreach (var model in group.Models) list.Children.Add(Indented(ModelRow(model, showProvider: false, current)));
                 continue;
             }
-            list.Children.Add(new TextBlock { Text = group.Heading, FontSize = 11.5, Foreground = Theme.Brush("Faint"), Margin = new Thickness(8, 10, 8, 4) });
+            list.Children.Add(new TextBlock { Text = group.Heading, FontSize = 12, Foreground = Theme.Brush("Faint"), Margin = new Thickness(8, 10, 8, 4) });
             foreach (var model in group.Models) list.Children.Add(ModelRow(model, showProvider: true, current));
             foreach (var preset in group.Presets) list.Children.Add(PresetRow(preset, models, current));
         }
@@ -185,7 +185,7 @@ internal sealed class ModelList
     private static TextBlock PriceCell(PickerModel? model)
     {
         var known = model?.CostInput is not null;
-        var price = Cell(model is null ? Loc.T("workspace.model_price_unknown") : Price(model), 11.5, known ? "Ink2" : "Warn");
+        var price = Cell(model is null ? Loc.T("workspace.model_price_unknown") : Price(model), 12, known ? "Ink2" : "Warn");
         price.FontFamily = new FontFamily("Cascadia Mono, Consolas");
         price.TextAlignment = TextAlignment.Right;
         if (known && model!.CostCacheRead is { } cache) ToolTipService.SetToolTip(price, Loc.T("workspace.cache_read_price", ("price", FormattableString.Invariant($"{cache:0.00}"))));
@@ -224,7 +224,7 @@ internal sealed class ModelList
     private FrameworkElement EmptyRow(string words, bool current)
     {
         var grid = Columns(showProvider: false);
-        var text = Cell(words, 12.5, "Ink2");
+        var text = Cell(words, 13, "Ink2");
         Grid.SetColumnSpan(text, grid.ColumnDefinitions.Count - 1);
         Put(grid, text, 1);
         return RowButton(grid, current, $"{options.Prefix}Model-default", words, () => Choose("", isModel: false));
@@ -234,8 +234,8 @@ internal sealed class ModelList
     {
         var grid = Columns(showProvider);
         var column = 0;
-        Put(grid, Workspace.BrandTile(ProviderLogos.FamilyForModel(model.Ref), model.Label, 22, 9.5), column++);
-        var name = Cell(model.Label, 12.5, "Ink");
+        Put(grid, Workspace.BrandTile(ProviderLogos.FamilyForModel(model.Ref), model.Label, 22, 11), column++);
+        var name = Cell(model.Label, 13, "Ink");
         name.FontFamily = new FontFamily("Cascadia Mono, Consolas");
         ToolTipService.SetToolTip(name, Narrow ? $"{model.Ref}\n{model.ProviderLabel} · {Price(model)}" : model.Ref);
         Put(grid, name, column++);
@@ -270,15 +270,15 @@ internal sealed class ModelList
     {
         var model = models.FirstOrDefault(entry => string.Equals(entry.Ref, preset.Model, StringComparison.OrdinalIgnoreCase));
         var grid = Columns(showProvider: true);
-        Put(grid, Workspace.BrandTile(ProviderLogos.FamilyForModel(preset.Model), model?.Label ?? preset.Model, 22, 9.5), 0);
+        Put(grid, Workspace.BrandTile(ProviderLogos.FamilyForModel(preset.Model), model?.Label ?? preset.Model, 22, 11), 0);
         // The name keeps its words; what it points at gives way.
         var name = new Grid { ColumnSpacing = 6 };
         name.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         name.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var title = Cell(preset.Name, 12.5, "Ink");
+        var title = Cell(preset.Name, 13, "Ink");
         title.FontWeight = FontWeights.SemiBold;
         name.Children.Add(title);
-        var target = Cell($"→ {model?.Label ?? preset.Model}", 12.5, "Faint");
+        var target = Cell($"→ {model?.Label ?? preset.Model}", 13, "Faint");
         ToolTipService.SetToolTip(target, preset.Model);
         Put(name, target, 1);
         Put(grid, name, 1);
@@ -291,7 +291,7 @@ internal sealed class ModelList
         if (ShowPrice) Put(grid, PriceCell(model), column);
         if (options.Effort is not null && options.PresetEffort is { } words)
         {
-            var label = Cell(words(preset), 11.5, "Accent");
+            var label = Cell(words(preset), 12, "Accent");
             label.HorizontalAlignment = HorizontalAlignment.Center;
             var chip = new Border
             {
@@ -312,7 +312,7 @@ internal sealed class ModelList
         heading.FontWeight = FontWeights.SemiBold;
         text.Children.Add(heading);
         var total = group.TotalCount > 0 ? group.TotalCount : group.Models.Count;
-        var count = Cell($"{Loc.T("workspace.model_count", ("count", total.ToString(System.Globalization.CultureInfo.InvariantCulture)))} {(group.Collapsed ? "▸" : "▾")}", 11.5, "Faint");
+        var count = Cell($"{Loc.T("workspace.model_count", ("count", total.ToString(System.Globalization.CultureInfo.InvariantCulture)))} {(group.Collapsed ? "+" : "−")}", 12, "Faint");
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -355,7 +355,7 @@ internal sealed class ModelList
         var face = new Grid { ColumnSpacing = 8, MinHeight = 24 };
         foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
             face.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-        var chevron = new FontIcon { Glyph = "", FontSize = 10, Foreground = Theme.Brush("Muted") };
+        var chevron = new FontIcon { Glyph = "", FontSize = 11, Foreground = Theme.Brush("Muted") };
         Put(face, tile, 0);
         Put(face, label, 1);
         Put(face, provider, 2);
@@ -377,7 +377,7 @@ internal sealed class ModelList
             var chosen = Models(lookups).FirstOrDefault(model => string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase));
             var preset = chosen is null && options.Presets ? lookups?.PickerPresets().FirstOrDefault(entry => string.Equals(entry.Name, current, StringComparison.OrdinalIgnoreCase)) : null;
             var reference = chosen?.Ref ?? preset?.Model;
-            tile.Content = reference is null ? null : Workspace.BrandTile(ProviderLogos.FamilyForModel(reference), chosen?.Label ?? current, 22, 9.5);
+            tile.Content = reference is null ? null : Workspace.BrandTile(ProviderLogos.FamilyForModel(reference), chosen?.Label ?? current, 22, 11);
             label.Text = chosen?.Label ?? (preset is not null ? $"{preset.Name} → {preset.Model}" : current.Length > 0 ? current : placeholder ?? options.Empty ?? Loc.T("form.empty"));
             label.Foreground = Theme.Brush(current.Length > 0 ? "Ink" : "Muted");
             provider.Text = chosen?.ProviderLabel ?? "";

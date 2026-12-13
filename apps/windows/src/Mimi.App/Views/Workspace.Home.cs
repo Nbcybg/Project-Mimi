@@ -54,7 +54,7 @@ internal sealed partial class Workspace
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(add, 1);
-        head.Children.Add(new TextBlock { Text = Loc.T("workspace.home_projects"), FontSize = 12.5, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new TextBlock { Text = Loc.T("workspace.home_projects"), FontSize = 13, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(add);
 
         var settings = NavRow("", Loc.T("workspace.home_settings"), "WorkspaceHomeSettings");
@@ -265,7 +265,7 @@ internal sealed partial class Workspace
         var line = new Grid { Margin = new Thickness(0, 10, 0, 6), MinHeight = 30 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.Children.Add(new TextBlock { Text = label, FontSize = 12.5, Foreground = Theme.Brush("Muted"), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        line.Children.Add(new TextBlock { Text = label, FontSize = 13, Foreground = Theme.Brush("Muted"), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         if (action is null) return line;
         Grid.SetColumn(action, 1);
         line.Children.Add(action);
@@ -277,7 +277,7 @@ internal sealed partial class Workspace
         var name = session.Title.Length > 0 ? session.Title : Loc.T("workspace.session_untitled");
         // The thin bar at the head of the line marks what has not been read.
         var bar = new Border { Width = 2, Height = 14, CornerRadius = new CornerRadius(1), Background = Theme.Brush("Accent"), Opacity = session.Unread ? 1 : 0, VerticalAlignment = VerticalAlignment.Center };
-        var title = new TextBlock { Text = name, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var tail = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         if (session.Pinned) tail.Children.Add(new FontIcon { Glyph = "", FontSize = 11, Foreground = Theme.Brush("Faint") });
         if (session.Waiting || session.Running) tail.Children.Add(StatusLead(session));

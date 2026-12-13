@@ -52,7 +52,7 @@ internal sealed partial class Workspace
         searchHolder = new Border { Child = sessionSearch, Margin = new Thickness(6, 2, 6, 2), Visibility = Visibility.Collapsed };
 
         // A filter that hides sessions says so here, with the way out: otherwise they seem to be gone.
-        filteringText = new TextBlock { FontSize = 11.5, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        filteringText = new TextBlock { FontSize = 12, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var clear = SmallButton("", Loc.T("workspace.filters_clear"), "WorkspaceSessionsUnfilter");
         clear.Click += (_, _) => ClearAllFilters();
         filteringLine = new Grid { Margin = new Thickness(16, 2, 6, 0), Visibility = Visibility.Collapsed };

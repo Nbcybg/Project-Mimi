@@ -143,6 +143,7 @@ public sealed class Lookups
                 break;
             case "agents":
                 Set("agents", json.A("agents").Select(agent => (agent.S("name"), agent.S("displayName") is { Length: > 0 } shown ? $"{shown} ({agent.S("name")})" : agent.S("name"))));
+                Keep("agents", json, "agents");
                 if (json.A("tools").Any()) Set("tools", json.A("tools").Select(tool => (tool.S("name"), $"{tool.S("name")} — {tool.S("risk")}")));
                 break;
             case "skills":

@@ -32,13 +32,13 @@ public sealed partial class ChatView
 
     internal void CloseSettings() => settingsClose?.Invoke();
 
-    private void OpenSettingsPage()
+    private void OpenSettingsPage(string? first = null)
     {
         if (app is null || settingsPage is not null || Content is not Grid root) return;
         var chatId = ViewModel.ChatId;
-        string? section = null;
+        var section = first;
 
-        var back = new Button { Style = Ui.Style("MimiHeaderButton"), Content = "‹", FontFamily = new FontFamily("Segoe UI"), FontSize = 22, Padding = new Thickness(0, 0, 2, 4), Background = Theme.Brush("Panel") };
+        var back = new Button { Style = Ui.Style("MimiHeaderButton"), Content = Ui.GlyphBack, Background = Theme.Brush("Panel") };
         AutomationProperties.SetAutomationId(back, "SettingsPageBack");
         AutomationProperties.SetName(back, Loc.T("common.back_2"));
         var heading = new TextBlock { FontSize = 21, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = Theme.Brush("Ink"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -58,6 +58,10 @@ public sealed partial class ChatView
         // column's width is the viewport's, capped: full-bleed on a portrait window, centred past 520.
         scroll.SizeChanged += (_, args) => body.Width = Math.Min(args.NewSize.Width, 520);
         AutomationProperties.SetAutomationId(scroll, "rail-scroll");
+        // The chat view is in the system's font for the messages; the app's own pages are in the app's font.
+        var appFont = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["MimiFont"];
+        heading.FontFamily = appFont;
+        scroll.FontFamily = appFont;
         var sheet = new Border { Background = Theme.Brush("Panel"), CornerRadius = new CornerRadius(26, 26, 0, 0), Child = scroll };
 
         var page = new Grid { Background = Theme.Brush("Bg") };
@@ -89,6 +93,7 @@ public sealed partial class ChatView
             switch (section)
             {
                 case "status": CurrentStatusPanel(body); break;
+                case "tools": ToolsPanel(body); break;
                 case "sessions": SessionPanel(body); break;
                 case "context": ContextPanel(body); break;
                 case "look": TextThemePanel(body, Changed); break;
@@ -168,6 +173,7 @@ public sealed partial class ChatView
     private static string SectionTitle(string section) => section switch
     {
         "status" => Loc.T("chat.current_status"),
+        "tools" => Loc.T("tools.title"),
         "sessions" => Loc.T("chat.session_section"),
         "context" => Loc.T("chat.context_tokens"),
         "look" => Loc.T("chat.look"),
@@ -182,6 +188,7 @@ public sealed partial class ChatView
         var sections = new List<string>();
         if (DirectAgent() is { } name && stage?.Agent(name) is not null) sections.Add("status");
         sections.Add("sessions");
+        sections.Add("tools");
         sections.Add("context");
         sections.Add("look");
         if (DirectAgent() is not null) sections.Add("character");
@@ -195,7 +202,7 @@ public sealed partial class ChatView
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(new TextBlock { Text = SectionTitle(key), FontSize = 15, Foreground = Theme.Brush("Ink"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
-            var chevron = new TextBlock { Text = "›", FontSize = 20, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center };
+            var chevron = new FontIcon { Glyph = Ui.GlyphNext, FontSize = 12, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(chevron, 1);
             row.Children.Add(chevron);
             var button = new Button

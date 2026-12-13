@@ -230,7 +230,7 @@ internal sealed partial class Workspace
         open.HorizontalAlignment = HorizontalAlignment.Center;
         var question = Ui.Hint(Loc.T("workspace.browse_dev"), "Muted");
         var detect = Ui.Button(Loc.T("workspace.browse_detect"), DetectDevServers, "ghost", "WorkspaceDetectDev");
-        var globe = new FontIcon { Glyph = "", FontSize = 26, Foreground = Theme.Brush("Faint"), HorizontalAlignment = HorizontalAlignment.Center };
+        var globe = new FontIcon { Glyph = "\uE774", FontSize = 26, Foreground = Theme.Brush("Faint"), HorizontalAlignment = HorizontalAlignment.Center };
         var ask = Ui.Row(6, question, detect);
         ask.HorizontalAlignment = HorizontalAlignment.Center;
         var stack = new StackPanel { Spacing = 12, MaxWidth = 380, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Children = { globe, title, text, externalStatus, open, ask, devServers } };
@@ -256,7 +256,7 @@ internal sealed partial class Workspace
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var command = Ui.Mono(server.Command, 12.5);
+            var command = Ui.Mono(server.Command, 13);
             var port = new TextBlock { Text = $":{server.Port}", FontSize = 12, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center };
             var run = Ui.Button(Loc.T("workspace.browse_run"), () => RunDevServer(server), "ghost", $"WorkspaceRunDev-{server.Script}");
             Grid.SetColumn(port, 1);

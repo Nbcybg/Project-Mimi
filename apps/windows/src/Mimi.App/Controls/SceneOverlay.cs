@@ -108,8 +108,8 @@ internal sealed partial class SceneOverlay : Grid
     {
         var button = new Button
         {
-            Content = text,
-            Padding = new Thickness(10, 2, 10, 3),
+            Content = new FontIcon { Glyph = text, FontSize = 12 },
+            Padding = new Thickness(10, 6, 10, 6),
             CornerRadius = new CornerRadius(8),
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(191, 20, 22, 27)),
             Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
@@ -126,15 +126,15 @@ internal sealed partial class SceneOverlay : Grid
         switch (mode)
         {
             case "open":
-                controls.Children.Add(Control("–", Loc.T("chat.minimize_the_picture"), () => SetMode("min")));
-                controls.Children.Add(Control("×", Loc.T("chat.close_the_picture"), () => SetMode("closed")));
+                controls.Children.Add(Control("\uE921", Loc.T("chat.minimize_the_picture"), () => SetMode("min")));
+                controls.Children.Add(Control("\uE8BB", Loc.T("chat.close_the_picture"), () => SetMode("closed")));
                 break;
             case "min":
-                controls.Children.Add(Control("▢", Loc.T("chat.expand_the_picture"), () => SetMode("open")));
-                controls.Children.Add(Control("×", Loc.T("chat.close_the_picture"), () => SetMode("closed")));
+                controls.Children.Add(Control("\uE922", Loc.T("chat.expand_the_picture"), () => SetMode("open")));
+                controls.Children.Add(Control("\uE8BB", Loc.T("chat.close_the_picture"), () => SetMode("closed")));
                 break;
             default:
-                var reopen = Control("🖼", Loc.T("chat.show_the_scene_picture_again"), () => SetMode("open"));
+                var reopen = Control(Ui.GlyphPicture, Loc.T("chat.show_the_scene_picture_again"), () => SetMode("open"));
                 reopen.Opacity = 0.6;
                 controls.Children.Add(reopen);
                 break;

@@ -119,8 +119,8 @@ public sealed partial class ChatListView : UserControl
                 RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5), RenderTransform = new Microsoft.UI.Xaml.Media.RotateTransform { Angle = -45 },
             });
             text.Children.Add(top);
-            text.Children.Add(new TextBlock { Text = job.Title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
-            text.Children.Add(new TextBlock { Text = job.Description, FontSize = 11.5, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new TextBlock { Text = job.Title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
+            text.Children.Add(new TextBlock { Text = job.Description, FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
             var card = new Button
             {
                 Content = text,

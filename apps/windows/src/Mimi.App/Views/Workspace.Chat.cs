@@ -21,14 +21,14 @@ namespace Mimi.App.Views;
 internal sealed partial class Workspace
 {
     private readonly Lookups? lookups;
-    private readonly TextBox composer = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 44, MaxHeight = 160, BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), FontSize = 13.5 };
-    private readonly TextBlock modeLabel = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock modelProvider = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock modelSlash = new() { Text = "/", FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock modelName = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock effortLabel = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock projectLabel = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock branchLabel = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBox composer = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 44, MaxHeight = 160, BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), FontSize = 14 };
+    private readonly TextBlock modeLabel = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock modelProvider = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock modelSlash = new() { Text = "/", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock modelName = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock effortLabel = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock projectLabel = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock branchLabel = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly Microsoft.UI.Xaml.Shapes.Ellipse branchDot = new() { Width = 6, Height = 6, Fill = Theme.Brush("Ok"), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     private readonly TextBlock pathLabel = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
     private StackPanel? branchRow;
@@ -80,8 +80,11 @@ internal sealed partial class Workspace
         mode.Flyout = ModeMenu();
         var model = Picker(Ui.Row(5, modelProvider, modelSlash, modelName), "WorkspaceModel", Loc.T("workspace.model_tip"));
         model.Flyout = ModelPicker();
+        modelButton = model;
         var effort = Picker(effortLabel, "WorkspaceEffort", Loc.T("workspace.effort_tip"));
         effort.Flyout = EffortMenu();
+        effortButton = effort;
+        extensionsButton = ExtensionsButton();
         var send = new Button
         {
             Content = new FontIcon { Glyph = "", FontSize = 13 },
@@ -99,10 +102,11 @@ internal sealed partial class Workspace
         sendButton = send;
         // Preview, or the box (which takes line breaks) would eat Enter first. Only the Stop button stops a turn.
         composer.PreviewKeyDown += ComposerKey;
+        SetUpSlash();
 
         var tools = new Grid { ColumnSpacing = 2 };
         foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) tools.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-        FrameworkElement[] items = [attach, mode, model, effort, new Border(), ExtensionsButton(), send];
+        FrameworkElement[] items = [attach, mode, model, effort, new Border(), extensionsButton, send];
         for (var i = 0; i < items.Length; i++)
         {
             Grid.SetColumn(items[i], i);
@@ -111,7 +115,7 @@ internal sealed partial class Workspace
 
         var box = new Border
         {
-            Child = new StackPanel { Spacing = 4, Children = { composer, tools } },
+            Child = new StackPanel { Spacing = 4, Children = { slashList, composer, tools } },
             Padding = new Thickness(12, 8, 10, 8),
             CornerRadius = new CornerRadius(12),
             Background = Theme.Brush("Bg"),
@@ -366,7 +370,7 @@ internal sealed partial class Workspace
         return button;
     }
 
-    private static TextBlock Heading(string text) => new() { Text = text, FontSize = 11.5, Foreground = Theme.Brush("Faint"), Margin = new Thickness(8, 10, 8, 4) };
+    private static TextBlock Heading(string text) => new() { Text = text, FontSize = 12, Foreground = Theme.Brush("Faint"), Margin = new Thickness(8, 10, 8, 4) };
 
     // ---------- the model ----------
 
@@ -451,7 +455,7 @@ internal sealed partial class Workspace
         var current = layout.ModelEfforts.TryGetValue(model.Ref, out var stored) ? stored : "";
         var button = new Button
         {
-            Content = Loc.T("workspace.effort_of", ("value", EffortLabel(current))), FontSize = 11.5,
+            Content = Loc.T("workspace.effort_of", ("value", EffortLabel(current))), FontSize = 12,
             Foreground = Theme.Brush("Ink2"), Padding = new Thickness(4, 0, 4, 0), CornerRadius = new CornerRadius(7),
             Height = 24, MinHeight = 0, MinWidth = 0,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch,

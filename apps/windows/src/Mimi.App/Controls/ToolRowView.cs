@@ -53,7 +53,7 @@ public sealed class ToolRowView : ContentControl
         words.Children.Add(title);
         words.Children.Add(new TextBlock { Text = row.Arg, FontSize = 11, Foreground = Brush("MimiMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2, TextWrapping = TextWrapping.Wrap });
 
-        var chevron = new FontIcon { Glyph = open ? "\uE70E" : "\uE70D", FontSize = 10, Foreground = Brush("MimiMutedBrush"), Visibility = row.Output.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
+        var chevron = new FontIcon { Glyph = open ? "\uE70E" : "\uE70D", FontSize = 11, Foreground = Brush("MimiMutedBrush"), Visibility = row.Output.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
 
         var line = new Grid { ColumnSpacing = 6 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -93,7 +93,7 @@ public sealed class ToolRowView : ContentControl
                 {
                     Text = row.Output.Length > Shown ? row.Output[..Shown] + "…" : row.Output,
                     FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = Brush("MimiInk2Brush"),
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = true,

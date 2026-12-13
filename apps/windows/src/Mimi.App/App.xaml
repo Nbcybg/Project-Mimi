@@ -16,8 +16,8 @@
             <Color x:Key="MimiLine">#FF262F59</Color>
             <Color x:Key="MimiInk">#FFF3F6FF</Color>
             <Color x:Key="MimiInk2">#FFD0D8F2</Color>
-            <Color x:Key="MimiMuted">#FFA3AED3</Color>
-            <Color x:Key="MimiFaint">#FF939EC4</Color>
+            <Color x:Key="MimiMuted">#FFB4BEE0</Color>
+            <Color x:Key="MimiFaint">#FFA3AED3</Color>
             <Color x:Key="MimiAccent">#FF2563EB</Color>
             <Color x:Key="MimiAccentInk">#FFFFFFFF</Color>
             <Color x:Key="MimiAccentText">#FF9DBBFF</Color>
@@ -189,12 +189,12 @@
                 <Setter Property="Foreground" Value="{StaticResource MimiInk2Brush}" />
                 <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="Padding" Value="14,6" />
-                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontSize" Value="13" />
             </Style>
             <Style x:Key="MimiPill" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
                 <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="Padding" Value="14,5" />
-                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontSize" Value="13" />
                 <Setter Property="BorderThickness" Value="1" />
             </Style>
             <Style x:Key="MimiCard" TargetType="Border">
@@ -205,7 +205,7 @@
                 <Setter Property="Padding" Value="18,16" />
             </Style>
             <Style x:Key="MimiSectionTitle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontSize" Value="14" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Foreground" Value="{StaticResource MimiInkBrush}" />
                 <Setter Property="Margin" Value="0,0,0,4" />

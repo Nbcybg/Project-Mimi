@@ -54,7 +54,7 @@ internal static class HelpTip
         stack.Children.Add(new TextBlock
         {
             Text = body,
-            FontSize = 12.5,
+            FontSize = 13,
             Foreground = Theme.Brush("Ink2"),
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,

@@ -19,7 +19,7 @@
 
         <!-- Header like the web app in a narrow window: back, title, connection, pages. -->
         <Grid x:Name="Header" Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Padding="12,2,10,6" Visibility="Collapsed">
-            <Button x:Name="BackButton" Style="{StaticResource MimiHeaderButton}" Background="{StaticResource MimiPanelBrush}" FontFamily="Segoe UI" FontSize="22" Padding="0,0,2,4" Content="&#x2039;"
+            <Button x:Name="BackButton" Style="{StaticResource MimiHeaderButton}" Background="{StaticResource MimiPanelBrush}" Content="&#xE72B;"
                     AutomationProperties.AutomationId="BackButton" tr:Tr.Name="common.back_2" Click="OnBack" Visibility="Collapsed" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center" Margin="6,0">
                 <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{StaticResource MimiFaintBrush}" VerticalAlignment="Center" />
@@ -28,8 +28,6 @@
                 <TextBlock x:Name="ConnText" FontSize="11" Foreground="{StaticResource MimiOkBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal">
-                <Button x:Name="SearchButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE721;" AutomationProperties.AutomationId="SearchButton"
-                        tr:Tr.Name="common.search" tr:Tr.Tip="main.search_every_chat_ctrl_k" Click="OnSearch" />
                 <Button x:Name="InboxButton" Style="{StaticResource MimiHeaderButton}" AutomationProperties.AutomationId="InboxButton"
                         tr:Tr.Name="common.notifications" tr:Tr.Tip="common.notifications" Click="OnInbox">
                     <Grid>
@@ -47,6 +45,7 @@
                         tr:Tr.Name="main.menu" tr:Tr.Tip="main.assistants_shared_hub_automations_setup">
                     <Button.Flyout>
                         <MenuFlyout x:Name="MoreMenu">
+                            <MenuFlyoutItem tr:Tr.Text="common.search" Click="OnSearch" AutomationProperties.AutomationId="MenuSearch"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE721;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="common.assistants" Click="OnAgents"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77B;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="common.shared_hub" Click="OnHub"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="main.automations" Click="OnWorkflows"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
@@ -54,16 +53,13 @@
                             <MenuFlyoutItem tr:Tr.Text="main.chat_with_the_setup_assistant" Click="OnOverseerChat"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BD;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="common.files_and_browser" Click="OnWorkspace"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="main.setup_wizard" Click="OnSetup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE82F;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem tr:Tr.Text="help.title" Click="OnHelp"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem tr:Tr.Text="main.mimi_settings" Click="OnMimiSettings"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
-                <Button x:Name="HelpButton" Style="{StaticResource MimiHeaderButton}" Content="?" FontFamily="Segoe UI" FontSize="16" FontWeight="SemiBold" AutomationProperties.AutomationId="HelpButton"
+                <Button x:Name="HelpButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE897;" AutomationProperties.AutomationId="HelpButton"
                         tr:Tr.Name="help.title" tr:Tr.Tip="help.open_tip" Click="OnHelp" />
-                <Button x:Name="SettingsButton" Style="{StaticResource MimiHeaderButton}" Content="&#xE713;" AutomationProperties.AutomationId="SettingsButton"
-                        tr:Tr.Name="common.settings" tr:Tr.Tip="common.settings" Click="OnSettings" />
             </StackPanel>
         </Grid>
 

@@ -223,8 +223,8 @@ public sealed partial class ManagePage
     private FrameworkElement UsagePager(EntityList list, UsageUi ui, int pages)
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 2) };
-        var prev = new Button { Content = "‹", IsEnabled = ui.Page > 0, Padding = new Thickness(12, 4, 12, 4) };
-        var next = new Button { Content = "›", IsEnabled = ui.Page < pages - 1, Padding = new Thickness(12, 4, 12, 4) };
+        var prev = new Button { Content = new FontIcon { Glyph = Ui.GlyphPrevious, FontSize = 12 }, IsEnabled = ui.Page > 0, Padding = new Thickness(12, 4, 12, 4) };
+        var next = new Button { Content = new FontIcon { Glyph = Ui.GlyphNext, FontSize = 12 }, IsEnabled = ui.Page < pages - 1, Padding = new Thickness(12, 4, 12, 4) };
         AutomationProperties.SetAutomationId(prev, "usage-page-prev");
         AutomationProperties.SetAutomationId(next, "usage-page-next");
         AutomationProperties.SetName(prev, Loc.T("usage.page_prev"));
@@ -260,7 +260,7 @@ public sealed partial class ManagePage
         var text = new StackPanel { Spacing = 2 };
         var line1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         line1.Children.Add(new TextBlock { Text = httpText, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = httpBrush, VerticalAlignment = VerticalAlignment.Center });
-        line1.Children.Add(new TextBlock { Text = item.S("model"), FontSize = 12.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Brush("MimiInkBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        line1.Children.Add(new TextBlock { Text = item.S("model"), FontSize = 13, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Brush("MimiInkBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
         text.Children.Add(line1);
         var ttft = item.At("ttftMs").ValueKind == JsonValueKind.Number ? $"{UsageNum(item, "ttftMs"):N0} ms" : "—";
         var price = item.B("costUnknown") ? (outcome == "success" ? Loc.T("workspace.model_price_unknown") : "—") : $"${(item.At("costUsd").ValueKind == JsonValueKind.Number ? item.GetProperty("costUsd").GetDouble() : 0):0.0000}";

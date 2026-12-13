@@ -196,7 +196,7 @@ internal sealed partial class SpecForm : StackPanel
         var stack = new StackPanel { Spacing = 3 };
         var suggestions = new ListView { Visibility = Visibility.Collapsed, MaxHeight = 220, SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true, Background = Theme.Brush("Raised"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) };
         AutomationProperties.SetName(suggestions, Loc.T("form.suggestions_for", ("label", label)));
-        var preview = new TextBlock { FontSize = 11.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, IsTextSelectionEnabled = true };
+        var preview = new TextBlock { FontSize = 12, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, IsTextSelectionEnabled = true };
         AutomationProperties.SetName(preview, Loc.T("form.result_of", ("label", label)));
         List<WorkflowAssist.PathItem> items = [];
         CancellationTokenSource? pending = null;
@@ -303,7 +303,7 @@ internal sealed partial class SpecForm : StackPanel
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.Children.Add(new TextBlock { Text = item.Path, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Theme.Brush("Ink") });
-        var value = new TextBlock { Text = item.Preview, FontSize = 11.5, Foreground = Theme.Brush("Faint"), TextTrimming = TextTrimming.CharacterEllipsis };
+        var value = new TextBlock { Text = item.Preview, FontSize = 12, Foreground = Theme.Brush("Faint"), TextTrimming = TextTrimming.CharacterEllipsis };
         Grid.SetColumn(value, 1);
         row.Children.Add(value);
         AutomationProperties.SetName(row, item.Path);
@@ -313,7 +313,7 @@ internal sealed partial class SpecForm : StackPanel
     /// <summary>"{ } เลือกข้อมูล": every path (the input, earlier nodes, variables, built-ins) with a search box.</summary>
     private FrameworkElement Picker(TextBox box, string label)
     {
-        var open = new Button { Content = Loc.T("form.pick_data"), FontSize = 11.5, Padding = new Thickness(8, 2, 8, 3), CornerRadius = new CornerRadius(6) };
+        var open = new Button { Content = Loc.T("form.pick_data"), FontSize = 12, Padding = new Thickness(8, 2, 8, 3), CornerRadius = new CornerRadius(6) };
         AutomationProperties.SetName(open, Loc.T("form.pick_data_to_put_into", ("label", label)));
         var search = new TextBox { PlaceholderText = Loc.T("form.search_fields"), IsSpellCheckEnabled = false };
         var list = new StackPanel { Spacing = 1 };

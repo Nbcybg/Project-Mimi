@@ -36,7 +36,10 @@ jobs:
       - run: choco install nsis -y --no-progress
       # The native Windows app (WinUI 3, apps/windows), not Electron. It writes the same
       # zip name and Mimi/Mimi.exe layout, so the old updater can move an Electron
-      # install to it -- test that hand-off with a -rc tag before a real release.
+      # install to it. Test that hand-off before a real release with a NON-prerelease tag
+      # (e.g. v0.12.0-prototype): the apps poll /releases/latest, which skips prereleases,
+      # and this workflow marks -rc/-beta tags prerelease below, so an -rc tag is invisible
+      # to the updater. (Mechanism sandbox-tested 2026-12-13; real app hand-off pending.)
       - run: node scripts/build-win-native.mjs
         env:
           WIN_CSC_BASE64: ${{ secrets.WIN_CSC_BASE64 }}

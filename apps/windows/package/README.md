@@ -1,7 +1,10 @@
 # Sparse package + WNS (Windows) — โครงและขั้นตอน
 
-> **สถานะ 2026-12-05:** เป็น **scaffold เท่านั้น** — `scripts/build-win-native.mjs` ยังไม่ใส่ identity
-> และยังไม่ได้ลงทะเบียน Entra ID / เซ็นใบรับรอง / ทดสอบ WNS จริง · ต้องขอเจ้าของก่อนใช้ค่าจริง
+> **สถานะ 2026-12-13:** `scripts/build-win-native.mjs` ยังไม่ใส่ identity ให้ build ปกติเช่นเดิม แต่เดินสาย
+> `windows-sparse-package.mjs` ด้วย dev certificate (self-signed `CN=Mimi Dev`, PFX นอก repo) จนแพ็กและเซ็น
+> `.msix` สำเร็จบนเครื่องพัฒนาแล้ว — ขั้นลงทะเบียนยังติด `0x800B0109` (root certificate must be trusted):
+> ต้อง import cert เข้า machine Root/TrustedPeople ด้วยสิทธิ์ admin ครั้งเดียว หรือใช้ cert ปล่อยจริงจาก CA
+> ยังไม่ได้ลงทะเบียน Entra ID / ทดสอบ WNS จริง · ค่าจริง (cert ปล่อย + Entra) ต้องขอเจ้าของก่อนใช้
 > เป้าหมาย: ให้แอป unpackaged มี **package identity** เพื่อให้ Windows App SDK `PushNotificationManager`
 > ขอ WNS channel ได้ (`Services/WindowsPush.cs`) โดยไม่เปลี่ยนการแจกเป็น MSIX เต็ม
 

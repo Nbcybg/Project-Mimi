@@ -190,13 +190,17 @@ function swapScript({ pid, source, target, stageDir, platform = process.platform
   ].join('\n');
 }
 
-/** Writes and starts the swap script, detached so it outlives the app; the caller then quits. */
+/** Writes and starts the swap script so it outlives the app; the caller then quits. */
 function startSwap({ source, target, stageDir, pid = process.pid, platform = process.platform, keepQuarantine = false }) {
   const script = path.join(stageDir, platform === 'win32' ? 'update.cmd' : 'update.sh');
   fs.writeFileSync(script, swapScript({ pid, source, target, stageDir, platform, keepQuarantine }), { mode: 0o755 });
   const child =
     platform === 'win32'
-      ? spawn(process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true })
+      // Not detached: a detached cmd on Windows hangs on the swap script's tasklist|find pipeline
+      // (proven in the 2026-12-13 sandbox E2E; the same script run by hand or from the native
+      // app's updater works). child.unref() below still lets this app quit while the script waits
+      // for it, and Windows does not kill the child when the app exits.
+      ? spawn(process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/c', script], { stdio: 'ignore', windowsHide: true })
       : spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' });
   child.unref();
 }

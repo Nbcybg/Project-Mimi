@@ -26,7 +26,11 @@ export async function fetchGeckodriver(root) {
     fs.rmSync(zip, { force: true });
     throw new Error(`geckodriver hash mismatch: ${hash}`);
   }
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Expand-Archive', '-LiteralPath', zip, '-DestinationPath', cache, '-Force'], { stdio: 'ignore' });
+  // tar.exe (bsdtar, as used for the app zip in build-win-native.mjs): Expand-Archive via
+  // powershell -Command with split arguments silently did nothing on a cold CI cache
+  // (2026-12-13 windows job failure), and stdio:'ignore' hid why.
+  const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  execFileSync(tar, ['-xf', zip, '-C', cache], { stdio: 'inherit' });
   if (!fs.existsSync(exe)) throw new Error('The geckodriver archive had no geckodriver.exe.');
   return exe;
 }

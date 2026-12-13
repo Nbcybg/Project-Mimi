@@ -107,7 +107,7 @@ function escapeRegExp(text: string): string {
  */
 const SLASH_COMMAND = /^\/([a-z][a-z0-9-]*)(?:\s+([\s\S]*))?$/;
 
-export function slashCommand(text: string, skills: Skill[]): { name: string; args: string } | null {
+export function slashCommand(text: string, skills: readonly Pick<Skill, 'name'>[]): { name: string; args: string } | null {
   const match = SLASH_COMMAND.exec(text.trim());
   if (!match || !skills.some((skill) => skill.name === match[1])) return null;
   return { name: match[1]!, args: (match[2] ?? '').trim() };
@@ -117,7 +117,7 @@ export function slashCommand(text: string, skills: Skill[]): { name: string; arg
  * What the run is told about the command: call `use_skill` right away instead of waiting
  * for the model to decide. The user's message is stored exactly as typed.
  */
-function slashInstructions(command: { name: string; args: string }): string {
+export function slashInstructions(command: { name: string; args: string }): string {
   return [
     '## Slash command',
     `The user's message is the slash command "/${command.name}" — an explicit request to run the skill "${command.name}" now.`,

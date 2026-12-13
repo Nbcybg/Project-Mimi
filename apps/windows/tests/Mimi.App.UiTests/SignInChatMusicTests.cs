@@ -396,9 +396,9 @@ public sealed partial class SignInChatMusicTests : IDisposable
         Assert.Null(TextContaining(window, "ผิดพลาด"));
 
         // The answer's menu: pin it (the pin bar shows), reply to it (the reply bar shows), then search for it.
-        MessageMenu(window, "📌 ปักหมุด");
+        MessageMenu(window, "ปักหมุด");
         ById(window, "PinBar", 30);
-        MessageMenu(window, "↩ ตอบกลับ");
+        MessageMenu(window, "ตอบกลับ");
         Retry(() => ById(window, "ReplyBar").Properties.Name.ValueOrDefault is { } reply && reply.StartsWith("ตอบกลับ", StringComparison.Ordinal) ? reply : null, "the reply bar");
         ByName(window, "ยกเลิกการตอบกลับ").AsButton().Invoke();
         Retry(() => window.FindFirstDescendant(cf => cf.ByAutomationId("ReplyBar")) is null ? window : null, "the reply bar gone");
@@ -421,7 +421,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
         ById(window, "Composer", 30);
 
         // Unpin: the bar goes, so a next run starts without pins.
-        MessageMenu(window, "📌 เลิกปักหมุด");
+        MessageMenu(window, "เลิกปักหมุด");
         Retry(() => window.FindFirstDescendant(cf => cf.ByAutomationId("PinBar")) is null ? window : null, "the pin bar gone", 30);
 
         // The character screen has only its glass buttons; the chat list is the way to the rest.

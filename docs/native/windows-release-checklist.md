@@ -15,15 +15,16 @@
 
 > รันสด 2026-12-13 บนเครื่องเจ้าของ (Windows) ที่ HEAD `d15d23c` (รวมรอบ UI `42d2e9c`) · `npm` ต้องเรียกผ่าน `npm.cmd` เพราะ `npm.ps1` ถูก execution policy บล็อก · ผลของรอบ 2026-12-12 (บน `43caab3`) เก็บไว้เทียบใต้แต่ละข้อที่เปลี่ยน
 
-- [x] `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → 0 error / 0 warning (รันซ้ำ 2026-12-13)
-- [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **680/680 ผ่าน** (2026-12-13; รอบก่อน 679/679)
+- [x] `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → 0 error / 0 warning (รันซ้ำ 2026-12-14 บน branch `fix/windows-ui-round` หลังแก้ warning CS0252 ใน `ChatView.Composer.cs` ที่รอบ UI ทิ้งไว้ 2 ตัว; รอบก่อน 2026-12-13)
+- [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **694/694 ผ่าน** (2026-12-14; 680 เดิม + slash/capability/model-picker จากรอบ UI + FileDrop 3 ตัวรอบนี้; รอบ 680/680 เมื่อ 2026-12-13)
 - [x] `MIMI_SLOW_TEST=1` → **680/680 ผ่าน** (2026-12-13)
 - [ ] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → **ยังยืนยันไม่ได้ในรอบ 2026-12-13**: รันเต็มชุด (ตั้ง test core + mock LLM ตาม README) ได้ **22 เทสต์ · ผ่าน 9 · ล้ม 10 · ข้าม 3** และรันซ้ำเฉพาะ 10 ตัวที่ล้มได้ **0/10** (อาการ: `not found: Composer`/`RailButton`, `NoClickablePointException`, "the Workspace must be in front for key presses" — ภาพหน้าจอที่ `%TEMP%\mimi-ui-shots\`)
   - เทียบรอบ 2026-12-12 (ก่อน `42d2e9c`): ผ่าน 17 · ล้ม 2 · ข้าม 3 และตัวที่ล้มรันแยกชุดผ่านหมด — รอบนี้พิสูจน์ไม่ได้ว่าเป็น regression จากรอบ UI (`42d2e9c`: breathing/page-enter animations, ChatListNav) หรือสภาพแวดล้อม (foreground ถูกแย่งระหว่างรันยาว 12 นาที) เพราะรันซ้ำแยกชุดก็ยังล้ม ต้องรันใหม่บนเดสก์ท็อปว่าง ๆ ก่อนตัดสิน
   - ข้าม 3 (เท่าเดิม): FirstRun (ต้อง `MIMI_UI_TEST_FIRST_RUN=1`), model picker + hub models (ต้อง `MIMI_UI_TEST_MODEL_DATA=1`); ไม่ตั้ง `MIMI_UI_TEST_CORE`/`MIMI_UI_TEST_TOKEN` = ข้ามหมด 22
-- [x] `npm test` → 1281 เทสต์: ผ่าน 1270 · ล้ม 2 · ข้าม 9 (รันซ้ำ 2026-12-13, ตัวเลขเท่าเดิม); ตัวที่ล้มรอบนี้คือ `telegram end to end` กับ `claude-component` (server install) — รันเดี่ยวสองไฟล์ผ่านรวม **14/14** (flake จากโหลดขนานเหมือนเดิม)
-- [x] `npm run typecheck` → ผ่าน (รันซ้ำ 2026-12-13)
-- [x] `node --check packages/ui/app.js` → ผ่าน (รันซ้ำ 2026-12-13)
+  - รอบ `fix/windows-ui-round` (2026-12-14, core ทดสอบพอร์ต 8791 + `mock-llm.cjs` 9911, ถอด env `MIMI_CONFIG` ออก, seeded 305 โมเดล): **รันเดี่ยวผ่าน 2 ตัว** — extensions menu เดิม **1/1** และ Workspace model picker (groups + effort menu) **1/1** (`--filter` ทีละตัว, ภาพที่ `%TEMP%\opencode\mimi-ui-shots-uiround\`); **ชุดเต็มยังไม่ได้รันรอบนี้** และเทสต์ใหม่ 5 ตัวใน `UiRoundTests.cs` (terminal Ctrl+C/V, wide tools/slash, extensions-used, workflow drag/wheel, model picker ยาว+capability) **คอมไพล์ผ่านแต่ยังรันไม่จบ** — กลางรอบหน้าต่างหน้าสุดกลายเป็นเกมเต็มจอ (`BlackDesert64`) จึงหยุดงาน GUI ตามกติกาห้ามแย่ง focus (ดูบันทึกท้าย §4)
+- [x] `npm test` → 1282 เทสต์: ผ่าน 1272 · ล้ม 1 · ข้าม 9 (รัน 2026-12-13/14 บน `fix/windows-ui-round`); ตัวที่ล้มคือ `telegram end to end` — รันเดี่ยวกลับ **8/8 ผ่าน** (2026-12-14, `node --test packages/core/src/test/channels.test.ts`) เป็น flake โหลดขนานเหมือนเดิม · ในชุดเดียวกัน `"/name" in a code session tells the model to run that skill, unless the skill is switched off` **ผ่าน** (หลักฐานฝั่ง core ของ `/skill` ใน code session — บนเซิร์ฟเวอร์ต้อง deploy core ใหม่ถึงจะมีผล)
+- [x] `npm run typecheck` → ผ่าน (รันซ้ำ 2026-12-14)
+- [x] `node --check packages/ui/app.js` → ผ่าน (รันซ้ำ 2026-12-14)
 
 ## 2. แพ็กและการแจกจ่าย
 
@@ -58,6 +59,19 @@
 - [ ] ค้นหาข้อความหน้าเก่า (>10 หน้า ต้องบอกหาไม่เจอ ไม่ค้าง)
 - [ ] การ์ดขออนุญาต (เงื่อนไขก่อนหน้าเสร็จแล้ว: `mock-llm.cjs` มี tool call `write_file` — เหลือรัน QA จริงบนเครื่อง)
 - [ ] FlaUI ครบชุด (รัน 2026-12-13 ตาม §1: 9 ผ่าน · 10 ล้ม · 3 ข้าม และรันซ้ำตัวที่ล้มยังไม่ผ่าน — ยังติ๊กไม่ได้จนกว่าจะรันผ่านบนเดสก์ท็อปว่าง)
+
+### รอบ UI 2026-12-13 (`fix/windows-ui-round`) — ตรวจ 2026-12-14 กับ core ทดสอบ + mock LLM
+
+> ตั้ง test core ที่ `%TEMP%\opencode\mimi-core-ui-round` (agent `test`, สกิล `alpha-note`/`beta-toolkit`, 305 โมเดลรวม vision/image/speech/transcription) เริ่มโดย**ถอด env `MIMI_CONFIG` ออก** + `MIMI_MODELS_OFFLINE=1` — ไม่แตะ config/ข้อมูลจริงของเจ้าของ, ไม่เรียก production · กลางรอบหน้าต่างหน้าสุดกลายเป็นเกมเต็มจอ (`BlackDesert64`, ตรวจพบ 2026-12-14) จึงหยุดงานที่ต้องใช้เมาส์/คีย์จริงทันทีตามกติกา — ข้อที่ต้องใช้ foreground จึง**ยังไม่ได้ตรวจจริง**ด้านล่าง (เทสต์เขียนไว้ใน `apps/windows/tests/Mimi.App.UiTests/UiRoundTests.cs` คอมไพล์ผ่าน รอเดสก์ท็อปว่าง)
+
+- [ ] ลากไฟล์เข้า/ออกจากแอป — **ยังไม่ได้ตรวจด้วยเมาส์จริง** (ไม่มีเทสต์ Explorer drag เพิ่ม เพราะยังรันไม่ผ่านในรอบนี้) · ที่พิสูจน์แล้วคือ logic ฝั่ง Core: `FileDrop` unit test ใหม่ 3 ตัวผ่านในชุด 694/694 (2026-12-14) — ไม่ทับไฟล์เดิม, โฟลเดอร์ชื่อมีจุด `"v1.2"` ได้ชื่อ `"v1.2 (2)"` (แก้บั๊ก: เดิมตัดที่จุดได้ `"v1 (2).2"`), dotfile `.env` → `.env (2)`, junction ในโฟลเดอร์ที่ก๊อปไม่ถูกตามเข้าไป · ไฟล์ symlink ที่คัดลอกข้ามเครื่องยังไม่ได้ทดสอบ
+- [ ] `Ctrl+C`/`Ctrl+V` ใน terminal ของ Workspace — **ยังไม่ได้ตรวจจริง** (เทสต์ `The_terminal_pastes_with_Ctrl_V_and_copies_a_selection_with_Ctrl_C` เขียนแล้ว: วางคำสั่งผ่าน clipboard แล้วเช็กไฟล์ที่ shell เขียน, เลือกข้อความแล้วก๊อปเช็ก clipboard — รอเดสก์ท็อปว่าง; โค้ด `terminal.html` อาศัย paste/copy event ของเบราว์เซอร์ผ่าน handler ของ xterm.js ซึ่งอ่านเจอในตัวไลบรารีแล้ว แต่ยังไม่เคยเห็นผลบนจอ)
+- [x] เมนู extensions ใน Workspace (พื้นฐาน) — เทสต์เดิม `The_extensions_menu_lists_mcp_servers_and_skills_with_a_switch_each_that_is_remembered` **ผ่าน 1/1** รันเดี่ยวบน core ทดสอบ 2026-12-14 (ภาพ `mimi-ui-ws-extensions*.png` ใน `%TEMP%\opencode\mimi-ui-shots-uiround\`) · บรรทัด "ใช้แล้ว/ยังไม่ได้ใช้" และ badge จำนวนที่เพิ่มรอบนี้อยู่ในเทสต์ใหม่แต่**ยังไม่ได้รัน**
+- [ ] panel แชตหน้ากว้าง + แท็บ tools — เปิดหน้ากว้าง 1440×920 และเปิดแชตได้จริง (ภาพ `mimi-ui-tools-failure-0.png`, 2026-12-14) แต่**ยังพิสูจน์แท็บ tools/slash ไม่ได้** (วาง `/` ด้วย Ctrl+V ไม่สำเร็จเพราะหน้าต่างไม่ขึ้นหน้าสุดหน้าตอนนั้น) · บั๊กที่อ่านโค้ดเจอและแก้แล้ว: คำสั่ง `/tools` ในหน้ากว้างเคยเปิดหน้าเต็มแทนแท็บใน panel ลอย — ตอนนี้ `OpenToolsPage` เปิด `OpenRail("tools")` เมื่อ wide ≥700 (ยังต้องรัน GUI ยืนยัน)
+- [ ] ลากเมาส์/ล้อเมาส์ใน workflow editor — **ยังไม่ได้ตรวจจริง** (เทสต์ `The_workflow_canvas_drags_a_node_pans_on_empty_ground_and_zooms_on_the_wheel` เขียนแล้ว: ลาก node, wheel ซูมเช็กขนาดการ์ด, ลากพื้นว่าง pan)
+- [ ] ตัวเลือกโมเดลใหม่ (เลื่อนรายการยาว + กรองตาม capability) — เปิด picker บน core 305 โมเดล**ผ่าน**โดยเทสต์เดิม (groups/effort, ภาพ `mimi-ui-model-picker.png`, 2026-12-14) และ logic กรองพิสูจน์แล้วใน unit test (`A_model_is_offered_only_where_the_core_accepts_it_for_that_capability`) · **ยังไม่ได้ตรวจจริง**: เลื่อนถึงแถวสุดท้าย `bulk-299` และการกรอง vision ในฟอร์ม agent (เทสต์ใหม่เขียนแล้ว รอเดสก์ท็อปว่าง)
+- [x] `/skill` ใน code session (ฝั่ง core) — `npm test` เต็มชุดผ่านเทสต์ `"/name" in a code session tells the model to run that skill, unless the skill is switched off` (2026-12-13/14) · **ต้อง deploy core ใหม่ขึ้นเซิร์ฟเวอร์ถึงจะมีผลกับเครื่องจริง** — เป็นงานกดของเจ้าของ ห้าม deploy เอง
+- แก้เพิ่มรอบนี้ (2026-12-14): warning CS0252 ใน `ChatView.Composer.cs` (build กลับไป 0 warning), `FileDrop` ชื่อโฟลเดอร์มีจุด + ไม่ตาม symlink ไฟล์ในโฟลเดอร์ที่ก๊อป (พร้อม test), `/tools` หน้ากว้างเปิดแท็บใน panel (`ChatView.Stage.cs`/`ChatView.Tools.cs`)
 
 ## 5. Manual test จาก README / review
 

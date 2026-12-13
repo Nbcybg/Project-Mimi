@@ -77,12 +77,12 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <TextBlock Text="📌" FontSize="12" VerticalAlignment="Center" Visibility="{x:Bind Pinned}" />
+                        <FontIcon Glyph="&#xE718;" FontSize="11" VerticalAlignment="Center" Visibility="{x:Bind Pinned}" />
                         <TextBlock Text="{x:Bind Time}" FontSize="11" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" VerticalAlignment="Center" ContextFlyout="{x:Null}" />
-                        <Button Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Padding="4,1" MinHeight="0"
+                        <Button Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Padding="8,5" MinHeight="0" MinWidth="30"
                                 Background="Transparent" BorderThickness="0" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" Click="OnAnswerAgain" Visibility="{x:Bind CanRegenerate}"
                                 tr:Tr.Name="chat.answer_again" tr:Tr.Tip="chat.answer_again" />
-                        <Button Content="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Padding="4,1" MinHeight="0"
+                        <Button Content="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Padding="8,5" MinHeight="0" MinWidth="30"
                                 Background="Transparent" BorderThickness="0" Foreground="{x:Bind local:ChatView.TimeFor(IsUser)}" Tag="{x:Bind}" Click="OnMessageMore"
                                 tr:Tr.Name="chat.message_options" tr:Tr.Tip="chat.reply_forward_copy_pin_or_right" />
                     </StackPanel>
@@ -201,8 +201,8 @@
                     <TextBlock AutomationProperties.AutomationId="SessionLabel" Text="{x:Bind ViewModel.SessionLabel, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextTrimming="CharacterEllipsis" />
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <ProgressBar x:Name="ContextMeter" Width="56" Height="4" MinHeight="4" VerticalAlignment="Center" Maximum="100" Visibility="Collapsed" />
-                        <TextBlock x:Name="ContextPct" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind ViewModel.ContextLabel, Mode=OneWay}" />
-                        <Button x:Name="ModelButton" Style="{StaticResource MimiGhostButton}" Padding="6,0" MinHeight="0" FontSize="10.5" Visibility="Collapsed"
+                        <TextBlock x:Name="ContextPct" FontFamily="Cascadia Mono, Consolas" FontSize="11" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind ViewModel.ContextLabel, Mode=OneWay}" />
+                        <Button x:Name="ModelButton" Style="{StaticResource MimiGhostButton}" Padding="6,0" MinHeight="0" FontSize="11" Visibility="Collapsed"
                                 AutomationProperties.AutomationId="ModelButton" tr:Tr.Tip="chat.model_for_this_chat" />
                     </StackPanel>
                 </StackPanel>
@@ -302,7 +302,7 @@
                     BorderThickness="1" HorizontalAlignment="Center" AutomationProperties.AutomationId="StatusChip" Visibility="{x:Bind ViewModel.HasStatus, Mode=OneWay}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Ellipse Width="6" Height="6" Fill="{StaticResource MimiAccentBrush}" VerticalAlignment="Center" />
-                    <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontSize="12.5" Foreground="{StaticResource MimiGlassInkBrush}"
+                    <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontSize="13" Foreground="{StaticResource MimiGlassInkBrush}"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="520" />
                 </StackPanel>
             </Border>
@@ -313,7 +313,7 @@
                   BorderThickness="3,0,0,0" Visibility="{x:Bind ViewModel.HasReply, Mode=OneWay}">
                 <TextBlock AutomationProperties.AutomationId="ReplyBar" Text="{x:Bind ViewModel.ReplyLabel, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Content="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Padding="6,3" Background="Transparent" BorderThickness="0"
+                <Button Grid.Column="1" Content="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Padding="6,3" Background="Transparent" BorderThickness="0"
                         tr:Tr.Name="chat.cancel_reply" Command="{x:Bind ViewModel.CancelReplyCommand}" />
             </Grid>
             <ItemsControl ItemsSource="{x:Bind ViewModel.Staged}">
@@ -327,7 +327,7 @@
                         <Button Tag="{x:Bind}" Click="OnUnstage" Padding="8,3" tr:Tr.Tip="common.remove">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock Text="{x:Bind Name}" MaxWidth="160" TextTrimming="CharacterEllipsis" FontSize="12" />
-                                <FontIcon Glyph="&#xE711;" FontSize="10" />
+                                <FontIcon Glyph="&#xE711;" FontSize="11" />
                             </StackPanel>
                         </Button>
                     </DataTemplate>
@@ -357,9 +357,9 @@
                              tr:Tr.Placeholder="chat.type_a_message" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160" BorderThickness="0" Background="Transparent"
                              PreviewKeyDown="OnComposerKey" IsSpellCheckEnabled="False" FontFamily="XamlAutoFontFamily" />
                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Bottom">
-                    <ToggleButton x:Name="QueueToggle" Content="⌃↵" Width="34" Height="32" CornerRadius="16" Padding="0"
+                    <ToggleButton x:Name="QueueToggle" Content="&#xE751;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" tr:Tr.Name="chat.ctrl_enter_toggle" Width="34" Height="32" CornerRadius="16" Padding="0"
                                   FontSize="13" tr:Tr.Tip="chat.ctrl_enter_toggle" Click="OnQueueToggle" VerticalAlignment="Bottom" />
-                    <Button x:Name="EmojiButton" Content="🙂" Background="Transparent" BorderThickness="0" Padding="6,4" FontSize="16" Width="38" Height="38" VerticalAlignment="Bottom"
+                    <Button x:Name="EmojiButton" Content="&#xE76E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Background="Transparent" BorderThickness="0" Padding="6,4" FontSize="16" Width="38" Height="38" VerticalAlignment="Bottom"
                             tr:Tr.Name="common.emoji" tr:Tr.Tip="chat.emoji_or_press_win">
                         <Button.Flyout>
                             <Flyout x:Name="EmojiFlyout" Placement="Top">
@@ -386,7 +386,7 @@
         <!-- Character chat (web .solo): the stage runs behind everything; glass buttons and pins float on top. -->
         <StackPanel x:Name="SoloBar" Grid.Row="1" Grid.RowSpan="3" Padding="12,10,12,0" VerticalAlignment="Top" Spacing="8" Visibility="Collapsed">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
-                <Button x:Name="SoloBack" Style="{StaticResource MimiGlassCircleButton}" Content="&#x2039;" FontFamily="Segoe UI" FontSize="26"
+                <Button x:Name="SoloBack" Style="{StaticResource MimiGlassCircleButton}" Content="&#xE72B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"
                         AutomationProperties.AutomationId="BackButton" tr:Tr.Name="common.back_2" tr:Tr.Tip="chat.back_to_the_chat_list" Click="OnSoloBack" />
                 <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0" Padding="18,9" CornerRadius="20"
                         Background="{StaticResource MimiPanelBrush}" BorderBrush="{StaticResource MimiLineSoftBrush}" BorderThickness="1">

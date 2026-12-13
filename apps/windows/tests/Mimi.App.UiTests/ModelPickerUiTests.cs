@@ -139,6 +139,7 @@ public sealed partial class SignInChatMusicTests
                 ?? app!.GetAllTopLevelWindows(automation).Select(top => top.FindFirstDescendant(cf => cf.ByName("Shared hub").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.MenuItem)))).FirstOrDefault(found => found is not null), "the Hub menu item", 30)!;
             hubItem.Patterns.Invoke.Pattern.Invoke();
             Press(ById(window, "hubcard-models"));
+            Press(ById(window, "section-model-usage"));
             try
             {
                 Retry(() => WithPrefix(window, "model-usage-row-").Length > 0 ? window : null, "usage rows on the Hub models page", 6);

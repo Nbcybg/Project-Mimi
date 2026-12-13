@@ -37,9 +37,9 @@ public sealed partial record ThemePalette(string Id, string Name, string Base, I
         ["LineSoft"] = (0xFF1D2548, 0xFFEDF0F8),
         ["LineStrong"] = (0xFF3B4780, 0xFFCBD2E8),
         ["Ink"] = (0xFFF3F6FF, 0xFF11131C),
-        ["Ink2"] = (0xFFD0D8F2, 0xFF383D52),
-        ["Muted"] = (0xFFA3AED3, 0xFF565C73),
-        ["Faint"] = (0xFF939EC4, 0xFF646A82),
+        ["Ink2"] = (0xFFD0D8F2, 0xFF2E3348),
+        ["Muted"] = (0xFFB4BEE0, 0xFF454B63),
+        ["Faint"] = (0xFFA3AED3, 0xFF555B72),
         ["Accent"] = (0xFF2563EB, 0xFF2459E8),
         ["AccentInk"] = (0xFFFFFFFF, 0xFFFFFFFF),
         ["AccentText"] = (0xFF9DBBFF, 0xFF1D4ED8),
@@ -63,9 +63,9 @@ public sealed partial record ThemePalette(string Id, string Name, string Base, I
         ["Strong"] = (0xFFF3F6FF, 0xFF14161F),
         ["StrongInk"] = (0xFF0B1024, 0xFFFFFFFF),
         // The three soft pools of colour behind the window (see Ornament.Aurora): top left, right, bottom.
-        ["Glow1"] = (0x6B1D5BFF, 0xB38FD6FF),
-        ["Glow2"] = (0x4D7C4DE8, 0x99C9B8FF),
-        ["Glow3"] = (0x331BB8D8, 0x80FFC4DA),
+        ["Glow1"] = (0x571D5BFF, 0x598FD6FF),
+        ["Glow2"] = (0x3D7C4DE8, 0x4DC9B8FF),
+        ["Glow3"] = (0x261BB8D8, 0x40FFC4DA),
         // Chat text over a character or a background (figure-tx / glass).
         ["Glass"] = (0xE6121833, 0xF2FFFFFF),
         ["GlassUser"] = (0xF51F3270, 0xF5DDE7FF),
@@ -79,8 +79,8 @@ public sealed partial record ThemePalette(string Id, string Name, string Base, I
         ["SoloTxLine"] = (0x14FFFFFF, 0x0F202A55),
         ["SoloUser"] = (0xFF2563EB, 0xFF2459E8),
         ["SoloUserInk"] = (0xFFFFFFFF, 0xFFFFFFFF),
-        ["SoloTime"] = (0xFF939EC4, 0xFF646A82),
-        ["SoloUserTime"] = (0xFF939EC4, 0xFF646A82),
+        ["SoloTime"] = (0xFFA3AED3, 0xFF555B72),
+        ["SoloUserTime"] = (0xFFA3AED3, 0xFF555B72),
         ["SoloFade"] = (0xFF070B1C, 0xFFF5F7FD),
     };
 

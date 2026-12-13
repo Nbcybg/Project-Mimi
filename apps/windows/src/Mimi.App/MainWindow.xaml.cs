@@ -174,8 +174,6 @@ public sealed partial class MainWindow : Window
         ConnText.Visibility = page == Page.Chats ? Visibility.Visible : Visibility.Collapsed;
         Dot.Visibility = page == Page.Chats ? Visibility.Collapsed : Visibility.Visible;
         ChatsButton.Visibility = page is Page.Chats or Page.Chat ? Visibility.Collapsed : Visibility.Visible;
-        // The home page has its own search box and a Settings button in its bar below: not twice on one screen.
-        SearchButton.Visibility = SettingsButton.Visibility = page == Page.Chats ? Visibility.Collapsed : Visibility.Visible;
         TitleText.Text = title ?? page switch
         {
             Page.Chats => "Mimi",
@@ -305,8 +303,8 @@ public sealed partial class MainWindow : Window
     {
         var who = item.Agent.Length > 0 ? app.Session.AgentName(item.Agent) : "Mimi";
         var body = new StackPanel { Spacing = 6 };
-        body.Children.Add(new TextBlock { Text = Loc.T("main.background_work_asks_permission", ("who", who), ("summary", item.Summary)), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Services.Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis });
-        body.Children.Add(new TextBlock { Text = $"{item.Tool}{(item.Risk.Length > 0 ? $" ({item.Risk})" : "")} {item.Detail}", FontSize = 11.5, Foreground = Services.Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true });
+        body.Children.Add(new TextBlock { Text = Loc.T("main.background_work_asks_permission", ("who", who), ("summary", item.Summary)), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Services.Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis });
+        body.Children.Add(new TextBlock { Text = $"{item.Tool}{(item.Risk.Length > 0 ? $" ({item.Risk})" : "")} {item.Detail}", FontSize = 12, Foreground = Services.Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true });
         var allow = new Button { Content = Loc.T("common.allow_once"), FontSize = 12, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         var deny = new Button { Content = Loc.T("common.deny"), FontSize = 12 };
         AutomationProperties.SetAutomationId(allow, $"attention-allow-{item.Id}");
@@ -347,7 +345,7 @@ public sealed partial class MainWindow : Window
         body.Children.Add(new TextBlock
         {
             Text = Loc.T("main.sign_in_request", ("who", who), ("url", item.Url), ("computer", item.PcName ?? "PC")),
-            FontSize = 12.5,
+            FontSize = 13,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = Services.Theme.Brush("Ink"),
             TextWrapping = TextWrapping.Wrap,
@@ -360,7 +358,7 @@ public sealed partial class MainWindow : Window
             body.Children.Add(new TextBlock
             {
                 Text = Loc.T("main.sign_in_reason", ("reason", item.Detail)),
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = Services.Theme.Brush("Muted"),
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 3,
@@ -422,7 +420,7 @@ public sealed partial class MainWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var mark = new TextBlock { Text = item.AtPc ? "\uD83D\uDCBB" : "!", FontWeight = Microsoft.UI.Text.FontWeights.Bold, FontSize = 14, Foreground = ink, VerticalAlignment = VerticalAlignment.Center };
-        var label = new TextBlock { Text = text, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ink, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = text, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ink, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(label, 1);
         grid.Children.Add(mark);
         grid.Children.Add(label);
@@ -485,6 +483,5 @@ public sealed partial class MainWindow : Window
     /// <summary>The window's content root: the theme is set on it.</summary>
     public FrameworkElement RootElement => Root;
     private void OnChats(object sender, RoutedEventArgs e) => app.ShowChats();
-    private void OnSettings(object sender, RoutedEventArgs e) => app.ShowSettings();
     private void OnHelp(object sender, RoutedEventArgs e) => app.ShowHelp();
 }

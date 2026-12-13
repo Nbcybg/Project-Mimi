@@ -857,6 +857,39 @@ public class WorkspaceChatTests
     }
 
     [Fact]
+    public void A_model_is_offered_only_where_the_core_accepts_it_for_that_capability()
+    {
+        // The picker must not offer a model the core refuses at save time (MODEL_NEEDS on the
+        // server): a text-only chat model is no vision/image/speech model, an embedding is
+        // nothing at all — and unknown catalog facts never disqualify.
+        PickerModel M(string modelRef, string type, string[]? input = null, string[]? output = null) =>
+            new(modelRef, modelRef, ModelPicker.Provider(modelRef), ModelPicker.Provider(modelRef), type, 1, 2, null, true)
+            { Input = input, Output = output };
+        var chat = M("lab/chat", "chat", ["text"], ["text"]);
+        var vision = M("lab/eyes", "chat", ["text", "image"], ["text"]);
+        var painter = M("lab/painter", "image", ["text"], ["image"]);
+        var embedder = M("lab/embed", "embedding", ["text"], ["text"]);
+        var unknown = M("lab/mystery", "—");
+
+        Assert.True(ModelPicker.FitsCapability(chat, "model"));
+        Assert.True(ModelPicker.FitsCapability(chat, "small_model"));
+        Assert.True(ModelPicker.FitsCapability(chat, "web_model"));
+        Assert.False(ModelPicker.FitsCapability(chat, "vision_model"), "text-only input cannot read images");
+        Assert.False(ModelPicker.FitsCapability(chat, "transcript_model"), "no audio input");
+        Assert.False(ModelPicker.FitsCapability(chat, "image_model"));
+        Assert.False(ModelPicker.FitsCapability(chat, "speech_model"));
+        Assert.False(ModelPicker.FitsCapability(chat, "video_model"));
+        Assert.True(ModelPicker.FitsCapability(vision, "vision_model"));
+        Assert.True(ModelPicker.FitsCapability(painter, "image_model"));
+        Assert.False(ModelPicker.FitsCapability(painter, "model"), "an image model cannot answer chat");
+        Assert.False(ModelPicker.FitsCapability(embedder, "model"));
+        Assert.True(ModelPicker.FitsCapability(unknown, "vision_model"), "unknown metadata is offered everywhere");
+        Assert.True(ModelPicker.FitsCapability(unknown, "image_model"));
+        Assert.True(ModelPicker.FitsCapability(chat, null), "no capability asks for everything");
+        Assert.True(ModelPicker.FitsCapability(chat, "fallback"), "an unknown key asks for everything");
+    }
+
+    [Fact]
     public void Model_family_logos_and_brand_colours_follow_the_model_not_the_gateway()
     {
         Assert.Equal("deepseek", ProviderLogos.FamilyForModel("opencode-go/deepseek-v4-flash"));

@@ -19,7 +19,7 @@ namespace Mimi.App.Views;
 internal sealed partial class Workspace
 {
     private readonly StackPanel queueBox = new() { Spacing = 4, Margin = new Thickness(0, 0, 0, 6), Visibility = Visibility.Collapsed };
-    private readonly TextBlock extraLabel = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock extraLabel = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private Flyout? extraFlyout;
     /// <summary>The words of a fork that has not arrived yet, to give back if the core refuses it.</summary>
     private string? forkText;
@@ -33,6 +33,11 @@ internal sealed partial class Workspace
     /// </summary>
     private void ComposerKey(object sender, KeyRoutedEventArgs e)
     {
+        if (SlashKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key != Windows.System.VirtualKey.Enter || Held(Windows.System.VirtualKey.Shift)) return;
         e.Handled = true;
         if (Held(Windows.System.VirtualKey.Control) && Held(Windows.System.VirtualKey.Menu)) ForkAndSend();
@@ -79,7 +84,7 @@ internal sealed partial class Workspace
         var list = new StackPanel { Spacing = 4 };
         foreach (var item in items)
         {
-            var words = new TextBlock { Text = item.Text.ReplaceLineEndings(" "), FontSize = 12.5, Foreground = Theme.Brush("Ink2"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            var words = new TextBlock { Text = item.Text.ReplaceLineEndings(" "), FontSize = 13, Foreground = Theme.Brush("Ink2"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             ToolTipService.SetToolTip(words, item.Text);
             var remove = SmallButton("", Loc.T("workspace.queue_remove"), $"WorkspaceQueueRemove-{item.Id}");
             var id = item.Id;
@@ -125,13 +130,13 @@ internal sealed partial class Workspace
     {
         panel.Children.Clear();
         panel.Children.Add(Heading(Loc.T("workspace.extra_main")));
-        panel.Children.Add(new TextBlock { Text = MainFolder, FontSize = 12.5, Foreground = Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 0) });
+        panel.Children.Add(new TextBlock { Text = MainFolder, FontSize = 13, Foreground = Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 0) });
         panel.Children.Add(Heading(Loc.T("workspace.extra_title")));
         var folders = AddedFolders;
         for (var i = 0; i < folders.Count; i++)
         {
             var folder = folders[i];
-            var words = new TextBlock { Text = folder, FontSize = 12.5, Foreground = Theme.Brush("Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            var words = new TextBlock { Text = folder, FontSize = 13, Foreground = Theme.Brush("Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             ToolTipService.SetToolTip(words, folder);
             var remove = SmallButton("", Loc.T("workspace.extra_remove"), $"WorkspaceExtraRemove-{i}");
             remove.Click += (_, _) =>

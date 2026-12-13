@@ -174,13 +174,13 @@ internal sealed partial class Workspace
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var icon = new FontIcon { Glyph = row.File is null ? "" : "", FontSize = 12, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center };
-            var name = new TextBlock { Text = row.Name, FontSize = 12.5, Foreground = Theme.Brush(row.File is null ? "Muted" : "Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            var name = new TextBlock { Text = row.Name, FontSize = 13, Foreground = Theme.Brush(row.File is null ? "Muted" : "Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(name, 1);
             line.Children.Add(icon);
             line.Children.Add(name);
             if (row.File is { } file)
             {
-                var state = new TextBlock { Text = file.State, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = StateBrush(file.State), VerticalAlignment = VerticalAlignment.Center };
+                var state = new TextBlock { Text = file.State, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = StateBrush(file.State), VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(state, 2);
                 line.Children.Add(state);
                 AutomationProperties.SetAutomationId(line, $"WorkspaceChanged-{file.Path}");

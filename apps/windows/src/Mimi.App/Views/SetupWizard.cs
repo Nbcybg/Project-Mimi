@@ -297,6 +297,7 @@ internal sealed partial class SetupWizard : UserControl
                 },
                 Prefix = "Setup",
                 Presets = false,
+                Capability = "model",
             }, Loc.T("setup.main_model_used_when_nothing_else"), "SetupModel", Loc.T("setup.choose_the_main_model_for_chat"));
             panel.Children.Add(Ui.Field(Loc.T("setup.main_model_used_when_nothing_else"), model, settings.S("defaults.model").Length == 0 ? Loc.T("setup.choose_a_main_model_before_the") : null));
         }

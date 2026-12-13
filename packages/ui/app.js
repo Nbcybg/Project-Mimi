@@ -5867,11 +5867,20 @@
       el('h3', '', 'Credits'),
       el('p', 'hint', 'Mimi เกิดขึ้นได้เพราะเครื่องมือและผู้คนเหล่านี้ — ขอบคุณจากใจ'),
     );
+    // The shell this page runs in, if any: the Windows app is native (WinUI), Tauri is WebView2,
+    // and the plain web page has no shell — only the Electron desktop build claims Electron.
+    const shellName =
+      window.MimiShell && window.MimiShell.platform === 'tauri'
+        ? 'Tauri / WebView2'
+        : /Electron/i.test(navigator.userAgent)
+          ? 'Electron / Chromium'
+          : null;
+    const builtWith = ['Node.js', 'TypeScript', ...(shellName ? [shellName] : []), 'SQLite', 'Three.js + VRM', 'Vercel AI SDK', 'Zod'];
     const groups = [
       ['Coding', ['DeepSeek', 'Claude', 'MiMo']],
       ['Sound effects', ['ElevenLabs']],
       ['Image', ['Anima', 'Krea 2']],
-      ['Built with', ['Node.js', 'TypeScript', 'Electron / Chromium', 'SQLite', 'Three.js + VRM', 'Vercel AI SDK', 'Zod']],
+      ['Built with', builtWith],
       ['Special thanks', ['ทุกคนที่ทดสอบและให้ฟีดแบ็ก', 'ชุมชนโอเพนซอร์ส']],
     ];
     for (const [title, names] of groups) {
@@ -5970,7 +5979,7 @@
           }
           throw new Error('not the desktop app');
         } catch {
-          toast('เปิดเบราว์เซอร์ไม่ได้', 'ฟีเจอร์นี้มีในแอป Mimi สำหรับเดสก์ท็อป (Electron) เท่านั้น', true);
+          toast('เปิดเบราว์เซอร์ไม่ได้', 'ฟีเจอร์นี้มีในแอป Mimi สำหรับเดสก์ท็อปเท่านั้น', true);
         }
       }),
     );
@@ -5996,7 +6005,7 @@
           }
           throw new Error('not the desktop app');
         } catch {
-          toast('เปิด Workspace ไม่ได้', 'ฟีเจอร์นี้มีในแอป Mimi สำหรับเดสก์ท็อป (Electron) เท่านั้น', true);
+          toast('เปิด Workspace ไม่ได้', 'ฟีเจอร์นี้มีในแอป Mimi สำหรับเดสก์ท็อปเท่านั้น', true);
         }
       }),
     );

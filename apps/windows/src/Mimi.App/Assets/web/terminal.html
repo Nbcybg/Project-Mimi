@@ -48,6 +48,15 @@
     }, 80);
   };
   window.addEventListener('resize', resize);
+  // Copy and paste as Windows Terminal does them. Left to xterm.js, Ctrl+V sends the control character ^V to the
+  // shell and nothing is pasted, and Ctrl+C interrupts even while text is selected.
+  term.attachCustomKeyEventHandler((event) => {
+    if (!event.ctrlKey || event.altKey) return true;
+    // Returning false leaves the key to the page, so the browser's own paste / copy events run.
+    if (event.code === 'KeyV') return false;
+    if (event.code === 'KeyC' && (event.shiftKey || term.hasSelection())) return false;
+    return true;
+  });
   term.onData((data) => post({ type: 'input', data }));
   window.chrome?.webview?.addEventListener('message', (event) => {
     const message = event.data || {};

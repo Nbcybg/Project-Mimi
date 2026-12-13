@@ -1449,6 +1449,17 @@ public sealed partial class App : Application
         }
     }
 
+    /// <summary>A chat file as a real file on this computer, for dragging out: marked as from the internet, like a saved one.</summary>
+    internal async Task<Windows.Storage.StorageFile> FileToDrag(FileItem file)
+    {
+        var folder = Path.Combine(folders.Cache, "drag", Guid.NewGuid().ToString("n")[..8]);
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, DownloadedFiles.SafeName(file.Name));
+        await File.WriteAllBytesAsync(path, await Session.Api.Bytes(file.Path));
+        DownloadedFiles.MarkFromInternet(path);
+        return await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+    }
+
     private async Task SaveChatFile(FileItem file, string name)
     {
         var picker = new FileSavePicker { SuggestedFileName = name };

@@ -91,7 +91,7 @@ public sealed class CardControl : ContentControl
         });
         if (report.Folder.Length > 0)
         {
-            var folder = new TextBlock { Text = report.Folder, FontSize = 11.5, Foreground = Brush("MimiMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
+            var folder = new TextBlock { Text = report.Folder, FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
             ToolTipService.SetToolTip(folder, report.Folder);
             lines.Children.Add(folder);
         }
@@ -128,7 +128,7 @@ public sealed class CardControl : ContentControl
         return cell;
     }
 
-    private static TextBlock Words(string text, double size = 13.5, Brush? brush = null, bool bold = false) => new()
+    private static TextBlock Words(string text, double size = 14, Brush? brush = null, bool bold = false) => new()
     {
         Text = text,
         FontSize = size,
@@ -156,14 +156,14 @@ public sealed class CardControl : ContentControl
             if (withPictures) column.Children.Add(Picture(item));
             column.Children.Add(Words(item.Name, bold: true));
             if (item.Price is not null) column.Children.Add(Words(item.Price, brush: Brush("MimiAccentTextBrush"), bold: true));
-            if (item.Stars is not null) column.Children.Add(Words(item.Stars, 12.5, Brush("MimiWarnBrush")));
+            if (item.Stars is not null) column.Children.Add(Words(item.Stars, 13, Brush("MimiWarnBrush")));
             grid.Children.Add(Cell(column, 0, i + 1, last: data.Rows.Count == 0));
         }
         for (var r = 0; r < data.Rows.Count; r++)
         {
             var row = data.Rows[r];
             var last = r == data.Rows.Count - 1;
-            grid.Children.Add(Cell(Words(row.Label, 12.5, Brush("MimiMutedBrush")), r + 1, 0, label: true, last: last));
+            grid.Children.Add(Cell(Words(row.Label, 13, Brush("MimiMutedBrush")), r + 1, 0, label: true, last: last));
             for (var i = 0; i < data.Items.Count; i++) grid.Children.Add(Cell(Words(row.Values[i]), r + 1, i + 1, last: last));
         }
         var scroller = new ScrollViewer

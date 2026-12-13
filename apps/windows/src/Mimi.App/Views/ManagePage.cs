@@ -209,7 +209,7 @@ public sealed partial class ManagePage : UserControl
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(text);
-            var chevron = new TextBlock { Text = "›", FontSize = 22, Foreground = Brush("MimiFaintBrush"), VerticalAlignment = VerticalAlignment.Center };
+            var chevron = new FontIcon { Glyph = Ui.GlyphNext, FontSize = 12, Foreground = Brush("MimiFaintBrush"), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(chevron, 1);
             row.Children.Add(chevron);
             var card = new Button
@@ -284,14 +284,18 @@ public sealed partial class ManagePage : UserControl
             foreach (var section in sections) stack.Children.Add(section);
         }
         var lists = new List<EntityList>();
-        foreach (var def in tab.Lists)
+        // 2FA and the password belong to the accounts gateway: a core opened with its token has neither (the web shows them only then).
+        var shownDefs = tab.Lists.Where(def => def.Key != "account" || session.Username.Length > 0).ToList();
+        var views = new List<FrameworkElement>();
+        foreach (var def in shownDefs)
         {
-            // 2FA and the password belong to the accounts gateway: a core opened with its token has neither (the web shows them only then).
-            if (def.Key == "account" && session.Username.Length == 0) continue;
             var list = new EntityList(session, def);
             lists.Add(list);
-            stack.Children.Add(ListView(list, showLead: def.Lead != saidAlready && (menu ? tab.Lists.Count > 1 : tab.Lists.Count > 1 || tabs.Count == 1)));
+            var named = shownDefs.Count > 1 || ((menu || cards) && string.Equals(def.Label, tab.Label, StringComparison.OrdinalIgnoreCase));
+            views.Add(ListView(list, showLead: def.Lead != saidAlready && (menu ? tab.Lists.Count > 1 : tab.Lists.Count > 1 || tabs.Count == 1), showLabel: !named));
         }
+        if (views.Count > 1) stack.Children.Add(SectionChips(shownDefs, views));
+        foreach (var view in views) stack.Children.Add(view);
         if (extrasBelow.TryGetValue(tab.Key, out var below))
         {
             foreach (var section in below) stack.Children.Add(section);
@@ -301,14 +305,50 @@ public sealed partial class ManagePage : UserControl
 
     // ---------- one list ----------
 
-    private FrameworkElement ListView(EntityList list, bool showLead)
+    /// <summary>The names of a page's lists as chips; the chosen one is the only one shown.</summary>
+    private static FrameworkElement SectionChips(IReadOnlyList<EntityDef> defs, IReadOnlyList<FrameworkElement> views)
+    {
+        var chips = new WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+        var buttons = new List<ToggleButton>();
+        var chosen = 0;
+        void Show(int index)
+        {
+            chosen = index;
+            for (var i = 0; i < views.Count; i++)
+            {
+                views[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+                buttons[i].IsChecked = i == index;
+            }
+        }
+        for (var i = 0; i < defs.Count; i++)
+        {
+            var index = i;
+            var chip = new ToggleButton { Content = defs[i].Label, Style = (Style)Application.Current.Resources["MimiPill"] };
+            AutomationProperties.SetAutomationId(chip, $"section-{defs[i].Key}");
+            // Checked, not Click: UI Automation toggles too. The chosen chip stays checked.
+            chip.Checked += (_, _) =>
+            {
+                if (chosen != index) Show(index);
+            };
+            chip.Unchecked += (_, _) =>
+            {
+                if (chosen == index) chip.IsChecked = true;
+            };
+            buttons.Add(chip);
+            chips.Children.Add(chip);
+        }
+        Show(0);
+        return chips;
+    }
+
+    private FrameworkElement ListView(EntityList list, bool showLead, bool showLabel = true)
     {
         var def = list.Def;
         var panel = new StackPanel { Spacing = 6 };
         var head = new Grid { ColumnSpacing = 6 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(new TextBlock { Text = def.Label, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInkBrush"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+        head.Children.Add(new TextBlock { Text = def.Label, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInkBrush"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Visibility = showLabel ? Visibility.Visible : Visibility.Collapsed });
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         Grid.SetColumn(tools, 1);
         head.Children.Add(tools);
@@ -503,11 +543,22 @@ public sealed partial class ManagePage : UserControl
             rowContent.Children.Add(text);
             content = rowContent;
         }
+        var standing = RowStanding(list.Def.Key, row);
+        if (standing is not null)
+        {
+            var split = new Grid { ColumnSpacing = 8 };
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            split.Children.Add(content);
+            Grid.SetColumn(standing, 1);
+            split.Children.Add(standing);
+            content = split;
+        }
         var button = new Button
         {
             Content = content,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = standing is null ? HorizontalAlignment.Left : HorizontalAlignment.Stretch,
             Padding = new Thickness(10, 7, 10, 7),
             Margin = new Thickness(0, 0, 0, 4),
             Background = Brush("MimiRaisedBrush"),
@@ -517,6 +568,29 @@ public sealed partial class ManagePage : UserControl
         AutomationProperties.SetAutomationId(button, $"{list.Def.Key}-row-{row.Id}");
         button.Click += (_, _) => Safe(list, Edit(list, row));
         return button;
+    }
+
+    /// <summary>Where a skill, an MCP server or a connector stands, said on its row: used by agents, on, or connected.</summary>
+    private static Border? RowStanding(string list, EntityRow row)
+    {
+        if (row.Item.ValueKind != JsonValueKind.Object) return null;
+        var lookups = App.Instance?.ConnectorLookups;
+        switch (list)
+        {
+            case "skills":
+                var name = row.Item.S("name");
+                var users = (lookups?.Items("agents") ?? []).Count(agent => agent.A("skills").Any(skill => skill.ValueKind == JsonValueKind.String && skill.GetString() == name));
+                return users > 0 ? Ui.Pill(Loc.T("tools.used_by", ("n", users)), "Ok") : Ui.Pill(Loc.T("tools.used_by_none"));
+            case "mcp":
+                if (!row.Item.B("enabled")) return Ui.Pill(Loc.T("tools.off"), "Warn");
+                return row.Item.S("error").Length > 0 ? Ui.Pill(Loc.T("tools.failed"), "Bad") : Ui.Pill(Loc.T("tools.on"), "Ok");
+            case "connectors":
+                var key = row.Item.S("key");
+                var linked = (lookups?.Items("connections") ?? []).Any(connection => connection.S("connector") == key && connection.B("connected"));
+                return linked ? Ui.Pill(Loc.T("tools.connected"), "Ok") : null;
+            default:
+                return null;
+        }
     }
 
     /// <summary>A provider's logo tile: the shipped PNG (`Assets/Providers/<id>.png`, next to the exe)

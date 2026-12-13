@@ -432,6 +432,7 @@ public sealed partial class ChatView : UserControl
         },
         Prefix = "Chat",
         Empty = Loc.T("chat.model_agents_own"),
+        Capability = "model",
     });
 
     private async Task RenameSession()
@@ -657,44 +658,45 @@ public sealed partial class ChatView : UserControl
 
     private void FillMessageMenu(MenuFlyout menu, MessageItem message, string selected)
     {
-        MenuFlyoutItem Item(string text, Action act)
+        MenuFlyoutItem Item(string text, Action act, string? glyph = null)
         {
             var item = new MenuFlyoutItem { Text = text };
+            if (glyph is not null) item.Icon = new FontIcon { Glyph = glyph };
             item.Click += (_, _) => act();
             return item;
         }
         if (selected.Length > 0)
         {
-            menu.Items.Add(Item($"⧉ {Loc.T("chat.copy_selection")}", () => Copy(selected)));
-            menu.Items.Add(Item($"❝ {Loc.T("chat.quote_selection")}", () => Quote(selected)));
-            menu.Items.Add(Item($"📎 {Loc.T("chat.attach_selection")}", () => _ = ViewModel.Attach(
-                new MemoryStream(Encoding.UTF8.GetBytes(selected)), "selection.txt", "text/plain", Loc.T("chat.attach_selection"))));
+            menu.Items.Add(Item(Loc.T("chat.copy_selection"), () => Copy(selected), "\uE8C8"));
+            menu.Items.Add(Item(Loc.T("chat.quote_selection"), () => Quote(selected), "\uE9B1"));
+            menu.Items.Add(Item(Loc.T("chat.attach_selection"), () => _ = ViewModel.Attach(
+                new MemoryStream(Encoding.UTF8.GetBytes(selected)), "selection.txt", "text/plain", Loc.T("chat.attach_selection")), "\uE723"));
         }
-        menu.Items.Add(Item(message.Loved ? $"❤️ {Loc.T("chat.unlike")}" : $"🤍 {Loc.T("chat.like")}", () => ViewModel.React(message.Id, ChatViewModel.Love)));
-        var react = new MenuFlyoutSubItem { Text = $"😊 {Loc.T("chat.react")}" };
+        menu.Items.Add(Item(Loc.T(message.Loved ? "chat.unlike" : "chat.like"), () => ViewModel.React(message.Id, ChatViewModel.Love), message.Loved ? "\uEB52" : "\uEB51"));
+        var react = new MenuFlyoutSubItem { Text = Loc.T("chat.react"), Icon = new FontIcon { Glyph = "\uE76E" } };
         foreach (var emoji in ChatViewModel.QuickReactions)
         {
             react.Items.Add(Item(message.ReactionList.Contains(emoji) ? $"{emoji}  ({Loc.T("chat.remove")})" : emoji, () => ViewModel.React(message.Id, emoji)));
         }
         menu.Items.Add(react);
-        menu.Items.Add(Item($"↩ {Loc.T("chat.reply")}", () =>
+        menu.Items.Add(Item(Loc.T("chat.reply"), () =>
         {
             ViewModel.ReplyTo(message.Id);
             FocusComposer();
-        }));
-        var forward = new MenuFlyoutSubItem { Text = $"↪ {Loc.T("chat.forward")}" };
+        }, "\uE97A"));
+        var forward = new MenuFlyoutSubItem { Text = Loc.T("chat.forward"), Icon = new FontIcon { Glyph = "\uE89C" } };
         foreach (var (id, title) in ViewModel.ForwardTargets) forward.Items.Add(Item(title, () => ViewModel.Forward(message.Id, id)));
         if (forward.Items.Count == 0) forward.Items.Add(new MenuFlyoutItem { Text = Loc.T("chat.no_other_chat_to_forward_to"), IsEnabled = false });
         menu.Items.Add(forward);
-        if (message.HasText) menu.Items.Add(Item($"⧉ {Loc.T("chat.copy_text")}", () => Copy(ViewModel.TextOf(message.Id))));
-        if (!message.IsUser && message.HasText) menu.Items.Add(Item($"🔊 {Loc.T("chat.read_aloud")}", () => ViewModel.Speak(message.Id)));
-        if (message.CanRegenerate) menu.Items.Add(Item($"↻ {Loc.T("chat.answer_again")}", () => _ = AskAnswerAgain()));
-        menu.Items.Add(Item($"📌 {Loc.T(message.Pinned ? "chat.unpin" : "chat.pin")}", () => ViewModel.TogglePin(message.Id)));
-        menu.Items.Add(Item($"⑂ {Loc.T("chat.fork_from_here")}", () => ViewModel.ForkSession(message.Id)));
+        if (message.HasText) menu.Items.Add(Item(Loc.T("chat.copy_text"), () => Copy(ViewModel.TextOf(message.Id)), "\uE8C8"));
+        if (!message.IsUser && message.HasText) menu.Items.Add(Item(Loc.T("chat.read_aloud"), () => ViewModel.Speak(message.Id), "\uE767"));
+        if (message.CanRegenerate) menu.Items.Add(Item(Loc.T("chat.answer_again"), () => _ = AskAnswerAgain(), Controls.Ui.GlyphRefresh));
+        menu.Items.Add(Item(Loc.T(message.Pinned ? "chat.unpin" : "chat.pin"), () => ViewModel.TogglePin(message.Id), message.Pinned ? "\uE77A" : "\uE718"));
+        menu.Items.Add(Item(Loc.T("chat.fork_from_here"), () => ViewModel.ForkSession(message.Id), "\uE8EE"));
         if (message.IsUser)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(Item($"⟲ {Loc.T("chat.rewind_and_edit")}", () => _ = AskRewind(message.Id)));
+            menu.Items.Add(Item(Loc.T("chat.rewind_and_edit"), () => _ = AskRewind(message.Id), "\uE7A7"));
         }
     }
 
@@ -767,7 +769,7 @@ public sealed partial class ChatView : UserControl
         }
         var list = new StackPanel { Spacing = 2, MinWidth = 260, MaxWidth = 380 };
         var flyout = new Flyout { Content = new ScrollViewer { Content = list, MaxHeight = 420 } };
-        list.Children.Add(new TextBlock { Text = $"📌 {Loc.T("chat.pinned_messages")}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+        list.Children.Add(new TextBlock { Text = Loc.T("chat.pinned_messages"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
         foreach (var pin in ViewModel.Pins)
         {
             var row = new Grid { ColumnSpacing = 6 };

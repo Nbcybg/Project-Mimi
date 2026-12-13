@@ -104,7 +104,7 @@ public sealed partial class ChatView
         if (app is null) return;
         var look = Look;
         var size = look.TextSize ?? app.Config.TextSize;
-        var pixels = size switch { 0 => 12.5, 2 => 17, _ => 14 };
+        var pixels = size switch { 0 => 13, 2 => 17, _ => 14 };
         var textChanged = Math.Abs(textSize - pixels) > 0.01;
         var promptChanged = showPrompt != app.Config.ShowPrompt;
         textSize = pixels;
@@ -423,29 +423,34 @@ public sealed partial class ChatView
 
     // ---------- the panel: ข้อมูล / หน้าตา ----------
 
-    private void OnRail(object sender, RoutedEventArgs e)
+    private void OnRail(object sender, RoutedEventArgs e) => OpenRail("status", sender as FrameworkElement);
+
+    /// <summary>The floating settings panel of a wide window, opened on one tab (the RailButton starts on
+    /// status; "/tools" in the composer asks for the tools tab instead of a full page).</summary>
+    private void OpenRail(string firstTab, FrameworkElement? sender)
     {
         if (app is null || ViewModel.ChatId == 0) return;
         if (ActualWidth < SettingsPageBelow)
         {
-            OpenSettingsPage();
+            OpenSettingsPage(firstTab == "status" ? null : firstTab);
             return;
         }
         var body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        var tab = "status";
+        var tab = firstTab;
         var lookTab = "text";
         var flyout = new Flyout { Placement = Controls.LayoutDirection.TrailingEdge };
         void Paint()
         {
             // The panel fits the window: two tiles of 140px plus their spacing never overflow the frame.
             var panel = new StackPanel { Spacing = 14, Width = 346, Padding = new Thickness(0, 0, 16, 0) };
-            panel.Children.Add(Ui.Seg<string>([("status", Loc.T("chat.status_session")), ("look", Loc.T("chat.look")), ("info", Loc.T("chat.info_settings"))], tab, next =>
+            panel.Children.Add(Ui.Seg<string>([("status", Loc.T("chat.status_session")), ("look", Loc.T("chat.look")), ("tools", Loc.T("tools.tab")), ("info", Loc.T("chat.info_settings"))], tab, next =>
             {
                 tab = next;
                 Paint();
             }, "rail"));
             if (tab == "status") StatusPanel(panel);
             else if (tab == "look") LookPanel(panel, Paint, lookTab, next => { lookTab = next; Paint(); });
+            else if (tab == "tools") ToolsPanel(panel);
             else InfoPanel(panel);
             body.Content = panel;
         }
@@ -485,7 +490,7 @@ public sealed partial class ChatView
             if (stageView is not null) stageView.ThreeDChanged -= ThreeDChanged;
         };
         // The header's button, or the glass one on the character screen.
-        flyout.ShowAt(sender as FrameworkElement ?? RailButton);
+        flyout.ShowAt(sender ?? RailButton);
     }
 
     private void OnSoloBack(object sender, RoutedEventArgs e) => App.Instance?.ShowChats();
@@ -672,7 +677,7 @@ public sealed partial class ChatView
             card.Children.Add(shownName);
             if (agent.S("description").Length > 0)
             {
-                card.Children.Add(new TextBlock { Text = agent.S("description"), FontSize = 12.5, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
+                card.Children.Add(new TextBlock { Text = agent.S("description"), FontSize = 13, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
             }
             var edit = Ui.Button(Loc.T("chat.edit_agent"), () => App.Instance?.ShowManage(Page.Agents), "ghost", "rail-edit-agent");
             card.Children.Add(edit);
@@ -1152,7 +1157,7 @@ public sealed partial class ChatView
         body.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 11.5,
+            FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Center,
             Foreground = Theme.Brush("Ink2"),
             TextTrimming = TextTrimming.CharacterEllipsis,

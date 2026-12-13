@@ -297,7 +297,9 @@ public sealed class JsonForm : StackPanel
         return box;
     }
 
-    /// <summary>A model field: the shared model list (Controls/ModelList.cs); presets only where a preset's name is a valid value.</summary>
+    /// <summary>A model field: the shared model list (Controls/ModelList.cs); presets only where a preset's name is a valid value.
+    /// The last path segment names the capability (models.vision_model, defaults.image_model…), so the
+    /// list offers only models the core accepts for that job (ModelPicker.FitsCapability).</summary>
     private FrameworkElement ModelChoice(FieldSpec field)
     {
         if (lookups.PickerModels().Count == 0) return Choice(field);
@@ -312,6 +314,7 @@ public sealed class JsonForm : StackPanel
             },
             Empty = field.NoEmpty ? null : Loc.T("form.empty"),
             Presets = field.OptionsFrom == "models",
+            Capability = field.Path.Split('.').LastOrDefault() is { Length: > 0 } key ? key : null,
         }, field.Label);
     }
 
@@ -337,7 +340,7 @@ public sealed class JsonForm : StackPanel
         }
         if (field.OptionsFrom is "models" or "models-only" && lookups.PickerModels().Count > 0)
         {
-            var add = new ModelList(new ModelListOptions { Lookups = () => lookups, Current = () => "", Pick = Append, Presets = field.OptionsFrom == "models" });
+            var add = new ModelList(new ModelListOptions { Lookups = () => lookups, Current = () => "", Pick = Append, Presets = field.OptionsFrom == "models", Capability = "model" });
             var open = new DropDownButton { Content = Loc.T("form.pick_from_the_list"), Margin = new Thickness(0, 4, 0, 0), CornerRadius = new CornerRadius(18), Flyout = add.Flyout };
             var withList = new StackPanel();
             withList.Children.Add(box);
@@ -542,7 +545,7 @@ public sealed class JsonForm : StackPanel
                 var head = new Grid();
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                head.Children.Add(new TextBlock { Text = entry.Str("label") is { Length: > 0 } title ? title : $"#{index + 1}", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiAccentTextBrush"), VerticalAlignment = VerticalAlignment.Center });
+                head.Children.Add(new TextBlock { Text = entry.Str("label") is { Length: > 0 } title ? title : $"#{index + 1}", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiAccentTextBrush"), VerticalAlignment = VerticalAlignment.Center });
                 var remove = Small("✕", Loc.T("form.delete", ("label", field.Label), ("number", index + 1)), () =>
                 {
                     List().RemoveAt(index);
@@ -627,15 +630,19 @@ public sealed class JsonForm : StackPanel
     private FrameworkElement ReadOnly(FieldSpec field)
     {
         var text = Show(Get(field.Path));
-        return new TextBlock
+        // A yes/no reads as words, not as the JSON's "true"/"false".
+        if (text is "true" or "false") text = Loc.T(text == "true" ? "tools.yes" : "tools.no");
+        var shown = new TextBlock
         {
             Text = text.Length == 0 ? "—" : text,
             IsTextSelectionEnabled = true,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Foreground = Brush("MimiInkBrush"),
-            FontFamily = new FontFamily(text.StartsWith('{') || text.StartsWith('[') ? "Cascadia Mono, Consolas" : "Segoe UI Variable Text, Segoe UI"),
             MaxLines = 40,
         };
+        // Data reads in a fixed-width font; words stay in the app's own.
+        if (text.StartsWith('{') || text.StartsWith('[')) shown.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+        return shown;
     }
 }

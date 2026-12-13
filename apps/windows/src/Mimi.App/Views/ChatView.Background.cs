@@ -146,7 +146,7 @@ public sealed partial class ChatView
             if (type is "preset" or "upload") rule[type] = value[(split + 1)..];
             saved();
         };
-        var remove = Ui.Button("✕", removed, "ghost", tip: Loc.T("chat.delete_this_time_slot"));
+        var remove = Ui.IconButton(Ui.GlyphCancel, removed, Loc.T("chat.delete_this_time_slot"), size: 32);
         // The clocks and the ✕ on one row, the choice full-width under them: the panel is 330px,
         // and one row of all of it overflows the edge and clips the combo (the web wraps the same way).
         var times = Ui.Row(6, Clock("from"), new TextBlock { Text = "–", VerticalAlignment = VerticalAlignment.Center }, Clock("to"), remove);

@@ -344,11 +344,11 @@ internal sealed partial class WorkflowEditor : UserControl
         var grid = new Grid { Width = CardWidth, Height = CardHeight(outputs.Count) };
         var text = new StackPanel { Margin = new Thickness(10, 8, 10, 8), Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new FontIcon { Glyph = GlyphOf(type), FontSize = 30, Margin = new Thickness(0, 0, 0, 5), Foreground = chosen ? Theme.Brush("StrongInk") : new SolidColorBrush(colour) });
-        var titleText = new TextBlock { Text = node.Str("title") is { Length: > 0 } title ? title : id, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(chosen ? "StrongInk" : "Ink"), TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var titleText = new TextBlock { Text = node.Str("title") is { Length: > 0 } title ? title : id, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(chosen ? "StrongInk" : "Ink"), TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         // UI Automation sees text, not borders: the card is found by its title.
         AutomationProperties.SetAutomationId(titleText, $"node-{id}");
         text.Children.Add(titleText);
-        text.Children.Add(new TextBlock { Text = spec?.S("label") is { Length: > 0 } typeLabel ? typeLabel : type, FontSize = 10.5, Foreground = Theme.Brush(chosen ? "StrongInk" : "Muted"), TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = spec?.S("label") is { Length: > 0 } typeLabel ? typeLabel : type, FontSize = 11, Foreground = Theme.Brush(chosen ? "StrongInk" : "Muted"), TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
         grid.Children.Add(text);
         ToolTipService.SetToolTip(text, titleText.Text);
         // The input dot (not on a trigger: nothing feeds it).
@@ -388,7 +388,7 @@ internal sealed partial class WorkflowEditor : UserControl
                 grid.Children.Add(new TextBlock
                 {
                     Text = label.Length > 0 ? label.Split(' ')[0] : key,
-                    FontSize = 9.5,
+                    FontSize = 11,
                     Foreground = Theme.Brush("Faint"),
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Top,
@@ -788,7 +788,7 @@ internal sealed partial class WorkflowEditor : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(Ui.Section(Loc.T("flow.node_heading", ("id", id), ("label", spec?.S("label") ?? type))));
-        var close = Ui.Button("✕", () => Select(null), "ghost", tip: Loc.T("common.close"));
+        var close = Ui.IconButton(Ui.GlyphCancel, () => Select(null), Loc.T("common.close"), size: 32);
         AutomationProperties.SetName(close, Loc.T("common.close"));
         Grid.SetColumn(close, 1);
         head.Children.Add(close);

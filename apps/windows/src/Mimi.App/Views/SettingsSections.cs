@@ -226,7 +226,7 @@ internal static class SettingsSections
                 if (i % 2 == 0) presets.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 var body = new StackPanel { Spacing = 4 };
                 body.Children.Add(new TextBlock { Text = label, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.Brush("Ink") });
-                body.Children.Add(new TextBlock { Text = goal, FontSize = 11.5, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
+                body.Children.Add(new TextBlock { Text = goal, FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
                 var lit = graphics.Preset == preset;
                 var card = new Button
                 {
@@ -284,7 +284,7 @@ internal static class SettingsSections
                 graphics.Fps3D = value;
                 Touch();
             }, "gfx-fps");
-            var scaleLabel = new TextBlock { Text = Loc.T("settings.gfx_scale_value", ("percent", Math.Round(graphics.RenderScale * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture))), FontSize = 12.5, Foreground = Theme.Brush("Ink2") };
+            var scaleLabel = new TextBlock { Text = Loc.T("settings.gfx_scale_value", ("percent", Math.Round(graphics.RenderScale * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture))), FontSize = 13, Foreground = Theme.Brush("Ink2") };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scaleLabel, "GfxScaleValue");
             var scale = new Slider
             {
@@ -356,8 +356,8 @@ internal static class SettingsSections
                 adapterRead = true;
                 adapter = GpuProbe.Primary();
             }
-            ramLine = new TextBlock { FontSize = 12.5, Foreground = Theme.Brush("Ink2"), TextWrapping = TextWrapping.Wrap };
-            gpuLine = new TextBlock { FontSize = 12.5, Foreground = Theme.Brush("Ink2"), TextWrapping = TextWrapping.Wrap };
+            ramLine = new TextBlock { FontSize = 13, Foreground = Theme.Brush("Ink2"), TextWrapping = TextWrapping.Wrap };
+            gpuLine = new TextBlock { FontSize = 13, Foreground = Theme.Brush("Ink2"), TextWrapping = TextWrapping.Wrap };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(ramLine, "GfxRam");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(gpuLine, "GfxGpu");
             var nowChildren = new List<UIElement> { Ui.Section(Loc.T("settings.gfx_now_title")) };
@@ -464,7 +464,7 @@ internal static class SettingsSections
             var body = new StackPanel { Spacing = 5 };
             body.Children.Add(swatch);
             body.Children.Add(new TextBlock { Text = label, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.Brush("Ink") });
-            body.Children.Add(new TextBlock { Text = note, FontSize = 11.5, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = note, FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
             var card = new Button
             {
                 Content = body,
@@ -650,6 +650,7 @@ internal static class SettingsSections
                     },
                     Prefix = "Coding",
                     Presets = false,
+                    Capability = "model",
                 }, Loc.T("settings.coding_model"), "CodingModel", Loc.T("settings.coding_model"));
                 model.MaxWidth = 640;
                 var effort = Choice(CodingSettings.Efforts.Select(value => (value, value.Length == 0 ? Loc.T("workspace.effort_default") : value)), favourite.Effort, 130, "CodingEffort");

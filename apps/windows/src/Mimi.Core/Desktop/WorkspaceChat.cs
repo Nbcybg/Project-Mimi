@@ -95,10 +95,17 @@ public static class ExtensionChoice
 /// <summary>One group of the model picker: a heading ("" for none) and its models as (ref, label).</summary>
 public sealed record ModelGroup(string Heading, IReadOnlyList<(string Ref, string Label)> Models);
 
-/// <summary>One model as the grouped picker row shows it: type and USD/1M price from the settings view.</summary>
+/// <summary>One model as the grouped picker row shows it: type and USD/1M price from the settings view.
+/// <see cref="Input"/>/<see cref="Output"/> are the catalog modalities (null = the catalog does not say).</summary>
 public sealed record PickerModel(
     string Ref, string Label, string Provider, string ProviderLabel, string Type,
-    double? CostInput, double? CostOutput, double? CostCacheRead, bool? Reasoning);
+    double? CostInput, double? CostOutput, double? CostCacheRead, bool? Reasoning)
+{
+    /// <summary>What the model takes ("text", "image", "audio"…); null when unknown.</summary>
+    public IReadOnlyList<string>? Input { get; init; }
+    /// <summary>What the model makes ("text", "image", "audio"…); null when unknown.</summary>
+    public IReadOnlyList<string>? Output { get; init; }
+}
 
 /// <summary>A named preset as a picker row: choosing it applies the whole preset, not just its model.</summary>
 public sealed record PickerPreset(string Name, string Model, string? Reasoning);
@@ -140,6 +147,32 @@ public static class ModelPicker
         foreach (var provider in found.GroupBy(model => Provider(model.Ref)).OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase))
             groups.Add(new ModelGroup(provider.Key, provider.OrderBy(model => model.Label, StringComparer.OrdinalIgnoreCase).ToList()));
         return groups;
+    }
+
+    /// <summary>What a model must be, take or make to be offered for a capability key — the core's
+    /// MODEL_NEEDS (providers/model-requirements.ts), mirrored by the web picker's fitsCapability.
+    /// Unknown catalog facts (no type / modalities) never disqualify: the core allows them too.</summary>
+    private static readonly Dictionary<string, (string[]? Types, string[]? Inputs, string[] Outputs)> CapabilityNeeds = new()
+    {
+        ["model"] = (["chat"], null, ["text"]),
+        ["small_model"] = (["chat"], null, ["text"]),
+        ["web_model"] = (["chat"], null, ["text"]),
+        ["vision_model"] = (["chat"], ["image", "pdf", "video"], ["text"]),
+        ["transcript_model"] = (["chat", "transcription"], ["audio"], ["text"]),
+        ["image_model"] = (["image"], null, ["image"]),
+        ["speech_model"] = (["speech"], null, ["audio"]),
+        ["video_model"] = (["video"], null, ["video"]),
+    };
+
+    /// <summary>Whether <paramref name="model"/> may be chosen for <paramref name="capability"/>
+    /// (a ModelKey such as <c>vision_model</c>; anything else offers every model).</summary>
+    public static bool FitsCapability(PickerModel model, string? capability)
+    {
+        if (capability is null || !CapabilityNeeds.TryGetValue(capability, out var need)) return true;
+        if (need.Types is not null && model.Type.Length > 0 && model.Type != "—" && !need.Types.Contains(model.Type)) return false;
+        if (need.Inputs is not null && model.Input is not null && !need.Inputs.Any(kind => model.Input.Contains(kind))) return false;
+        if (model.Output is not null && !need.Outputs.All(kind => model.Output.Contains(kind))) return false;
+        return true;
     }
 
     /// <summary>

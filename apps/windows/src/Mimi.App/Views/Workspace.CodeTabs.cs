@@ -50,7 +50,7 @@ internal sealed partial class Workspace
         failedOnly = new ToggleButton { Content = Loc.T("workspace.activity_failed_only"), FontSize = 12, Padding = new Thickness(8, 3, 8, 3), MinHeight = 0 };
         AutomationProperties.SetAutomationId(failedOnly, "WorkspaceActivityFailed");
         failedOnly.Click += (_, _) => PaintActivity();
-        var refresh = Ui.Button("↻", () => code?.RefreshActivity(), "ghost", "WorkspaceActivityRefresh", Loc.T("workspace.activity_refresh"));
+        var refresh = Ui.IconButton(Ui.GlyphRefresh, () => code?.RefreshActivity(), Loc.T("workspace.activity_refresh"), id: "WorkspaceActivityRefresh", size: 32);
         var scroll = new ScrollViewer { Content = activityRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var pane = Pane(TabLabel(DockTabs.Activity).ToUpperInvariant(), Ui.Row(4, failedOnly, refresh), scroll, "WorkspaceActivityPane");
         PaintActivity();
@@ -60,7 +60,7 @@ internal sealed partial class Workspace
     private Border TasksPane()
     {
         taskBack = Ui.Button("←", () => code?.CloseTask(), "ghost", "WorkspaceTaskBack", Loc.T("workspace.task_back"));
-        var refresh = Ui.Button("↻", () => code?.RefreshTasks(), "ghost", "WorkspaceTasksRefresh", Loc.T("workspace.tasks_refresh"));
+        var refresh = Ui.IconButton(Ui.GlyphRefresh, () => code?.RefreshTasks(), Loc.T("workspace.tasks_refresh"), id: "WorkspaceTasksRefresh", size: 32);
         var scroll = new ScrollViewer { Content = taskRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var pane = Pane(TabLabel(DockTabs.Tasks).ToUpperInvariant(), Ui.Row(4, taskBack, refresh), scroll, "WorkspaceTasksPane");
         PaintTasks();
@@ -110,8 +110,8 @@ internal sealed partial class Workspace
         var head = Ui.Row(8,
             new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 7, Height = 7, Fill = Theme.Brush(task.Running ? "Ok" : "Faint"), VerticalAlignment = VerticalAlignment.Center },
             new TextBlock { Text = state, FontSize = 12, Foreground = Theme.Brush(task.Running ? "Ok" : "Muted"), VerticalAlignment = VerticalAlignment.Center },
-            new TextBlock { Text = Loc.T("workspace.task_started", ("time", started)), FontSize = 11.5, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center });
-        var command = new TextBlock { Text = task.Command, FontFamily = new FontFamily("Consolas"), FontSize = 12.5, Foreground = Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            new TextBlock { Text = Loc.T("workspace.task_started", ("time", started)), FontSize = 12, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center });
+        var command = new TextBlock { Text = task.Command, FontFamily = new FontFamily("Consolas"), FontSize = 13, Foreground = Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         var actions = Ui.Row(4);
         if (!opened) actions.Children.Add(Ui.Button(Loc.T("workspace.task_output"), () => code?.ReadTask(task.Pid), "ghost", $"WorkspaceTaskOpen-{task.Pid}"));
         if (task.Running) actions.Children.Add(Ui.Button(Loc.T("workspace.task_stop"), () => code?.StopTask(task.Pid), "ghost", $"WorkspaceTaskStop-{task.Pid}", Loc.T("workspace.task_stop_tip")));
@@ -312,8 +312,8 @@ internal sealed partial class Workspace
         var head = Ui.Row(8,
             new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = Theme.Brush(isMode ? "Accent" : bad ? "Bad" : "Warn"), VerticalAlignment = VerticalAlignment.Center },
             Ui.Pill(Loc.T(isMode ? "workspace.event_mode" : "workspace.event_question"), "Muted"),
-            new TextBlock { Text = isMode ? item.Summary : answer, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(bad ? "Bad" : "Ink"), VerticalAlignment = VerticalAlignment.Center },
-            new TextBlock { Text = at, FontSize = 11.5, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center });
+            new TextBlock { Text = isMode ? item.Summary : answer, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(bad ? "Bad" : "Ink"), VerticalAlignment = VerticalAlignment.Center },
+            new TextBlock { Text = at, FontSize = 12, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center });
         var stack = new StackPanel { Spacing = 2, Padding = new Thickness(8, 5, 8, 5) };
         stack.Children.Add(head);
         if (!isMode && item.Summary.Length > 0)
@@ -329,9 +329,9 @@ internal sealed partial class Workspace
         var risk = item.Risk.Length > 0 && item.Risk != "read" ? Ui.Pill(item.Risk, item.Risk is "exec" or "destructive" ? "Warn" : "Muted") : new Border();
         var head = Ui.Row(8,
             new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = Theme.Brush(item.Ok ? "Ok" : "Bad"), VerticalAlignment = VerticalAlignment.Center },
-            new TextBlock { Text = item.Tool, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(item.Ok ? "Ink" : "Bad"), VerticalAlignment = VerticalAlignment.Center },
+            new TextBlock { Text = item.Tool, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(item.Ok ? "Ink" : "Bad"), VerticalAlignment = VerticalAlignment.Center },
             risk,
-            new TextBlock { Text = Loc.T("workspace.activity_time", ("time", at), ("ms", item.DurationMs)), FontSize = 11.5, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center });
+            new TextBlock { Text = Loc.T("workspace.activity_time", ("time", at), ("ms", item.DurationMs)), FontSize = 12, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center });
         var stack = new StackPanel { Spacing = 2, Padding = new Thickness(8, 5, 8, 5) };
         stack.Children.Add(head);
         if (!string.IsNullOrEmpty(item.Input))

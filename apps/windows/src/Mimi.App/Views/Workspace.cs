@@ -130,8 +130,8 @@ internal sealed partial class Workspace : Window
         var top = new Grid { Padding = new Thickness(12, 8, 12, 8), ColumnSpacing = 10, Background = Theme.Brush("Panel"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
         foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) top.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         // In a right-to-left window the sessions zone is on the right, so its button wears the other half-filled square.
-        sessionsToggle = Ui.Button(Loc.IsRightToLeft ? "◨" : "◧", () => ToggleZone(WorkspaceSide.Left), "ghost", "WorkspaceToggleSessions", Loc.T("workspace.toggle_sessions"));
-        dockToggle = Ui.Button(Loc.IsRightToLeft ? "◧" : "◨", () => ToggleZone(WorkspaceSide.Right), "ghost", "WorkspaceToggleDock", Loc.T("workspace.toggle_dock"));
+        sessionsToggle = Ui.IconButton(Loc.IsRightToLeft ? Ui.GlyphDockRight : Ui.GlyphDockLeft, () => ToggleZone(WorkspaceSide.Left), Loc.T("workspace.toggle_sessions"), id: "WorkspaceToggleSessions", size: 34);
+        dockToggle = Ui.IconButton(Loc.IsRightToLeft ? Ui.GlyphDockLeft : Ui.GlyphDockRight, () => ToggleZone(WorkspaceSide.Right), Loc.T("workspace.toggle_dock"), id: "WorkspaceToggleDock", size: 34);
         var brand = Ui.Row(8, new Border
         {
             Width = 24,
@@ -249,11 +249,18 @@ internal sealed partial class Workspace : Window
 
     private Border FilesPane()
     {
-        var refresh = Ui.Button("↻", ShowRoot, "ghost", tip: Loc.T("common.reload"));
+        var refresh = Ui.IconButton(Ui.GlyphRefresh, ShowRoot, Loc.T("common.reload"), size: 32);
         filter.TextChanged += (_, _) => ShowRoot();
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        // A folder or file icon beside the name, drawn by the icon font (a glyph inside the text showed as an empty box).
+        tree.ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+            "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>" +
+            "<TreeViewItem ItemsSource='{Binding Children}' AutomationProperties.Name='{Binding Content.Label}'>" +
+            "<StackPanel Orientation='Horizontal' Spacing='8'>" +
+            "<FontIcon FontSize='14' Glyph='{Binding Content.Glyph}'/><TextBlock Text='{Binding Content.Label}'/>" +
+            "</StackPanel></TreeViewItem></DataTemplate>");
         tree.Expanding += (_, args) => Fill(args.Node);
         tree.ItemInvoked += (sender, args) =>
         {
@@ -270,7 +277,7 @@ internal sealed partial class Workspace : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(fileName);
         // Saving and closing are offered once there is a file to save or close.
-        fileActions = [Ui.Button(Loc.T("common.save"), () => _ = SaveFile(), "pri", "WorkspaceSave", Loc.T("workspace.save_ctrl_s")), Ui.Button("×", CloseFile, "ghost", tip: Loc.T("workspace.close_file"))];
+        fileActions = [Ui.Button(Loc.T("common.save"), () => _ = SaveFile(), "pri", "WorkspaceSave", Loc.T("workspace.save_ctrl_s")), Ui.IconButton(Ui.GlyphCancel, CloseFile, Loc.T("workspace.close_file"), size: 32)];
         foreach (var action in fileActions) action.Visibility = Visibility.Collapsed;
         var actions = Ui.Row(4, saved, fileActions[0], fileActions[1], FileMenuButton());
         Grid.SetColumn(actions, 1);
@@ -292,12 +299,16 @@ internal sealed partial class Workspace : Window
         preview.Children.Add(editor);
         Grid.SetRow(preview, 1);
         body.Children.Add(preview);
-        return Pane("FILES", Ui.Row(4, filter, refresh, OpenInButton()), body, "WorkspaceFiles");
+        var files = Pane("FILES", Ui.Row(4, filter, refresh, OpenInButton()), body, "WorkspaceFiles");
+        DragFiles(files);
+        return files;
     }
 
     private sealed record Entry(string Name, string Path, bool Dir, long Size)
     {
-        public override string ToString() => Dir ? $"📁 {Name}" : $"{Name}   {(Size >= 1024 ? $"{Size / 1024} KB" : $"{Size} B")}";
+        public string Glyph => Dir ? "\uE8B7" : "\uE8A5";
+        public string Label => Dir ? Name : $"{Name}   {(Size >= 1024 ? $"{Size / 1024} KB" : $"{Size} B")}";
+        public override string ToString() => Label;
     }
 
     /// <summary>A path inside the chosen folder, or an error (the workspace never reaches outside it).</summary>
@@ -439,6 +450,7 @@ internal sealed partial class Workspace : Window
         foreach (var column in new[] { sessionsColumn, sessionsBarColumn, chatColumn, dockBarColumn, dockColumn }) body.ColumnDefinitions.Add(column);
         sessionsZone = BuildSessionsZone();
         var chat = ChatZone();
+        DropOnChat(chat);
         dockZone = BuildDock();
         sessionsBar = new PaneSplitter(Loc.T("workspace.resize_sessions"), "WorkspaceSessionsBar");
         dockBar = new PaneSplitter(Loc.T("workspace.resize_dock"), "WorkspaceDockBar");
@@ -753,7 +765,7 @@ internal sealed partial class Workspace : Window
         close.Click += (_, _) => CloseTab(id);
         dockTabClose[id] = close;
         var row = Ui.Row(7, new FontIcon { Glyph = TabGlyph(id), FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
-            new TextBlock { Text = TabLabel(id), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
+            new TextBlock { Text = TabLabel(id), FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
         // The changes tab counts the files git says changed.
         if (id == DockTabs.Changes) row.Children.Add(changesBadge);
         row.Children.Add(close);
@@ -856,7 +868,7 @@ internal sealed partial class Workspace : Window
         {
             var pick = new Button
             {
-                Content = Ui.Row(10, new FontIcon { Glyph = TabGlyph(id), FontSize = 13 }, new TextBlock { Text = TabLabel(id), FontSize = 12.5 }),
+                Content = Ui.Row(10, new FontIcon { Glyph = TabGlyph(id), FontSize = 13 }, new TextBlock { Text = TabLabel(id), FontSize = 13 }),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 Foreground = Theme.Brush("Ink"),
@@ -873,7 +885,7 @@ internal sealed partial class Workspace : Window
             };
             var close = new Button
             {
-                Content = new FontIcon { Glyph = "\uE711", FontSize = 10 },
+                Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
                 Width = 28,
                 Height = 28,
                 MinWidth = 0,

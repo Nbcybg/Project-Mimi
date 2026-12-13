@@ -72,14 +72,23 @@ public sealed class Lookups
             .ToList();
     }
 
+    // Built once per settings view: forms ask for both lists for every model field they draw
+    // (an agent form has eight), and rebuilding them each time made the form crawl when many
+    // providers are connected. Invalidated when a settings frame lands (OnRaw below).
+    private IReadOnlyList<Mimi.Core.Desktop.PickerModel>? pickerModels;
+    private IReadOnlyList<Mimi.Core.Desktop.PickerPreset>? pickerPresets;
+
     /// <summary>The connected models with type/price/reasoning from the settings view, for the grouped picker.</summary>
     public IReadOnlyList<Mimi.Core.Desktop.PickerModel> PickerModels()
     {
+        if (pickerModels is not null) return pickerModels;
         if (Settings.ValueKind != JsonValueKind.Object) return [];
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var provider in Settings.A("providers")) names[provider.S("id")] = provider.S("name").Length > 0 ? provider.S("name") : provider.S("id");
         static double? Num(JsonElement item, string path) => item.At(path).ValueKind == JsonValueKind.Number && item.At(path).TryGetDouble(out var value) ? value : null;
-        return Settings.A("models").Select(model =>
+        static IReadOnlyList<string>? Modalities(JsonElement model, string path) =>
+            model.At(path).ValueKind == JsonValueKind.Array ? model.Strings(path).ToList() : null;
+        pickerModels = Settings.A("models").Select(model =>
         {
             var modelRef = model.S("ref");
             var provider = Mimi.Core.Desktop.ModelPicker.Provider(modelRef);
@@ -92,13 +101,15 @@ public sealed class Lookups
                 model.B("costUnknown") ? null : Num(model, "cost.input"),
                 model.B("costUnknown") ? null : Num(model, "cost.output"),
                 model.B("costUnknown") ? null : Num(model, "cost.cacheRead"),
-                model.At("reasoning").ValueKind is JsonValueKind.True or JsonValueKind.False ? model.B("reasoning") : null);
+                model.At("reasoning").ValueKind is JsonValueKind.True or JsonValueKind.False ? model.B("reasoning") : null)
+            { Input = Modalities(model, "input"), Output = Modalities(model, "output") };
         }).ToList();
+        return pickerModels;
     }
 
     /// <summary>The model presets (name → model ref + its locked effort), for the picker's Preset section.</summary>
     public IReadOnlyList<Mimi.Core.Desktop.PickerPreset> PickerPresets() =>
-        Settings.ValueKind != JsonValueKind.Object ? [] :
+        pickerPresets ??= Settings.ValueKind != JsonValueKind.Object ? [] :
         Settings.A("presets").Select(preset => new Mimi.Core.Desktop.PickerPreset(
             preset.S("name"), preset.S("model"), preset.S("reasoning").Length > 0 ? preset.S("reasoning") : null)).ToList();
 
@@ -125,6 +136,8 @@ public sealed class Lookups
         {
             case "settings":
                 Settings = json.At("settings");
+                pickerModels = null;
+                pickerPresets = null;
                 var models = json.A("settings.models").Select(model => (model.S("ref"), model.S("label") is { Length: > 0 } label ? $"{label} ({model.S("ref")})" : model.S("ref"))).ToList();
                 var presets = json.A("settings.presets").Select(preset => (preset.S("name"), $"🎛 {preset.S("name")} → {preset.S("model")}")).ToList();
                 Set("presets", presets);
@@ -143,6 +156,7 @@ public sealed class Lookups
                 break;
             case "agents":
                 Set("agents", json.A("agents").Select(agent => (agent.S("name"), agent.S("displayName") is { Length: > 0 } shown ? $"{shown} ({agent.S("name")})" : agent.S("name"))));
+                Keep("agents", json, "agents");
                 if (json.A("tools").Any()) Set("tools", json.A("tools").Select(tool => (tool.S("name"), $"{tool.S("name")} — {tool.S("risk")}")));
                 break;
             case "skills":

@@ -3,12 +3,13 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Mimi.Core;
 using Mimi.Core.Hub;
 
 namespace Mimi.App.Views;
 
 /// <summary>
-/// The Hub in a narrow (upright) window: its parts as a grid of cards, two across, instead of three rows of tabs.
+/// The Hub in a narrow (upright) window: its parts as cards, two across under headings, instead of three rows of tabs.
 /// A card opens its part, Back returns to the cards. A wide window keeps the tabs.
 /// </summary>
 public sealed partial class ManagePage
@@ -41,6 +42,15 @@ public sealed partial class ManagePage
         ["packs"] = ("\uE7B8", 0xA98A5E),
     };
 
+    // Read each time the cards are drawn, so a language change shows.
+    private static (string Heading, string[] Keys)[] CardGroups =>
+    [
+        (Loc.T("manage.group_abilities"), ["models", "skills", "nodes", "triggers", "hooks"]),
+        (Loc.T("manage.group_connections"), ["accounts", "channels", "secrets"]),
+        (Loc.T("manage.group_knowledge"), ["knowledge", "team"]),
+        (Loc.T("manage.group_look"), ["wardrobe", "backgrounds", "packs"]),
+    ];
+
     private void UseCards()
     {
         cards = true;
@@ -60,19 +70,31 @@ public sealed partial class ManagePage
         tabBar.Visibility = Visibility.Collapsed;
         lookups.Refresh();
 
-        var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10, Padding = new Thickness(12, 8, 16, 24) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (var index = 0; index < tabs.Count; index++)
+        // Under headings, so thirteen parts read as four groups instead of one wall of cards.
+        var stack = new StackPanel { Spacing = 8, Padding = new Thickness(12, 4, 16, 24) };
+        var left = tabs.ToList();
+        var index = 0;
+        foreach (var (heading, keys) in CardGroups.Append((Loc.T("manage.group_other"), left.Select(tab => tab.Key).ToArray())))
         {
-            if (index % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var card = HubCard(tabs[index]);
-            Grid.SetRow(card, index / 2);
-            Grid.SetColumn(card, index % 2);
-            grid.Children.Add(card);
+            var members = keys.Select(key => left.FirstOrDefault(tab => tab.Key == key)).OfType<PageTab>().ToList();
+            if (members.Count == 0) continue;
+            left.RemoveAll(members.Contains);
+            stack.Children.Add(new TextBlock { Text = heading, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiMutedBrush"), Margin = new Thickness(4, index++ == 0 ? 0 : 8, 0, 0) });
+            var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (var i = 0; i < members.Count; i++)
+            {
+                if (i % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var card = HubCard(members[i]);
+                Grid.SetRow(card, i / 2);
+                Grid.SetColumn(card, i % 2);
+                grid.Children.Add(card);
+            }
+            Controls.Motion.Stagger(grid);
+            stack.Children.Add(grid);
         }
-        Controls.Motion.Stagger(grid);
-        cardsView = new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        cardsView = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         body.Content = cardsView;
     }
 
@@ -81,40 +103,42 @@ public sealed partial class ManagePage
         var (glyph, rgb) = CardLook.TryGetValue(tab.Key, out var look) ? look : ("\uE10C", 0x7B6CF6u);
         var colour = ColorHelper.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
 
-        var inside = new Grid { RowSpacing = 8 };
-        inside.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        inside.Children.Add(new TextBlock
+        var inside = new Grid { ColumnSpacing = 10 };
+        inside.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        inside.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var tile = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(11),
+            Background = new SolidColorBrush(ColorHelper.FromArgb(0x33, colour.R, colour.G, colour.B)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon { Glyph = glyph, FontSize = 17, Foreground = new SolidColorBrush(colour) },
+        };
+        inside.Children.Add(tile);
+        var name = new TextBlock
         {
             Text = tab.Label,
-            FontSize = 14,
+            FontSize = 13,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = Brush("MimiInkBrush"),
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        var tile = new Border
-        {
-            Width = 40,
-            Height = 40,
-            CornerRadius = new CornerRadius(13),
-            Background = new SolidColorBrush(ColorHelper.FromArgb(0x33, colour.R, colour.G, colour.B)),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Child = new FontIcon { Glyph = glyph, FontSize = 20, Foreground = new SolidColorBrush(colour) },
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        Grid.SetRow(tile, 1);
-        inside.Children.Add(tile);
+        Grid.SetColumn(name, 1);
+        inside.Children.Add(name);
 
         var card = new Button
         {
             Content = inside,
-            Height = 108,
+            Height = 64,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch,
-            Padding = new Thickness(14, 12, 12, 12),
-            CornerRadius = new CornerRadius(20),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(12, 8, 10, 8),
+            CornerRadius = new CornerRadius(16),
             Background = Brush("MimiPanelBrush"),
             BorderBrush = Brush("MimiLineBrush"),
             BorderThickness = new Thickness(1),

@@ -18,7 +18,7 @@
                   BorderBrush="{StaticResource MimiLineSoftBrush}" BorderThickness="1" AutomationProperties.Name="{x:Bind Title}">
                 <local:Avatar Path="{x:Bind Avatar}" Initial="{x:Bind Initial}" Size="46" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                    <TextBlock Text="{x:Bind Title}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource MimiInkBrush}" />
+                    <TextBlock Text="{x:Bind Title}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource MimiInkBrush}" />
                     <TextBlock tr:Tr.Text="common.replying" Foreground="{StaticResource MimiAccentTextBrush}" FontSize="12" Visibility="{x:Bind Busy}" />
                     <TextBlock Text="{x:Bind Preview}" Foreground="{StaticResource MimiMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" MaxLines="1"
                                Visibility="{x:Bind local:ChatListView.Not(Busy)}" />
@@ -49,7 +49,7 @@
                 Background="{StaticResource MimiPanelBrush}" BorderBrush="{StaticResource MimiLineSoftBrush}" Click="OnSearch" tr:Tr.Name="chatlist.search_every_chat">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{StaticResource MimiMutedBrush}" />
-                <TextBlock Grid.Column="1" tr:Tr.Text="chatlist.search_every_chat_2" FontSize="13.5" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" tr:Tr.Text="chatlist.search_every_chat_2" FontSize="14" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <Border Grid.Column="2" CornerRadius="11" Padding="9,3" Background="{StaticResource MimiRaisedBrush}">
                     <TextBlock Text="Ctrl K" FontSize="11" Foreground="{StaticResource MimiMutedBrush}" />
                 </Border>

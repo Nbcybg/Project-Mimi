@@ -2,8 +2,10 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Mimi.App.Controls;
 using Mimi.App.Services;
 using Mimi.Core;
+using Mimi.Core.Chat;
 using Mimi.Core.Desktop;
 using Mimi.Core.Hub;
 
@@ -22,7 +24,7 @@ internal sealed partial class Workspace
     /// <summary>The button of the menu: a puzzle piece, like the extensions of the design.</summary>
     private Button ExtensionsButton()
     {
-        var button = Picker(new FontIcon { Glyph = "", FontSize = 14, Foreground = Theme.Brush("Muted") }, "WorkspaceExtensions", Loc.T("workspace.ext_tip"), chevron: false);
+        var button = Picker(Ui.Row(5, new FontIcon { Glyph = "\uEA86", FontSize = 14, Foreground = Theme.Brush("Muted") }, extensionsCount), "WorkspaceExtensions", Loc.T("workspace.ext_tip"), chevron: false);
         var menu = new MenuFlyout { MenuFlyoutPresenterStyle = PopupStyle(typeof(MenuFlyoutPresenter)), Placement = FlyoutPlacementMode.Top };
         var open = false;
         // The lists are read when the menu opens, and asked again then; answers that come while it is open fill it again.
@@ -43,12 +45,38 @@ internal sealed partial class Workspace
             Closed += (_, _) => lookups.Changed -= Changed;
         }
         button.Flyout = menu;
+        PaintExtensionsCount();
+        if (lookups is not null) lookups.Changed += () => DispatcherQueue.TryEnqueue(PaintExtensionsCount);
         return button;
+    }
+
+    private readonly TextBlock extensionsCount = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>Every skill and MCP server with where it stands for the open session: used, on or switched off.</summary>
+    private IReadOnlyList<Capability> SessionCapabilities()
+    {
+        var calls = (code?.Timeline?.Lines() ?? []).OfType<CodeLine.Command>().Select(line => new ToolCallSeen(
+            line.Name, line.Line.StartsWith(line.Name, StringComparison.Ordinal) ? line.Line[line.Name.Length..].Trim() : line.Line));
+        return Capabilities.Of(lookups?.Items("skills") ?? [], lookups?.Items("mcp") ?? [], null, null, calls, layout.OffExtensions);
+    }
+
+    private void PaintExtensionsCount()
+    {
+        var on = SessionCapabilities().Count(item => item.Kind != CapabilityKind.Tool && item.State is CapabilityState.Used or CapabilityState.On);
+        extensionsCount.Text = on > 0 ? on.ToString() : "";
+        extensionsCount.Foreground = Theme.Brush("Muted");
+        extensionsCount.Visibility = on > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void FillExtensions(MenuFlyout menu)
     {
         menu.Items.Clear();
+        var state = SessionCapabilities();
+        var used = state.Where(item => item.State == CapabilityState.Used).ToList();
+        menu.Items.Add(Quiet(used.Count == 0 ? Loc.T("tools.none_used") : Loc.T("tools.used_list", ("list", string.Join(", ", used.Select(item => item.Name)))), "WorkspaceExtensions-used"));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        string Marked(string shown, CapabilityKind kind, string name) =>
+            used.Any(item => item.Kind == kind && string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) ? $"{shown} · {Loc.T("tools.used")}" : shown;
         var servers = (lookups?.Items("mcp") ?? []).Where(server => server.B("enabled")).ToList();
         var skills = lookups?.Items("skills") ?? [];
 
@@ -60,7 +88,7 @@ internal sealed partial class Workspace
             var name = server.S("name");
             var shown = server.S("title") is { Length: > 0 } title ? title : name;
             if (server.S("error") is { Length: > 0 }) shown = Loc.T("workspace.ext_error", ("name", shown));
-            mcp.Items.Add(Switch(shown, ExtensionChoice.Mcp(name), $"WorkspaceMcp-{name}"));
+            mcp.Items.Add(Switch(Marked(shown, CapabilityKind.Mcp, name), ExtensionChoice.Mcp(name), $"WorkspaceMcp-{name}"));
         }
         mcp.Items.Add(new MenuFlyoutSeparator());
         mcp.Items.Add(MenuEntry(Loc.T("workspace.ext_manage_mcp"), "WorkspaceExtensions-manage-mcp", () => showHub?.Invoke("nodes")));
@@ -71,7 +99,7 @@ internal sealed partial class Workspace
         foreach (var entry in skills)
         {
             var name = entry.S("name");
-            skill.Items.Add(Switch(name, ExtensionChoice.Skill(name), $"WorkspaceSkill-{name}"));
+            skill.Items.Add(Switch(Marked(name, CapabilityKind.Skill, name), ExtensionChoice.Skill(name), $"WorkspaceSkill-{name}"));
         }
         skill.Items.Add(new MenuFlyoutSeparator());
         skill.Items.Add(MenuEntry(Loc.T("workspace.ext_manage_skills"), "WorkspaceExtensions-manage-skills", () => showHub?.Invoke("skills")));
@@ -89,6 +117,7 @@ internal sealed partial class Workspace
         {
             ExtensionChoice.Toggle(layout.OffExtensions, key);
             save();
+            PaintExtensionsCount();
         };
         return item;
     }

@@ -383,12 +383,17 @@ internal sealed partial class Workspace
             Current = () => OpenSessionView?.Model ?? layout.ChatModel,
             Pick = ChooseModel,
             Prefix = "Workspace",
+            Capability = "model",
             Effort = EffortCell,
             PresetEffort = preset => Loc.T("workspace.effort_chip", ("value", preset.Reasoning is { Length: > 0 } reasoning ? EffortLabel(reasoning) : Loc.T("workspace.effort_preset"))),
         });
         modelList.Flyout.Placement = FlyoutPlacementMode.Top;
         return modelList.Flyout;
     }
+
+    // One decoded glyph per logo file, shared by every tile: a picker row used to hit the disk and
+    // decode the PNG again, so opening a list of hundreds of models took seconds.
+    private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.Imaging.BitmapImage?> BrandGlyphs = [];
 
     /// <summary>A brand tile: the baked white glyph PNG on the brand colour (no exceptions), or the
     /// label's first letter when no logo file ships.</summary>
@@ -401,13 +406,13 @@ internal sealed partial class Workspace
             ? new SolidColorBrush(Microsoft.UI.Colors.White) { Color = Windows.UI.Color.FromArgb(255, r, g, b) }
             : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x44, 0x44, 0x44));
         var border = new Border { Width = tile, Height = tile, CornerRadius = new CornerRadius(6), Background = brush, BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
-        var file = logoFile.Length > 0 ? Path.Combine(AppContext.BaseDirectory, "Assets", "Providers", "Brand", logoFile + ".png") : "";
-        if (file.Length > 0 && File.Exists(file))
+        var glyphImage = logoFile.Length > 0 ? GlyphOf(logoFile) : null;
+        if (glyphImage is not null)
         {
             var (shiftX, shiftY) = Mimi.Core.Hub.ProviderLogos.OpticalShift(logoFile);
             var image = new Image
             {
-                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 64, UriSource = new Uri(file) },
+                Source = glyphImage,
                 Width = glyph, Height = glyph, Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             };
@@ -426,6 +431,18 @@ internal sealed partial class Workspace
         }
         ToolTipService.SetToolTip(border, label);
         return border;
+    }
+
+    /// <summary>The shared decoded glyph for a logo file, or null when no file ships for it (cached either way).</summary>
+    private static Microsoft.UI.Xaml.Media.Imaging.BitmapImage? GlyphOf(string logoFile)
+    {
+        if (BrandGlyphs.TryGetValue(logoFile, out var cached)) return cached;
+        var file = Path.Combine(AppContext.BaseDirectory, "Assets", "Providers", "Brand", logoFile + ".png");
+        var glyph = File.Exists(file)
+            ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 64, UriSource = new Uri(file) }
+            : null;
+        BrandGlyphs[logoFile] = glyph;
+        return glyph;
     }
 
     private void ChooseModel(string chosen)

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Windows app: the model picker no longer stalls the agent form, and its lists only offer models the core accepts.**
+  Opening a model list built a row for every connected model (each with its own logo decode) inside a plain
+  StackPanel — with hundreds of models from several providers the picker took seconds to open and rebuilt
+  everything on each search keystroke. The list is now an `ItemsRepeater` (only the rows on screen are made,
+  like the tools card), logo glyphs are decoded once and shared, and the model/preset lists are built once
+  per settings view instead of per field. Measured on a test core with 605 models: picker open 7.3 s → 2.3 s
+  (UI-automation polling included). The picker also filters by capability now (vision/transcript/web/image/
+  speech/video for the matching field, chat for the main model — mirroring the web picker and the core's
+  MODEL_NEEDS): picking a text-only model for the image reader used to be refused when saving, which read
+  as "the model will not save". The choice already in use stays listed even when it no longer fits.
+- **Web credits no longer claim Electron by default.** The Credits dialog's "Built with" list said
+  "Electron / Chromium" on every platform; it now names the shell the page actually runs in
+  (Tauri / WebView2, Electron / Chromium in the Electron desktop build, nothing in a plain browser) —
+  the Windows app is the native WinUI build and says so in its own credits. The desktop-only toasts
+  (open browser / Workspace) drop the "(Electron)" wording for the same reason.
 - **In-app guide and custom tooltips (Windows app).** A searchable **คู่มือการใช้งาน / User guide** page (☰ menu,
   tray menu, a `?` in the window header that opens the current page's topic, also on the sign-in page and the
   character chat) with 14 topics in Thai and English, related-topic buttons and a button to each topic's page.

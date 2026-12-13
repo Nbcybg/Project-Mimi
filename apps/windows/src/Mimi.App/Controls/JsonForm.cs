@@ -297,7 +297,9 @@ public sealed class JsonForm : StackPanel
         return box;
     }
 
-    /// <summary>A model field: the shared model list (Controls/ModelList.cs); presets only where a preset's name is a valid value.</summary>
+    /// <summary>A model field: the shared model list (Controls/ModelList.cs); presets only where a preset's name is a valid value.
+    /// The last path segment names the capability (models.vision_model, defaults.image_model…), so the
+    /// list offers only models the core accepts for that job (ModelPicker.FitsCapability).</summary>
     private FrameworkElement ModelChoice(FieldSpec field)
     {
         if (lookups.PickerModels().Count == 0) return Choice(field);
@@ -312,6 +314,7 @@ public sealed class JsonForm : StackPanel
             },
             Empty = field.NoEmpty ? null : Loc.T("form.empty"),
             Presets = field.OptionsFrom == "models",
+            Capability = field.Path.Split('.').LastOrDefault() is { Length: > 0 } key ? key : null,
         }, field.Label);
     }
 
@@ -337,7 +340,7 @@ public sealed class JsonForm : StackPanel
         }
         if (field.OptionsFrom is "models" or "models-only" && lookups.PickerModels().Count > 0)
         {
-            var add = new ModelList(new ModelListOptions { Lookups = () => lookups, Current = () => "", Pick = Append, Presets = field.OptionsFrom == "models" });
+            var add = new ModelList(new ModelListOptions { Lookups = () => lookups, Current = () => "", Pick = Append, Presets = field.OptionsFrom == "models", Capability = "model" });
             var open = new DropDownButton { Content = Loc.T("form.pick_from_the_list"), Margin = new Thickness(0, 4, 0, 0), CornerRadius = new CornerRadius(18), Flyout = add.Flyout };
             var withList = new StackPanel();
             withList.Children.Add(box);

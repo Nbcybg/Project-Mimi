@@ -125,6 +125,7 @@ internal sealed partial class SpecForm : StackPanel
                     Picked?.Invoke(key);
                 },
                 Empty = Loc.T("form.empty"),
+                Capability = "model",
             }, label);
         else
         {

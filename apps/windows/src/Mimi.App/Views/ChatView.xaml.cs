@@ -432,6 +432,7 @@ public sealed partial class ChatView : UserControl
         },
         Prefix = "Chat",
         Empty = Loc.T("chat.model_agents_own"),
+        Capability = "model",
     });
 
     private async Task RenameSession()

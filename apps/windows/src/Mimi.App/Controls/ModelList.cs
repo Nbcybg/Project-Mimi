@@ -25,6 +25,10 @@ internal sealed class ModelListOptions
     public string? Empty { get; init; }
     /// <summary>Whether a preset can be chosen here (not where only a real model will do).</summary>
     public bool Presets { get; init; } = true;
+    /// <summary>Only models that fit this capability (a ModelKey: vision_model, image_model…) are
+    /// offered — the core refuses the rest at save time, so the list must not offer them either.
+    /// The choice already in use stays listed even when it no longer fits.</summary>
+    public string? Capability { get; init; }
     /// <summary>The effort cell of a row (the Workspace's); null = no such column.</summary>
     public Func<PickerModel, FrameworkElement>? Effort { get; init; }
     /// <summary>The effort a preset locks, as words (beside the effort column).</summary>
@@ -43,10 +47,22 @@ internal sealed class ModelList
 
     private readonly ModelListOptions options;
     private readonly TextBox search = new() { FontSize = 13, BorderThickness = new Thickness(0) };
-    private readonly StackPanel list = new();
+    // Only the rows on screen are made (an ItemsRepeater, like the tools card): a StackPanel of
+    // every model built hundreds of rows — each with a logo tile — and opening the list (or each
+    // search keystroke) took seconds when many providers are connected.
+    private readonly ItemsRepeater list = new() { Layout = new StackLayout { Spacing = 0 } };
     private readonly StackPanel content;
     private readonly HashSet<string> collapsed = new(StringComparer.OrdinalIgnoreCase);
     private double width;
+    private string fillCurrent = "";
+    private IReadOnlyList<PickerModel> fillModels = [];
+
+    private sealed record EmptyItem(string Words);
+    private sealed record HintItem(string Text);
+    private sealed record HeadingItem(string Text);
+    private sealed record ProviderItem(ModelPickerGroup Group);
+    private sealed record ModelItem(PickerModel Model, bool ShowProvider);
+    private sealed record PresetItem(PickerPreset Preset);
 
     /// <summary>No room for the provider and type columns; the name's tooltip says them instead.</summary>
     private bool Narrow => width < 620;
@@ -61,6 +77,17 @@ internal sealed class ModelList
         search.PlaceholderText = Loc.T("workspace.model_search");
         search.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         search.TextChanged += (_, _) => Fill();
+        list.ItemTemplate = new RowFactory(item => item switch
+        {
+            EmptyItem empty => EmptyRow(empty.Words, fillCurrent.Length == 0),
+            HintItem hint => Ui.Hint(hint.Text, "Faint"),
+            HeadingItem heading => new TextBlock { Text = heading.Text, FontSize = 12, Foreground = Theme.Brush("Faint"), Margin = new Thickness(8, 10, 8, 4) },
+            ProviderItem provider => ProviderHead(provider.Group),
+            ModelItem model when model.ShowProvider => ModelRow(model.Model, true, fillCurrent),
+            ModelItem model => Indented(ModelRow(model.Model, false, fillCurrent)),
+            PresetItem preset => PresetRow(preset.Preset, fillModels, fillCurrent),
+            _ => new TextBlock(),
+        });
         var head = new Border { Child = search, Padding = new Thickness(6, 2, 6, 2), BorderThickness = new Thickness(0, 0, 0, 1) };
         var scroll = new ScrollViewer { Content = list, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(6, 6, 10, 6) };
         content = new StackPanel { Width = width, Children = { head, scroll } };
@@ -114,42 +141,66 @@ internal sealed class ModelList
             .ToList();
     }
 
-    /// <summary>Draws the list again (also while it is closed: the next opening is instant).</summary>
+    /// <summary>Draws the list again (also while it is closed: the next opening is instant).
+    /// Only the row descriptors are built here; the repeater makes the elements on screen.</summary>
     public void Fill()
     {
-        list.Children.Clear();
         var lookups = options.Lookups();
-        var models = Models(lookups);
+        var all = Models(lookups);
+        fillModels = all;
         var current = options.Current();
-        if (options.Empty is { } empty) list.Children.Add(EmptyRow(empty, current.Length == 0));
+        fillCurrent = current;
+        var items = new List<object>();
+        if (options.Empty is { } empty) items.Add(new EmptyItem(empty));
+
+        var models = all;
+        if (options.Capability is { } capability)
+        {
+            var fit = all.Where(model => ModelPicker.FitsCapability(model, capability)).ToList();
+            // The choice in use stays offered even when it no longer fits, so it can be seen and changed.
+            foreach (var kept in all.Where(model => string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase)
+                && !fit.Any(entry => string.Equals(entry.Ref, model.Ref, StringComparison.OrdinalIgnoreCase))))
+                fit.Insert(0, kept);
+            models = fit;
+        }
         if (models.Count == 0)
         {
-            list.Children.Add(Ui.Hint(Loc.T("workspace.model_none"), "Faint"));
+            items.Add(new HintItem(Loc.T("workspace.model_none")));
+            list.ItemsSource = items;
             return;
         }
         var layout = Layout;
         var presets = options.Presets ? lookups?.PickerPresets() ?? [] : [];
+        if (options.Capability is { } cap)
+        {
+            // A preset is offered where its model fits (or its model is unknown / it is the choice in use).
+            presets = presets.Where(preset => string.Equals(preset.Name, current, StringComparison.OrdinalIgnoreCase)
+                || all.FirstOrDefault(model => string.Equals(model.Ref, preset.Model, StringComparison.OrdinalIgnoreCase)) is not { } underlying
+                || ModelPicker.FitsCapability(underlying, cap)).ToList();
+        }
         var groups = ModelPicker.GroupsDetailed(models, search.Text, layout?.FavoriteModels ?? [], presets, layout?.RecentModels ?? [],
             collapsed.ToList(), Loc.T("workspace.model_favorites"), Loc.T("workspace.model_presets"), Loc.T("workspace.model_recent"));
         if (groups.Count == 0)
         {
             // A search that matches nothing is not "no models": say which happened.
-            list.Children.Add(Ui.Hint(search.Text.Trim().Length > 0 ? Loc.T("workspace.model_search_none") : Loc.T("workspace.model_none"), "Faint"));
+            items.Add(new HintItem(search.Text.Trim().Length > 0 ? Loc.T("workspace.model_search_none") : Loc.T("workspace.model_none")));
+            list.ItemsSource = items;
             return;
         }
         foreach (var group in groups)
         {
             if (group.Kind == "provider")
             {
-                list.Children.Add(ProviderHead(group));
+                items.Add(new ProviderItem(group));
                 if (group.Collapsed) continue;
-                foreach (var model in group.Models) list.Children.Add(Indented(ModelRow(model, showProvider: false, current)));
+                foreach (var model in group.Models) items.Add(new ModelItem(model, false));
                 continue;
             }
-            list.Children.Add(new TextBlock { Text = group.Heading, FontSize = 12, Foreground = Theme.Brush("Faint"), Margin = new Thickness(8, 10, 8, 4) });
-            foreach (var model in group.Models) list.Children.Add(ModelRow(model, showProvider: true, current));
-            foreach (var preset in group.Presets) list.Children.Add(PresetRow(preset, models, current));
+            items.Add(new HeadingItem(group.Heading));
+            foreach (var model in group.Models) items.Add(new ModelItem(model, true));
+            foreach (var preset in group.Presets) items.Add(new PresetItem(preset));
         }
+        list.ItemsSource = items;
     }
 
     /// <summary>The columns every row shares: tile, name, [provider], type, price, star, [effort].</summary>
@@ -395,6 +446,7 @@ internal sealed class ModelList
             Prefix = options.Prefix,
             Empty = options.Empty,
             Presets = options.Presets,
+            Capability = options.Capability,
         });
         picker.Flyout.Placement = LayoutDirection.TrailingEdge;
         button.Flyout = picker.Flyout;

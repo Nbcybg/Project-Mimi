@@ -650,6 +650,7 @@ internal static class SettingsSections
                     },
                     Prefix = "Coding",
                     Presets = false,
+                    Capability = "model",
                 }, Loc.T("settings.coding_model"), "CodingModel", Loc.T("settings.coding_model"));
                 model.MaxWidth = 640;
                 var effort = Choice(CodingSettings.Efforts.Select(value => (value, value.Length == 0 ? Loc.T("workspace.effort_default") : value)), favourite.Effort, 130, "CodingEffort");

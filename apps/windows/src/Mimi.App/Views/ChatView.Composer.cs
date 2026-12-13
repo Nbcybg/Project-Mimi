@@ -77,7 +77,7 @@ public sealed partial class ChatView
             // A click on a name moves the focus there first; the list goes once the focus is elsewhere.
             var focused = FocusManager.GetFocusedElement(XamlRoot);
             if (focused is not Button { Tag: "mention" }) HideMention();
-            if (focused != Composer) slashList?.Hide();
+            if (!ReferenceEquals(focused, Composer)) slashList?.Hide();
         });
         Composer.Paste += OnComposerPaste;
         Messages.ContainerContentChanging += OnPendingContainer;

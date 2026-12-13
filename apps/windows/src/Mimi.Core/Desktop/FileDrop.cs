@@ -6,14 +6,14 @@ namespace Mimi.Core.Desktop;
 /// </summary>
 public static class FileDrop
 {
-    /// <summary>A path in <paramref name="folder"/> for <paramref name="name"/> that nothing has yet.</summary>
-    public static string FreeName(string folder, string name)
+    /// <summary>A path in <paramref name="folder"/> for <paramref name="name"/> that nothing has yet.
+    /// A folder's dot is part of its name ("v1.2 (2)"), so only a file is split at its extension.</summary>
+    public static string FreeName(string folder, string name, bool isDirectory = false)
     {
         var path = Path.Combine(folder, name);
         if (!File.Exists(path) && !Directory.Exists(path)) return path;
-        // A folder's dot is part of its name ("v1.2"), so only a file is split at its extension.
-        var extension = Path.GetExtension(name);
-        var stem = Path.GetFileNameWithoutExtension(name);
+        var extension = isDirectory ? "" : Path.GetExtension(name);
+        var stem = isDirectory ? name : Path.GetFileNameWithoutExtension(name);
         if (stem.Length == 0)
         {
             stem = name; // ".env" has no stem of its own
@@ -40,7 +40,7 @@ public static class FileDrop
             {
                 throw new IOException(Loc.T("workspace.drop_into_itself"));
             }
-            var target = FreeName(folder, Path.GetFileName(source));
+            var target = FreeName(folder, Path.GetFileName(source), isDirectory: true);
             CopyFolder(new DirectoryInfo(source), target);
             return target;
         }
@@ -52,7 +52,11 @@ public static class FileDrop
     private static void CopyFolder(DirectoryInfo from, string to)
     {
         Directory.CreateDirectory(to);
-        foreach (var file in from.EnumerateFiles()) file.CopyTo(Path.Combine(to, file.Name));
+        foreach (var file in from.EnumerateFiles())
+        {
+            if (file.LinkTarget is not null) continue; // a link is not followed, file or folder
+            file.CopyTo(Path.Combine(to, file.Name));
+        }
         foreach (var child in from.EnumerateDirectories())
         {
             if (child.LinkTarget is null) CopyFolder(child, Path.Combine(to, child.Name));

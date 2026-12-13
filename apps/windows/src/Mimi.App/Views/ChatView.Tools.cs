@@ -38,6 +38,8 @@ public sealed partial class ChatView
     private void OpenToolsPage()
     {
         App.Instance?.ConnectorLookups.Refresh();
-        OpenSettingsPage("tools");
+        // A wide window keeps the floating panel: "/tools" there opens its tools tab, not a full page.
+        if (ActualWidth >= SettingsPageBelow) OpenRail("tools", RailButton);
+        else OpenSettingsPage("tools");
     }
 }

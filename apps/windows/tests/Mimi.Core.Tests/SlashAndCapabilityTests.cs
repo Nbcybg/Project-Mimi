@@ -93,4 +93,94 @@ public sealed class SlashAndCapabilityTests
             Directory.Delete(folder, recursive: true);
         }
     }
+
+    [Fact]
+    public void A_dropped_folder_with_a_dot_keeps_its_whole_name()
+    {
+        var folder = Directory.CreateTempSubdirectory("mimi-drop").FullName;
+        try
+        {
+            var source = Path.Combine(folder, "from", "v1.2");
+            Directory.CreateDirectory(source);
+            File.WriteAllText(Path.Combine(source, "inside.txt"), "new");
+            var target = Directory.CreateDirectory(Path.Combine(folder, "to")).FullName;
+            Directory.CreateDirectory(Path.Combine(target, "v1.2"));
+
+            var placed = FileDrop.CopyInto(source, target);
+
+            Assert.Equal(Path.Combine(target, "v1.2 (2)"), placed);
+            Assert.Equal("new", File.ReadAllText(Path.Combine(placed, "inside.txt")));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_dropped_dotfile_is_numbered_without_a_fake_extension()
+    {
+        var folder = Directory.CreateTempSubdirectory("mimi-drop").FullName;
+        try
+        {
+            var source = Path.Combine(folder, "from", ".env");
+            Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+            File.WriteAllText(source, "new");
+            var target = Directory.CreateDirectory(Path.Combine(folder, "to")).FullName;
+            File.WriteAllText(Path.Combine(target, ".env"), "old");
+
+            var placed = FileDrop.CopyInto(source, target);
+
+            Assert.Equal(Path.Combine(target, ".env (2)"), placed);
+            Assert.Equal("old", File.ReadAllText(Path.Combine(target, ".env")));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_link_inside_a_copied_folder_is_not_followed()
+    {
+        var folder = Directory.CreateTempSubdirectory("mimi-drop").FullName;
+        try
+        {
+            var outside = Directory.CreateDirectory(Path.Combine(folder, "outside")).FullName;
+            File.WriteAllText(Path.Combine(outside, "secret.txt"), "secret");
+            var source = Directory.CreateDirectory(Path.Combine(folder, "from", "proj")).FullName;
+            File.WriteAllText(Path.Combine(source, "own.txt"), "own");
+            var link = Path.Combine(source, "linked");
+            var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{outside}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var process = System.Diagnostics.Process.Start(start)!;
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+            var target = Directory.CreateDirectory(Path.Combine(folder, "to")).FullName;
+
+            var placed = FileDrop.CopyInto(source, target);
+
+            Assert.Equal("own", File.ReadAllText(Path.Combine(placed, "own.txt")));
+            Assert.False(Directory.Exists(Path.Combine(placed, "linked")));
+            Assert.False(File.Exists(Path.Combine(placed, "linked", "secret.txt")));
+        }
+        finally
+        {
+            // Removing the junction itself first: a recursive delete would walk into its target.
+            var link = Path.Combine(folder, "from", "proj", "linked");
+            if (Directory.Exists(link))
+            {
+                using var remove = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c rmdir \"{link}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                })!;
+                remove.WaitForExit();
+            }
+            try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
 }

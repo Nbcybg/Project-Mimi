@@ -423,16 +423,20 @@ public sealed partial class ChatView
 
     // ---------- the panel: ข้อมูล / หน้าตา ----------
 
-    private void OnRail(object sender, RoutedEventArgs e)
+    private void OnRail(object sender, RoutedEventArgs e) => OpenRail("status", sender as FrameworkElement);
+
+    /// <summary>The floating settings panel of a wide window, opened on one tab (the RailButton starts on
+    /// status; "/tools" in the composer asks for the tools tab instead of a full page).</summary>
+    private void OpenRail(string firstTab, FrameworkElement? sender)
     {
         if (app is null || ViewModel.ChatId == 0) return;
         if (ActualWidth < SettingsPageBelow)
         {
-            OpenSettingsPage();
+            OpenSettingsPage(firstTab == "status" ? null : firstTab);
             return;
         }
         var body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        var tab = "status";
+        var tab = firstTab;
         var lookTab = "text";
         var flyout = new Flyout { Placement = Controls.LayoutDirection.TrailingEdge };
         void Paint()
@@ -486,7 +490,7 @@ public sealed partial class ChatView
             if (stageView is not null) stageView.ThreeDChanged -= ThreeDChanged;
         };
         // The header's button, or the glass one on the character screen.
-        flyout.ShowAt(sender as FrameworkElement ?? RailButton);
+        flyout.ShowAt(sender ?? RailButton);
     }
 
     private void OnSoloBack(object sender, RoutedEventArgs e) => App.Instance?.ShowChats();

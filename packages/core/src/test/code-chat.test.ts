@@ -624,6 +624,25 @@ test("a code session uses the user's MCP server, skills and plugins without aski
   assert.doesNotMatch(JSON.stringify(last.prompt.filter((part) => part.role === 'system')), /- review: /);
 });
 
+test('"/name" in a code session tells the model to run that skill, unless the skill is switched off', async (t) => {
+  const model = scriptedModel([textStep('done'), textStep('plain')]);
+  const app = await boot(model);
+  t.after(async () => {
+    await app.stop();
+  });
+  fs.mkdirSync(path.join(app.config.skillsDir, 'review'), { recursive: true });
+  fs.writeFileSync(path.join(app.config.skillsDir, 'review', 'SKILL.md'), '---\nname: review\ndescription: The review skill\n---\nDo it.');
+  const session = (await app.ask({ type: 'code-session-create', folder: app.project, mode: 'manual' }, 'code-session')).session;
+  const system = () => JSON.stringify(model.doStreamCalls.at(-1)!.prompt.filter((part) => part.role === 'system'));
+
+  await turnOf(app, session.id, '/review the last change');
+  assert.match(system(), /## Slash command/);
+  assert.match(system(), /run the skill \\"review\\"/);
+
+  await turnOf(app, session.id, '/review again', { off: ['skill:review'] });
+  assert.doesNotMatch(system(), /## Slash command/);
+});
+
 test('an extension on trial asks before every use, and so does every command while it is there, even in bypass', async (t) => {
   const mcp = await mcpServer();
   const echo = toolStep('run_shell', { command: 'node -e "console.log(1)"' }, 'b');

@@ -5,6 +5,7 @@ import type { MessagesRepo } from '../db/messages-repo.ts';
 import type { RunInput } from '../loop/agent-loop.ts';
 import { TraceBudget } from '../mesh/budget.ts';
 import { buildCodeSessionAgent, type CodeOutputStyle, withoutExtensions } from './code-session-agent.ts';
+import { slashCommand, slashInstructions } from './engine.ts';
 import type { CodeSession, CodeSessionStore } from './code-session-store.ts';
 
 const isReasoningEffort = (value: string): value is ReasoningEffort => (REASONING_EFFORTS as readonly string[]).includes(value);
@@ -59,9 +60,11 @@ export async function* runCodeTurn(
   } catch {
     // A failed summary is retried next turn; the turn itself goes on.
   }
+  // "/name args" naming a skill the session has: the run is told to use it first, as in a chat.
+  const slash = slashCommand(text, (agent.skills ?? []).map((name) => ({ name })));
   const traceId = randomUUID();
   try {
-    const run = deps.run({ agent, userText: text, thread: session.thread, traceId, budget: input.tokenCap === undefined ? deps.budgetFor(traceId) : new TraceBudget({ maxTokens: Math.max(1, input.tokenCap), maxRounds: 500, maxMs: 6 * 3600_000 }), ...(isReasoningEffort(session.effort) ? { reasoning: session.effort } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.userWords === undefined ? {} : { userWords: input.userWords }), ...(input.canAsk ? { canAsk: true } : {}) });
+    const run = deps.run({ agent, ...(slash ? { instructions: slashInstructions(slash) } : {}), userText: text, thread: session.thread, traceId, budget: input.tokenCap === undefined ? deps.budgetFor(traceId) : new TraceBudget({ maxTokens: Math.max(1, input.tokenCap), maxRounds: 500, maxMs: 6 * 3600_000 }), ...(isReasoningEffort(session.effort) ? { reasoning: session.effort } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.userWords === undefined ? {} : { userWords: input.userWords }), ...(input.canAsk ? { canAsk: true } : {}) });
     let pending = true;
     let step = await run.next();
     while (!step.done) {

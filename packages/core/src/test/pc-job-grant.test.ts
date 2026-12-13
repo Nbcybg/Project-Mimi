@@ -12,7 +12,7 @@ import { WebSocketServer } from 'ws';
 
 /** A core's end of the socket with a real PC agent on the other, and a screen that answers as `say` says. */
 async function rig(say: (request: ConsentRequest) => boolean = () => true, options: { shell?: boolean } = {}) {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'job-grant-')));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'job-grant-')));
   const allowed = path.join(base, 'allowed');
   const project = path.join(allowed, 'project');
   const neighbour = path.join(allowed, 'neighbour');

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { ClientMessage, ServerMessage } from '@mimi/shared';
@@ -137,7 +138,7 @@ test('a code session is refused outside the allowed folders, for a missing or no
 });
 
 test('the folder check follows project roots and does not follow a link out of the allowed folders', async () => {
-  const base = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TEMP ?? '/tmp'), 'code-folder-'));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'code-folder-')));
   try {
     const allowed = path.join(base, 'allowed');
     const other = path.join(base, 'other');

@@ -14,7 +14,7 @@ type Answer = boolean | 'remember';
 
 /** A core's end of the socket with a real PC agent that may remember, and a screen that answers as `answer` says. */
 async function rig(options: { storeInside?: boolean } = {}) {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-remember-')));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-remember-')));
   const allowed = path.join(base, 'allowed');
   const project = path.join(allowed, 'project');
   const other = path.join(allowed, 'other');
@@ -209,7 +209,7 @@ test('the tick travels back from the desktop app on its answer line', async () =
 });
 
 test('the agent the app starts lists what is remembered and forgets on the app\'s word', async () => {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-forget-')));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-forget-')));
   const store = path.join(base, 'app', 'pc-allowed.json');
   fs.mkdirSync(path.dirname(store), { recursive: true });
   const entry = (id: string) => ({ id, server: 'ws://127.0.0.1:9/ws', kind: 'file', target: path.join(base, 'allowed', `${id}.md`) });

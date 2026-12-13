@@ -53,8 +53,10 @@
   term.attachCustomKeyEventHandler((event) => {
     if (!event.ctrlKey || event.altKey) return true;
     // Returning false leaves the key to the page, so the browser's own paste / copy events run.
-    if (event.code === 'KeyV') return false;
-    if (event.code === 'KeyC' && (event.shiftKey || term.hasSelection())) return false;
+    // keyCode as well as code: a key sent by a program (a clipboard manager, automation) has no scan code, so its
+    // code is empty, and on a Thai layout ^V would then reach the shell as the letter on that key.
+    if (event.code === 'KeyV' || event.keyCode === 86) return false;
+    if ((event.code === 'KeyC' || event.keyCode === 67) && (event.shiftKey || term.hasSelection())) return false;
     return true;
   });
   term.onData((data) => post({ type: 'input', data }));

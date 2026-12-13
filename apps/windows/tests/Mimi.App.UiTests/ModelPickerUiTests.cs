@@ -134,15 +134,20 @@ public sealed partial class SignInChatMusicTests
             SignIn(window);
             ById(window, "MoreButton").AsButton().Invoke();
             var hubItem = Retry(() =>
-                window.FindFirstDescendant(cf => cf.ByName("ศูนย์กลาง").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.MenuItem)))
+                window.FindFirstDescendant(cf => cf.ByName("ของกลาง").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.MenuItem)))
                 ?? window.FindFirstDescendant(cf => cf.ByName("Shared hub").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.MenuItem)))
                 ?? app!.GetAllTopLevelWindows(automation).Select(top => top.FindFirstDescendant(cf => cf.ByName("Shared hub").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.MenuItem)))).FirstOrDefault(found => found is not null), "the Hub menu item", 30)!;
             hubItem.Patterns.Invoke.Pattern.Invoke();
             Press(ById(window, "hubcard-models"));
             Press(ById(window, "section-model-usage"));
+            // Rows below the fold count too: cards waiting for permission (a core used before has some) push
+            // the list down, and Press works on a row that would need scrolling to.
+            AutomationElement[] UsageRows() => window.FindAllDescendants()
+                .Where(element => (element.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("model-usage-row-", StringComparison.Ordinal))
+                .ToArray();
             try
             {
-                Retry(() => WithPrefix(window, "model-usage-row-").Length > 0 ? window : null, "usage rows on the Hub models page", 6);
+                Retry(() => UsageRows().Length > 0 ? window : null, "usage rows on the Hub models page", 10);
             }
             catch (TimeoutException problem)
             {
@@ -162,7 +167,7 @@ public sealed partial class SignInChatMusicTests
             Shot(window, "hub-models");
 
             // A row opens the detail popup; its headers table switches orientation.
-            Press(WithPrefix(window, "model-usage-row-")[0]);
+            Press(UsageRows()[0]);
             var horizontal = Retry(() => window.FindFirstDescendant(cf => cf.ByAutomationId("usage-headers-horizontal")), "the detail popup", 30)!;
             // The detail lists reasoning tokens once (Tokens section), never duplicated into Model.
             var reasoningLabels = window.FindAllDescendants(cf => cf.ByControlType(ControlType.Text))

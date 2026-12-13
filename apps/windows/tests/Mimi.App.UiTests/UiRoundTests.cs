@@ -141,7 +141,8 @@ public sealed partial class SignInChatMusicTests
             Keyboard.Press(VirtualKeyShort.RETURN);
             Thread.Sleep(1200);
             SetClipboard("sentinel-not-copied");
-            var rect = input.BoundingRectangle;
+            // From the terminal's own corner: "Terminal input" is xterm's hidden box, which sits at the cursor.
+            var rect = ById(workspace, "WorkspaceTerminal").BoundingRectangle;
             DragMouse(new System.Drawing.Point(rect.X + 14, rect.Y + 12), new System.Drawing.Point(rect.X + 340, rect.Y + 130));
             Thread.Sleep(250);
             Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_C);
@@ -149,6 +150,21 @@ public sealed partial class SignInChatMusicTests
             Assert.Contains("COPY-ME-456", GetClipboard());
             ScreenShot(workspace, "ws-terminal-copy");
             workspace.Close();
+        }
+        catch (Exception)
+        {
+            var dir = Environment.GetEnvironmentVariable("MIMI_UI_TEST_SHOTS") is { Length: > 0 } shots ? shots : Path.GetTempPath();
+            try
+            {
+                foreach (var (top, index) in app!.GetAllTopLevelWindows(automation).Select((top, index) => (top, index)))
+                {
+                    WindowShot.Save(top, Path.Combine(dir, $"mimi-ui-terminal-failure-{index}.png"));
+                }
+            }
+            catch (Exception)
+            {
+            }
+            throw;
         }
         finally
         {
@@ -347,13 +363,13 @@ public sealed partial class SignInChatMusicTests
             }, "the node moved by the drag", 15);
             Shot(window, "workflow-node-dragged");
 
-            // Wheel over the canvas zooms: the same card gets wider on screen.
-            var canvas = ById(window, "WorkflowCanvas");
-            var canvasRect = canvas.BoundingRectangle;
+            // Wheel over the canvas zooms: the same card gets wider on screen. The pointer is on the card, so
+            // the zoom keeps it in view (a card pushed off the canvas reports a clipped, smaller rectangle).
+            var canvasRect = ById(window, "WorkflowCanvas").BoundingRectangle;
             var stray = Node().BoundingRectangle;
-            MoveInput(canvasRect.X + canvasRect.Width / 2, canvasRect.Y + canvasRect.Height / 2);
+            MoveInput(Centre(Node()).X, Centre(Node()).Y);
             Thread.Sleep(200);
-            for (var i = 0; i < 4; i++) Wheel(3);
+            for (var i = 0; i < 3; i++) Wheel(1);
             Thread.Sleep(700);
             var zoomed = Node().BoundingRectangle;
             Assert.True(zoomed.Width > stray.Width * 1.25, $"the wheel zoomed the canvas (card {stray.Width}px -> {zoomed.Width}px)");
@@ -454,11 +470,8 @@ public sealed partial class SignInChatMusicTests
             Assert.Null(anyTextOnly);
             Shot(window, "vision-picker");
             // Searching the filtered list for a filtered-out model says so instead of offering it.
-            var search = app!.GetAllTopLevelWindows(automation).Append(window)
-                .Select(top => top.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).FirstOrDefault(box => box.IsOffscreen == false))
-                .FirstOrDefault(box => box is not null);
-            Assert.NotNull(search);
-            search!.AsTextBox().Text = "painter";
+            // The picker's own search box: the agent form under it has text boxes too.
+            FindEverywhere(window, "FormModelSearch", 10).AsTextBox().Text = "painter";
             Retry(() => (FindTextEverywhere(window, "ไม่พบโมเดลที่ตรงกับคำค้นหา") ?? FindTextEverywhere(window, "No models match your search.")) is not null ? window : null, "no match in the filtered list", 15);
             Keyboard.Press(VirtualKeyShort.ESCAPE);
         }

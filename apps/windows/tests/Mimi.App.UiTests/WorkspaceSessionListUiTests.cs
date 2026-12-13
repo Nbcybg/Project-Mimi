@@ -131,6 +131,24 @@ public sealed partial class SignInChatMusicTests
             ScreenShot(workspace, "ws-session-rail");
             workspace.Close();
         }
+        catch (Exception)
+        {
+            var dir = Environment.GetEnvironmentVariable("MIMI_UI_TEST_SHOTS") is { Length: > 0 } shots ? shots : Path.GetTempPath();
+            try
+            {
+                foreach (var (top, index) in app!.GetAllTopLevelWindows(automation).Select((top, index) => (top, index)))
+                {
+                    WindowShot.Save(top, Path.Combine(dir, $"mimi-ui-list-failure-{index}.png"));
+                    File.WriteAllLines(Path.Combine(dir, $"mimi-ui-list-failure-{index}.txt"),
+                        top.FindAllDescendants().Select(element => $"{element.Properties.ControlType.ValueOrDefault} id={element.Properties.AutomationId.ValueOrDefault} name={element.Properties.Name.ValueOrDefault} offscreen={element.Properties.IsOffscreen.ValueOrDefault} rect={element.Properties.BoundingRectangle.ValueOrDefault}")
+                            .Prepend($"window rect={top.BoundingRectangle}"));
+                }
+            }
+            catch (Exception)
+            {
+            }
+            throw;
+        }
         finally
         {
             try

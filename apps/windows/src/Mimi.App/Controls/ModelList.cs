@@ -75,6 +75,8 @@ internal sealed class ModelList
         this.options = options;
         this.width = width;
         search.PlaceholderText = Loc.T("workspace.model_search");
+        AutomationProperties.SetAutomationId(search, $"{options.Prefix}ModelSearch");
+        AutomationProperties.SetName(search, search.PlaceholderText);
         search.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         search.TextChanged += (_, _) => Fill();
         list.ItemTemplate = new RowFactory(item => item switch

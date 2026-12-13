@@ -18,7 +18,11 @@
 - [x] `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → 0 error / 0 warning (รันซ้ำ 2026-12-14 บน branch `fix/windows-ui-round` หลังแก้ warning CS0252 ใน `ChatView.Composer.cs` ที่รอบ UI ทิ้งไว้ 2 ตัว; รอบก่อน 2026-12-13)
 - [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **694/694 ผ่าน** (2026-12-14; 680 เดิม + slash/capability/model-picker จากรอบ UI + FileDrop 3 ตัวรอบนี้; รอบ 680/680 เมื่อ 2026-12-13)
 - [x] `MIMI_SLOW_TEST=1` → **680/680 ผ่าน** (2026-12-13)
-- [ ] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → **ยังยืนยันไม่ได้ในรอบ 2026-12-13**: รันเต็มชุด (ตั้ง test core + mock LLM ตาม README) ได้ **22 เทสต์ · ผ่าน 9 · ล้ม 10 · ข้าม 3** และรันซ้ำเฉพาะ 10 ตัวที่ล้มได้ **0/10** (อาการ: `not found: Composer`/`RailButton`, `NoClickablePointException`, "the Workspace must be in front for key presses" — ภาพหน้าจอที่ `%TEMP%\mimi-ui-shots\`)
+- [x] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → **ผ่าน 2 รอบติด** (2026-12-14, `main` `e3c9c70` + การแก้รอบนี้ที่ยังไม่ commit ตอนติ๊ก): แต่ละรอบ = ชุดเต็ม **26/26** (`MIMI_UI_TEST_MODEL_DATA=1`, FirstRun ข้ามในคำสั่งนี้) + FirstRun **1/1** แยกคำสั่งบน core ที่ยังไม่มี API key · core ทดสอบสร้างใหม่ที่ `P:\tools\mimi-uitest` (โมเดลจำลอง 302 ตัว, skill `alpha-note`/`beta-toolkit`), แชต 1 ครั้งก่อนเพื่อให้มีประวัติ usage, ไม่มี `MIMI_CONFIG`
+  - แก้ในแอป (พบจากเทสต์): (1) terminal เช็กแค่ `event.code` — ปุ่ม Ctrl+V/C ที่โปรแกรมส่งมา (ไม่มี scan code) บนแป้นไทยกลายเป็นตัว "อ" เข้าเชลล์ → เช็ก `keyCode` เพิ่ม (`terminal.html`) (2) คิวของ Workspace ถูกสร้างใหม่ทุก frame ทำให้ UI Automation เห็นแถวเป็นขนาด 0×0 → สร้างใหม่เฉพาะตอนคิวเปลี่ยน (ก่อนแก้ล้ม 2/2 ตอนรันเดี่ยว, หลังแก้ผ่าน 8/8) (3) ช่องค้นหาโมเดลมี automation id/ชื่อแล้ว
+  - แก้ในเทสต์: ชื่อเมนู Hub ("ของกลาง"), หา `mock-chat` ผ่านช่องค้นหา, ซูม workflow โดยวางเมาส์บนการ์ด, ลากเลือกใน terminal จากกรอบ terminal, นับแถว usage ที่อยู่ใต้ขอบจอ
+  - **ยังค้าง:** บน core ที่ใช้ซ้ำหลายรอบ (session รออนุญาตค้างราว 90 ตัว) `Opening_an_agent_form…` (element หายก่อน Invoke) และ `The_session_list…` (คลิกขวาแล้วเมนูไม่ขึ้น) ล้มเป็นช่วง ๆ; รันคู่กันอีกครั้งผ่าน ยังไม่รู้ต้นเหตุ ต้องใช้ core ใหม่ทุกครั้งตาม README
+  - (ประวัติ) รอบ 2026-12-13: รันเต็มชุด (ตั้ง test core + mock LLM ตาม README) ได้ **22 เทสต์ · ผ่าน 9 · ล้ม 10 · ข้าม 3** และรันซ้ำเฉพาะ 10 ตัวที่ล้มได้ **0/10** (อาการ: `not found: Composer`/`RailButton`, `NoClickablePointException`, "the Workspace must be in front for key presses" — ภาพหน้าจอที่ `%TEMP%\mimi-ui-shots\`)
   - เทียบรอบ 2026-12-12 (ก่อน `42d2e9c`): ผ่าน 17 · ล้ม 2 · ข้าม 3 และตัวที่ล้มรันแยกชุดผ่านหมด — รอบนี้พิสูจน์ไม่ได้ว่าเป็น regression จากรอบ UI (`42d2e9c`: breathing/page-enter animations, ChatListNav) หรือสภาพแวดล้อม (foreground ถูกแย่งระหว่างรันยาว 12 นาที) เพราะรันซ้ำแยกชุดก็ยังล้ม ต้องรันใหม่บนเดสก์ท็อปว่าง ๆ ก่อนตัดสิน
   - ข้าม 3 (เท่าเดิม): FirstRun (ต้อง `MIMI_UI_TEST_FIRST_RUN=1`), model picker + hub models (ต้อง `MIMI_UI_TEST_MODEL_DATA=1`); ไม่ตั้ง `MIMI_UI_TEST_CORE`/`MIMI_UI_TEST_TOKEN` = ข้ามหมด 22
   - รอบ `fix/windows-ui-round` (2026-12-14, core ทดสอบพอร์ต 8791 + `mock-llm.cjs` 9911, ถอด env `MIMI_CONFIG` ออก, seeded 305 โมเดล): **รันเดี่ยวผ่าน 2 ตัว** — extensions menu เดิม **1/1** และ Workspace model picker (groups + effort menu) **1/1** (`--filter` ทีละตัว, ภาพที่ `%TEMP%\opencode\mimi-ui-shots-uiround\`); **ชุดเต็มยังไม่ได้รันรอบนี้** และเทสต์ใหม่ 5 ตัวใน `UiRoundTests.cs` (terminal Ctrl+C/V, wide tools/slash, extensions-used, workflow drag/wheel, model picker ยาว+capability) **คอมไพล์ผ่านแต่ยังรันไม่จบ** — กลางรอบหน้าต่างหน้าสุดกลายเป็นเกมเต็มจอ (`BlackDesert64`) จึงหยุดงาน GUI ตามกติกาห้ามแย่ง focus (ดูบันทึกท้าย §4)
@@ -58,7 +62,7 @@
 - [ ] รีแอ็กชันบนเครื่องจริง
 - [ ] ค้นหาข้อความหน้าเก่า (>10 หน้า ต้องบอกหาไม่เจอ ไม่ค้าง)
 - [ ] การ์ดขออนุญาต (เงื่อนไขก่อนหน้าเสร็จแล้ว: `mock-llm.cjs` มี tool call `write_file` — เหลือรัน QA จริงบนเครื่อง)
-- [ ] FlaUI ครบชุด (รัน 2026-12-13 ตาม §1: 9 ผ่าน · 10 ล้ม · 3 ข้าม และรันซ้ำตัวที่ล้มยังไม่ผ่าน — ยังติ๊กไม่ได้จนกว่าจะรันผ่านบนเดสก์ท็อปว่าง)
+- [x] FlaUI ครบชุด — ผ่าน 2 รอบติด 2026-12-14 (รายละเอียดและข้อค้างใน §1)
 
 ### รอบ UI 2026-12-13 (`fix/windows-ui-round`) — ตรวจ 2026-12-14 กับ core ทดสอบ + mock LLM
 

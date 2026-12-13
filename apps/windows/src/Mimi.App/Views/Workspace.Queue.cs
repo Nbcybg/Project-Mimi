@@ -63,10 +63,18 @@ internal sealed partial class Workspace
 
     // ---------- the queue ----------
 
+    /// <summary>What the queue box was last built from.</summary>
+    private string? paintedQueue;
+
     private void PaintQueue()
     {
-        queueBox.Children.Clear();
         var items = code?.Timeline is null ? [] : code.Queue;
+        // Built again only when the queue changes: every frame of the session repaints the page, and rows that
+        // are replaced each time leave UI Automation (a screen reader) holding removed ones, sized 0 by 0.
+        var shown = string.Join('\u001f', items.Select(item => $"{item.Id}\u001e{item.Paused}\u001e{item.Text}").Prepend(Theme.Current));
+        if (shown == paintedQueue) return;
+        paintedQueue = shown;
+        queueBox.Children.Clear();
         queueBox.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (items.Count == 0) return;
         var paused = items.Any(item => item.Paused);

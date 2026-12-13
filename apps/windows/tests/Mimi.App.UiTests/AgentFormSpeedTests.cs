@@ -25,7 +25,19 @@ public sealed partial class SignInChatMusicTests
             var agentRow = Retry(() => window.FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
                 .FirstOrDefault(button => (button.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("agents-row-", StringComparison.Ordinal)), "an agent row", 30);
             var clock = Stopwatch.StartNew();
-            agentRow.AsButton().Invoke();
+            try
+            {
+                agentRow.AsButton().Invoke();
+            }
+            catch (Exception)
+            {
+                var dir = Environment.GetEnvironmentVariable("MIMI_UI_TEST_SHOTS") is { Length: > 0 } shots ? shots : Path.GetTempPath();
+                Shot(window, "agentform-failure");
+                File.WriteAllLines(Path.Combine(dir, "mimi-ui-agentform-failure.txt"),
+                    window.FindAllDescendants().Select(element => $"{element.Properties.ControlType.ValueOrDefault} id={element.Properties.AutomationId.ValueOrDefault} name={element.Properties.Name.ValueOrDefault} offscreen={element.Properties.IsOffscreen.ValueOrDefault} rect={element.Properties.BoundingRectangle.ValueOrDefault}")
+                        .Prepend($"round {round}"));
+                throw;
+            }
             Retry(() => TextContaining(window, "เครื่องมือ / Quick Work"), "the agent's tools", 60);
             times.Add(clock.ElapsedMilliseconds);
             ById(window, "BackButton", 10).AsButton().Invoke();

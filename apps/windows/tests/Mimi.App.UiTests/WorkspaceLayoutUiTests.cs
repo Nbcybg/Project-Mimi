@@ -295,6 +295,8 @@ public sealed partial class SignInChatMusicTests
 
         // model: a search box and the models the core offers
         Press(ById(workspace, "WorkspaceModel"));
+        // Searched for: the list only builds the rows on screen, and a core may hold hundreds of models.
+        Retry(() => app_find(workspace, "WorkspaceModelSearch"), "the picker's search box").AsTextBox().Text = "mock-chat";
         var mock = Retry(() => app_find(workspace, "WorkspaceModel-mock/mock-chat"), "the mock model in the picker");
         Shot(workspace, "ws-model");
         ScreenShot(workspace, "ws-model-screen");

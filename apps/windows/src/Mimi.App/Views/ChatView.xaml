@@ -203,11 +203,7 @@
                         <ProgressBar x:Name="ContextMeter" Width="56" Height="4" MinHeight="4" VerticalAlignment="Center" Maximum="100" Visibility="Collapsed" />
                         <TextBlock x:Name="ContextPct" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind ViewModel.ContextLabel, Mode=OneWay}" />
                         <Button x:Name="ModelButton" Style="{StaticResource MimiGhostButton}" Padding="6,0" MinHeight="0" FontSize="10.5" Visibility="Collapsed"
-                                AutomationProperties.AutomationId="ModelButton" tr:Tr.Tip="chat.model_for_this_chat">
-                            <Button.Flyout>
-                                <MenuFlyout x:Name="ModelMenu" Opening="OnModelMenuOpening" />
-                            </Button.Flyout>
-                        </Button>
+                                AutomationProperties.AutomationId="ModelButton" tr:Tr.Tip="chat.model_for_this_chat" />
                     </StackPanel>
                 </StackPanel>
                 <!-- Icon-only, like the sessions and menu buttons beside them: words here took a different width

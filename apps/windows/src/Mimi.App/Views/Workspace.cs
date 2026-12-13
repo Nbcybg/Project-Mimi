@@ -46,6 +46,7 @@ internal sealed partial class Workspace : Window
     private readonly TextBlock fileName = new() { Text = Loc.T("workspace.the_opened_file_appears_here"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBox editor = new() { FlowDirection = FlowDirection.LeftToRight, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsSpellCheckEnabled = false, Visibility = Visibility.Collapsed };
     private readonly TextBlock saved = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+    private FrameworkElement[] fileActions = [];
     private readonly TextBox url = new() { FlowDirection = FlowDirection.LeftToRight, PlaceholderText = Loc.T("workspace.type_a_url_or_search_words"), IsSpellCheckEnabled = false };
     private readonly Grid browserView = new();
     private readonly TextBlock externalStatus = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
@@ -268,7 +269,10 @@ internal sealed partial class Workspace : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(fileName);
-        var actions = Ui.Row(4, saved, Ui.Button(Loc.T("common.save"), () => _ = SaveFile(), "pri", "WorkspaceSave", Loc.T("workspace.save_ctrl_s")), Ui.Button("×", CloseFile, "ghost", tip: Loc.T("workspace.close_file")), FileMenuButton());
+        // Saving and closing are offered once there is a file to save or close.
+        fileActions = [Ui.Button(Loc.T("common.save"), () => _ = SaveFile(), "pri", "WorkspaceSave", Loc.T("workspace.save_ctrl_s")), Ui.Button("×", CloseFile, "ghost", tip: Loc.T("workspace.close_file"))];
+        foreach (var action in fileActions) action.Visibility = Visibility.Collapsed;
+        var actions = Ui.Row(4, saved, fileActions[0], fileActions[1], FileMenuButton());
         Grid.SetColumn(actions, 1);
         head.Children.Add(actions);
         var preview = new Grid();
@@ -387,6 +391,7 @@ internal sealed partial class Workspace : Window
             crlf = content.Contains("\r\n");
             editor.Text = content;
             editor.Visibility = Visibility.Visible;
+            foreach (var action in fileActions) action.Visibility = Visibility.Visible;
             saved.Text = "";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -418,6 +423,7 @@ internal sealed partial class Workspace : Window
         openFile = null;
         editor.Text = "";
         editor.Visibility = Visibility.Collapsed;
+        foreach (var action in fileActions) action.Visibility = Visibility.Collapsed;
         fileName.Text = Loc.T("workspace.the_opened_file_appears_here");
         saved.Text = "";
     }

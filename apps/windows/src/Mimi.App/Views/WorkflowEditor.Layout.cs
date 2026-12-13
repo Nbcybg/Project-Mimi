@@ -111,8 +111,8 @@ internal sealed partial class WorkflowEditor
         toolRow.Children.Add(more);
 
         zoomRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        zoomRow.Children.Add(Round("\uE738", "ZoomOut", "−", "−", () => scroller.ChangeView(null, null, scroller.ZoomFactor / 1.2f), 36));
-        zoomRow.Children.Add(Round("\uE710", "ZoomIn", "+", "+", () => scroller.ChangeView(null, null, scroller.ZoomFactor * 1.2f), 36));
+        zoomRow.Children.Add(Round("\uE738", "ZoomOut", "−", "−", () => CanvasPan.Zoom(scroller, 1 / 1.2), 36));
+        zoomRow.Children.Add(Round("\uE710", "ZoomIn", "+", "+", () => CanvasPan.Zoom(scroller, 1.2), 36));
 
         addMenu = new MenuFlyout();
         addMenu.Opening += (_, _) => FillAddMenu(addMenu);
@@ -593,7 +593,9 @@ internal sealed partial class WorkflowEditor
         if (dotted == (width, height)) return;
         dotted = (width, height);
         var lines = new GeometryGroup();
-        for (var y = 11.0; y < height; y += 22) lines.Children.Add(new LineGeometry { StartPoint = new Point(10, y), EndPoint = new Point(width, y) });
+        // Over the gutter too, on the same 22-unit grid.
+        var spill = 22 * Math.Floor(Gutter / 22);
+        for (var y = 11.0 - spill; y < height + Gutter; y += 22) lines.Children.Add(new LineGeometry { StartPoint = new Point(10 - spill, y), EndPoint = new Point(width + Gutter, y) });
         dots.Data = lines;
     }
 
@@ -604,7 +606,9 @@ internal sealed partial class WorkflowEditor
         fitPending = false;
         // Room for the "+" after the last node, and for the tools tab on the right edge of an upright window.
         var zoom = (float)Math.Clamp(scroller.ActualWidth / (Extent().Width + (wide ? 60 : 80)), 0.6, 1);
-        scroller.ChangeView(0, 0, zoom, disableAnimation: true);
+        // The viewer may not have measured the new extent yet; a second pass lands it.
+        ViewFrom(zoom, animate: false);
+        DispatcherQueue.TryEnqueue(() => ViewFrom(zoom, animate: false));
     }
 
     /// <summary>
@@ -617,8 +621,8 @@ internal sealed partial class WorkflowEditor
         var zoom = scroller.ZoomFactor;
         // The nearest offset that shows the whole card; the one it has when the card is in view already.
         double Near(double offset, double view, double start, double size) =>
-            start * zoom - 12 < offset ? Math.Max(0, start * zoom - 12)
-            : (start + size) * zoom + 40 > offset + view ? (start + size) * zoom + 40 - view
+            (start + Gutter) * zoom - 12 < offset ? Math.Max(0, (start + Gutter) * zoom - 12)
+            : (start + Gutter + size) * zoom + 40 > offset + view ? (start + Gutter + size) * zoom + 40 - view
             : offset;
         scroller.ChangeView(Near(scroller.HorizontalOffset, scroller.ActualWidth, x, CardWidth), Near(scroller.VerticalOffset, scroller.ActualHeight, y, 112), null);
     });

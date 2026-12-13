@@ -44,7 +44,7 @@ public sealed partial class SignInChatMusicTests
             SignIn(window);
 
             // Settings: a favourite model with what it is good for, saved to the core.
-            ById(window, "SettingsButton").AsButton().Invoke();
+            ById(window, "nav-settings").AsButton().Invoke();
             Press(ById(window, "setcard-defaults"));
             var add = ById(window, "CodingAdd", 30);
             add.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
@@ -52,10 +52,8 @@ public sealed partial class SignInChatMusicTests
             Thread.Sleep(1000);
             while (window.FindFirstDescendant(cf => cf.ByAutomationId("CodingRemove")) is { } old) Press(old);
             Press(ById(window, "CodingAdd"));
-            var model = ById(window, "CodingModel").AsComboBox();
-            model.Expand();
-            Retry(() => model.Items.FirstOrDefault(), "a model to choose").Select();
-            model.Collapse();
+            Press(ById(window, "CodingModel"));
+            Press(Retry(() => window.FindAllDescendants().FirstOrDefault(element => (element.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("CodingModel-", StringComparison.Ordinal)), "a model to choose", 10));
             Type(window.FindAllDescendants(cf => cf.ByAutomationId("CodingNote")).Last(), "ถูก ใช้เขียนโค้ดเยอะ ๆ");
             // This card's own line: other cards of the page say "saved" too.
             void Saved(int rows) => Retry(() =>

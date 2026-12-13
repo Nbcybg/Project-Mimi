@@ -71,6 +71,10 @@ internal static class ControlTheme
         ("Line", ["ButtonBorderBrush", "ButtonBorderBrushPressed", "TextControlBorderBrush", "ComboBoxBorderBrush", "ToggleButtonBorderBrush"]),
         ("LineStrong", ["ButtonBorderBrushPointerOver", "TextControlBorderBrushPointerOver", "ComboBoxBorderBrushPointerOver"]),
         ("Accent", ["TextControlBorderBrushFocused"]),
+        // Dialogs, pop-ups and folding boxes: in the theme's colours too, not Fluent's neutral grey.
+        ("Panel", ["ContentDialogTopOverlay", "MenuFlyoutPresenterBackground", "FlyoutPresenterBackground", "ComboBoxDropDownBackground", "ExpanderHeaderBackground", "ExpanderContentBackground"]),
+        ("Bg", ["ContentDialogBackground"]),
+        ("Line", ["ContentDialogBorderBrush", "ContentDialogSeparatorBorderBrush", "MenuFlyoutPresenterBorderBrush", "FlyoutBorderThemeBrush", "ExpanderHeaderBorderBrush", "ExpanderContentBorderBrush", "ComboBoxDropDownBorderBrush"]),
         ("Ink", ["ButtonForeground", "ButtonForegroundPointerOver", "ButtonForegroundPressed"]),
         ("Strong", ["ToggleButtonBackgroundChecked", "ToggleButtonBackgroundCheckedPointerOver", "ToggleButtonBackgroundCheckedPressed"]),
         ("StrongInk", ["ToggleButtonForegroundChecked", "ToggleButtonForegroundCheckedPointerOver", "ToggleButtonForegroundCheckedPressed"]),

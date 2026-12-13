@@ -38,6 +38,9 @@ internal sealed partial class WorkflowEditor : UserControl
     private readonly Canvas nodeLayer = new();
     private readonly Canvas noteLayer = new();
     private readonly ScrollViewer scroller;
+    /// <summary>Room around the drawing, so it can be dragged past its own edges (zoomed with it).</summary>
+    private const double Gutter = 600;
+    private readonly Border surface = new() { Padding = new Thickness(Gutter), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly ContentControl panel = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly TextBlock heading = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock status = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
@@ -80,7 +83,7 @@ internal sealed partial class WorkflowEditor : UserControl
         scroller = new ScrollViewer
         {
             FlowDirection = FlowDirection.LeftToRight,
-            Content = canvas,
+            Content = surface,
             ZoomMode = ZoomMode.Enabled,
             MinZoomFactor = 0.3f,
             MaxZoomFactor = 2f,
@@ -92,9 +95,11 @@ internal sealed partial class WorkflowEditor : UserControl
         AutomationProperties.SetAutomationId(scroller, "WorkflowCanvas");
         canvas.PointerMoved += OnCanvasMoved;
         canvas.PointerReleased += OnCanvasReleased;
-        canvas.Tapped += (_, e) =>
+        surface.Child = canvas;
+        CanvasPan.Attach(scroller, surface, source => ReferenceEquals(source, canvas) || ReferenceEquals(source, surface));
+        surface.Tapped += (_, e) =>
         {
-            if (!ReferenceEquals(e.OriginalSource, canvas)) return;
+            if (!ReferenceEquals(e.OriginalSource, canvas) && !ReferenceEquals(e.OriginalSource, surface)) return;
             settingsOpen = false;
             libraryOpen = false;
             Select(null);
@@ -177,7 +182,7 @@ internal sealed partial class WorkflowEditor : UserControl
         FillLibrary();
         Redraw();
         ShowPanel();
-        scroller.ChangeView(0, 0, 1f, disableAnimation: true);
+        ViewFrom(1f, animate: false);
         fitPending = true;
         DispatcherQueue.TryEnqueue(ApplyFit);
     }
@@ -369,6 +374,8 @@ internal sealed partial class WorkflowEditor : UserControl
             var output = key;
             dot.PointerPressed += (_, e) =>
             {
+                // The middle button pans the canvas, also when it starts on a dot.
+                if (e.GetCurrentPoint(canvas).Properties.IsMiddleButtonPressed) return;
                 e.Handled = true;
                 linking = (id, output);
                 rubber = new Path { Stroke = Theme.Brush("Accent"), StrokeThickness = 2, StrokeDashArray = [4, 3] };
@@ -400,7 +407,9 @@ internal sealed partial class WorkflowEditor : UserControl
         };
         card.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(canvas).Properties.IsRightButtonPressed) return;
+            // The middle button pans the canvas, the right one opens the menu.
+            var pressed = e.GetCurrentPoint(canvas).Properties;
+            if (pressed.IsRightButtonPressed || pressed.IsMiddleButtonPressed) return;
             dragging = id;
             dragStart = e.GetCurrentPoint(canvas).Position;
             dragOrigin = WorkflowDraft.Position(node) ?? (0, 0);
@@ -944,7 +953,7 @@ internal sealed partial class WorkflowEditor : UserControl
         if (draft is null) return;
         // In the middle of what is on screen.
         var zoom = Math.Max(0.1, scroller.ZoomFactor);
-        var note = draft.AddNote((scroller.HorizontalOffset + scroller.ActualWidth / 2) / zoom, (scroller.VerticalOffset + scroller.ActualHeight / 2) / zoom);
+        var note = draft.AddNote(Math.Max(0, (scroller.HorizontalOffset + scroller.ActualWidth / 2) / zoom - Gutter), Math.Max(0, (scroller.VerticalOffset + scroller.ActualHeight / 2) / zoom - Gutter));
         Dirty();
         Redraw();
         if (noteLayer.Children.OfType<Border>().LastOrDefault()?.Child is Grid { Children: [_, TextBox text, ..] }) text.Focus(FocusState.Programmatic);
@@ -1043,6 +1052,7 @@ internal sealed partial class WorkflowEditor : UserControl
             void Begin(UIElement handle, string kind, PointerRoutedEventArgs e)
             {
                 if (e.OriginalSource is DependencyObject source && (IsWithin(source, color) || IsWithin(source, remove))) return;
+                if (e.GetCurrentPoint(canvas).Properties.IsMiddleButtonPressed) return;
                 gesture = kind;
                 start = e.GetCurrentPoint(canvas).Position;
                 var (nx, ny) = NotePlace(note);
@@ -1327,7 +1337,7 @@ internal sealed partial class WorkflowEditor : UserControl
             Fit();
         }));
         menu.Items.Add(Item(Loc.T("flow.fit_to_screen"), Fit));
-        menu.Items.Add(Item(Loc.T("flow.zoom_100"), () => scroller.ChangeView(null, null, 1f)));
+        menu.Items.Add(Item(Loc.T("flow.zoom_100"), () => CanvasPan.Zoom(scroller, 1 / scroller.ZoomFactor)));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Item(Loc.T("flow.delete_this_workflow"), () => _ = Delete()));
         return menu;
@@ -1337,9 +1347,14 @@ internal sealed partial class WorkflowEditor : UserControl
     {
         if (scroller.ActualWidth <= 0) return;
         var extent = Extent();
-        var zoom = (float)Math.Clamp(Math.Min(scroller.ActualWidth / (extent.Width + 40), scroller.ActualHeight / (extent.Height + 40)), 0.3, 1);
-        scroller.ChangeView(0, 0, zoom);
+        // Sideways the same room as on opening: the "+" after the last node and the tools tab both need it.
+        var zoom = (float)Math.Clamp(Math.Min(scroller.ActualWidth / (extent.Width + (wide ? 60 : 80)), scroller.ActualHeight / (extent.Height + 40)), 0.3, 1);
+        ViewFrom(zoom, animate: true);
     }
+
+    /// <summary>The drawing's own top-left corner in the view at this zoom (past the gutter around it).</summary>
+    private void ViewFrom(float zoom, bool animate) =>
+        scroller.ChangeView(Gutter * zoom - 12, Gutter * zoom - 12, zoom, disableAnimation: !animate);
 
     /// <summary>
     /// There is work that leaving would lose: the workflow differs from how it was opened or last saved. Asked by

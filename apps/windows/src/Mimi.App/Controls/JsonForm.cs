@@ -297,221 +297,22 @@ public sealed class JsonForm : StackPanel
         return box;
     }
 
-    /// <summary>
-    /// A model field the way the Workspace picks one, copied from its picker: the same flyout
-    /// (search head, scrolling list, flat presenter), the same provider headings with counts,
-    /// the same indented rows with the guide line, and the same Favorites/Recent sections with
-    /// star toggles. Only its Presets section and the per-row effort cell are left out: a form
-    /// picks a model, not a preset or a session effort.
-    /// </summary>
+    /// <summary>A model field: the shared model list (Controls/ModelList.cs); presets only where a preset's name is a valid value.</summary>
     private FrameworkElement ModelChoice(FieldSpec field)
     {
-        var models = lookups.PickerModels();
-        if (models.Count == 0) return Choice(field);
-        var current = Show(Get(field.Path));
-        var tile = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
-        var name = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-        var provider = new TextBlock { FontSize = 12, Foreground = Brush("MimiMutedBrush"), VerticalAlignment = VerticalAlignment.Center };
-        var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        face.Children.Add(tile);
-        face.Children.Add(name);
-        face.Children.Add(provider);
-        face.Children.Add(new TextBlock { Text = "▾", FontSize = 11, Foreground = Brush("MimiMutedBrush"), VerticalAlignment = VerticalAlignment.Center });
-        var button = new Button { Content = face, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6) };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, field.Label);
-
-        // The Workspace picker's flyout, copied: search head with a rule under it, a scrolling
-        // list with its own padding, a themed presenter with 12px corners and no inner padding.
-        var search = new TextBox
+        if (lookups.PickerModels().Count == 0) return Choice(field);
+        return ModelList.Field(new ModelListOptions
         {
-            PlaceholderText = Loc.T("workspace.model_search"), FontSize = 13, BorderThickness = new Thickness(0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Foreground = Theme.Brush("Ink"),
-        };
-        var list = new StackPanel();
-        var collapsed = new HashSet<string>();
-        var app = Application.Current as App;
-        var layout = app?.Config.WorkspaceLayout;
-        var head = new Border { Child = search, Padding = new Thickness(6, 2, 6, 2), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
-        var scroll = new ScrollViewer { Content = list, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(6) };
-        var presenter = new Style(typeof(FlyoutPresenter));
-        presenter.Setters.Add(new Setter(Control.BackgroundProperty, Theme.Brush("Panel")));
-        presenter.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.Brush("Line")));
-        presenter.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
-        presenter.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(12)));
-        presenter.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 700.0));
-        var flyout = new Flyout
-        {
-            // MinWidth, not Width: in the narrow main window an explicit Width is clamped to the
-            // window while the popup may overflow it (the Workspace flyout is 640 wide too).
-            // Right-aligned to the field: the window sits at the screen's right edge, so a
-            // left-aligned 640px popup would be squeezed to the space left of the screen edge.
-            Content = new StackPanel { MinWidth = 640, Children = { head, scroll } },
-            FlyoutPresenterStyle = presenter,
-        };
-        flyout.Opening += (_, _) =>
-        {
-            search.Text = "";
-            Fill();
-        };
-        flyout.Opened += (_, _) => search.Focus(FocusState.Programmatic);
-
-        void Paint()
-        {
-            current = Show(Get(field.Path));
-            var chosen = models.FirstOrDefault(model => string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase));
-            tile.Content = chosen is null ? null : Workspace.BrandTile(ProviderLogos.FamilyForModel(chosen.Ref), chosen.Label, 22, 9.5);
-            name.Text = chosen?.Label ?? (current.Length > 0 ? current : Loc.T("form.empty"));
-            provider.Text = chosen?.ProviderLabel ?? (current.Length > 0 ? Mimi.Core.Desktop.ModelPicker.Provider(current) : "");
-        }
-
-        static string Price(Mimi.Core.Desktop.PickerModel model) =>
-            model.CostInput is { } input
-                ? FormattableString.Invariant($"${input:0.00} · {(model.CostOutput is { } output ? $"${output:0.00}" : "—")}/1M")
-                : Loc.T("workspace.model_price_unknown");
-
-        // A row like the Workspace picker's (ModelRowContent): tile, name, provider (only outside
-        // its own group), type, price, star. The effort cell is the one Workspace column a form
-        // has no use for, and its Presets section is the one section left out.
-        FrameworkElement Row(string reference, string label, string providerLabel, string type, string price, bool priceKnown, double? cacheRead, bool showProvider, bool isCurrent)
-        {
-            var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(8, 6, 8, 6) };
-            double[] widths = showProvider ? [22, 1, 84, 56, 120, 22] : [22, 1, 56, 120, 22];
-            for (var i = 0; i < widths.Length; i++)
-                grid.ColumnDefinitions.Add(widths[i] == 1 ? new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } : new ColumnDefinition { Width = new GridLength(widths[i]) });
-            var col = 0;
-            grid.Children.Add(reference.Length > 0
-                ? Workspace.BrandTile(ProviderLogos.FamilyForModel(reference), label, 22, 9.5)
-                : new Border { Width = 22, Height = 22 });
-            var modelName = new TextBlock { Text = label, FontSize = 12.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Theme.Brush("Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            if (reference.Length > 0) ToolTipService.SetToolTip(modelName, reference);
-            Grid.SetColumn(modelName, col++);
-            grid.Children.Add(modelName);
-            if (showProvider)
+            Lookups = () => lookups,
+            Current = () => Show(Get(field.Path)),
+            Pick = value =>
             {
-                var providerText = new TextBlock { Text = providerLabel, FontSize = 12, Foreground = Theme.Brush("Muted"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-                Grid.SetColumn(providerText, col++);
-                grid.Children.Add(providerText);
-            }
-            var typeText = new TextBlock { Text = type.Length > 0 ? type : reference.Length > 0 ? "—" : "", FontSize = 11, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(typeText, col++);
-            grid.Children.Add(typeText);
-            var priceText = new TextBlock { Text = price, FontSize = 11.5, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = priceKnown ? Theme.Brush("Ink2") : Theme.Brush("Warn"), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            if (priceKnown && cacheRead is { } cache) ToolTipService.SetToolTip(priceText, Loc.T("workspace.cache_read_price", ("price", FormattableString.Invariant($"{cache:0.00}"))));
-            Grid.SetColumn(priceText, col++);
-            grid.Children.Add(priceText);
-            if (reference.Length > 0 && layout is not null)
-            {
-                var isFav = layout.FavoriteModels.Contains(reference, StringComparer.OrdinalIgnoreCase);
-                var star = new Button { Content = isFav ? "★" : "☆", FontSize = 14, Foreground = isFav ? Theme.Brush("Warn") : Theme.Brush("Faint"), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(star, $"FormModelFav-{reference}");
-                star.Click += (_, _) =>
-                {
-                    if (isFav) layout.FavoriteModels.RemoveAll(existing => string.Equals(existing, reference, StringComparison.OrdinalIgnoreCase));
-                    else layout.FavoriteModels.Add(reference);
-                    app?.SaveConfig(later: true);
-                    Fill();
-                };
-                Grid.SetColumn(star, col++);
-                grid.Children.Add(star);
-            }
-            var row = new Button
-            {
-                Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Background = isCurrent ? Theme.Brush("AccentSoft") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0), Padding = new Thickness(0), CornerRadius = new CornerRadius(8),
-            };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, reference.Length > 0 ? reference : label);
-            row.Click += (_, _) =>
-            {
-                Set(field.Path, reference.Length == 0 ? null : JsonValue.Create(reference));
-                if (reference.Length > 0 && layout is not null)
-                {
-                    RecentList.Touch(layout.RecentModels, reference, RecentList.MaxModels);
-                    app?.SaveConfig(later: true);
-                }
-                Paint();
+                Set(field.Path, value.Length == 0 ? null : JsonValue.Create(value));
                 Refresh();
-                flyout.Hide();
-            };
-            return row;
-        }
-
-        // The Workspace picker's provider heading (ProviderHead): the provider's own tile, its
-        // name, and the count with the folded state on the right.
-        FrameworkElement ProviderHead(Mimi.Core.Desktop.ModelPickerGroup group, Action toggle)
-        {
-            var text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
-            text.Children.Add(Workspace.BrandTile(ProviderLogos.ProviderLogo(group.ProviderId), group.Heading, 26, 11.3));
-            text.Children.Add(new TextBlock { Text = group.Heading, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), VerticalAlignment = VerticalAlignment.Center });
-            var count = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
-            count.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            count.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var total = group.TotalCount > 0 ? group.TotalCount : group.Models.Count;
-            var label = new TextBlock { Text = $"{Loc.T("workspace.model_count", ("count", total.ToString(System.Globalization.CultureInfo.InvariantCulture)))} {(group.Collapsed ? "▸" : "▾")}", FontSize = 11.5, Foreground = Theme.Brush("Faint"), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(label, 1);
-            count.Children.Add(label);
-            var grid = new Grid { ColumnSpacing = 8 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.Children.Add(text);
-            Grid.SetColumn(count, 1);
-            grid.Children.Add(count);
-            var button = new Button
-            {
-                Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(8),
-            };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, $"FormModelProvider-{group.ProviderId}");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, group.Heading);
-            button.Click += (_, _) => toggle();
-            return button;
-        }
-
-        // Indented under its provider heading, with the tree guide line the Workspace draws.
-        FrameworkElement Indented(FrameworkElement content)
-        {
-            content.Margin = new Thickness(24, 0, 0, 0);
-            var host = new Grid();
-            host.Children.Add(new Border { Width = 1, Background = Theme.Brush("Line"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(11, 0, 0, 0) });
-            host.Children.Add(content);
-            return host;
-        }
-
-        void Fill()
-        {
-            list.Children.Clear();
-            if (!field.NoEmpty) list.Children.Add(Row("", Loc.T("form.empty"), "", "", "", false, null, showProvider: false, current.Length == 0));
-            // Favorites and recent come first, as in the Workspace; the Presets section is the
-            // one section a form leaves out (it picks a model, not a preset).
-            var groups = Mimi.Core.Desktop.ModelPicker.GroupsDetailed(models, search.Text,
-                layout?.FavoriteModels ?? [], [], layout?.RecentModels ?? [], collapsed.ToList(),
-                Loc.T("workspace.model_favorites"), Loc.T("workspace.model_presets"), Loc.T("workspace.model_recent"));
-            if (groups.Count == 0)
-            {
-                list.Children.Add(Caption(search.Text.Trim().Length > 0 ? Loc.T("workspace.model_search_none") : Loc.T("workspace.model_none")));
-                return;
-            }
-            FrameworkElement ModelRow(Mimi.Core.Desktop.PickerModel model, bool showProvider) =>
-                Row(model.Ref, model.Label, model.ProviderLabel, model.Type, Price(model), model.CostInput is not null, model.CostCacheRead, showProvider, string.Equals(model.Ref, current, StringComparison.OrdinalIgnoreCase));
-            foreach (var group in groups)
-            {
-                if (group.Kind != "provider")
-                {
-                    list.Children.Add(new TextBlock { Text = group.Heading, FontSize = 11.5, Foreground = Theme.Brush("Faint"), Margin = new Thickness(8, 10, 8, 4) });
-                    foreach (var model in group.Models) list.Children.Add(ModelRow(model, showProvider: true));
-                    continue;
-                }
-                list.Children.Add(ProviderHead(group, () => { if (!collapsed.Remove(group.ProviderId)) collapsed.Add(group.ProviderId); Fill(); }));
-                if (group.Collapsed) continue;
-                foreach (var model in group.Models) list.Children.Add(Indented(ModelRow(model, showProvider: false)));
-            }
-        }
-
-        search.TextChanged += (_, _) => Fill();
-        button.Flyout = flyout;
-        Paint();
-        Fill();
-        return button;
+            },
+            Empty = field.NoEmpty ? null : Loc.T("form.empty"),
+            Presets = field.OptionsFrom == "models",
+        }, field.Label);
     }
 
     private FrameworkElement List(FieldSpec field)
@@ -529,8 +330,22 @@ public sealed class JsonForm : StackPanel
         box.TextChanged += (_, _) => Store();
         var options = Options(field);
         if (options.Count == 0) return box;
+        void Append(string value)
+        {
+            var have = box.Text.Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (!have.Contains(value)) box.Text = string.Join("\r", have.Append(value));
+        }
+        if (field.OptionsFrom is "models" or "models-only" && lookups.PickerModels().Count > 0)
+        {
+            var add = new ModelList(new ModelListOptions { Lookups = () => lookups, Current = () => "", Pick = Append, Presets = field.OptionsFrom == "models" });
+            var open = new DropDownButton { Content = Loc.T("form.pick_from_the_list"), Margin = new Thickness(0, 4, 0, 0), CornerRadius = new CornerRadius(18), Flyout = add.Flyout };
+            var withList = new StackPanel();
+            withList.Children.Add(box);
+            withList.Children.Add(open);
+            return withList;
+        }
         // Pick from the list as well as typing.
-        var pick = new DropDownButton { Content = Loc.T("form.pick_from_the_list"), Margin = new Thickness(0, 4, 0, 0) };
+        var pick = new DropDownButton { Content = Loc.T("form.pick_from_the_list"), Margin = new Thickness(0, 4, 0, 0), CornerRadius = new CornerRadius(18) };
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {

@@ -45,7 +45,7 @@
             </StackPanel>
         </Grid>
 
-        <Button Grid.Row="1" Margin="14,0,14,10" Height="46" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,0,10,0" CornerRadius="23"
+        <Button Grid.Row="1" AutomationProperties.AutomationId="HomeSearch" Margin="14,0,14,10" Height="46" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16,0,10,0" CornerRadius="23"
                 Background="{StaticResource MimiPanelBrush}" BorderBrush="{StaticResource MimiLineSoftBrush}" Click="OnSearch" tr:Tr.Name="chatlist.search_every_chat">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{StaticResource MimiMutedBrush}" />
@@ -133,14 +133,14 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- The pages (index.html nav#nav), four to a row, on a card that floats over the glow. -->
+        <!-- The pages (index.html nav#nav), four to a row with a short last row centred, on a card that floats over the glow. -->
         <Border Grid.Row="4" Margin="12,4,12,12" Padding="6,8,6,8" CornerRadius="30" Background="{StaticResource MimiPanelBrush}"
                 BorderBrush="{StaticResource MimiLineSoftBrush}" BorderThickness="1" Translation="0,0,24">
             <Border.Shadow>
                 <ThemeShadow />
             </Border.Shadow>
             <StackPanel Spacing="4">
-                <Grid x:Name="Nav" ColumnDefinitions="*,*,*,*" RowDefinitions="Auto,Auto" ColumnSpacing="2" RowSpacing="2" AutomationProperties.AutomationId="Nav" />
+                <Grid x:Name="Nav" ColumnSpacing="2" RowSpacing="2" AutomationProperties.AutomationId="Nav" />
                 <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Center">
                     <Ellipse x:Name="PcDot" Width="6" Height="6" Fill="{StaticResource MimiFaintBrush}" VerticalAlignment="Center" />
                     <TextBlock x:Name="PcText" FontSize="11" Foreground="{StaticResource MimiFaintBrush}" tr:Tr.Text="chatlist.pc_agent_not_connected" TextTrimming="CharacterEllipsis" />

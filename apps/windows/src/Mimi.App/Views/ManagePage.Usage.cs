@@ -50,6 +50,16 @@ public sealed partial class ManagePage
         return row.At("httpStatus").ValueKind == JsonValueKind.Number ? (UsageNum(row, "httpStatus") >= 400 ? "fail" : "success") : "success";
     }
 
+    /// <summary>An outcome or HTTP status as words. The values themselves stay what the core sends.</summary>
+    private static string UsageWord(string key) => key switch
+    {
+        "success" => Loc.T("usage.outcome_success"),
+        "fail" => Loc.T("usage.outcome_fail"),
+        "reject" => Loc.T("usage.outcome_reject"),
+        "cancel" => Loc.T("usage.outcome_cancel"),
+        _ => key.Length > 0 && key.All(char.IsAsciiDigit) ? $"HTTP {key}" : key,
+    };
+
     // inputTokens already includes cache-read tokens, so the total is in + out;
     // cache read is listed beside it, never added a second time.
     private static long UsageTotal(JsonElement row) =>
@@ -140,7 +150,7 @@ public sealed partial class ManagePage
             var count = list.Rows.Count(row => key == UsageOutcome(row.Item) || row.Item.S("httpStatus") == key);
             var chip = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
             {
-                Content = $"{key} {count}", Tag = key,
+                Content = $"{UsageWord(key)} · {count}", Tag = key,
                 Style = (Style)Application.Current.Resources["MimiPill"],
                 IsChecked = ui.Filters.Contains(key),
             };
@@ -198,7 +208,7 @@ public sealed partial class ManagePage
         ui.RowsHost.Children.Clear();
         if (rows.Count == 0)
         {
-            ui.RowsHost.Children.Add(new TextBlock { Text = Loc.T("usage.empty"), FontSize = 12, Foreground = Brush("MimiFaintBrush"), Padding = new Thickness(8, 14, 8, 14) });
+            ui.RowsHost.Children.Add(new TextBlock { Text = Loc.T("usage.empty"), TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush("MimiFaintBrush"), Padding = new Thickness(8, 14, 8, 14) });
             return;
         }
         var pages = Math.Max(1, (rows.Count + UsageUi.PageSize - 1) / UsageUi.PageSize);
@@ -243,7 +253,7 @@ public sealed partial class ManagePage
         var item = row.Item;
         var outcome = UsageOutcome(item);
         var http = item.At("httpStatus").ValueKind == JsonValueKind.Number ? UsageNum(item, "httpStatus").ToString(CultureInfo.InvariantCulture) : null;
-        var httpText = http ?? outcome;
+        var httpText = http ?? UsageWord(outcome);
         var httpBrush = outcome == "success" || http == "200" ? Brush("MimiOkBrush")
             : http is "402" or "429" ? Services.Theme.Brush("Warn")
             : http is null ? Brush("MimiMutedBrush") : Brush("MimiBadBrush");
@@ -294,7 +304,7 @@ public sealed partial class ManagePage
                 return
                 [
                     (Loc.T("usage.request_id"), S(row, "requestId")),
-                    (Loc.T("usage.http_status"), row.At("httpStatus").ValueKind == JsonValueKind.Number ? N(row, "httpStatus") : $"— ({outcome})"),
+                    (Loc.T("usage.http_status"), row.At("httpStatus").ValueKind == JsonValueKind.Number ? N(row, "httpStatus") : $"— ({UsageWord(outcome)})"),
                     (Loc.T("usage.stop_reason"), S(row, "stopReason")),
                     (Loc.T("usage.endpoint"), S(row, "endpoint")),
                     (Loc.T("usage.method"), S(row, "method")),

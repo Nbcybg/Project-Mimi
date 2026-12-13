@@ -82,14 +82,16 @@
             <!-- The same small right-click menu on every text control: Cut / Copy / Paste / Select all.
                  Its items are built when it opens, from the control it opened on (see App.OnTextMenuOpening). -->
             <MenuFlyout x:Key="MimiTextMenu" />
-            <Style TargetType="TextBox">
+            <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
                 <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
+                <Setter Property="CornerRadius" Value="12" />
             </Style>
             <Style TargetType="RichEditBox">
                 <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
             </Style>
-            <Style TargetType="PasswordBox">
+            <Style TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}">
                 <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
+                <Setter Property="CornerRadius" Value="12" />
             </Style>
             <Style TargetType="TextBlock">
                 <Setter Property="ContextFlyout" Value="{StaticResource MimiTextMenu}" />
@@ -115,6 +117,29 @@
                  No implicit TextBlock style: it would also reach the text inside icon buttons. -->
             <FontFamily x:Key="MimiFont">ms-appx:///Assets/Fonts/Kanit.ttc#Kanit</FontFamily>
             <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/Kanit.ttc#Kanit</FontFamily>
+
+            <!-- One shape for every control, also the ones no code gives a style: push buttons are capsules,
+                 fields and boxes have 12px corners. (Fluent's own button styles do not read ControlCornerRadius
+                 from here, so a plain button came out almost square beside a capsule one.) -->
+            <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="CornerRadius" Value="18" />
+            </Style>
+            <Style TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                <Setter Property="CornerRadius" Value="18" />
+            </Style>
+
+            <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+                <Setter Property="CornerRadius" Value="12" />
+            </Style>
+
+            <Style x:Key="MimiDialogButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="CornerRadius" Value="18" />
+            </Style>
+            <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+                <Setter Property="PrimaryButtonStyle" Value="{StaticResource MimiDialogButton}" />
+                <Setter Property="SecondaryButtonStyle" Value="{StaticResource MimiDialogButton}" />
+                <Setter Property="CloseButtonStyle" Value="{StaticResource MimiDialogButton}" />
+            </Style>
 
             <!-- Rounder than Fluent's: its text boxes, lists and menus follow these. -->
             <CornerRadius x:Key="ControlCornerRadius">16</CornerRadius>

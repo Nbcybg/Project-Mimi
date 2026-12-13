@@ -68,7 +68,7 @@ public sealed partial class SignInChatMusicTests
             Shot(window, "tour-home");
 
             // Settings → หน้าตา: light, then back to dark.
-            ById(window, "SettingsButton").AsButton().Invoke();
+            ById(window, "nav-settings").AsButton().Invoke();
             Press(ById(window, "setcard-appearance"));
             Press(ById(window, "theme-light"));
             Thread.Sleep(600);

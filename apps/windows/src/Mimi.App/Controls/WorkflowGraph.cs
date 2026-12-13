@@ -18,20 +18,27 @@ public static class WorkflowGraph
     private const double Width0 = 190;
     private const double Height0 = 64;
 
-    /// <summary>The diagram in a scroll viewer that pans and zooms (Ctrl + wheel, pinch).</summary>
-    public static ScrollViewer Create(JsonElement workflow, double width, double height) => new()
+    /// <summary>The diagram in a scroll viewer that pans and zooms (drag, wheel, pinch).</summary>
+    public static ScrollViewer Create(JsonElement workflow, double width, double height)
     {
-        Width = width,
-        Height = height,
-        ZoomMode = ZoomMode.Enabled,
-        MinZoomFactor = 0.25f,
-        MaxZoomFactor = 3f,
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        HorizontalScrollMode = ScrollMode.Enabled,
-        VerticalScrollMode = ScrollMode.Enabled,
-        Content = Draw(workflow),
-    };
+        var drawing = Draw(workflow);
+        var scroller = new ScrollViewer
+        {
+            Width = width,
+            Height = height,
+            ZoomMode = ZoomMode.Enabled,
+            MinZoomFactor = 0.25f,
+            MaxZoomFactor = 3f,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Enabled,
+            VerticalScrollMode = ScrollMode.Enabled,
+            Content = drawing,
+        };
+        // Nothing here is edited, so a drag anywhere pans.
+        CanvasPan.Attach(scroller, drawing, _ => true);
+        return scroller;
+    }
 
     private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
 

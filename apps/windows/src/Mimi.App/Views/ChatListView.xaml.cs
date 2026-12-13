@@ -100,10 +100,9 @@ public sealed partial class ChatListView : UserControl
             AutomationProperties.SetAutomationId(button, $"nav-{key}");
             button.Tag = label;
             button.Click += (_, _) => Navigate?.Invoke(key);
-            Grid.SetColumn(button, i % 4);
-            Grid.SetRow(button, i / 4);
             Nav.Children.Add(button);
         }
+        LayOutNav(4);
         // จอแคบ: สามคอลัมน์ — สี่คอลัมน์ทำให้ "ไฟล์และเบราว์เซอร์" ถูกตัดกลางคำ จอกว้าง: แถวเดียวทั้งเจ็ดปุ่ม
         Nav.SizeChanged += (_, args) => LayOutNav(args.NewSize.Width < 320 ? 3 : args.NewSize.Width >= 760 ? Pages.Length : 4);
         // งานแรกสี่การ์ด (FirstJobs): หน้าแชตว่างเป็นทางเริ่มงาน ไม่ใช่หน้าจอที่บอกแค่ว่า "ยังไม่มีแชต" (งาน 5)
@@ -210,18 +209,23 @@ public sealed partial class ChatListView : UserControl
         };
     }
 
+    // Two grid columns to a button, so a last row that is not full can sit in the middle, half a button in.
     private void LayOutNav(int columns)
     {
-        if (Nav.ColumnDefinitions.Count == columns) return;
+        if (Nav.ColumnDefinitions.Count == columns * 2) return;
         Nav.ColumnDefinitions.Clear();
-        for (var i = 0; i < columns; i++) Nav.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var i = 0; i < columns * 2; i++) Nav.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var rows = (Pages.Length + columns - 1) / columns;
         Nav.RowDefinitions.Clear();
-        for (var i = 0; i < (Pages.Length + columns - 1) / columns; i++) Nav.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var i = 0; i < rows; i++) Nav.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var empty = rows * columns - Pages.Length;
         var index = 0;
         foreach (var button in Nav.Children.OfType<Button>())
         {
-            Grid.SetColumn(button, index % columns);
-            Grid.SetRow(button, index / columns);
+            var row = index / columns;
+            Grid.SetColumn(button, index % columns * 2 + (row == rows - 1 ? empty : 0));
+            Grid.SetColumnSpan(button, 2);
+            Grid.SetRow(button, row);
             index++;
         }
     }

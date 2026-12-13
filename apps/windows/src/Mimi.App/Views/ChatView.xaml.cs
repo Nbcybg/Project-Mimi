@@ -69,11 +69,16 @@ public sealed partial class ChatView : UserControl
     private readonly Func<nint> window;
     private readonly ScrollFollow follow = new();
 
+    private readonly Controls.ModelList modelList;
+
     public ChatView(ChatViewModel viewModel, Func<nint> window)
     {
         ViewModel = viewModel;
         this.window = window;
         InitializeComponent();
+        modelList = BuildModelList();
+        modelList.Flyout.Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top;
+        ModelButton.Flyout = modelList.Flyout;
         SetUpComposer();
         // The words of the chat screen follow the app's language, also when it changes while the chat is open.
         void Words()
@@ -408,34 +413,26 @@ public sealed partial class ChatView : UserControl
         SoloMenu.Items.Add(chat);
         if (ViewModel.CanPickModel)
         {
-            var model = new MenuFlyoutSubItem { Text = Loc.T("chat.model_for_this_chat") };
-            FillModels(model.Items);
+            var model = new MenuFlyoutItem { Text = Loc.T("chat.model_for_this_chat") + " …" };
+            // The list opens once the menu has closed, from the same button.
+            model.Click += (_, _) => DispatcherQueue.TryEnqueue(() => modelList.Flyout.ShowAt(SoloMore));
             SoloMenu.Items.Add(model);
         }
     }
 
-    private void OnModelMenuOpening(object sender, object e)
-    {
-        ModelMenu.Items.Clear();
-        FillModels(ModelMenu.Items);
-    }
-
     /// <summary>The model this chat answers with: each agent's own, or one preset / model for all of them.</summary>
-    private void FillModels(IList<MenuFlyoutItemBase> items)
+    private Controls.ModelList BuildModelList() => new(new Controls.ModelListOptions
     {
-        var chosen = ViewModel.ModelOverride;
-        void Add(string reference, string label)
+        Lookups = () => App.Instance?.ConnectorLookups,
+        Current = () => ViewModel.ModelOverride,
+        Pick = reference =>
         {
-            var entry = new ToggleMenuFlyoutItem { Text = label, IsChecked = chosen == reference };
-            entry.Click += (_, _) => ViewModel.PickModel(reference);
-            items.Add(entry);
-        }
-        Add("", Loc.T("chat.model_agents_own"));
-        var models = App.Instance?.ConnectorLookups.Get("models") ?? [];
-        if (models.Count == 0) items.Add(new MenuFlyoutItem { Text = Loc.T("chat.no_models"), IsEnabled = false });
-        else items.Add(new MenuFlyoutSeparator());
-        foreach (var (reference, label) in models.Take(60)) Add(reference, label);
-    }
+            ViewModel.PickModel(reference);
+            Meter();
+        },
+        Prefix = "Chat",
+        Empty = Loc.T("chat.model_agents_own"),
+    });
 
     private async Task RenameSession()
     {

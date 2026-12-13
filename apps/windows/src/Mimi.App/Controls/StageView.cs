@@ -1,5 +1,8 @@
-﻿using Microsoft.UI.Xaml;
+﻿using System.Numerics;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -29,6 +32,8 @@ internal sealed partial class StageView : Grid
     private readonly Images images;
     private readonly HashSet<string> broken = [];
     private readonly RectangleGeometry clipRect = new();
+    private Visual? breathVisual;
+    private bool breathRunning;
     private bool windowShowing = true;
     private string shownBackdrop = "";
     private string shownFigure = "";
@@ -43,6 +48,12 @@ internal sealed partial class StageView : Grid
         vrm = new VrmView(api, Path.Combine(cache, "models")) { Visibility = Visibility.Collapsed };
         IsHitTestVisible = false;
         ApplyTransitions();
+        // The web's slow breath (fig-breathe, 5.5 s): the 2D figure stretches from its feet, on its
+        // own holder (an OpacityTransition on the picture rules out a transform origin on it). WP4 S3:
+        // a Composition animation now â€” the old dependent DoubleAnimation re-read the whole stage on
+        // the UI thread every frame (~100 Hz) even when nothing changed, and kept going covered.
+        Loaded += (_, _) => RefreshBreath();
+        Unloaded += (_, _) => StopBreath();
         GraphicsSettings.Changed += OnGraphicsChanged;
         zoomBox.RenderTransform = zoomScale;
         breath.Children.Add(orb);
@@ -65,6 +76,7 @@ internal sealed partial class StageView : Grid
                 clipRect.Rect = new Windows.Foundation.Rect(0, 0, ActualWidth, ActualHeight);
                 Clip = clipRect;
             }
+            if (breathVisual is not null) breathVisual.CenterPoint = BreathCenter();
             Place();
         };
         Theme.Changed += PaintShade;
@@ -140,15 +152,68 @@ internal sealed partial class StageView : Grid
     private void OnGraphicsChanged()
     {
         ApplyTransitions();
+        // The depth of the breath depends on the level, so it starts again.
+        StopBreath();
+        RefreshBreath();
         vrm.SetGraphics();
         vrm.SetWindowShowing(windowShowing);
     }
 
-    /// <summary>The window can actually be seen (active, not minimised/covered, chat page current): the 3D view follows it (WP4 S3).</summary>
+    /// <summary>The window can actually be seen (active, not minimised/covered, chat page current): the breath and the 3D view follow it (WP4 S3).</summary>
     internal void SetShowing(bool showing)
     {
         windowShowing = showing;
+        RefreshBreath();
         vrm.SetWindowShowing(showing);
+    }
+
+    private Vector3 BreathCenter() => new((float)Math.Max(0, breath.ActualWidth) / 2, (float)Math.Max(0, breath.ActualHeight), 0);
+
+    private void RefreshBreath()
+    {
+        // The orb stands in for a character that has no picture yet, so it breathes too.
+        var want = GraphicsSettings.Current.MovingBackground && windowShowing && IsLoaded && (HasSomething || orb.Visibility == Visibility.Visible);
+        if (want && !breathRunning) StartBreath();
+        else if (!want && breathRunning) StopBreath();
+    }
+
+    private void StartBreath()
+    {
+        if (breathVisual is null)
+        {
+            if (breath.XamlRoot is null) return;
+            breathVisual = ElementCompositionPreview.GetElementVisual(breath);
+            breathVisual.CenterPoint = BreathCenter();
+        }
+        // A compositor animation, not a UI-thread timer: the breath runs at the display's own
+        // rate (the old 5 Hz steps read as a stutter) and costs no UI-thread work. It stops
+        // with the window hidden, so an idle tray app pays nothing.
+        var compositor = breathVisual.Compositor;
+        var animation = compositor.CreateVector3KeyFrameAnimation();
+        animation.Duration = TimeSpan.FromSeconds(5.5);
+        animation.IterationBehavior = AnimationIterationBehavior.Forever;
+        const int steps = 36;
+        var deep = Motion.Rich;
+        for (var i = 0; i <= steps; i++)
+        {
+            var progress = (float)i / steps;
+            var breathIn = 0.5 - 0.5 * Math.Cos(2 * Math.PI * progress);
+            var scaleY = (float)(1 + (deep ? 0.014 : 0.009) * breathIn);
+            var scaleX = (float)(1 + (deep ? 0.004 : 0) * breathIn);
+            animation.InsertKeyFrame(progress, new Vector3(scaleX, scaleY, 1));
+        }
+        breathVisual.StartAnimation("Scale", animation);
+        breathRunning = true;
+    }
+
+    private void StopBreath()
+    {
+        if (breathVisual is not null && breathRunning)
+        {
+            breathVisual.StopAnimation("Scale");
+            breathVisual.Scale = Vector3.One;
+        }
+        breathRunning = false;
     }
 
     private double RasterScale() => XamlRoot?.RasterizationScale ?? 1.0;
@@ -302,6 +367,7 @@ internal sealed partial class StageView : Grid
             HasSomething = something;
             Changed?.Invoke();
         }
+        RefreshBreath();
     }
 
     /// <summary>A reply is streaming in: the 3D character moves its mouth.</summary>

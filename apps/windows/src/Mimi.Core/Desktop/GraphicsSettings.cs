@@ -38,6 +38,10 @@ public sealed class GraphicsSettings
     public bool PauseWhenHidden { get; set; } = true;
     /// <summary>WinUI transitions (the stage pictures' fades).</summary>
     public bool WinUiAnimations { get; set; } = true;
+    /// <summary>The stage character's breathing motion.</summary>
+    public bool MovingBackground { get; set; } = true;
+    /// <summary>Pages and cards sliding in, cards lifting under the pointer, a fuller breath (High).</summary>
+    public bool RichMotion { get; set; }
     /// <summary>The decoded-picture cache budget in bytes.</summary>
     public long ImageCacheBytes { get; set; } = 150 * MB;
     /// <summary>The GPU-based default has been picked once, so later launches keep the person's choice.</summary>
@@ -51,12 +55,12 @@ public sealed class GraphicsSettings
 
     public static void RaiseChanged() => Changed?.Invoke();
 
-    /// <summary>One preset's values: (fps, scale, antialias, pause-when-hidden, WinUI animations, picture cache).</summary>
-    private static (int Fps, double Scale, bool Antialias, bool Pause, bool WinUi, long Cache) PresetValues(GraphicsPreset preset) => preset switch
+    /// <summary>One preset's values: (fps, scale, antialias, pause-when-hidden, WinUI animations, moving background, rich motion, picture cache).</summary>
+    private static (int Fps, double Scale, bool Antialias, bool Pause, bool WinUi, bool Moving, bool Rich, long Cache) PresetValues(GraphicsPreset preset) => preset switch
     {
-        GraphicsPreset.Low => (15, 0.5, false, true, false, 96 * MB),
-        GraphicsPreset.High => (60, 1.0, true, false, true, 250 * MB),
-        _ => (30, 0.75, false, true, true, 150 * MB),
+        GraphicsPreset.Low => (15, 0.5, false, true, false, false, false, 96 * MB),
+        GraphicsPreset.High => (60, 1.0, true, false, true, true, true, 250 * MB),
+        _ => (30, 0.75, false, true, true, true, false, 150 * MB),
     };
 
     /// <summary>Applies a preset's values (Custom only renames: the values stay as they are).</summary>
@@ -64,7 +68,7 @@ public sealed class GraphicsSettings
     {
         if (preset != GraphicsPreset.Custom)
         {
-            (Fps3D, RenderScale, Antialias, PauseWhenHidden, WinUiAnimations, ImageCacheBytes) = PresetValues(preset);
+            (Fps3D, RenderScale, Antialias, PauseWhenHidden, WinUiAnimations, MovingBackground, RichMotion, ImageCacheBytes) = PresetValues(preset);
         }
         Preset = preset;
         Normalize();
@@ -75,10 +79,10 @@ public sealed class GraphicsSettings
     public bool Matches(GraphicsPreset preset)
     {
         if (preset == GraphicsPreset.Custom) return Preset == GraphicsPreset.Custom;
-        var (fps, scale, antialias, pause, winUi, cache) = PresetValues(preset);
+        var (fps, scale, antialias, pause, winUi, moving, rich, cache) = PresetValues(preset);
         return Fps3D == fps && RenderScale == scale && Antialias == antialias
             && PauseWhenHidden == pause && WinUiAnimations == winUi
-            && ImageCacheBytes == cache;
+            && MovingBackground == moving && RichMotion == rich && ImageCacheBytes == cache;
     }
 
     /// <summary>A hand edit on the page: the preset becomes Custom (values unchanged).</summary>
@@ -139,6 +143,8 @@ public sealed class GraphicsSettings
             // a damaged graphics block falls back to the balanced defaults
         }
         var result = settings ?? new GraphicsSettings();
+        // A config saved before there was rich motion: whoever chose High gets it.
+        if (result.Preset == GraphicsPreset.High && node is JsonObject saved && !saved.ContainsKey("richMotion")) result.RichMotion = true;
         result.Normalize();
         return result;
     }

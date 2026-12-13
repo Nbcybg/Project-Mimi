@@ -285,14 +285,19 @@ internal sealed partial class SetupWizard : UserControl
         if (connected.Count > 0)
         {
             panel.Children.Add(Ui.Pill(Loc.T("setup.connected", ("list", string.Join(", ", connected.Select(provider => provider.S("name") is { Length: > 0 } name ? name : provider.S("id"))))), "Ok"));
-            var model = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = Loc.T("setup.choose_the_main_model_for_chat") };
-            AutomationProperties.SetAutomationId(model, "SetupModel");
-            foreach (var (value, label) in lookups.Get("models-only")) model.Items.Add(new ComboBoxItem { Content = label, Tag = value });
-            model.SelectedItem = model.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == settings.S("defaults.model"));
-            model.SelectionChanged += (_, _) =>
+            var chosen = settings.S("defaults.model");
+            var model = ModelList.Field(new ModelListOptions
             {
-                if (model.SelectedItem is ComboBoxItem item) session.Send(ClientFrames.Json("settings-save", new JsonObject { ["defaults"] = new JsonObject { ["model"] = (string)item.Tag } }));
-            };
+                Lookups = () => lookups,
+                Current = () => chosen,
+                Pick = value =>
+                {
+                    chosen = value;
+                    session.Send(ClientFrames.Json("settings-save", new JsonObject { ["defaults"] = new JsonObject { ["model"] = value } }));
+                },
+                Prefix = "Setup",
+                Presets = false,
+            }, Loc.T("setup.main_model_used_when_nothing_else"), "SetupModel", Loc.T("setup.choose_the_main_model_for_chat"));
             panel.Children.Add(Ui.Field(Loc.T("setup.main_model_used_when_nothing_else"), model, settings.S("defaults.model").Length == 0 ? Loc.T("setup.choose_a_main_model_before_the") : null));
         }
         else

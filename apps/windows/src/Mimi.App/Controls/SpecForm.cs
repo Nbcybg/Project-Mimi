@@ -113,7 +113,19 @@ internal sealed partial class SpecForm : StackPanel
         else if (field.A("options").Any()) control = Choice(home, key, OptionsOf(field), label);
         else if (type == "account") control = Choice(home, key, [("", Loc.T("form.default_account")), .. lookups.Accounts(field.S("service") is { Length: > 0 } service ? service : null)], label);
         else if (key is "agent" && type is "string") control = Choice(home, key, lookups.Get("agents"), label);
-        else if (key is "model" && type is "string") control = Choice(home, key, lookups.Get("models"), label);
+        else if (key is "model" && type is "string") control = lookups.PickerModels().Count == 0
+            ? Choice(home, key, lookups.Get("models"), label)
+            : ModelList.Field(new ModelListOptions
+            {
+                Lookups = () => lookups,
+                Current = () => Current(home, key),
+                Pick = value =>
+                {
+                    Set(home, key, value.Length == 0 ? null : JsonValue.Create(value));
+                    Picked?.Invoke(key);
+                },
+                Empty = Loc.T("form.empty"),
+            }, label);
         else
         {
             control = type switch

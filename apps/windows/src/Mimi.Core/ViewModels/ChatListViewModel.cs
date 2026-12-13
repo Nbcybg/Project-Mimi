@@ -111,7 +111,9 @@ public sealed partial class ChatListViewModel : ObservableObject
                 return new ChatRow(
                     chat.Id,
                     title,
-                    MessageFormat.Preview(chat.Preview, 90),
+                    // Never a blank line: no message yet, or a last one with no words (files only).
+                    MessageFormat.Preview(chat.Preview, 90) is { Length: > 0 } preview ? preview
+                        : Loc.T(chat.LastMessageAt is null ? "chatlist.no_messages" : "chatlist.attachment_only"),
                     When(chat.LastMessageAt, now),
                     chat.Unread,
                     session.BusyChats.Contains(chat.Id),

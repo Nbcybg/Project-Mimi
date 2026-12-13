@@ -71,6 +71,7 @@ public sealed partial class ManagePage
             Grid.SetColumn(card, index % 2);
             grid.Children.Add(card);
         }
+        Controls.Motion.Stagger(grid);
         cardsView = new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         body.Content = cardsView;
     }
@@ -122,6 +123,7 @@ public sealed partial class ManagePage
         AutomationProperties.SetAutomationId(card, $"hubcard-{tab.Key}");
         AutomationProperties.SetName(card, tab.Label);
         card.Click += (_, _) => Select(tab);
+        Controls.Motion.Lift(card);
         return card;
     }
 }

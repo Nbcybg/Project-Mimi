@@ -23,6 +23,7 @@ public class GraphicsSettingsTests
         Assert.False(settings.Antialias);
         Assert.True(settings.PauseWhenHidden);
         Assert.False(settings.WinUiAnimations);
+        Assert.False(settings.MovingBackground);
         Assert.Equal(96 * MB, settings.ImageCacheBytes);
         Assert.True(settings.Matches(GraphicsPreset.Low));
     }
@@ -37,6 +38,7 @@ public class GraphicsSettingsTests
         Assert.False(settings.Antialias);
         Assert.True(settings.PauseWhenHidden);
         Assert.True(settings.WinUiAnimations);
+        Assert.True(settings.MovingBackground);
         Assert.Equal(150 * MB, settings.ImageCacheBytes);
         Assert.True(settings.Matches(GraphicsPreset.Medium));
         Assert.False(settings.Matches(GraphicsPreset.High));
@@ -51,7 +53,18 @@ public class GraphicsSettingsTests
         Assert.Equal(1.0, settings.RenderScale);
         Assert.True(settings.Antialias);
         Assert.False(settings.PauseWhenHidden);
+        Assert.True(settings.MovingBackground);
+        Assert.True(settings.RichMotion);
         Assert.Equal(250 * MB, settings.ImageCacheBytes);
+    }
+
+    [Fact]
+    public void A_High_saved_before_rich_motion_gets_it()
+    {
+        var old = GraphicsSettings.FromJson(System.Text.Json.Nodes.JsonNode.Parse("""{"preset":2,"fps3D":60,"renderScale":1,"antialias":true,"pauseWhenHidden":false,"imageCacheBytes":262144000}"""));
+        Assert.Equal(GraphicsPreset.High, old.Preset);
+        Assert.True(old.RichMotion);
+        Assert.True(old.Matches(GraphicsPreset.High));
     }
 
     [Fact]

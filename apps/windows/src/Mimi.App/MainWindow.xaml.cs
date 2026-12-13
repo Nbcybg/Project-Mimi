@@ -164,14 +164,18 @@ public sealed partial class MainWindow : Window
 
     public void Show(Page page, string? title = null)
     {
+        var turned = page != CurrentPage;
         CurrentPage = page;
         foreach (var (key, view) in pages) view.Visibility = key == page ? Visibility.Visible : Visibility.Collapsed;
+        if (turned && pages.TryGetValue(page, out var shown)) Controls.Motion.Enter(shown);
         UpdateHeader();
         // The chat list is the home (the web's side panel); every other page goes back to it.
         BackButton.Visibility = page == Page.Chats ? Visibility.Collapsed : Visibility.Visible;
         ConnText.Visibility = page == Page.Chats ? Visibility.Visible : Visibility.Collapsed;
         Dot.Visibility = page == Page.Chats ? Visibility.Collapsed : Visibility.Visible;
         ChatsButton.Visibility = page is Page.Chats or Page.Chat ? Visibility.Collapsed : Visibility.Visible;
+        // The home page has its own search box and a Settings button in its bar below: not twice on one screen.
+        SearchButton.Visibility = SettingsButton.Visibility = page == Page.Chats ? Visibility.Collapsed : Visibility.Visible;
         TitleText.Text = title ?? page switch
         {
             Page.Chats => "Mimi",

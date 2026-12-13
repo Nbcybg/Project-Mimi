@@ -222,7 +222,8 @@ internal static class SettingsSections
             for (var i = 0; i < choices.Length; i++)
             {
                 var (preset, label, goal) = choices[i];
-                if (i == 2) presets.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                // A row of its own for each pair, or the second pair is drawn over the first.
+                if (i % 2 == 0) presets.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 var body = new StackPanel { Spacing = 4 };
                 body.Children.Add(new TextBlock { Text = label, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.Brush("Ink") });
                 body.Children.Add(new TextBlock { Text = goal, FontSize = 11.5, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap });
@@ -232,6 +233,9 @@ internal static class SettingsSections
                     Content = body,
                     HorizontalContentAlignment = HorizontalAlignment.Left,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
+                    // Both cards of a row the same height, their words from the top.
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                    VerticalContentAlignment = VerticalAlignment.Top,
                     Padding = new Thickness(12),
                     CornerRadius = new CornerRadius(13),
                     Background = Theme.Brush("Bg"),
@@ -247,12 +251,31 @@ internal static class SettingsSections
                 };
                 Grid.SetRow(card, i / 2);
                 Grid.SetColumn(card, i % 2);
+                Motion.Lift(card);
                 presets.Children.Add(card);
             }
+
+            // What the chosen level really switches on, so "High" is more than a lit card.
+            var active = new StackPanel { Spacing = 3 };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(active, "GfxActive");
+            active.Children.Add(Ui.Title(Loc.T("settings.gfx_active"), 13));
+            foreach (var (on, words) in new[]
+            {
+                (graphics.MovingBackground, Loc.T("settings.gfx_moving")),
+                (graphics.WinUiAnimations, Loc.T("settings.gfx_winui")),
+                (graphics.RichMotion && graphics.WinUiAnimations, Loc.T("settings.gfx_rich")),
+                (graphics.Antialias, Loc.T("settings.gfx_antialias")),
+            })
+            {
+                active.Children.Add(Ui.Hint($"{(on ? "✓" : "—")}  {words}", on ? "Ink2" : "Faint"));
+            }
+            active.Children.Add(Ui.Hint("✓  " + Loc.T("settings.gfx_on_3d",
+                ("fps", graphics.Fps3D == 0 ? Loc.T("settings.gfx_fps_unlimited") : graphics.Fps3D.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                ("scale", Math.Round(graphics.RenderScale * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture))), "Ink2"));
             panel.Children.Add(Ui.Card(
                 Ui.SectionWithHelp(Loc.T("settings.graphics"), Loc.T("settings.graphics_hint"), topic: "settings"),
-                Ui.Hint(Loc.T("settings.graphics_hint")),
                 presets,
+                active,
                 Ui.Hint(Loc.T("settings.gfx_2d3d_note"), "Faint")));
 
             // 3D: frame rate, drawing resolution, anti-aliasing.
@@ -283,7 +306,7 @@ internal static class SettingsSections
             panel.Children.Add(Ui.Card(
                 Ui.Section(Loc.T("settings.gfx_title_3d")),
                 Ui.Field(Loc.T("settings.gfx_fps"), fps),
-                Ui.Field(Loc.T("settings.gfx_scale"), Ui.Row(10, scale, scaleLabel)),
+                Ui.Field(Loc.T("settings.gfx_scale"), Beside(scale, scaleLabel)),
                 Toggle(Loc.T("settings.gfx_antialias"), graphics.Antialias, true, value =>
                 {
                     graphics.Antialias = value;
@@ -303,6 +326,16 @@ internal static class SettingsSections
                 Toggle(Loc.T("settings.gfx_winui"), graphics.WinUiAnimations, true, value =>
                 {
                     graphics.WinUiAnimations = value;
+                    Touch();
+                }),
+                Toggle(Loc.T("settings.gfx_moving"), graphics.MovingBackground, true, value =>
+                {
+                    graphics.MovingBackground = value;
+                    Touch();
+                }),
+                Toggle(Loc.T("settings.gfx_rich"), graphics.RichMotion, graphics.WinUiAnimations, value =>
+                {
+                    graphics.RichMotion = value;
                     Touch();
                 })));
 
@@ -342,6 +375,7 @@ internal static class SettingsSections
             nowChildren.Add(gpuLine);
             nowChildren.Add(Ui.Hint(Loc.T("settings.gfx_now_note"), "Faint"));
             panel.Children.Add(Ui.Card(nowChildren.ToArray()));
+            Motion.Stagger(panel);
             holder.Content = panel;
             RefreshLive();
         }
@@ -595,8 +629,7 @@ internal static class SettingsSections
             var mode = Choice(CodingSettings.Modes.Select(value => (value, ModeName(value))), saved.MaxMode, 200, "CodingMaxMode");
             mode.Header = Loc.T("settings.coding_max_mode");
             var rows = new StackPanel { Spacing = 10 };
-            var editors = new List<(ComboBox Model, ComboBox Effort, TextBox Note)>();
-            var models = app.ConnectorLookups.Get("models-only");
+            var editors = new List<(Func<string> Model, ComboBox Effort, TextBox Note)>();
             var status = Ui.Hint(said);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(status, "CodingStatus");
             void Touched() { dirty = true; status.Text = Loc.T("settings.coding_unsaved"); }
@@ -604,14 +637,25 @@ internal static class SettingsSections
             Button add = null!;
             void AddRow(FavouriteModel favourite)
             {
-                // A model that was marked and is no longer offered stays visible, so saving does not drop it unseen.
-                var options = models.Any(model => model.Value == favourite.Model) || favourite.Model.Length == 0 ? models : [.. models, (favourite.Model, favourite.Model)];
-                var model = Choice(options, favourite.Model, 300, "CodingModel");
-                model.PlaceholderText = Loc.T("settings.coding_model");
+                // A model that was marked and is no longer offered shows by its ref, so saving does not drop it unseen.
+                var picked = favourite.Model;
+                var model = ModelList.Field(new ModelListOptions
+                {
+                    Lookups = () => app.ConnectorLookups,
+                    Current = () => picked,
+                    Pick = value =>
+                    {
+                        picked = value;
+                        Touched();
+                    },
+                    Prefix = "Coding",
+                    Presets = false,
+                }, Loc.T("settings.coding_model"), "CodingModel", Loc.T("settings.coding_model"));
+                model.MaxWidth = 640;
                 var effort = Choice(CodingSettings.Efforts.Select(value => (value, value.Length == 0 ? Loc.T("workspace.effort_default") : value)), favourite.Effort, 130, "CodingEffort");
                 var note = new TextBox { Text = favourite.Note, PlaceholderText = Loc.T("settings.coding_note"), MaxLength = CodingSettings.MaxNote, TextWrapping = TextWrapping.Wrap, MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Stretch };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(note, "CodingNote");
-                var entry = (model, effort, note);
+                (Func<string> Model, ComboBox Effort, TextBox Note) entry = (() => picked, effort, note);
                 var row = new StackPanel { Spacing = 4 };
                 var remove = Ui.Button(Loc.T("common.remove"), () =>
                 {
@@ -624,7 +668,6 @@ internal static class SettingsSections
                 row.Children.Add(model);
                 row.Children.Add(Ui.Row(6, effort, remove));
                 row.Children.Add(note);
-                model.SelectionChanged += (_, _) => Touched();
                 effort.SelectionChanged += (_, _) => Touched();
                 note.TextChanged += (_, _) => { if (note.Text != favourite.Note) Touched(); };
                 editors.Add(entry);
@@ -641,7 +684,7 @@ internal static class SettingsSections
             save = Ui.Button(Loc.T("common.save"), () => _ = Save(), "pri", "CodingSave");
             async Task Save()
             {
-                var change = new CodingSettings(chat.IsOn, Chosen(mode), editors.Select(row => new FavouriteModel(Chosen(row.Model), Chosen(row.Effort), row.Note.Text)).ToList());
+                var change = new CodingSettings(chat.IsOn, Chosen(mode), editors.Select(row => new FavouriteModel(row.Model(), Chosen(row.Effort), row.Note.Text)).ToList());
                 status.Text = Loc.T("settings.coding_saving");
                 save.IsEnabled = false;
                 try
@@ -684,6 +727,19 @@ internal static class SettingsSections
         app.ConnectorLookups.Changed += () => holder.DispatcherQueue.TryEnqueue(Paint);
         holder.Loaded += (_, _) => Paint();
         return holder;
+    }
+
+    /// <summary>A slider that takes the width, its value after it (in a horizontal stack a slider shrinks to its thumb).</summary>
+    private static Grid Beside(FrameworkElement wide, FrameworkElement narrow)
+    {
+        var grid = new Grid { ColumnSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        narrow.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(narrow, 1);
+        grid.Children.Add(wide);
+        grid.Children.Add(narrow);
+        return grid;
     }
 
     /// <summary>A switch for a screen setting shared by the account's devices (ui-set, "1"/"0").</summary>

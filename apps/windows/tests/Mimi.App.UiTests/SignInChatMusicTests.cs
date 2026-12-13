@@ -407,7 +407,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
         // The character screen has its own glass back button; search lives on the chat list.
         ById(window, "BackButton").AsButton().Invoke();
         ById(window, "ChatList");
-        ById(window, "SearchButton").AsButton().Invoke();
+        ById(window, "HomeSearch").AsButton().Invoke();
         Type(ById(window, "SearchField"), stamp);
         var hit = Retry(() => ById(window, "SearchResults").FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem)), "a search hit", 30);
         Shot(window, "search");
@@ -435,7 +435,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
         ById(window, "ChatList");
 
         // Settings and sign-out bring the connect page back, and the token is gone from disk.
-        ById(window, "SettingsButton").AsButton().Invoke();
+        ById(window, "nav-settings").AsButton().Invoke();
         Press(ById(window, "setcard-account"));
         ById(window, "SignOut").AsButton().Invoke();
         ById(window, "TokenBox", 30);

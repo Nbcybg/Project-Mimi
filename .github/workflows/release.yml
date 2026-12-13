@@ -26,7 +26,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          # Pinned: build-win-native ships this exact Node and its license text
+          # (licenses/node-v24.18.0-LICENSE.txt); a newer 24.x on the runner fails the build.
+          node-version: 24.18.0
           cache: npm
       - uses: actions/setup-dotnet@v4
         with:

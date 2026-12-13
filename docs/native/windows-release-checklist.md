@@ -7,30 +7,29 @@
 ## 0. ปิดงานค้างก่อน
 
 - [x] งานใน working tree (Help page, `HelpTip`, tooltip, `HelpCatalog`) เสร็จและ commit (`43caab3`, 2026-12-12)
-- [ ] push/ตั้ง remote ให้ repo local (GitHub `Nbcybg/Project-Mimi` เป็น public อยู่แล้ว แต่ repo local นี้ยังไม่มี remote และประวัติเพิ่ง init ใหม่ 2026-12-12 — ต้องเทียบ/รวมประวัติกับ remote ก่อน push ห้าม force ทับ)
+- [x] push/ตั้ง remote ให้ repo local — เสร็จ 2026-12-13: ตั้ง `origin` เป็น `Nbcybg/Project-Mimi`, สำรอง main เก่า (`9eb2a6c`, 2026-12-08) เป็น branch `backup/main-2026-12-13-before-local-history` บน GitHub ก่อน แล้วแทนที่ `main` ด้วยประวัติ local (init ใหม่ 2026-12-12, ไม่มี merge-base กับของเดิม) แบบ force-with-lease; branch สำรองเดิมทุกก้อนไม่ถูกแตะ
 
 > หมายเหตุ (ไม่ใช่เงื่อนไข release): API key ของ provider (เช่น OpenCode) เป็นของ**ผู้ใช้แต่ละคน** — ผู้ใช้เชื่อมต่อ provider เองในตัวช่วยติดตั้งตอนเปิดแอปครั้งแรก คีย์เก็บอยู่ที่เครื่อง/เซิร์ฟเวอร์ของผู้ใช้เอง แอปไม่แจก key และต้องไม่แพ็ก key ของเครื่องพัฒนาไปกับตัวติดตั้ง (งาน WP6 กันการรั่วไหลเรื่องนี้แล้ว) การต่ออายุ OpenCode key ที่เคยเจอ 401 (HANDOFF รอบ 42) จึงเป็นงานของเครื่องพัฒนาของเจ้าของล้วน ๆ ไม่ได้เป็นข้อที่ต้องผ่านเพื่อปล่อยแอป — อย่าใส่กลับเข้ามาใน checklist นี้
 
 ## 1. ชุดตรวจอัตโนมัติ (ต้องเขียวทั้งหมด)
 
-> รันเมื่อ 2026-12-12 บนเครื่องเจ้าของ (Windows) · `npm` ต้องเรียกผ่าน `npm.cmd` เพราะ `npm.ps1` ถูก execution policy บล็อก
+> รันสด 2026-12-13 บนเครื่องเจ้าของ (Windows) ที่ HEAD `d15d23c` (รวมรอบ UI `42d2e9c`) · `npm` ต้องเรียกผ่าน `npm.cmd` เพราะ `npm.ps1` ถูก execution policy บล็อก · ผลของรอบ 2026-12-12 (บน `43caab3`) เก็บไว้เทียบใต้แต่ละข้อที่เปลี่ยน
 
-- [x] `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → 0 error / 0 warning
-- [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **679/679 ผ่าน**
-- [x] `MIMI_SLOW_TEST=1` → **679/679 ผ่าน**
-- [x] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → **22 เทสต์ · ผ่าน 17 · ล้ม 2 · ข้าม 3** รอบแรก; รอบสอง ผ่าน 14 · ล้ม 5; 5 ตัวที่ล้มรันซ้ำแยกชุดผ่าน **5/5** และ StatusSync ผ่านเดี่ยวหลังแก้ → สรุป: ไม่มี regression แต่ชุด UI test เป็น flake บนเดสก์ท็อปจริง
-  - แก้แล้ว: `StatusSyncTests.The_status_line_...` → `Status` แสดง "กำลังตอบ · เครือข่ายช้า" พร้อมกัน + unit test ใหม่
-  - flake: `The_browser_opens_firefox_...` (ผ่านเดี่ยว 19 วิ) และ 5 ตัวของรอบสอง (ผ่านรวม 5/5)
-  - ข้าม 3: FirstRun (ต้อง `MIMI_UI_TEST_FIRST_RUN=1`), model picker + hub models (ต้อง `MIMI_UI_TEST_MODEL_DATA=1`)
-- [x] `npm test` → 1281 เทสต์: ผ่าน 1270 · ล้ม 2 · ข้าม 9; ตัวที่ล้มเป็น flake จากโหลดขนาน (`browser-profiles` และ `telegram end to end`) รันเดี่ยวผ่าน **6/6** และ **8/8**
-- [x] `npm run typecheck` → ผ่าน
-- [x] `node --check packages/ui/app.js` → ผ่าน
+- [x] `dotnet build apps/windows/src/Mimi.App/Mimi.App.csproj -p:Platform=x64` → 0 error / 0 warning (รันซ้ำ 2026-12-13)
+- [x] `dotnet test apps/windows/tests/Mimi.Core.Tests` → **680/680 ผ่าน** (2026-12-13; รอบก่อน 679/679)
+- [x] `MIMI_SLOW_TEST=1` → **680/680 ผ่าน** (2026-12-13)
+- [ ] `dotnet test apps/windows/tests/Mimi.App.UiTests` (core + mock LLM) → **ยังยืนยันไม่ได้ในรอบ 2026-12-13**: รันเต็มชุด (ตั้ง test core + mock LLM ตาม README) ได้ **22 เทสต์ · ผ่าน 9 · ล้ม 10 · ข้าม 3** และรันซ้ำเฉพาะ 10 ตัวที่ล้มได้ **0/10** (อาการ: `not found: Composer`/`RailButton`, `NoClickablePointException`, "the Workspace must be in front for key presses" — ภาพหน้าจอที่ `%TEMP%\mimi-ui-shots\`)
+  - เทียบรอบ 2026-12-12 (ก่อน `42d2e9c`): ผ่าน 17 · ล้ม 2 · ข้าม 3 และตัวที่ล้มรันแยกชุดผ่านหมด — รอบนี้พิสูจน์ไม่ได้ว่าเป็น regression จากรอบ UI (`42d2e9c`: breathing/page-enter animations, ChatListNav) หรือสภาพแวดล้อม (foreground ถูกแย่งระหว่างรันยาว 12 นาที) เพราะรันซ้ำแยกชุดก็ยังล้ม ต้องรันใหม่บนเดสก์ท็อปว่าง ๆ ก่อนตัดสิน
+  - ข้าม 3 (เท่าเดิม): FirstRun (ต้อง `MIMI_UI_TEST_FIRST_RUN=1`), model picker + hub models (ต้อง `MIMI_UI_TEST_MODEL_DATA=1`); ไม่ตั้ง `MIMI_UI_TEST_CORE`/`MIMI_UI_TEST_TOKEN` = ข้ามหมด 22
+- [x] `npm test` → 1281 เทสต์: ผ่าน 1270 · ล้ม 2 · ข้าม 9 (รันซ้ำ 2026-12-13, ตัวเลขเท่าเดิม); ตัวที่ล้มรอบนี้คือ `telegram end to end` กับ `claude-component` (server install) — รันเดี่ยวสองไฟล์ผ่านรวม **14/14** (flake จากโหลดขนานเหมือนเดิม)
+- [x] `npm run typecheck` → ผ่าน (รันซ้ำ 2026-12-13)
+- [x] `node --check packages/ui/app.js` → ผ่าน (รันซ้ำ 2026-12-13)
 
 ## 2. แพ็กและการแจกจ่าย
 
-- [x] build แพ็กใหม่จากโค้ดรอบนี้ (`node scripts/build-win-native.mjs`) — **ห้ามแจก `dist/` เก่า** → `dist/win-native/Mimi-0.11.0-win-x64.zip` (183.8 MB) + `Mimi-0.11.0-win-x64-setup.exe` (108.1 MB, 2026-12-12 · ใช้ NSIS 3.11 portable เพราะเครื่องนี้ไม่มี makensis)
-- [x] ตรวจแพ็กไม่มี gateway URL / ชื่อโมเดล / ราคาของเจ้าของ (`mimi.json` ส่วนตัวไม่หลุด) → ไม่มี `mimi.json`/`auth.json`/`provider-pricing.json`/`.env`; term เดียวที่เจอคือ `provider.opencode.api` ซึ่งเป็น URL สาธารณะที่มีอยู่แล้วในซอร์ส/เอกสาร
-- [x] `release.yml` สลับจาก Electron (`npm run build:win`) เป็น `setup-dotnet` 10.x + `node scripts/build-win-native.mjs` (2026-12-12; YAML parse ผ่าน — ยังต้องรันบน CI และทดสอบ updater ก่อน tag จริง)
+- [x] build แพ็กใหม่จากโค้ดรอบนี้ (`node scripts/build-win-native.mjs`) — **ห้ามแจก `dist/` เก่า** → `dist/win-native/Mimi-0.11.0-win-x64.zip` (186.3 MB) + `Mimi-0.11.0-win-x64-setup.exe` (108.1 MB, build ซ้ำ 2026-12-13 จาก HEAD `d15d23c` · ใช้ NSIS 3.11 portable ที่ `%TEMP%\opencode\nsis` เพราะเครื่องนี้ไม่มี makensis ใน PATH)
+- [x] ตรวจแพ็กไม่มี gateway URL / ชื่อโมเดล / ราคาของเจ้าของ (`mimi.json` ส่วนตัวไม่หลุด) → ไม่มี `mimi.json`/`auth.json`/`provider-pricing.json`/`.env` (สแกนซ้ำแพ็ก 2026-12-13: ไม่พบไฟล์ดังกล่าวเลย มี `core/mimi.example.json` แทน); term เดียวที่เจอคือ `provider.opencode.api` ซึ่งเป็น URL สาธารณะที่มีอยู่แล้วในซอร์ส/เอกสาร
+- [x] `release.yml` สลับจาก Electron (`npm run build:win`) เป็น `setup-dotnet` 10.x + `node scripts/build-win-native.mjs` (2026-12-12; YAML parse ผ่าน — push ปกติไม่ trigger workflow นี้ (tag/`workflow_dispatch` เท่านั้น) จึง**ยังต้องรันบน CI ด้วย tag จริง** และทดสอบ updater ก่อน tag ปล่อย)
 - [ ] ทดสอบ updater จากแอป Electron เดิม → แอป native (โครง zip `Mimi/Mimi.exe` เดียวกัน)
   - หลักฐานบางส่วน (2026-12-13, sandbox): Electron updater (`packages/desktop/updater.cjs`) ดาวน์โหลด zip โครง native จาก HTTP local + ตรวจ `SHA256SUMS.txt` + สลับไฟล์ (`/MIR`, เก็บ uninstaller) + เปิดแอปใหม่ — mechanism ผ่านครบ; เจอบั๊กจริงระหว่างทดสอบ (`detached:true` ทำให้ pipeline `tasklist|find` ใน `update.cmd` ค้าง) แก้ใน `updater.cjs` แล้ว (ตัด `detached` ฝั่ง win32, ยังมี `child.unref()`)
   - ยังขาด: รันในตัวแอป Electron GUI จริง + release จริงบน GitHub ด้วย tag ที่**ไม่ใช่** prerelease (`/releases/latest` ข้าม prerelease — `-rc`/`-beta` มองไม่เห็นจากตัวอัปเดตเด็ดขาด ดูหมายเหตุใน `release.yml`)
@@ -55,8 +54,8 @@
 - [ ] ส่งต่อ
 - [ ] รีแอ็กชันบนเครื่องจริง
 - [ ] ค้นหาข้อความหน้าเก่า (>10 หน้า ต้องบอกหาไม่เจอ ไม่ค้าง)
-- [ ] การ์ดขออนุญาต (ต้องเพิ่ม tool call ใน `mock-llm.cjs` ก่อน)
-- [ ] FlaUI ครบชุด
+- [ ] การ์ดขออนุญาต (เงื่อนไขก่อนหน้าเสร็จแล้ว: `mock-llm.cjs` มี tool call `write_file` — เหลือรัน QA จริงบนเครื่อง)
+- [ ] FlaUI ครบชุด (รัน 2026-12-13 ตาม §1: 9 ผ่าน · 10 ล้ม · 3 ข้าม และรันซ้ำตัวที่ล้มยังไม่ผ่าน — ยังติ๊กไม่ได้จนกว่าจะรันผ่านบนเดสก์ท็อปว่าง)
 
 ## 5. Manual test จาก README / review
 

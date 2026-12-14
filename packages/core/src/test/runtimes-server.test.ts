@@ -70,7 +70,9 @@ test('server: runtimes and local servers are listed, connected as providers, ins
   assert.equal(byId(listed, 'antigravity-cli').providerId, 'antigravity');
   assert.equal(byId(listed, 'antigravity-cli').pathEnv, 'MIMI_ANTIGRAVITY_PATH');
 
-  const settings = await ask({ type: 'runtime-connect', id: 'gemini' }, 'settings', (reply) => reply.saved === true);
+  // The server sends the settings first and the runtime list after it. Wait for the list, or the next step takes it for its own.
+  await ask({ type: 'runtime-connect', id: 'gemini' }, 'runtimes', (reply) => reply.saved === true);
+  const settings = inbox.find((reply): reply is Extract<ServerMessage, { type: 'settings' }> => reply.type === 'settings' && reply.saved === true)!;
   assert.ok(settings.settings.curated?.some((entry) => entry.id === 'openai' && entry.category === 'apikey' && entry.logoSlug === 'openai-icon'));
   assert.ok(settings.settings.curated?.some((entry) => entry.id === 'google-ultra' && entry.category === 'plan'));
   assert.ok(settings.settings.curated?.some((entry) => entry.id === 'vllm' && entry.category === 'local'));

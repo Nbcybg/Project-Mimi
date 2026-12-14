@@ -266,7 +266,8 @@ test('telegram end to end: pair, talk, get the answer, and hear that a permissio
   await until(() => telegram.sent.some((message) => message.text === 'คำตอบจาก scout'), 'the reply');
   assert.equal(telegram.sent.at(-1)!.chat_id, '10');
   // The same message and answer are in the chat of the app.
-  assert.ok(app.received.some((message) => message.type === 'chat-message' && message.message.text === 'สวัสดี scout'));
+  // The reply leaves over HTTP and the app hears over the socket, so either may arrive first.
+  await until(() => app.received.some((message) => message.type === 'chat-message' && message.message.text === 'สวัสดี scout'), 'the message in the app');
 
   telegram.say('คนแปลกหน้า', 99, { id: 99, type: 'private' });
   telegram.say('อีกที');

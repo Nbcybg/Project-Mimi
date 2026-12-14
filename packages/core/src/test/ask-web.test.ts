@@ -27,7 +27,7 @@ interface InnerCall {
 /** Fake inner web tools (the sub-turn's whole world), recording every call. */
 function fakeInnerTools(
   executed: InnerCall[],
-  handlers: { search?: string; fetch?: (input: { url: string; question?: string }) => string } = {},
+  handlers: { search?: string | (() => string); fetch?: (input: { url: string; question?: string }) => string } = {},
 ): ToolDefinition<any>[] {
   return [
     defineTool({
@@ -40,6 +40,7 @@ function fakeInnerTools(
       summarize: (input) => `Search ${input.query}`,
       async execute(input) {
         executed.push({ tool: 'web_search', input });
+        if (typeof handlers.search === 'function') return handlers.search();
         return (
           handlers.search ??
           '1. Harbour festival opens Friday — https://example.com/festival\n   The festival opens on Friday.\n2. Parking guide — https://example.com/parking\n   Parking opens at dawn.'
@@ -156,6 +157,19 @@ test('ask_web without urls: searches first and answers from the short result lin
   assert.match(out, /Harbour festival opens Friday/);
   assert.match(out, /https:\/\/example\.com\/festival/);
   assert.doesNotMatch(out, /FULL_PAGE_ONLY_SECRET/, 'no full page was fetched or returned');
+});
+
+test('ask_web: a blocked search says why and what to do, without asking the web model to guess', async () => {
+  const inner = fakeInnerTools([], {
+    search: () => {
+      throw new Error('DuckDuckGo blocked this search with a robot check. Add a key.');
+    },
+  });
+  const subModel = scriptedModel([textStep('a guess')]);
+  const { askTool } = askSetup({ subModel, innerTools: inner });
+  const out = await askTool.execute({ question: 'When does the festival open?' }, CTX);
+  assert.match(out, /ask_web unavailable.*robot check.*Serper or Brave.*"Tool keys"/s);
+  assert.equal(subModel.doStreamCalls.length, 0);
 });
 
 test('overseer with a shell answers a web question through ask_web alone, and its next prompt holds no raw page', async () => {

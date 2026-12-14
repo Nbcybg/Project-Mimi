@@ -73,7 +73,7 @@ test('web_fetch: with no PC agent the errors never point at the browser tools (W
 // ---------- WP5 5b: search backends (Serper → Brave → DuckDuckGo) and the short caches ----------
 
 const CTX = { traceId: 't', thread: 'th', agent: 'mimi', allowedDirs: [] };
-type BackendMood = 'ok' | 'fail-http' | 'throw';
+type BackendMood = 'ok' | 'fail-http' | 'throw' | 'captcha' | 'empty';
 
 function searchHarness(options: {
   keys?: Record<string, string>;
@@ -105,6 +105,9 @@ function searchHarness(options: {
     if (backend === 'brave') {
       return Response.json({ web: { results: [{ title: 'Brave result', url: 'https://example.com/brave', description: 'from brave' }] } });
     }
+    // What DuckDuckGo really answers when it takes a caller for a robot: 202, a page with no results.
+    if (mood === 'captcha') return new Response('<div class="anomaly-modal__box">Unfortunately, bots use DuckDuckGo too.</div>', { status: 202 });
+    if (mood === 'empty') return new Response('<div class="no-results">No results.</div>');
     if (backend === 'duckduckgo') {
       return new Response(
         '<div class="result results_links results_links_deep web-result "><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fddg&amp;rut=x">DDG result</a>' +
@@ -204,6 +207,16 @@ test('web_search backends: every backend failing throws an error naming the keys
     /Serper:.*Brave:.*DuckDuckGo:.*add a Serper \(SERPER_API_KEY\) or Brave \(BRAVE_API_KEY\) API key under "Tool keys"/s,
   );
   assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('duckduckgo')], [1, 1, 1]);
+});
+
+test('web_search backends: a DuckDuckGo robot check is an error that says so, never "No results"', async () => {
+  const blocked = searchHarness({ moods: { duckduckgo: 'captcha' } });
+  await assert.rejects(blocked.webSearch.execute({ query: 'q' }, CTX), /blocked.*robot check.*Serper \(SERPER_API_KEY\)/s);
+  // A search that really found nothing still says so, and a blocked one is not cached.
+  const empty = searchHarness({ moods: { duckduckgo: 'empty' } });
+  assert.match(await empty.webSearch.execute({ query: 'q' }, CTX), /^No results\./);
+  await assert.rejects(blocked.webSearch.execute({ query: 'q' }, CTX), /robot check/);
+  assert.equal(blocked.count('duckduckgo'), 2);
 });
 
 test('web_search cache: a repeated query hits the cache (no second HTTP call) until the TTL passes', async () => {

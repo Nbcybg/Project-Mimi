@@ -606,8 +606,16 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
       signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`Search error ${response.status} (DuckDuckGo). Add a Serper key in the app's settings for steadier results.`);
-    const results = parseDuckDuckGo(await response.text()).slice(0, count);
-    if (results.length === 0) return 'No results.';
+    const page = await response.text();
+    const results = parseDuckDuckGo(page).slice(0, count);
+    if (results.length === 0) {
+      // A caller it takes for a robot gets a CAPTCHA page with a "successful" status. Reported
+      // as "No results" the agent would tell the user there is nothing to find.
+      if (response.status === 202 || page.includes('anomaly-modal')) {
+        throw new Error('DuckDuckGo blocked this search with a robot check. Searching without a key is not reliable: add a Serper (SERPER_API_KEY) or Brave (BRAVE_API_KEY) key under "Tool keys" in the app\'s settings.');
+      }
+      return 'No results.';
+    }
     return results.map((result, index) => `${index + 1}. ${result.title}\n   ${result.link}\n   ${result.snippet}`).join('\n');
   };
 

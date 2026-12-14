@@ -191,7 +191,7 @@ public sealed partial class ManagePage : UserControl
     {
         inMenu = true;
         lookups.Refresh();
-        var stack = new StackPanel { Spacing = 8, Padding = new Thickness(12, 8, 12, 24), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Center };
+        var stack = new StackPanel { Spacing = 8, Padding = new Thickness(12, 8, 12, 24), MaxWidth = 760 };
         var lead = MenuLead?.Invoke() ?? "";
         stack.Children.Add(new TextBlock { Text = Loc.T("page.choose_what_to_set_up", ("lead", (lead.Length > 0 ? $" · {lead}" : ""))), FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
         if (MenuActions is { } actions)
@@ -265,8 +265,9 @@ public sealed partial class ManagePage : UserControl
 
     private (FrameworkElement, List<EntityList>) Build(PageTab tab)
     {
-        // Capped like the chat list: forms drawn for a portrait window must not run edge to edge on a wide one.
-        var stack = new StackPanel { Spacing = 18, Padding = new Thickness(12, 6, 12, 24), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Center };
+        // Capped like the chat list: forms drawn for a portrait window must not run edge to edge on a wide one. Left
+        // stretching (with a cap a stretched panel centres): set to Center it shrank to its widest child.
+        var stack = new StackPanel { Spacing = 18, Padding = new Thickness(12, 6, 12, 24), MaxWidth = 900 };
         if (menu)
         {
             // A page of the menu: its name and what it is for, as the web's settings head.

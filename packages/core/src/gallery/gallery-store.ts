@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { replaceFile } from '../app/replace-file.ts';
 import type { GalleryItemView } from '@mimi/shared';
 
 const AGENT_NAME = /^[a-z][a-z0-9_-]*$/;
@@ -79,7 +80,7 @@ export class GalleryStore {
     const file = path.join(folder, INDEX_FILE);
     const temp = `${file}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(index), 'utf8');
-    fs.renameSync(temp, file);
+    replaceFile(temp, file);
     this.cache.set(agent, { mtimeMs: fs.statSync(file).mtimeMs, index });
   }
 

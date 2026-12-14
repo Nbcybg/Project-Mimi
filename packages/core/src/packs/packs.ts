@@ -18,6 +18,7 @@ import type { ImportedConnectors } from '../connectors/imported.ts';
 import { assertPublicUrl } from '../workflows/net-guard.ts';
 import { AGENT_NAME, WORKFLOW_NAME } from '../workflows/workflow-store.ts';
 import { compareVersions } from './versions.ts';
+import { replaceFile } from '../app/replace-file.ts';
 
 /**
  * Packs: starter agents, OpenAPI connectors and workflows that belong together, installed
@@ -650,7 +651,7 @@ export class PackInstaller {
     fs.mkdirSync(this.deps.dir, { recursive: true });
     const file = path.join(this.deps.dir, `${stored.pack.id}.json`);
     fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(stored, null, 2)}\n`, 'utf8');
-    fs.renameSync(`${file}.tmp`, file);
+    replaceFile(`${file}.tmp`, file);
   }
 
   /**

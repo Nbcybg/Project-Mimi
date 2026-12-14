@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { replaceFile } from '../app/replace-file.ts';
 
 export interface IdempotencyStoreOptions {
   /** How long a key is remembered; default 24 hours. */
@@ -111,7 +112,7 @@ export class IdempotencyStore {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const temp = `${this.file}.tmp`;
       fs.writeFileSync(temp, `${JSON.stringify(data)}\n`, 'utf8');
-      fs.renameSync(temp, this.file);
+      replaceFile(temp, this.file);
     } catch {
       // the in-memory keys still guard this process
     }

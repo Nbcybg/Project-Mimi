@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { replaceFile } from '../app/replace-file.ts';
 
 /** The most a plan file may hold: a hand-off document, not a log. */
 export const MAX_PLAN_BYTES = 256 * 1024;
@@ -96,7 +97,7 @@ export class PlanFiles {
     const target = path.join(this.dir, INDEX_FILE);
     const temp = `${target}.${process.pid}.tmp`;
     fs.writeFileSync(temp, `${JSON.stringify(index, null, 2)}\n`, { flag: 'w' });
-    fs.renameSync(temp, target);
+    replaceFile(temp, target);
   }
 
   private view(file: string, entry: Entry, created = false): PlanFile {
@@ -139,12 +140,7 @@ export class PlanFiles {
 
       const temp = `${target}.${process.pid}.tmp`;
       fs.writeFileSync(temp, input.markdown, { flag: 'wx' });
-      try {
-        fs.renameSync(temp, target);
-      } catch (error) {
-        fs.rmSync(temp, { force: true });
-        throw error;
-      }
+      replaceFile(temp, target);
       const entry: Entry = { thread: input.thread, title, createdAt: ownReplace ? known!.createdAt : stamp.toISOString(), updatedAt: stamp.toISOString() };
       index[file] = entry;
       this.writeIndex(index);

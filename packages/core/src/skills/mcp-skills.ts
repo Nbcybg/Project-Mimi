@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { McpSkillView, McpServerSpec } from '@mimi/shared';
 import { parse as parseYaml } from 'yaml';
 import { SKILL_NAME } from './skill-name.ts';
+import { replaceFile } from '../app/replace-file.ts';
 import type { Skill } from './skills.ts';
 
 /**
@@ -197,7 +198,7 @@ export class McpSkillApprovals {
   private write(approvals: McpSkillApproval[]): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(`${this.file}.tmp`, `${JSON.stringify({ approvals }, null, 2)}\n`, 'utf8');
-    fs.renameSync(`${this.file}.tmp`, this.file);
+    replaceFile(`${this.file}.tmp`, this.file);
   }
 }
 

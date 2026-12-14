@@ -7,6 +7,7 @@ import { renderTemplate, truncateOutput } from '../tools/custom-tools.ts';
 import { PC_OFFLINE, type PcRunner } from '../tools/executor.ts';
 import type { ToolContext, ToolDefinition } from '../tools/registry.ts';
 import { callResultText, HttpLink, McpClient, type McpCallResult, type McpLink, type McpTool, SseLink, StdioLink } from './client.ts';
+import { replaceFile } from '../app/replace-file.ts';
 
 export const MCP_SERVER_NAME = /^[a-z0-9][a-z0-9-]{0,23}$/;
 
@@ -544,6 +545,6 @@ export class McpHub {
     fs.mkdirSync(path.dirname(this.options.configPath), { recursive: true });
     const tmp = `${this.options.configPath}.tmp`;
     fs.writeFileSync(tmp, `${JSON.stringify({ servers }, null, 2)}\n`);
-    fs.renameSync(tmp, this.options.configPath);
+    replaceFile(tmp, this.options.configPath);
   }
 }

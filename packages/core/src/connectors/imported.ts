@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ConnectorHttpMethod, ConnectorImportReportView, ConnectorSpec, RiskLevel } from '@mimi/shared';
 import { isPrivateAddress } from '../workflows/net-guard.ts';
 import { importOpenApi, type OpenApiImportReport } from './openapi.ts';
+import { replaceFile } from '../app/replace-file.ts';
 import type { ConnectorRegistry } from './registry.ts';
 
 /** Every imported connector lands in this category; the catalog's "OpenAPI import" chip reads it. */
@@ -330,6 +331,6 @@ export class ImportedConnectors {
     const file = this.fileOf(spec.key);
     const temp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(temp, `${JSON.stringify(stored, null, 2)}\n`, 'utf8');
-    fs.renameSync(temp, file);
+    replaceFile(temp, file);
   }
 }

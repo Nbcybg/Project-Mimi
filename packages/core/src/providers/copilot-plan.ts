@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { restrictFileToOwner } from '../app/file-perms.ts';
+import { replaceFile } from '../app/replace-file.ts';
 import { discoverModels } from './discovery.ts';
 
 /**
@@ -101,7 +102,7 @@ export class CopilotPlan {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const temp = `${this.file}.${process.pid}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(this.stored, null, 2), { mode: 0o600 });
-    fs.renameSync(temp, this.file);
+    replaceFile(temp, this.file);
     restrictFileToOwner(this.file);
   }
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildZip, unzip } from '../zip.ts';
+import { replaceFile } from '../app/replace-file.ts';
 
 /**
  * Revisions of a skill folder. Every change keeps a zip of the whole folder under
@@ -47,7 +48,7 @@ function writeIndex(skillsDir: string, name: string, index: HistoryIndex): void 
   fs.mkdirSync(historyDir(skillsDir, name), { recursive: true });
   const file = indexFile(skillsDir, name);
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(index, null, 2)}\n`, 'utf8');
-  fs.renameSync(`${file}.tmp`, file);
+  replaceFile(`${file}.tmp`, file);
 }
 
 /** The files of a skill as they are on disk now (`SKILL.md` first), or null when there is none. */

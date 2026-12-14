@@ -350,8 +350,17 @@ public sealed partial class ManagePage : UserControl
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(new TextBlock { Text = def.Label, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiInkBrush"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Visibility = showLabel ? Visibility.Visible : Visibility.Collapsed });
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        Grid.SetColumn(tools, 1);
+        // The skill page has more buttons than fit beside its name in an upright window: they take their own line and wrap.
+        Panel tools = def.Key == "skills" ? new WrapPanel { HorizontalSpacing = 4, VerticalSpacing = 4 } : new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        if (def.Key == "skills")
+        {
+            head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            head.RowSpacing = 4;
+            Grid.SetRow(tools, 1);
+            Grid.SetColumnSpan(tools, 2);
+        }
+        else Grid.SetColumn(tools, 1);
         head.Children.Add(tools);
         if (def.New is not null)
         {

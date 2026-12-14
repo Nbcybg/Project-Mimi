@@ -61,7 +61,10 @@ test('a PC agent the app closes stops the commands it started in the background'
   const parts = testCoreParts({});
   const token = 'stdin-token';
   const server = await startServer({ ...parts.config, token, host: '127.0.0.1', port: 0, localPcTools: false }, parts.coreOptions);
-  t.after(() => server.close());
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(parts.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
   const pcDir = fs.realpathSync.native(fs.mkdtempSync(path.join(parts.root, 'pc-')));
   // The way the desktop app starts it: the token on stdin, and closing stdin to quit.
   const agent = spawn(process.execPath, [path.join(ROOT, 'packages/pc-agent/src/main.ts')], {

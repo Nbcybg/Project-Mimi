@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PcAgent } from './client.ts';
 import { LineReader, LocalConsent, StdioConsentPrompt } from './local-consent.ts';
+import { stopAllBackground } from './tools/background.ts';
 import { closeBrowserSession } from './tools/browser.ts';
 import { startBorrowRelay, stopBorrowRelay } from './browser-lending/relay.ts';
 
@@ -107,8 +108,9 @@ const stop = async () => {
   if (stopping) return;
   stopping = true;
   agent.stop();
-  // The agents' browser goes too (its profile may be deleted next); a few seconds at most.
-  await Promise.race([closeBrowserSession(), new Promise((resolve) => setTimeout(resolve, 3000))]);
+  // The agents' browser goes too (its profile may be deleted next), and so do the commands
+  // left running in the background; a few seconds at most, as the app waits only that long.
+  await Promise.all([Promise.race([closeBrowserSession(), new Promise((resolve) => setTimeout(resolve, 3000))]), stopAllBackground(3000)]);
   await stopBorrowRelay().catch(() => {});
   process.exit(0);
 };

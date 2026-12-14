@@ -67,6 +67,8 @@ export async function startBackground(command: string, options: { cwd: string; e
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const logFile = path.join(dir, `${id}.log`);
   const out = fs.createWriteStream(logFile, { flags: 'a' });
+  // A log that cannot be written (a full disk) costs the output, never the process.
+  out.on('error', () => {});
   const { file, args } = shellInvocation(command);
   const child = spawn(file, args, {
     cwd: options.cwd,
@@ -75,8 +77,9 @@ export async function startBackground(command: string, options: { cwd: string; e
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  if (child.stdout) child.stdout.pipe(out);
-  if (child.stderr) child.stderr.pipe(out);
+  // Both streams share the log, so neither may close it: the exit line below still follows.
+  child.stdout?.pipe(out, { end: false });
+  child.stderr?.pipe(out, { end: false });
   const pid = child.pid ?? -1;
   const job: Job = {
     pid,
@@ -107,6 +110,24 @@ export async function startBackground(command: string, options: { cwd: string; e
   });
   jobs.set(pid, job);
   return job;
+}
+
+/**
+ * Stops every background command and waits until they are gone. For closing down: a command
+ * outlives the shell that started it, and after a restart nothing could list or stop it.
+ */
+export async function stopAllBackground(waitMs = 5_000): Promise<void> {
+  const running = [...jobs.values()].filter((job) => job.exitCode === undefined && job.child.pid);
+  if (running.length === 0) return;
+  const gone = running.map((job) => {
+    const closed = new Promise<void>((resolve) => job.child.once('close', () => resolve()));
+    if (job.timer) clearTimeout(job.timer);
+    killTree(job.pid);
+    return closed;
+  });
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.all(gone), new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+  clearTimeout(timer);
 }
 
 export const shellOutputTool = defineTool({

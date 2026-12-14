@@ -165,7 +165,7 @@ export { applyPatchTool } from './tools/patch.ts';
 export { grepTool } from './tools/search.ts';
 export { findSymbolsTool, outlineSymbols } from './tools/symbols.ts';
 export { gitCommitTool, gitDiffTool, gitLogTool, gitStatusTool, gitTools } from './tools/git.ts';
-export { backgroundTools, shellOutputTool, shellStopTool, startBackground } from './tools/background.ts';
+export { backgroundTools, shellOutputTool, shellStopTool, startBackground, stopAllBackground } from './tools/background.ts';
 
 /** Tools that act on the user's machine. The core holds their schemas; the PC agent runs them. */
 export const pcTools: ToolDefinition<any>[] = [

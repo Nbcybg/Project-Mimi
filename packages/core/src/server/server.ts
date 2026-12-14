@@ -32,7 +32,7 @@ import type {
 import { API_VERSION, CLIENT_CAPABILITIES, CLOSE_CLIENT_TOO_OLD, MAX_CARDS_PER_MESSAGE, MIN_CLIENT_API, NODE_TYPES, AGENT_PERMISSION_MODES, type AgentPermissionMode, type PcConsentOutcome, type PcConsentView, type PermissionScope } from '@mimi/shared';
 import { WebSocket, WebSocketServer } from 'ws';
 import { type AgentDefinition, deleteAgent, newBrowserProfileId, saveAgent, type ShellPolicy, shellPolicyOf, withoutRetiredTools } from '../agents/loader.ts';
-import { checkGrant, copyPathTool, fileInfoTool } from '@mimi/pc-agent';
+import { checkGrant, copyPathTool, fileInfoTool, stopAllBackground } from '@mimi/pc-agent';
 import type { FolderGrant } from '@mimi/shared';
 import { type Access, applyMigration, CHOOSE_SHARED, type MigrationDeps, previewMigration, privateBlock } from '../workspaces/migration.ts';
 import { settingsRefusal } from '../workspaces/agent-workspaces.ts';
@@ -3910,6 +3910,8 @@ export async function startServer(
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await slack.close();
       await Promise.allSettled([...queues.values()]);
+      // Commands run by this machine's own tools would outlive the core, out of its reach.
+      await stopAllBackground();
       await core.close();
     },
   };

@@ -367,6 +367,11 @@ public sealed partial class ManagePage : UserControl
             ToolTipService.SetToolTip(import, Loc.T("page.several_md_json_files_at_once"));
             import.Click += (_, _) => Safe(list, ImportSkills(list));
             tools.Children.Add(import);
+            var folder = new Button { Content = Loc.T("page.import_folder"), Style = (Style)Application.Current.Resources["MimiGhostButton"] };
+            AutomationProperties.SetAutomationId(folder, $"import-folder-{def.Key}");
+            ToolTipService.SetToolTip(folder, Loc.T("page.a_skill_folder_or_a_folder"));
+            folder.Click += (_, _) => Safe(list, ImportSkillFolder(list));
+            tools.Children.Add(folder);
             var exportAll = new Button { Content = Loc.T("page.export_all"), Style = (Style)Application.Current.Resources["MimiGhostButton"] };
             AutomationProperties.SetAutomationId(exportAll, $"export-{def.Key}");
             ToolTipService.SetToolTip(exportAll, Loc.T("page.every_skill_you_wrote_as_a"));
@@ -746,14 +751,8 @@ public sealed partial class ManagePage : UserControl
             content.Children.Add(extraParts);
         }
         if (def.Key == "presets") content.Children.Add(PresetExtras(item));
-        // The files bundled with a skill (the Anthropic folder format) are the skill's own; the form only reads them.
-        if (def.Key == "skills" && row is not null && row.Item.A("files").Any())
-        {
-            var files = new StackPanel { Spacing = 2 };
-            files.Children.Add(new TextBlock { Text = Loc.T("page.files_in_the_skills_folder_file", ("count", row.Item.A("files").Count())), FontSize = 12, Foreground = Brush("MimiMutedBrush"), TextWrapping = TextWrapping.Wrap });
-            foreach (var file in row.Item.A("files")) files.Children.Add(new TextBlock { Text = $"· {file.GetString()}", FontSize = 12, IsTextSelectionEnabled = true, Foreground = Brush("MimiInkBrush") });
-            content.Children.Add(files);
-        }
+        // The files bundled with a skill (the Anthropic folder format), under the form that edits SKILL.md.
+        if (def.Key == "skills" && row is not null) content.Children.Add(SkillFiles(list, row.Id, row.Item));
         EntityAction? chosen = null;
         var exportMarkdown = false;
         var dialog = new ContentDialog

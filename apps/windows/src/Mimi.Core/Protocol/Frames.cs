@@ -105,7 +105,7 @@ public abstract record ServerFrame
     /// <summary>That sign-in wait ended: done, cancel, timeout (nobody finished) or gone (the wait was dropped).</summary>
     public sealed record PcLoginDone(string Id, string Outcome) : ServerFrame;
     /// <summary>How full a session is (the header meter): tokens sent, the window, cache share, cost.</summary>
-    public sealed record SessionContext(long ChatId, long SessionId, long UsedTokens, long WindowTokens, double? CacheHitPct, double CostUsd, long ConversationTokens, long MaxTokens) : ServerFrame;
+    public sealed record SessionContext(long ChatId, long SessionId, long UsedTokens, long WindowTokens, double? CacheHitPct, double CostUsd, long ConversationTokens, long MaxTokens, JsonElement? Detail = null) : ServerFrame;
     /// <summary>Screen settings shared by the user's devices that changed (null = removed).</summary>
     public sealed record Ui(IReadOnlyDictionary<string, string?> Values) : ServerFrame;
     /// <summary>A message was pinned or unpinned, or its reactions changed; <see cref="Pins"/> is the chat's whole pin list.</summary>
@@ -348,7 +348,8 @@ public static class FrameParser
         if (context.ValueKind != JsonValueKind.Object) throw new FormatException("missing context");
         double? Number(string key) => context.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : null;
         return new ServerFrame.SessionContext(Required(Long(json, "chatId"), "chatId"), Long(json, "sessionId") ?? 0, (long)(Number("usedTokens") ?? 0), (long)(Number("windowTokens") ?? 0),
-            Number("cacheHitPct"), Number("costUsd") ?? 0, (long)(Number("conversationTokens") ?? 0), (long)(Number("maxTokens") ?? 0));
+            Number("cacheHitPct"), Number("costUsd") ?? 0, (long)(Number("conversationTokens") ?? 0), (long)(Number("maxTokens") ?? 0),
+            context.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.Object ? detail.Clone() : null);
     }
 
     private static ServerFrame ParseNotification(JsonElement item)

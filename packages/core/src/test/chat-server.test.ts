@@ -156,6 +156,15 @@ test('chats over the socket: create, send with a file, search, go back', async (
   assert.ok(context.context.windowTokens > 0 && context.context.usedTokens > 0, 'the prompt size is estimated even without a provider report');
   assert.ok(context.context.conversationTokens > 0 && context.context.maxTokens === 200_000);
   assert.ok(context.context.costUsd >= 0);
+  assert.equal(context.context.detail, undefined, 'the breakdown is sent only when asked for');
+  app.server.core.memory.write({ path: 'topics/food', content: 'ชอบส้มตำ', description: 'อาหารที่ชอบ' });
+  const full = await app.ask({ type: 'session-context', chatId, sessionId: history.session!.id, detail: true }, 'session-context', (reply) => reply.context.detail !== undefined);
+  const detail = full.context.detail!;
+  const part = (key: string) => detail.parts.find((entry) => entry.key === key)!.tokens;
+  assert.ok(part('messages') > 0 && part('system') > 0 && part('tools') > 0, JSON.stringify(detail.parts));
+  assert.equal(detail.messageCount, 4);
+  assert.ok(detail.memory.some((entry) => entry.path === 'topics/food' && entry.description === 'อาหารที่ชอบ'));
+  assert.deepEqual([detail.mcp, detail.connectors], [[], []]);
   const listed = await app.ask({ type: 'chats-list' }, 'chats');
   assert.deepEqual(listed.chats.map((chat) => [chat.id, chat.preview]), [[chatId, 'รับทราบค่ะ']]);
   assert.equal(listed.chats[0]!.unread, false, 'opening the chat clears the new mark');

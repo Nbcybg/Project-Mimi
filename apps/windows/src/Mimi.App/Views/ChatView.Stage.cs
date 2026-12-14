@@ -443,12 +443,13 @@ public sealed partial class ChatView
         {
             // The panel fits the window: two tiles of 140px plus their spacing never overflow the frame.
             var panel = new StackPanel { Spacing = 14, Width = 346, Padding = new Thickness(0, 0, 16, 0) };
-            panel.Children.Add(Ui.Seg<string>([("status", Loc.T("chat.status_session")), ("look", Loc.T("chat.look")), ("tools", Loc.T("tools.tab")), ("info", Loc.T("chat.info_settings"))], tab, next =>
+            panel.Children.Add(Ui.Seg<string>([("status", Loc.T("chat.status_and_context")), ("look", Loc.T("chat.look")), ("tools", Loc.T("tools.tab")), ("info", Loc.T("chat.info_settings"))], tab, next =>
             {
                 tab = next;
                 Paint();
             }, "rail"));
-            if (tab == "status") StatusPanel(panel);
+            ViewModel.WantsContextDetail = false;
+            if (tab == "status") StatusAndContext(panel, Paint, StatusPanel);
             else if (tab == "look") LookPanel(panel, Paint, lookTab, next => { lookTab = next; Paint(); });
             else if (tab == "tools") ToolsPanel(panel);
             else InfoPanel(panel);
@@ -482,8 +483,16 @@ public sealed partial class ChatView
         // The model finished loading (or could not): the position sliders are the camera's now, or the picture's again.
         void ThreeDChanged() => DispatcherQueue.TryEnqueue(() => { if (tab == "look") Paint(); });
         if (stageView is not null) stageView.ThreeDChanged += ThreeDChanged;
+        // The breakdown arrives after the half is already drawn.
+        void DetailArrived(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(ViewModel.ContextDetail)) DispatcherQueue.TryEnqueue(() => { if (tab == "status" && statusHalf == "context") Paint(); });
+        }
+        ViewModel.PropertyChanged += DetailArrived;
         flyout.Closed += (_, _) =>
         {
+            ViewModel.PropertyChanged -= DetailArrived;
+            ViewModel.WantsContextDetail = false;
             railPeek = null;
             railRepaint = null;
             if (stage is not null) stage.Changed -= StageChanged;
@@ -497,12 +506,11 @@ public sealed partial class ChatView
 
     private void OnSoloHelp(object sender, RoutedEventArgs e) => App.Instance?.ShowHelp("chat");
 
-    /// <summary>The web's status tab: search, sessions, context/token, and the agent's live status.</summary>
+    /// <summary>The status half of a wide window's first tab: the agent's live status, then search and sessions.</summary>
     private void StatusPanel(StackPanel panel)
     {
-        SessionPanel(panel);
-        ContextPanel(panel);
         CurrentStatusPanel(panel);
+        SessionPanel(panel);
     }
 
     private void SessionPanel(StackPanel panel)
@@ -580,25 +588,6 @@ public sealed partial class ChatView
             panel.Children.Add(Ui.Scroll(list, 160));
         }
 
-    }
-
-    private void ContextPanel(StackPanel panel)
-    {
-        panel.Children.Add(Ui.Section(Loc.T("chat.context_tokens")));
-        var context = ViewModel.Timeline.Context;
-        if (context is { WindowTokens: > 0 })
-        {
-            var meter = new ProgressBar { Maximum = 100, Value = Math.Min(100, 100.0 * context.UsedTokens / context.WindowTokens), Height = 5, MinHeight = 5 };
-            panel.Children.Add(meter);
-            panel.Children.Add(Ui.Mono(ViewModel.ContextLabel));
-            var detail = new StackPanel { Spacing = 2 };
-            detail.Children.Add(Ui.Hint(Loc.T("chat.tokens_used", ("usedTokens", $"{context.UsedTokens:N0}"), ("windowTokens", $"{context.WindowTokens:N0}"))));
-            if (context.CacheHitPct is { } cache) detail.Children.Add(Ui.Hint(Loc.T("chat.cache_hit", ("percent", $"{cache:0.#}"))));
-            detail.Children.Add(Ui.Hint(Loc.T("chat.this_sessions_cost", ("costUsd", $"{context.CostUsd:0.####}"))));
-            if (context.MaxTokens > 0) detail.Children.Add(Ui.Hint(Loc.T("chat.conversation_tokens", ("conversationTokens", $"{context.ConversationTokens:N0}"), ("maxTokens", $"{context.MaxTokens:N0}"))));
-            panel.Children.Add(detail);
-        }
-        else panel.Children.Add(Ui.Hint(Loc.T("chat.no_context_information_for_this_session")));
     }
 
     private void CurrentStatusPanel(StackPanel panel)

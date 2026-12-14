@@ -325,6 +325,14 @@ public class ManageTests
         Assert.Equal("วันนี้", chat.SessionLabel);
         Assert.Equal(2, chat.SessionChoices.Count);
         Assert.True(chat.SessionChoices[0].Current);
+        // The breakdown is asked for while the context half is open, and kept for the shown session only.
+        chat.WantsContextDetail = true;
+        Assert.Equal("""{"type":"session-context","chatId":1,"sessionId":5,"detail":true}""", socket.Sent.Last());
+        Assert.Null(chat.ContextDetail);
+        socket.Push("""{"type":"session-context","chatId":1,"sessionId":5,"context":{"usedTokens":2500,"windowTokens":10000,"costUsd":0,"detail":{"messageCount":7,"parts":[]}}}""");
+        await Until(() => chat.ContextDetail is not null);
+        Assert.Equal(7, chat.ContextDetail!.Value.GetProperty("messageCount").GetInt32());
+        chat.WantsContextDetail = false;
         chat.OpenSession(4);
         Assert.Contains(socket.Sent, text => text == """{"type":"chat-open","chatId":1,"sessionId":4}""");
         chat.NewSession();

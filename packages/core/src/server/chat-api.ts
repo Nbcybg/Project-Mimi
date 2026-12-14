@@ -1,3 +1,4 @@
+import { contextDetail } from '../chat/context-detail.ts';
 import type {
   AgentEvent,
   ChatMessageView,
@@ -1069,6 +1070,21 @@ export function createChatApi(context: ChatApiContext) {
           windowTokens = core.compactor.contextWindow(agent);
         }
         const usage = chats.sessionUsage(session.thread);
+        const detail =
+          message.detail === true
+            ? contextDetail(
+                {
+                  deps: core.deps,
+                  skills: core.skills(),
+                  mcpServers: core.tools.mcp?.views().map((server) => server.name) ?? [],
+                  connectors: core.connections.views().filter((connection) => connection.connected).map((connection) => `${connection.connector}: ${connection.name}`),
+                  plugins: core.customNodes.names(),
+                },
+                session.thread,
+                agent,
+                usage,
+              )
+            : undefined;
         reply({
           type: 'session-context',
           chatId: chat.id,
@@ -1081,6 +1097,7 @@ export function createChatApi(context: ChatApiContext) {
             conversationTokens: chats.sessionTokens(session.thread),
             // 0 = no new session by size: a chosen compaction size takes its place.
             maxTokens: appSettings.session.compactAtTokens ? 0 : (appSettings.session.maxTokens ?? core.settings.session.max_tokens),
+            ...(detail ? { detail } : {}),
           },
         });
         return true;

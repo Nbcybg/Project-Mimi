@@ -373,6 +373,25 @@ export interface SessionContextView {
   /** Tokens said in the session so far, against maxTokens after which a new session starts. */
   conversationTokens: number;
   maxTokens: number;
+  /** Only when the request asked for `detail`. */
+  detail?: SessionContextDetail;
+}
+
+/** What fills a session's context. Token numbers per part are estimates. */
+export interface SessionContextDetail {
+  /** Input tokens of the whole session, and how many of them the provider served from its cache. */
+  inputTokens: number;
+  cachedTokens: number;
+  parts: Array<{ key: 'messages' | 'system' | 'tools' | 'mcp' | 'skills' | 'memory' | 'summaries'; tokens: number }>;
+  messageCount: number;
+  /** MCP servers offering the agent tools (or called in this session). */
+  mcp: Array<{ name: string; tools: number; tokens: number; calls: number }>;
+  /** The agent's skills and any other the session loaded. */
+  skills: Array<{ name: string; tokens: number; calls: number }>;
+  memory: Array<{ path: string; description: string }>;
+  /** Connected accounts and installed plugins an agent can be given. */
+  connectors: string[];
+  plugins: string[];
 }
 
 /** A conversation: one agent, or a group of them. */
@@ -1540,7 +1559,7 @@ export type ClientMessage =
   /** Stops one background command of the session (and what it started); answered with `code-tasks`. */
   | { type: 'code-task-stop'; id: number; pid: number }
   /** Asks for the size, cache hit and cost of a session (the latest by default). */
-  | { type: 'session-context'; chatId: number; sessionId?: number }
+  | { type: 'session-context'; chatId: number; sessionId?: number; detail?: boolean }
   /** Pins a message (or removes the pin). */
   | { type: 'message-pin'; messageId: number; pinned: boolean }
   /** Adds the emoji as a reaction to a message, or takes it away when it is already there. */

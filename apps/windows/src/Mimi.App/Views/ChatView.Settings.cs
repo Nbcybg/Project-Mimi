@@ -77,6 +77,7 @@ public sealed partial class ChatView
         void Paint()
         {
             body.Children.Clear();
+            ViewModel.WantsContextDetail = false;
             if (section is null)
             {
                 heading.Text = Loc.T("chat.chat_settings");
@@ -92,10 +93,9 @@ public sealed partial class ChatView
             heading.Text = title;
             switch (section)
             {
-                case "status": CurrentStatusPanel(body); break;
+                case "status": StatusAndContext(body, Paint, CurrentStatusPanel); break;
                 case "tools": ToolsPanel(body); break;
                 case "sessions": SessionPanel(body); break;
-                case "context": ContextPanel(body); break;
                 case "look": TextThemePanel(body, Changed); break;
                 case "character": CharacterPanel(body, Changed); break;
                 case "background": BackgroundPanel(body, Changed); break;
@@ -123,6 +123,7 @@ public sealed partial class ChatView
         void ChatChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
         {
             if (args.PropertyName == nameof(ChatViewModel.ChatId) && ViewModel.ChatId != chatId) DispatcherQueue.TryEnqueue(CloseSettings);
+            if (args.PropertyName == nameof(ChatViewModel.ContextDetail)) DispatcherQueue.TryEnqueue(() => { if (settingsPage is not null && section == "status" && statusHalf == "context") Paint(); });
         }
 
         settingsBack = () =>
@@ -138,6 +139,7 @@ public sealed partial class ChatView
         settingsClose = () =>
         {
             if (settingsPage is null) return;
+            ViewModel.WantsContextDetail = false;
             root.Children.Remove(settingsPage);
             settingsPage = null;
             settingsBack = null;
@@ -172,10 +174,9 @@ public sealed partial class ChatView
 
     private static string SectionTitle(string section) => section switch
     {
-        "status" => Loc.T("chat.current_status"),
+        "status" => Loc.T("chat.status_and_context"),
         "tools" => Loc.T("tools.title"),
         "sessions" => Loc.T("chat.session_section"),
-        "context" => Loc.T("chat.context_tokens"),
         "look" => Loc.T("chat.look"),
         "character" => Loc.T("chat.character"),
         "background" => Loc.T("chat.this_chats_background"),
@@ -186,10 +187,9 @@ public sealed partial class ChatView
     private void PaintMenu(StackPanel body, Action<string> open)
     {
         var sections = new List<string>();
-        if (DirectAgent() is { } name && stage?.Agent(name) is not null) sections.Add("status");
+        sections.Add("status");
         sections.Add("sessions");
         sections.Add("tools");
-        sections.Add("context");
         sections.Add("look");
         if (DirectAgent() is not null) sections.Add("character");
         sections.Add("background");

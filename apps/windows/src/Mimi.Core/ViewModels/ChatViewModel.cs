@@ -916,6 +916,11 @@ public sealed partial class ChatViewModel : ObservableObject
             OnPropertyChanged(nameof(ContextLabel));
             OnPropertyChanged(nameof(SessionChoices));
         }
+        if (timeline.Context is { Detail: not null } told && !ReferenceEquals(told, before.Context))
+        {
+            detailed = told;
+            OnPropertyChanged(nameof(ContextDetail));
+        }
         // "แชตบนตัวละคร": 0 = only questions, 1 = really only the two newest message blocks
         // (the web filters the rows — never a crop of the list), 2 = everything.
         if (bubbleLevel < 2)
@@ -1103,11 +1108,31 @@ public sealed partial class ChatViewModel : ObservableObject
         if (messageId is { } id) patch["messageId"] = id;
     });
 
+    private ServerFrame.SessionContext? detailed;
+    private bool wantsDetail;
+
+    /// <summary>What fills the shown session's context; null until asked for and answered.</summary>
+    public System.Text.Json.JsonElement? ContextDetail =>
+        detailed is { } frame && frame.ChatId == ChatId && (timeline.Session is null || frame.SessionId == timeline.Session.Id) ? frame.Detail : null;
+
+    /// <summary>On while the context half of the chat settings is open: every context question then asks for the breakdown.</summary>
+    public bool WantsContextDetail
+    {
+        get => wantsDetail;
+        set
+        {
+            if (wantsDetail == value) return;
+            wantsDetail = value;
+            if (value) AskContext();
+        }
+    }
+
     private void AskContext()
     {
         if (ChatId == 0) return;
         var json = new System.Text.Json.Nodes.JsonObject { ["chatId"] = ChatId };
         if (timeline.Session is { } shown) json["sessionId"] = shown.Id;
+        if (wantsDetail) json["detail"] = true;
         session.Send(ClientFrames.Json("session-context", json));
     }
 

@@ -162,6 +162,7 @@ Railway build จาก `Dockerfile` ใน repo ให้เอง ได้โ
    | `MIMI_LOCAL_PC_TOOLS` | `0` | อิมเมจตั้งไว้แล้ว: shell/ไฟล์ไปทำที่ PC agent ไม่ใช่บน server |
    | `MIMI_BACKUP_DIR` | `/app/user/backups` | **ต้องตั้ง** เพราะมี volume ตัวเดียว (ค่าเดิมของอิมเมจ `/app/backups` จะหายทุกครั้งที่ deploy) |
    | `MIMI_CONFIG` | `/app/user/mimi-personal.json` | **ต้องตั้ง** ถ้าใช้ไฟล์ตั้งค่าส่วนตัว: เอาไฟล์ไปไว้ใน volume ที่ mount `/app/user` ที่พาธนั้น ไม่ตั้ง core จะตกไป `mimi.example.json` ในอิมเมจ (ไม่มี provider/โมเดล) แล้วต้องเดิน setup wizard |
+   | `MIMI_CONFIG_SEED` | ข้อความ JSON ทั้งไฟล์ตั้งค่า | ใส่ครั้งแรกถ้าเอาไฟล์ไปวางใน volume เองไม่ได้: ตอนเริ่ม ถ้ายังไม่มีไฟล์ที่ `MIMI_CONFIG` จะเขียนข้อความนี้ลงไป มีไฟล์แล้วไม่เขียนทับ (ลบตัวแปรออกได้หลังไฟล์ถูกเขียน) · ห้ามใส่ API key ในข้อความนี้ |
    | `MIMI_CLIENT_IP_HEADER` | `x-real-ip` | ให้การบล็อก token ผิดนับตาม IP จริงของผู้ใช้ ไม่ใช่ IP ของ proxy ของ Railway (ไม่ตั้ง = คนเดาผิด 10 ครั้งทำให้ทุกคนเข้าไม่ได้ 15 นาที) |
    | `MIMI_PUSH_CONTACT` | `mailto:<อีเมลของคุณ>` | บริการ Push บางเจ้าไม่รับค่าเริ่มต้น `mailto:mimi@localhost` |
    | `MIMI_TIMEZONE` | `Asia/Bangkok` | server ของ Railway เป็น UTC; ค่าเริ่มต้นของ Mimi คือ Asia/Bangkok อยู่แล้ว |

@@ -11,6 +11,14 @@ if [ "$(id -u)" = "0" ]; then
       chown -R node:node "$dir"
     fi
   done
-  exec setpriv --reuid=node --regid=node --init-groups -- "$@"
+  exec setpriv --reuid=node --regid=node --init-groups -- "$0" "$@"
+fi
+# A hosted volume has no shell to put the personal config on it. Given its text in
+# MIMI_CONFIG_SEED, write it to MIMI_CONFIG once; a file that is already there is never touched.
+# No API keys belong in that text: they are their own variables, or are entered in the app.
+if [ -n "${MIMI_CONFIG:-}" ] && [ -n "${MIMI_CONFIG_SEED:-}" ] && [ ! -e "$MIMI_CONFIG" ]; then
+  mkdir -p "$(dirname "$MIMI_CONFIG")"
+  printf '%s\n' "$MIMI_CONFIG_SEED" > "$MIMI_CONFIG"
+  echo "Mimi: wrote $MIMI_CONFIG from MIMI_CONFIG_SEED (only when the file is missing)."
 fi
 exec "$@"

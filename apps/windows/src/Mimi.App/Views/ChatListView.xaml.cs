@@ -300,6 +300,9 @@ public sealed partial class ChatListView : UserControl
         }
     }
 
+    /// <summary>Opens the "new chat" picker, as its button does.</summary>
+    internal void ChooseAgent() => DispatcherQueue.TryEnqueue(() => AgentFlyout.ShowAt(NewChatButton));
+
     private void OnAgentClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not AgentChoice agent) return;

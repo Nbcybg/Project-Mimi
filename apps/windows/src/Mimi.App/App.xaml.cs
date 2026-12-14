@@ -822,6 +822,18 @@ public sealed partial class App : Application
         chatView?.SetStageShowing(showing);
     }
 
+    /// <summary>Ctrl+N: a new session of the open chat; anywhere else, the list with its "new chat" picker open.</summary>
+    internal void StartNewChat()
+    {
+        if (window.CurrentPage == Page.Chat && chat.ChatId != 0)
+        {
+            chat.NewSession();
+            return;
+        }
+        ShowChats();
+        if (window.CurrentPage == Page.Chats) chatListView.ChooseAgent();
+    }
+
     internal void ShowChats()
     {
         if (HoldForUnsaved(ShowChats)) return;

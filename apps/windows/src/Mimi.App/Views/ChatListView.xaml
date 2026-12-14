@@ -68,7 +68,7 @@
                               HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                               Background="{StaticResource MimiPanelBrush}" IsChecked="{x:Bind ViewModel.ShowingGroups, Mode=OneWay}" Command="{x:Bind ViewModel.ShowGroupsCommand}" />
             </Grid>
-            <DropDownButton Grid.Column="1" AutomationProperties.AutomationId="NewChatButton" tr:Tr.Name="chatlist.new_chat" IsEnabled="{x:Bind ViewModel.HasAgents, Mode=OneWay}"
+            <DropDownButton x:Name="NewChatButton" Grid.Column="1" AutomationProperties.AutomationId="NewChatButton" tr:Tr.Name="chatlist.new_chat" IsEnabled="{x:Bind ViewModel.HasAgents, Mode=OneWay}"
                             Padding="16,7" CornerRadius="18" FontSize="13" FontWeight="SemiBold" Background="{StaticResource MimiAccentBrush}" BorderThickness="0"
                             Foreground="{StaticResource MimiAccentInkBrush}" tr:Tr.Content="chatlist.new">
                 <DropDownButton.Resources>

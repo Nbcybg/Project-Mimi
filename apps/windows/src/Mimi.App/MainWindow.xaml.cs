@@ -52,6 +52,7 @@ public sealed partial class MainWindow : Window
         LayoutDirection.Follow(this, Root);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(Caption);
+        SetUpShortcuts();
         void PlaceMenu() => MoreMenu.Placement = LayoutDirection.TrailingEdge;
         PlaceMenu();
         Loc.Changed += () => DispatcherQueue.TryEnqueue(PlaceMenu); // the main window lives as long as the app
@@ -466,12 +467,6 @@ public sealed partial class MainWindow : Window
     private void OnOverseerChat(object sender, RoutedEventArgs e) => _ = app.ChatWithOverseer();
     private void OnSearch(object sender, RoutedEventArgs e) => app.ShowSearch();
     private void OnInbox(object sender, RoutedEventArgs e) => app.ShowInbox();
-
-    private void OnSearchKey(Microsoft.UI.Xaml.Input.KeyboardAccelerator sender, Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
-    {
-        args.Handled = true;
-        if (CurrentPage != Page.Connect) app.ShowSearch();
-    }
 
     private void OnBack(object sender, RoutedEventArgs e) => app.Back();
 

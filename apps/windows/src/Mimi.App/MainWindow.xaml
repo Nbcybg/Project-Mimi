@@ -9,9 +9,6 @@
         <!-- Hidden: WinUI otherwise floats a "Ctrl+K" tooltip wherever the pointer rests in the window, as the whole
              page is what owns the shortcut. The search button's own tooltip names it. -->
         <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,Auto,*" Background="{StaticResource MimiBgBrush}" KeyboardAcceleratorPlacementMode="Hidden">
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Modifiers="Control" Key="K" Invoked="OnSearchKey" />
-        </Grid.KeyboardAccelerators>
         <controls:OrnamentView xmlns:controls="using:Mimi.App.Controls" Kind="Aurora" Grid.RowSpan="5" />
 
         <!-- Windows' caption, clear: the glow runs up under it. It is what the window is dragged by. -->
@@ -45,16 +42,17 @@
                         tr:Tr.Name="main.menu" tr:Tr.Tip="main.assistants_shared_hub_automations_setup">
                     <Button.Flyout>
                         <MenuFlyout x:Name="MoreMenu">
-                            <MenuFlyoutItem tr:Tr.Text="common.search" Click="OnSearch" AutomationProperties.AutomationId="MenuSearch"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE721;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="common.search" Click="OnSearch" AutomationProperties.AutomationId="MenuSearch" KeyboardAcceleratorTextOverride="Ctrl+K"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE721;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="common.assistants" Click="OnAgents"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE77B;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="common.shared_hub" Click="OnHub"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F1;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="main.automations" Click="OnWorkflows"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="common.setup_assistant" Click="OnOverseer"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE99A;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="main.chat_with_the_setup_assistant" Click="OnOverseerChat"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BD;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                            <MenuFlyoutItem tr:Tr.Text="common.files_and_browser" Click="OnWorkspace"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="common.files_and_browser" Click="OnWorkspace" KeyboardAcceleratorTextOverride="Ctrl+Shift+W"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7F4;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutItem tr:Tr.Text="main.setup_wizard" Click="OnSetup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE82F;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem tr:Tr.Text="main.mimi_settings" Click="OnMimiSettings"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="main.mimi_settings" Click="OnMimiSettings" KeyboardAcceleratorTextOverride="Ctrl+,"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem tr:Tr.Text="shortcuts.title" Click="OnShortcuts" AutomationProperties.AutomationId="MenuShortcuts" KeyboardAcceleratorTextOverride="Ctrl+/"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE765;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>

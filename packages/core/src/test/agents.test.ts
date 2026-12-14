@@ -155,6 +155,12 @@ test('the app starts with no agents; they are created, edited, renamed and delet
 
   // A second agent that leaves capabilities empty inherits the defaults set in the app.
   await client.ask({ type: 'settings-save', defaults: { vision_model: 'lab/eyes', transcript_model: '' } }, 'settings');
+  // The model for reading the web is saved like the others, and comes back when the settings are asked for.
+  await client.ask({ type: 'settings-save', defaults: { web_model: 'lab/chat-cheap' } }, 'settings');
+  // A save is answered and broadcast: read until the answer to this question is the one in hand.
+  let webModel: string | undefined;
+  for (let tries = 0; tries < 20 && webModel !== 'lab/chat-cheap'; tries++) webModel = (await client.ask({ type: 'settings-get' }, 'settings')).settings.defaults.web_model;
+  assert.equal(webModel, 'lab/chat-cheap');
   await client.ask(
     { type: 'agent-save', agent: draft({ name: 'tim', description: 'พ่อบ้าน', systemPrompt: 'คุณคือทิม', models: { model: 'lab/chat-strong' }, canMessage: ['mimi'] }) },
     'agents',

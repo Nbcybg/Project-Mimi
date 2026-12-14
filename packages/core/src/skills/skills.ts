@@ -336,6 +336,50 @@ export function skillSource(skill: {
   return `---\n${stringifyYaml(frontmatter).trimEnd()}\n---\n${body}\n`;
 }
 
+/** The folders of the Claude skill format a bundled file may live in. */
+const BUNDLE_FOLDERS = ['references', 'assets', 'scripts'];
+
+/** A path for a file to bundle, cleaned; throws unless it stays inside one of `folders`. */
+export function bundlePath(relative: string, folders: string[] = BUNDLE_FOLDERS): string {
+  const clean = relative.trim().replace(/\\/g, '/');
+  const parts = clean.split('/');
+  const safe = parts.every((part) => part && !part.startsWith('.') && !/[<>:"|?*\x00-\x1f]/.test(part));
+  if (parts.length < 2 || !safe || !folders.includes(parts[0]!)) {
+    throw new Error(`"${relative}" is not a file a skill can bundle: use ${folders.map((folder) => `${folder}/<name>`).join(' or ')}.`);
+  }
+  return clean;
+}
+
+function writeBundled(dir: string, relative: string, data: Buffer | string): void {
+  const target = path.join(dir, ...relative.split('/'));
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, data);
+}
+
+/** Adds (or replaces) one bundled file of a skill in the skills folder; a flat skill becomes a folder. */
+export function addSkillFile(skillsDir: string, skill: Skill, relative: string, data: Buffer): void {
+  const clean = bundlePath(relative);
+  if (data.length > MAX_SKILL_FILE_BYTES) {
+    throw new Error(`"${clean}" is ${Math.round(data.length / 1024)} KB; bundled files are read up to ${MAX_SKILL_FILE_BYTES / 1024} KB.`);
+  }
+  const dir = path.join(skillsDir, skill.name);
+  recordRevision(skillsDir, skill.name);
+  const flat = path.join(skillsDir, `${skill.name}.md`);
+  if (!skill.dir && fs.existsSync(flat)) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.renameSync(flat, path.join(dir, 'SKILL.md'));
+  }
+  writeBundled(dir, clean, data);
+  recordRevision(skillsDir, skill.name);
+}
+
+export function removeSkillFile(skillsDir: string, skill: Skill, relative: string): void {
+  if (!skill.dir || !(skill.files ?? []).includes(relative)) throw new Error(`No file "${relative}" in skill "${skill.name}".`);
+  recordRevision(skillsDir, skill.name);
+  fs.rmSync(path.join(skillsDir, skill.name, ...relative.split('/')));
+  recordRevision(skillsDir, skill.name);
+}
+
 /**
  * Creates or replaces one skill, as `<name>/SKILL.md` — the folder format, so the skill can
  * bundle files and travel as a folder. Re-parsed first, so an invalid one never reaches disk.
@@ -346,7 +390,10 @@ export function saveSkill(
   skillsDir: string,
   skill: { name: string; description: string; model?: string; tools?: string[]; body: string; extra?: Record<string, unknown> },
   renameFrom?: string,
+  /** Text files to bundle; those already there and not named stay. */
+  bundled: Array<{ path: string; content: string }> = [],
 ): Skill {
+  const files = bundled.map((file) => ({ path: bundlePath(file.path), content: file.content }));
   const source = skillSource(skill);
   const dir = path.join(skillsDir, skill.name);
   const file = path.join(dir, 'SKILL.md');
@@ -370,6 +417,7 @@ export function saveSkill(
     }
   }
   fs.writeFileSync(file, source, 'utf8');
+  for (const bundledFile of files) writeBundled(dir, bundledFile.path, bundledFile.content);
   const flat = path.join(skillsDir, `${skill.name}.md`);
   if (fs.existsSync(flat)) fs.rmSync(flat);
   recordRevision(skillsDir, skill.name);

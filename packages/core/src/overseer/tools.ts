@@ -11,6 +11,8 @@ import { newBrowserProfileId, saveAgent } from '../agents/loader.ts';
 import { privateBlock } from '../workspaces/migration.ts';
 import { checkModelNeeds, MODEL_CAPABILITY } from '../providers/model-requirements.ts';
 import type { ModelService } from '../providers/routing.ts';
+import { bundledFiles, checkBundled } from '../skills/author-tools.ts';
+import { installSkill } from '../skills/skill-install.ts';
 import { deleteSkill, readSkillBody, saveSkill, type Skill } from '../skills/skills.ts';
 import type { SecretStore } from '../app/secrets.ts';
 import type { TriggerStore } from '../scheduler/triggers.ts';
@@ -887,14 +889,15 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
 
   const skillSave: ToolDefinition<any> = defineTool({
     name: 'skill_save',
-    description: 'Create or replace a skill file. Add it to an agent with agent_save (addSkills).',
+    description: 'Create or replace a skill (SKILL.md, plus reference files in "files"). Add it to an agent with agent_save (addSkills).',
     risk: 'write',
     target: 'core',
-    inputSchema: z.object({ skill: skillInput, renameFrom: z.string().optional() }),
+    inputSchema: z.object({ skill: skillInput, renameFrom: z.string().optional(), files: bundledFiles }),
     summarize: (input) => `Save skill ${input.skill.name}`,
     async execute(input) {
       if (input.skill.model) modelInfo(deps, 'model', input.skill.model);
       if (input.skill.tools) deps.tools.select(input.skill.tools);
+      checkBundled(input.files);
       const name = input.skill.name;
       const current = deps.skills().find((skill) => skill.name === (input.renameFrom ?? name));
       if (current?.remote) throw new Error(`"${current.name}" is a skill of MCP server "${current.remote.server}" and cannot be replaced. Pick another name.`);
@@ -910,6 +913,7 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
         },
         // A rename is a move: the skill's bundled files follow the new name.
         input.renameFrom,
+        input.files,
       );
       if (input.renameFrom && input.renameFrom !== saved.name) {
         updateAgents(deps, (agent) => {
@@ -919,6 +923,26 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
       }
       deps.changed.skills();
       return `Saved skill "${saved.name}". Add it to an agent with agent_save (addSkills).`;
+    },
+  });
+
+  const skillInstall: ToolDefinition<any> = defineTool({
+    name: 'skill_install',
+    description:
+      'Install a skill from GitHub ("owner/repo", "owner/repo/folder", a github.com link, or the "npx skills add owner/repo" line) or from an https .zip. Only downloads and unpacks the folder; runs nothing. The user is asked first. Add it to an agent with agent_save (addSkills).',
+    risk: 'write',
+    target: 'core',
+    inputSchema: z.object({
+      source: z.string().min(1).max(500),
+      skill: z.string().max(64).optional().describe('Which skill, when the repository holds several'),
+      replace: z.boolean().optional().describe('Overwrite a skill of the same name'),
+    }),
+    summarize: (input) => `Install a skill from ${input.source}${input.skill ? ` (${input.skill})` : ''}`,
+    async execute(input) {
+      const saved = await installSkill(deps.skillsDir, input, { skills: deps.skills });
+      deps.changed.skills();
+      // Names only: the text of a downloaded skill is not echoed into this conversation.
+      return `Installed skill "${saved.name}" with ${saved.files.length} bundled file(s). Add it to an agent with agent_save (addSkills).`;
     },
   });
 
@@ -1723,6 +1747,7 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
     skillList,
     skillGet,
     skillSave,
+    skillInstall,
     skillDelete,
   ];
 }

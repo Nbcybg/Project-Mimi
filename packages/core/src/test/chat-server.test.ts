@@ -340,6 +340,16 @@ test('hubs over the socket: model pool, skills, status and agent pictures', asyn
   const back = await app.ask(null, 'skills', (reply) => reply.skills.some((skill) => skill.name === 'pdf' && (skill.files ?? []).includes('references/forms.md')));
   assert.deepEqual(back.skills.find((skill) => skill.name === 'pdf')?.files, ['references/forms.md']);
 
+  // One reference file added and taken away again, without a zip.
+  const fileUrl = '/api/skill-file/pdf?path=' + encodeURIComponent('references/tables.md');
+  assert.equal((await app.api(fileUrl, { method: 'POST', body: '# Tables' })).status, 200);
+  assert.equal(fs.readFileSync(path.join(skillsDir, 'pdf', 'references', 'tables.md'), 'utf8'), '# Tables');
+  assert.equal((await app.api('/api/skill-file/pdf?path=..%2Fescape.md', { method: 'POST', body: 'x' })).status, 400);
+  assert.equal((await app.api('/api/skill-file/workflow-builder?path=references%2Fa.md', { method: 'POST', body: 'x' })).status, 400);
+  assert.equal((await app.api(fileUrl, { method: 'DELETE' })).status, 200);
+  assert.ok(!fs.existsSync(path.join(skillsDir, 'pdf', 'references', 'tables.md')));
+  await app.ask({ type: 'skill-delete', name: 'pdf' }, 'skills');
+
   await app.ask({ type: 'skill-delete', name: 'brief' }, 'skills');
   assert.deepEqual(app.server.core.agents.get('mimi').skills, []);
 

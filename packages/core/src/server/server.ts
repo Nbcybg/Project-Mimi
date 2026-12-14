@@ -39,7 +39,7 @@ import { settingsRefusal } from '../workspaces/agent-workspaces.ts';
 import { classifyError } from '../errors.ts';
 import { ensureOverseer, OVERSEER_NAME, overseerView as toOverseerView } from '../overseer/overseer.ts';
 import { readSkillArchive, saveSkillArchive, skillArchive } from '../skills/skill-archive.ts';
-import { parseSkill, readSkillBody, saveSkill } from '../skills/skills.ts';
+import { addSkillFile, parseSkill, readSkillBody, removeSkillFile, saveSkill } from '../skills/skills.ts';
 import { checkModelNeeds } from '../providers/model-requirements.ts';
 import { importN8n } from '../workflows/n8n-import.ts';
 import { importMake } from '../workflows/make-import.ts';
@@ -3370,6 +3370,14 @@ export async function startServer(
     // The skill hub's folder skills: one skill and its bundled files as a .zip, both ways.
     skillArchive: {
       build: (name: string) => skillArchive(core.skills().find((skill) => skill.name === name) ?? null),
+      file: (name: string, relative: string, data: Buffer | null) => {
+        const skill = core.skills().find((each) => each.name === name);
+        if (!skill || skill.builtin || skill.remote) throw new Error(`"${name}" is not a skill of yours. Save a copy of it first.`);
+        if (data) addSkillFile(config.skillsDir, skill, relative, data);
+        else removeSkillFile(config.skillsDir, skill, relative);
+        broadcast(chatApi.skillsMessage(name));
+        return { files: core.skills().find((each) => each.name === name)?.files ?? [] };
+      },
       import: (data: Buffer) => {
         const saved = saveSkillArchive(config.skillsDir, readSkillArchive(data));
         // A zip is the one import that does not go through the hub's save, which is where a

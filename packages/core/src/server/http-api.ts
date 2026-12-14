@@ -57,6 +57,8 @@ export interface HttpApiDeps {
     build(name: string): Buffer | null;
     /** Unpacks a zip into the skills folder; answers the name it stored under and its files. */
     import(data: Buffer): { name: string; files: string[] };
+    /** Adds (or, without data, removes) one bundled file; answers the skill's files. */
+    file(name: string, path: string, data: Buffer | null): { files: string[] };
   };
   /** The newest chats for the Android home-screen widget, with the unread replies of each. */
   widgetChats?(since: string | null): unknown;
@@ -394,6 +396,14 @@ export async function handleHttpApi(
         sendJson(response, 200, { ok: true, ...deps.skillArchive.import(data) });
       } else {
         throw new HttpError(404, 'Not found.');
+      }
+    } else if (resource === 'skill-file' && deps.skillArchive && rest.length === 1 && (request.method === 'POST' || request.method === 'DELETE')) {
+      // POST /api/skill-file/<name>?path=references/x.md (body = the file); DELETE takes it away.
+      const data = request.method === 'POST' ? await readBody(request, MAX_SKILL_ARCHIVE_BYTES) : null;
+      try {
+        sendJson(response, 200, { ok: true, ...deps.skillArchive.file(rest[0]!, url.searchParams.get('path') ?? '', data) });
+      } catch (error) {
+        throw new HttpError(400, (error as Error).message);
       }
     } else if (resource === 'widget' && request.method === 'GET' && rest.length === 0 && deps.widgetChats) {
       sendJson(response, 200, deps.widgetChats(url.searchParams.get('since')));

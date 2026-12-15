@@ -53,6 +53,9 @@
       text: message.text || '',
       ...(message.attachments && message.attachments.length > 0 ? { attachments: message.attachments.map((file) => file.id) } : {}),
       forward: { from: whoOf(message), chat: M().state.chat ? M().chatTitle(M().state.chat) : '' },
+      // A forward lands in the target chat's main room (never a named session), but this
+      // client can still show side-room cards, so the agent may offer one from there.
+      canSide: true,
     });
     M().closeOverlay();
     M().toast(t('forward.done'), t('forward.to', { chat: chat.title || t('chat.default') }));

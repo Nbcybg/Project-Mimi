@@ -84,7 +84,26 @@
     return wrap;
   }
 
-  const CATALOG = { comparison_products: comparisonProducts };
+  /**
+   * `side_session`: a side room of this chat, offered (`opened`, under the agent's opening
+   * words in the main room) or reported back (`report`, under the summary in the main room,
+   * `round` counting finishes from 1). The button opens the room itself; reopening a
+   * finished room is how play continues there.
+   */
+  function sideSession(data) {
+    if (!isObject(data)) return null;
+    if (!Number.isInteger(data.chatId) || !Number.isInteger(data.sessionId)) return null;
+    if (data.kind !== 'opened' && data.kind !== 'report') return null;
+    const round = Number.isInteger(data.round) && data.round > 0 ? data.round : 0;
+    const wrap = el('div', 'card side-card');
+    wrap.append(el('div', 'side-title', isText(data.title) && data.title ? data.title : t('side.title')));
+    if (data.kind === 'report' && round > 0) wrap.append(el('div', 'side-round', t('side.finishedRound', { round })));
+    const open = M().button('btn', t('side.enter'), () => M().openChat(data.chatId, data.sessionId));
+    wrap.append(open);
+    return wrap;
+  }
+
+  const CATALOG = { comparison_products: comparisonProducts, side_session: sideSession };
 
   /** The node of a card; unknown or damaged cards are drawn as their markdown fallback. */
   function node(card) {

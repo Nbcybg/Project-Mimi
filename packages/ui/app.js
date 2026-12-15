@@ -324,6 +324,15 @@
     session: null,
     sessions: [],
     latest: true,
+    /**
+     * The chat's current main session, as last told by `chat-history`/`chat-sessions`
+     * (`defaultSessionId`). Null while this core has never sent one: an older core omits it,
+     * and then `sessions[0]` is the latest and no exact `sessionId` may be sent (it would
+     * ignore the field and the message would land in the wrong room).
+     */
+    defaultSessionId: null,
+    /** The chat `defaultSessionId` belongs to; another chat's word must not leak into this one. */
+    defaultSessionFor: null,
     railOpen: window.innerWidth <= 1180 ? false : store.get('mimi.rail') === null ? window.innerWidth >= 1480 : store.get('mimi.rail') === '1',
     pins: [],
     /** Chats with a turn running right now (they run in parallel). */
@@ -363,6 +372,31 @@
     highlight: null,
     booted: false,
   };
+  /** The side session a finish was just asked for (its button stays disabled until the core answers). */
+  let finishingSessionId = null;
+  /** This core has named the main session of the chat on screen (`chat-history.defaultSessionId`): exact sends and side rooms are safe. */
+  function sideSupported() {
+    return Boolean(
+      state.chat &&
+      state.defaultSessionFor === state.chat.id &&
+      typeof state.defaultSessionId === 'number' &&
+      Number.isInteger(state.defaultSessionId),
+    );
+  }
+  /**
+   * Where a message composed on screen now belongs. Viewing the main room sends no
+   * `sessionId` (the core's plain chat-send lands there, as before); viewing a side or
+   * older room names it exactly, but only when the core advertised `defaultSessionId`.
+   * `canSide` follows the same word: only then may the agent be offered the side tools.
+   */
+  function composeTarget(chatId) {
+    const here = Boolean(state.chat && state.chat.id === chatId);
+    const supported = here && sideSupported();
+    return {
+      sessionId: supported && state.session && !state.latest ? state.session.id : undefined,
+      canSide: supported && state.chat && state.chat.kind === 'direct',
+    };
+  }
   const ui = { agent: null, agentDirty: false, hubTab: 'models', railTab: 'status', settingsPage: null, agentScreen: 'list', agentSection: 'general', agentSeq: 0, quietSave: null, flushAgentSave: null, preset: null, presetDirty: false, skill: null, skillDirty: false, toolDirty: false, providerDirty: false, triggerDirty: false, workflowDirty: false, memory: null, overseerDirty: false };
 
   let socket = null;
@@ -1231,7 +1265,9 @@
     if (message.pendingFailed) row.classList.add('failed');
     row.dataset.role = 'user';
     const actions = el('div', 'acts');
-    if (typeof message.id === 'number') {
+    // Rewind stays a main-room action only: in a side or older room there is no button
+    // (and `rewind()` itself still refuses outside the latest session).
+    if (typeof message.id === 'number' && state.latest) {
       actions.append(
         button('', '↩ ย้อนกลับ', () => rewind(message), 'ย้อนบทสนทนากลับไปก่อนข้อความนี้ แล้วแก้ไขส่งใหม่ได้'),
       );
@@ -2244,8 +2280,24 @@
     renderContextMeter();
     window.MimiHooks?.stage?.refresh();
 
-    $('box').hidden = !chat || !state.latest;
-    $('old-session').hidden = !chat || state.latest;
+    // The composer stays usable in a side or older room when the core named the main
+    // session (its `defaultSessionId`): the message then carries that room's id exactly.
+    // With an older core it stays hidden there, exactly as before side rooms existed.
+    const supported = sideSupported();
+    const viewingSide = Boolean(chat && state.session && state.session.side);
+    $('box').hidden = !chat || (!state.latest && !supported);
+    $('old-session').hidden = !chat || state.latest || viewingSide;
+    $('old-session-text').textContent = t('session.old');
+    $('to-latest').textContent = t('session.backLatest');
+    $('side-session').hidden = !viewingSide;
+    if (viewingSide) {
+      $('side-session-text').textContent = state.session.title ? t('side.inRoom', { title: state.session.title }) : t('side.title');
+      const finishing = finishingSessionId !== null && finishingSessionId === state.session.id;
+      $('side-finish').hidden = !supported;
+      $('side-finish').disabled = finishing;
+      $('side-finish').textContent = finishing ? t('side.finishing') : t('side.finish');
+      $('side-back').textContent = t('side.backToMain');
+    }
     $('new-session').hidden = !chat;
     $('toggle-rail').hidden = !chat;
     const busyHere = Boolean(chat && state.busyChats.has(chat.id));
@@ -2362,8 +2414,26 @@
       sessions.append(head);
       // Many sessions must not push the rest of the panel away: the list has a fixed height and scrolls inside.
       const sessionList = el('div', 'sess-list');
-      for (const session of state.sessions) {
-        const row = button(`sess${state.session && state.session.id === session.id ? ' on' : ''}`, null, () => openChat(chat.id, session.id));
+      // A side room sits indented under its parent, wherever the core's newest-first
+      // order would otherwise put it; a side room whose parent is not listed stays put.
+      const sideChildren = new Map();
+      for (const entry of state.sessions) {
+        if (!entry.side || entry.parentId === null || entry.parentId === undefined) continue;
+        if (!sideChildren.has(entry.parentId)) sideChildren.set(entry.parentId, []);
+        sideChildren.get(entry.parentId).push(entry);
+      }
+      const listed = [];
+      for (const entry of state.sessions) {
+        const parent = entry.parentId !== null && entry.parentId !== undefined
+          ? state.sessions.find((candidate) => candidate.id === entry.parentId)
+          : undefined;
+        const grouped = Boolean(entry.side && parent && !parent.side);
+        if (grouped) continue;
+        listed.push(entry);
+        for (const child of sideChildren.get(entry.id) || []) listed.push(child);
+      }
+      for (const session of listed) {
+        const row = button(`sess${state.session && state.session.id === session.id ? ' on' : ''}${session.side ? ' side' : ''}`, null, () => openChat(chat.id, session.id));
         const label = el('div', 't');
         if (session.unread && (!state.session || state.session.id !== session.id)) label.append(el('span', 'unread', 'ใหม่ · '));
         label.append(session.title || 'ยังไม่มีชื่อ');
@@ -2721,6 +2791,9 @@
       state.chat = null;
       state.session = null;
       state.sessions = [];
+      state.defaultSessionId = null;
+      state.defaultSessionFor = null;
+      finishingSessionId = null;
       emptyState();
       renderHeader();
       renderRail();
@@ -3262,6 +3335,10 @@
       attachments,
       clientId: pending.clientId,
       ...(pending.reply ? { replyTo: pending.reply.id } : {}),
+      // The room decided when the message was composed, frozen on the pending entry:
+      // every retry (and the outbox flush after a reconnect) sends it again unchanged.
+      ...(pending.sessionId !== undefined && pending.sessionId !== null ? { sessionId: pending.sessionId } : {}),
+      ...(pending.canSide ? { canSide: true } : {}),
     };
     pending.frame = frame;
     pending.acked = false;
@@ -3389,7 +3466,10 @@
       window.MimiHooks?.chat?.onSent?.();
     }
   }
-  function createPending(chatId, text, entries, reply) {
+  function createPending(chatId, text, entries, reply, target) {
+    // Where this message belongs, decided once here (the room on screen now, or the
+    // room the photo review was opened in) and remembered through every retry.
+    const where = target || composeTarget(chatId);
     const clientId = `pending-${Date.now().toString(36)}-${++echoSeq}`;
     const message = {
       id: clientId,
@@ -3406,6 +3486,8 @@
     const pending = {
       clientId,
       chatId,
+      sessionId: where.sessionId,
+      canSide: where.canSide,
       text,
       entries,
       reply,
@@ -3429,7 +3511,15 @@
   function renderPendingEchoes() {
     if (!state.chat) return;
     for (const row of logInner.querySelectorAll('[data-pending="1"]')) row.remove();
-    const mine = state.pendingEchoes.filter((entry) => entry.chatId === state.chat.id);
+    // Only this room's placeholders draw here: one composed in a side or older room
+    // must not appear when the main room (or another room) is on screen.
+    const mine = state.pendingEchoes.filter(
+      (entry) =>
+        entry.chatId === state.chat.id &&
+        (entry.sessionId !== undefined && entry.sessionId !== null
+          ? Boolean(state.session && state.session.id === entry.sessionId)
+          : state.latest),
+    );
     if (mine.length > 0) logInner.querySelector('.welcome')?.remove();
     for (const pending of mine) {
       messageStore.set(pending.message.id, pending.message);
@@ -3520,7 +3610,9 @@
     renderStaged();
   }
   async function sendMessage() {
-    if (!state.chat || !state.latest || state.sending) return;
+    // In the main room always; in a side or older room only when the core named the
+    // main session, so the exact `sessionId` on the pending entry cannot be ignored.
+    if (!state.chat || state.sending || (!state.latest && !sideSupported())) return;
     const text = input.value.trim();
     const staged = [...state.staged];
     if (!text && staged.length === 0) return;
@@ -3580,7 +3672,7 @@
       return;
     }
     // One picture opens straight in the viewer (like a camera shot); several open as a grid to tick.
-    photoReview = { chatId: state.chat && state.chat.id, entries, index: 0, view: entries.length > 1 ? 'grid' : 'viewer', separate: false, sharedCaption: '', scrim: null, refs: {}, focusCaption: Boolean(options.caption) };
+    photoReview = { chatId: state.chat && state.chat.id, target: composeTarget(state.chat && state.chat.id), entries, index: 0, view: entries.length > 1 ? 'grid' : 'viewer', separate: false, sharedCaption: '', scrim: null, refs: {}, focusCaption: Boolean(options.caption) };
     const scrim = el('div', 'photo-scrim');
     const dialog = el('div', 'photo-review');
     scrim.append(dialog);
@@ -3606,12 +3698,12 @@
     if (!review.separate) {
       const text = review.sharedCaption.trim();
       for (const entry of chosen) entry.caption = text;
-      const pending = createPending(review.chatId, '', chosen, null);
+      const pending = createPending(review.chatId, '', chosen, null, review.target);
       pending.message.pendingStatus = 'กำลังอัปโหลด…';
       closePhotoReview(false);
       void sendPhotoPending([pending]);
     } else {
-      const pendings = chosen.map((entry) => createPending(review.chatId, '', [entry], null));
+      const pendings = chosen.map((entry) => createPending(review.chatId, '', [entry], null, review.target));
       closePhotoReview(false);
       void sendPhotoPending(pendings);
     }
@@ -4344,6 +4436,15 @@
     }
   };
   $('to-latest').onclick = () => state.chat && openChat(state.chat.id);
+  $('side-back').onclick = () => state.chat && openChat(state.chat.id);
+  $('side-finish').onclick = () => {
+    if (!state.session || !state.session.side) return;
+    // Only a core that named the main session knows `session-finish`; an older one would error.
+    if (!sideSupported()) return toast(t('side.unsupported'), null, true);
+    finishingSessionId = state.session.id;
+    renderHeader();
+    send({ type: 'session-finish', sessionId: state.session.id });
+  };
 
   // ---------- presence ----------
   // The server notifies about agent messages only for chats nobody is looking at.
@@ -6687,8 +6788,22 @@
         state.session = message.session;
         if (openingChatId === message.chat.id) openingChatId = null;
         state.pins = message.pins || [];
-        state.sessions = message.sessions;
-        state.latest = !message.session || message.sessions[0].id === message.session.id;
+        state.sessions = message.sessions || [];
+        // The main room the core names (`defaultSessionId`): `latest` means "the room
+        // on screen is that main room", not "first in this list" (the list leads with
+        // the main room, then newest first, so a newer side room would fool that test).
+        // An older core sends no such field: forget any claim for this chat and fall
+        // back to the first listed session, exactly as before.
+        if (typeof message.defaultSessionId === 'number' && Number.isInteger(message.defaultSessionId)) {
+          state.defaultSessionId = message.defaultSessionId;
+          state.defaultSessionFor = message.chat.id;
+        } else if (state.defaultSessionFor === message.chat.id) {
+          state.defaultSessionId = null;
+          state.defaultSessionFor = null;
+        }
+        const mainId = state.defaultSessionFor === message.chat.id ? state.defaultSessionId : null;
+        state.latest = !message.session || (mainId !== null && mainId !== undefined ? mainId : (state.sessions[0] && state.sessions[0].id)) === message.session.id;
+        if (finishingSessionId !== null && message.session && finishingSessionId === message.session.id) finishingSessionId = null;
         if (!state.chats.some((chat) => chat.id === message.chat.id)) state.chats.unshift(message.chat);
         else state.chats = state.chats.map((chat) => (chat.id === message.chat.id ? message.chat : chat));
         localStorage.setItem(CHAT_KEY, String(message.chat.id));
@@ -6745,6 +6860,12 @@
           // The conversation moved on to a new session: the old one leaves the screen.
           const automatic = Boolean(state.session) && message.session.auto;
           state.session = message.session;
+          // A new main room took over (this frame only ever names the current main):
+          // it is the default now, if this core names defaults at all.
+          if (sideSupported()) {
+            state.defaultSessionId = message.session.id;
+            state.defaultSessionFor = message.chatId;
+          }
           live = null;
           liveNode = null;
           state.historyKey = null;
@@ -6753,6 +6874,23 @@
         }
         renderRail();
         requestContext();
+        break;
+      }
+      case 'chat-sessions': {
+        // The session list changed outside the main room (a side room opened/finished):
+        // update the list and the flags of the room on screen, but never switch rooms.
+        if (!state.chat || state.chat.id !== message.chatId) break;
+        if (Array.isArray(message.sessions)) state.sessions = message.sessions;
+        if (typeof message.defaultSessionId === 'number' && Number.isInteger(message.defaultSessionId)) {
+          state.defaultSessionId = message.defaultSessionId;
+          state.defaultSessionFor = message.chatId;
+          if (state.session) state.latest = state.session.id === message.defaultSessionId;
+        }
+        const onScreen = state.session && state.sessions.find((session) => session.id === state.session.id);
+        if (onScreen) state.session = onScreen;
+        if (finishingSessionId !== null && onScreen && finishingSessionId === onScreen.id) finishingSessionId = null;
+        renderHeader();
+        renderRail();
         break;
       }
       case 'session-context': {
@@ -7154,6 +7292,11 @@
         break;
       }
       case 'error': {
+        // A finish that failed (nothing new to report, a failed summary) frees its button again.
+        if (message.requestType === 'session-finish') {
+          finishingSessionId = null;
+          renderHeader();
+        }
         // A core from before WP2 does not know cancel-send: no red error, the bubbles fall back.
         const asking = state.pendingEchoes.filter((pending) => pending.cancelAsked);
         if (

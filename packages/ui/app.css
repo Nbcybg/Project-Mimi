@@ -336,6 +336,10 @@ html[data-mode="mobile"] #input { font-size: max(16px, var(--chat-fs)); }
 .hints { display: flex; gap: 14px; font-size: 11.5px; color: var(--faint); padding: 5px 4px 0; flex-wrap: wrap; }
 .hints .rec { color: var(--bad); }
 .banner { display: flex; gap: 12px; align-items: center; justify-content: center; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 13px; }
+.side-bar { flex-wrap: wrap; }
+.side-bar #side-session-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-card { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.side-card .side-round { color: var(--muted); font-size: 12px; }
 .menu { position: absolute; bottom: calc(100% + 8px); left: 0; width: 230px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 14px 34px rgba(0,0,0,.45); z-index: 6; }
 .menu button { display: flex; gap: 10px; align-items: center; padding: 7px 9px; border-radius: 8px; font-size: 13px; width: 100%; text-align: left; }
 .menu button:hover { background: var(--hover); }
@@ -358,6 +362,7 @@ html[data-mode="mobile"] #input { font-size: max(16px, var(--chat-fs)); }
 .sess { padding: 7px 9px; border-radius: 8px; display: grid; gap: 1px; width: 100%; text-align: left; }
 .sess:hover { background: var(--hover); }
 .sess.on { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+.sess.side { padding-inline-start: 26px; }
 .sess .t { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess .m { font-size: 11.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .member { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; padding: 5px 0; }

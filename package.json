@@ -29,6 +29,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "test": "node --test --test-timeout=60000 \"packages/*/src/**/*.test.ts\"",
+    "test:ci": "node --test --test-timeout=60000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/ci-test-reporter.mjs --test-reporter-destination=stdout \"packages/*/src/**/*.test.ts\"",
     "typecheck": "tsc -p packages/shared/tsconfig.json && tsc -p packages/pc-agent/tsconfig.json && tsc -p packages/core/tsconfig.json",
     "serve": "node --env-file-if-exists=.env packages/core/src/server/main.ts",
     "pc-agent": "node --env-file-if-exists=.env packages/pc-agent/src/main.ts",

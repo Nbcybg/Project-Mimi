@@ -24,4 +24,5 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      # The same as `npm test`, plus annotations that name failed and hung tests without a sign-in.
+      - run: npm run test:ci

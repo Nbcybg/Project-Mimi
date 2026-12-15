@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Side sessions (ห้องลูก): a separate room for one activity, summarised back to the main room.**
+  In a one-to-one chat the agent can propose a side session — a game, roleplay or a long aside — with the
+  `open_side_session` tool. Every opening asks for confirmation on a card under the agent's message (no
+  "never ask again"); the room then runs on its own context: a self-contained brief and the agent's opening
+  words, with none of the main room's history carried in. The user finishes with `finish_side_session` or the
+  room's "จบและสรุป" button; the activity since the last finish is summarised and posted to the current main
+  room as a quoted report card (`side_session`, kind `report`). The room can be re-entered and finished again
+  — each finish appends a new card (round 1, 2, …) and never rewrites earlier ones. Rooms sit one level
+  deep, the main room stays the default for plain sends, chat triggers never take side-room messages, and
+  Telegram/Slack/background work always land in the main room and cannot open side rooms. The protocol grew
+  additively (`sessionId`/`canSide` on `chat-send`, `chat-sessions`, `session-finish`, `defaultSessionId`,
+  `side_session` cards; `API_VERSION` unchanged), schema v40 adds `side/brief/finish_round/finished_upto`
+  to `sessions`, and older apps keep working: they ignore the new frames, and new apps only address a side
+  room when the core named the main session (`defaultSessionId`). Ships in the core, the web UI (Android
+  included) and the Windows app. Measured with a scripted model on a test core: the same activity prompt
+  cost 4,375 input tokens in a long main room (60 messages) against 861 in a fresh side room (−80%).
 - **Windows app: the model picker no longer stalls the agent form, and its lists only offer models the core accepts.**
   Opening a model list built a row for every connected model (each with its own logo decode) inside a plain
   StackPanel — with hundreds of models from several providers the picker took seconds to open and rebuilt

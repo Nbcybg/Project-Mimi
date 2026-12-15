@@ -31,6 +31,8 @@ import { codeAgentName } from './chat/code-session-agent.ts';
 import { resolveModelName } from './providers/routing.ts';
 import { PlanFiles } from './chat/plan-files.ts';
 import { ChatEngine } from './chat/engine.ts';
+import { createSideTools } from './chat/side-tools.ts';
+import { SideSessions } from './chat/side-sessions.ts';
 import { ConnectorRegistry } from './connectors/registry.ts';
 import { ConnectorRuntimeImpl } from './connectors/runtime.ts';
 import { connectorSpecs } from './connectors/services/index.ts';
@@ -232,6 +234,8 @@ export interface Core {
   planFiles: PlanFiles;
   /** Runs a message sent to a chat: session, attachments, who answers whom. */
   engine: ChatEngine;
+  /** Side sessions (ห้องลูก): rooms nested under a main session, opened and finished from a direct chat. */
+  sideSessions: SideSessions;
   status: StatusStore;
   memos: MemoStore;
   /** The outfit pool; `{{id}}` in a prompt expands to the outfit. */
@@ -1458,6 +1462,7 @@ export async function createCore(
           : [];
       return [
         ...(runInput.canAsk ? [askUserTool] : []),
+        ...(runInput.canSide ? createSideTools(sideSessions, runInput.thread ?? '') : []),
         ...codeChat,
         ...shares,
         ...taskTools,
@@ -2384,6 +2389,17 @@ export async function createCore(
     endTrace: (traceId) => mesh.endTrace(traceId),
   });
 
+  const sideSessions = new SideSessions({
+    chats,
+    messages,
+    agents,
+    summarize: (session, agent, traceId, signal) => engine.summarize(session, agent, traceId, signal),
+    host: {
+      busy: (chatId): boolean => code.host?.chatBusy(chatId) ?? false,
+      changed: (chatId) => listeners.chatChanged?.(chatId),
+    },
+  });
+
   const scheduler = new Scheduler({
     store: triggers,
     fire: fireTrigger,
@@ -2422,6 +2438,7 @@ export async function createCore(
     code,
     planFiles,
     engine,
+    sideSessions,
     status,
     memos,
     wardrobe,

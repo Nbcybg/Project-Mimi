@@ -122,7 +122,7 @@ test('migrating a populated v32 database adds the tables and keeps every row', (
       .readdirSync(dbDir)
       .filter((n) => /^(schema|\d{3}-.+)\.sql$/.test(n))
       .sort((a, b) => (a === 'schema.sql' ? -1 : b === 'schema.sql' ? 1 : a.localeCompare(b)));
-    assert.equal(names.at(-1), '039-usage-detail.sql');
+    assert.equal(names.at(-1), '040-side-sessions.sql');
     const old = new Database(file);
     old.pragma('foreign_keys = ON');
     for (const n of names.slice(0, 32)) old.exec(fs.readFileSync(path.join(dbDir, n), 'utf8'));
@@ -133,8 +133,9 @@ test('migrating a populated v32 database adds the tables and keeps every row', (
     old.close();
 
     const db = openDb(file);
-    assert.equal(db.pragma('user_version', { simple: true }), 39);
+    assert.equal(db.pragma('user_version', { simple: true }), 40);
     assert.deepEqual(db.prepare(`SELECT title, pinned FROM sessions`).all(), [{ title: 'old', pinned: 1 }]);
+    assert.deepEqual(db.prepare(`SELECT side, brief, finish_round, finished_upto FROM sessions`).all(), [{ side: 0, brief: '', finish_round: 0, finished_upto: 0 }], 'old rows stay main sessions');
     assert.equal((db.prepare(`SELECT count(*) AS n FROM messages`).get() as { n: number }).n, 1);
     assert.equal((db.prepare(`SELECT count(*) AS n FROM code_sessions`).get() as { n: number }).n, 0);
     assert.equal((db.prepare(`SELECT count(*) AS n FROM code_events`).get() as { n: number }).n, 0);

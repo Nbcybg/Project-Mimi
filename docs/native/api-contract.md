@@ -216,9 +216,10 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 | `chat-update {chatId, title?, agents?}` | B `chats` | :424 |
 | `chat-delete {chatId}` | B `chats` | :433 |
 | `chat-open {chatId, sessionId?, beforeId?, afterId?}` | R `chat-history` (+ B `chats` เมื่อ mark read) | 40/60 ข้อความต่อหน้า; `afterId` **[api 1]** = เฉพาะข้อความหลัง id นั้น เก่าสุดก่อน ≤200 (`hasMore` = ขอต่อจากตัวสุดท้าย) คำตอบมี `afterId` :437 |
-| `chat-send {chatId, text, attachments?, replyTo?, clientId?, forward?, canAsk?}` | B `busy`, `chat-session`, `chat-message`, `chat-event`…, `chat-turn-messages` **[api 1]**, `chats`, `busy done` | `realtime.md` ข้อ 4 :440 |
+| `chat-send {chatId, text, attachments?, replyTo?, clientId?, forward?, canAsk?, sessionId?, canSide?}` | B `busy`, `chat-session`, `chat-message`, `chat-event`…, `chat-turn-messages` **[api 1]**, `chats`, `busy done` | `sessionId`/`canSide` เป็นของห้องลูก (B.2.2 — เพิ่มแบบ optional, ไม่ดัน API version): `sessionId` = ส่งเข้าห้องนั้นเป๊ะ ๆ (ส่งเฉพาะเมื่อเห็น `defaultSessionId` ใน `chat-history` มาก่อน); `canSide` = client เปิดห้องลูกได้ agent จึงได้เครื่องมือห้องลูก · `realtime.md` ข้อ 4 :440 |
 | `abort {chatId?}` | — | `server.ts:1176` |
 | `session-new {chatId}` | B `chat-session (started)` + R `chat-history` | :473 |
+| `session-finish {sessionId}` | B `chat-message` (สรุป+การ์ด `side_session kind:'report'` ในห้องหลัก) + B `chat-sessions`, `chats`; ไม่มีอะไรใหม่/สรุปล้ม = R `error` (`requestType: 'session-finish'`) | จบห้องลูกและสรุปกลับห้องหลัก — ดู B.2.2 |
 | `session-update {sessionId, title?, pinned?, archived?, isChapter?, parentId?, unread?, fork?, messageId?}` | B `chats` + `chat-session`; `fork` ยัง R `chat-history` ของ session ใหม่ | เปลี่ยนชื่อ/ปัก/เก็บเข้าคลัง/ทำ chapter/ย้ายใต้ session/ทำ unread หรือ `fork` (คัดลอกข้อความถึง `messageId`) |
 | `code-sessions-list` | R `code-sessions {sessions: CodeSessionView[]}` | Code session ของหน้าต่าง Workspace (ไม่ใช่แชต; ไม่โผล่ใน `chats`); รวมที่ archived (ฝั่ง client ซ่อนเอง); ปักไว้ก่อน แล้วใหม่สุดก่อน `waiting` = agent รอให้ผู้ใช้ตอบคำถามสิทธิ์ (มี permission-request ค้างบน thread ของ session) — ส่ง `code-sessions` ใหม่ทุกครั้งที่คำถามเปิด/ปิด |
 | `code-session-create {folder, title?, mode?, model?, effort?, parentId?, confirm?, extraFolders?}` | R `code-session {session}` + B `code-sessions` | `folder` ต้องเป็นพาธเต็ม มีอยู่จริง เป็นโฟลเดอร์ และอยู่ใน allowedDirs (และ projectRoots ถ้าตั้งไว้) ไม่งั้น `error`; `model` ต้องเป็นโมเดลที่ core รู้จัก; mode เริ่มต้น `build`; `extraFolders` = โฟลเดอร์เสริมของ session (ไม่เกิน 8, ตรวจแบบเดียวกับ `folder`, ตัวที่ซ้ำกับโฟลเดอร์หลักถูกตัดทิ้ง) — agent ถูกบอกให้ใช้พาธเต็ม ไม่ได้ขยายสิทธิ์เกินโฟลเดอร์ที่อนุญาต |
@@ -284,7 +285,7 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 **การ์ด (`cards`)** — คอมโพเนนต์ที่ agent แสดงใต้ข้อความ (เพิ่มเมื่อ 2026-12-06; **optional ทั้งหมด ไม่ดัน `MIN_CLIENT_API`**)
 - `ChatMessageView.cards?: CardView[]` และ `LiveTurnView.cards?` (ระหว่างสตรีม) และ event `{"type":"card","card":CardView}` ใน `chat-event`
   (`packages/shared/src/cards.ts`) · เก็บลงคอลัมน์ `messages.cards` (migration 032) ติดกับข้อความ assistant ที่เรียก tool — ประวัติแชตจึงส่งการ์ดกลับมาให้
-- `CardView = {type, fallback, data}` — `type` คือชื่อคอมโพเนนต์ในแคตตาล็อกของ Mimi (`comparison_products`, `code_report`), `data` เป็นข้อมูลล้วน (ไม่มี HTML/โค้ด),
+- `CardView = {type, fallback, data}` — `type` คือชื่อคอมโพเนนต์ในแคตตาล็อกของ Mimi (`comparison_products`, `code_report`, `side_session` — ตัวหลังดู B.2.2), `data` เป็นข้อมูลล้วน (ไม่มี HTML/โค้ด),
   `fallback` คือเนื้อหาเดียวกันเป็น markdown
 - **client ต้อง:** รู้จัก `type` และ `data` มีรูปทรงถูก → วาดคอมโพเนนต์ ; ไม่รู้จัก/รูปทรงเสีย → วาด `fallback` ด้วยตัววาดข้อความตามปกติ (ห้ามทิ้งเงียบ ๆ)
 - `comparison_products.data = {items:[{name, image?, price?, rating?, reviews?}] (2-4 ชิ้น), rows:[{label, values:[string…]}]}` — `values` เรียงตาม `items`;
@@ -305,6 +306,24 @@ chat ไม่รอ turn: ผลกลับมาเป็นข้อคว�
 - `CodeJobView = {id, title, folder, state: waiting|running|paused|done|stopped, phase: code|check|review, reason, round, tokens, maxTokens, costUsd, maxUsd, codeId, createdAt, updatedAt}`
   · `reason` เมื่อพัก: `budget`, `three-failures`, `same-error`, `pc-offline`, `restart`, `permission-gone`, `expired`, `denied`, `no-answer`, `session-stopped`, `session-gone`, `busy`, `error`
 - งานอัตโนมัติต้องมี PC agent ที่บอก `hello.jobs: true` (เปิด "ให้รันคำสั่งบนเครื่อง" ไว้) แม้ core อยู่บนเครื่องเดียวกันก็ตาม
+
+### B.2.2 ห้องลูก (side session) — เพิ่มแบบ optional ทั้งหมด ไม่ดัน `API_VERSION`
+
+ห้องลูกคือห้องย่อยใต้ห้องหลักของแชตตัวต่อตัว ใช้ทำกิจกรรมเดียว (เช่น เล่นเกม) ด้วยบริบทของตัวเอง ไม่พาประวัติห้องหลักไปด้วย เปิดจากข้อเสนอของ agent (ผู้ใช้ยืนยันบนการ์ดทุกครั้ง) จบด้วยการสรุปกลับไปโผล่ที่ห้องหลัก และกลับเข้าไปเล่นต่อได้หลายรอบ
+
+- **client → core:** `chat-send` เพิ่ม `sessionId?` (ส่งเข้าห้องนั้นเป๊ะ ๆ) และ `canSide?` (client นี้เปิดการ์ดห้องลูกได้ จึงเสนอเครื่องมือให้ agent) · คำสั่งใหม่ `{type:'session-finish', sessionId}` = สั่งจบและสรุปห้องลูกนั้น (สรุปเสร็จการ์ด `report` ไปโผล่ที่ห้องหลัก; ไม่มีข้อความใหม่ตั้งแต่จบครั้งก่อน = `error`)
+- **core → client:** `SessionView` เพิ่ม `side?: boolean` และ `finishRound?: number` (จบไปแล้วกี่รอบ) · `chat-history` เพิ่ม `defaultSessionId?: number` = ห้องหลักปัจจุบันที่ `chat-send` ธรรมดาจะลง และ `sessions` เรียง**ห้องหลักไว้ตัวแรก** ที่เหลือใหม่สุดก่อน · `QueuedTurnView.sessionId?` บอกว่าคิวนี้จ่าหน้าถึงห้องไหน · **frame ใหม่** `{type:'chat-sessions', chatId, sessions, defaultSessionId?}` = รายการห้องของแชตเปลี่ยน (เปิด/จบห้องลูก ห้องอื่นเปลี่ยน) — client อัปเดตรายการและป้ายของห้องบนจอ **ห้ามสลับหน้าจอ** ตาม frame นี้
+- **การ์ด `side_session`** (`data = {chatId, sessionId, title, kind: 'opened'|'report', round}`): `opened` อยู่ใต้ข้อความเปิดห้องในห้องหลัก ปุ่ม "เข้าห้อง" เปิด `sessionId` นั้น; `report` อยู่ใต้ข้อความสรุปในห้องหลัก (ข้อความสรุป quote ไว้ด้วย `>`) — client ที่ไม่รู้จัก `type` นี้วาด `fallback` ตามกติกาการ์ดเดิม
+- **เครื่องมือของ agent:** `open_side_session` (ยืนยันบนการ์ดทุกครั้ง ไม่มี "ไม่ต้องถามอีก" — อยู่ในรายการถามเสมอ) และ `finish_side_session`; เสนอเฉพาะแชตตัวต่อตัวและเฉพาะ turn ที่ client ส่ง `canSide`
+- **กติกาเข้ากันได้กับ core/client เก่า (สำคัญ):**
+  1. `chat-send` ไม่มี `sessionId` = พฤติกรรมเดิมทุกอย่าง (ลงห้องหลักปัจจุบัน รวมขึ้นห้องใหม่เมื่อเงียบนาน/ยาวเกิน)
+  2. มี `sessionId` = ห้องนั้นเป๊ะ ๆ; ต้องเป็นของแชตเดียวกัน ไม่งั้น `error` และ**ไม่หมุนห้อง**
+  3. core ส่ง `chat-session` เฉพาะห้องหลักปัจจุบัน การเปลี่ยนของห้องอื่นส่ง `chat-sessions` แทน (client เก่าจะสลับหน้าจอผิดถ้าได้ `chat-session` ของห้องอื่น)
+  4. **client ส่ง `sessionId` เฉพาะเมื่อห้องบนจอไม่ใช่ห้องหลัก และ core เคยส่ง `defaultSessionId` มาให้** — core เก่าจะเมิน `sessionId` แล้วข้อความลงผิดห้อง ดังนั้นไม่มีฟิลด์นี้ = ทำแบบเดิม (ข้อจำกัดเดียวกันกับ `canSide`/`session-finish`: ส่งเมื่อ core รองรับเท่านั้น)
+  5. ทุกการส่งซ้ำ (retry/outbox/คิวที่กดทำต่อ) ต้องจำ `sessionId` เดิม ส่วน forward ไม่ส่ง `sessionId`
+  6. Telegram/Slack/งานเบื้องหลังลงห้องหลักเสมอ และไม่มีเครื่องมือเปิดห้องลูก; chat trigger ไม่ทำงานกับข้อความในห้องลูก
+  7. ห้องลูกลึกชั้นเดียว เฉพาะแชตตัวต่อตัว ย้าย `parentId` ของห้องลูกไม่ได้ และ fork ของห้องลูกเป็นห้องลูกของแม่เดิม
+  8. จบซ้ำโพสต์การ์ดสรุปใบใหม่ต่อท้าย ไม่แก้ใบเดิม (ประวัติเป็นแบบเพิ่มต่อท้าย การแก้ข้อความเก่าทำ prompt cache พัง)
 
 **โปรโตคอล PC agent** (`PcMessage` / `PcRequest` ใน `packages/shared/src/protocol.ts`)
 

@@ -109,7 +109,8 @@ export function toolFamily(tool: string): string {
  */
 // `cli_switch_mode`: a CLI agent changing mode can turn its own permission questions off.
 // The `code_*` tools hand work to a coding session from a chat: each one is confirmed on its own card.
-const ALWAYS_ASK_TOOLS = new Set(['browser_fill_secret', 'cli_switch_mode', 'code_prepare_folder', 'code_start_session', 'code_send', 'code_start_job', 'code_resume_job']);
+// `open_side_session`: opening a side room is confirmed on its own card every time (no "never ask again").
+const ALWAYS_ASK_TOOLS = new Set(['browser_fill_secret', 'cli_switch_mode', 'code_prepare_folder', 'code_start_session', 'code_send', 'code_start_job', 'code_resume_job', 'open_side_session']);
 const MONEY_TOOLS = /_(refund_payment|create_payment_link|create_payout|transfer|send_payment)$/;
 /** Lending the user's own signed-in browser is always a fresh "allow once", for every call. */
 const BORROW_TOOLS = /^browser_borrow_/;

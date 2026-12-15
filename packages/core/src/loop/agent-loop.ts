@@ -177,6 +177,8 @@ export interface RunInput {
   userWords?: string;
   /** The person sent the message from a client that can show a question: `ask_user` is offered. */
   canAsk?: boolean;
+  /** The person sent the message from a client that can open side sessions: the side-session tools are offered. */
+  canSide?: boolean;
 }
 
 const DENIAL_TEXT = {

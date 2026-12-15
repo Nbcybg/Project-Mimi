@@ -36,6 +36,10 @@ export interface ChatTurnInput {
   signal?: AbortSignal;
   /** The sending client can show `ask_user` questions. */
   canAsk?: boolean;
+  /** Send into this exact session (a side or older one) instead of the chat's current main session; it must belong to the chat. */
+  sessionId?: number;
+  /** The sending client can open side sessions: the agent is offered the side-session tools. */
+  canSide?: boolean;
 }
 
 export type ChatTurnEvent =

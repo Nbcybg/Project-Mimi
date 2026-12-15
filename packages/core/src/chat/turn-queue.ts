@@ -12,6 +12,10 @@ export interface TurnPayload {
   channel?: number;
   /** The sending client can show `ask_user` questions. */
   canAsk?: boolean;
+  /** Send into this exact session (a side or older one); absent = the chat's current main session when the turn runs. */
+  sessionId?: number;
+  /** The sending client can open side sessions: the agent is offered the side-session tools. */
+  canSide?: boolean;
 }
 
 export interface QueuedTurn {
@@ -54,6 +58,7 @@ export const queuedView = (turn: QueuedTurn): QueuedTurnView => ({
   /** True when the message already shows in the chat: running it again adds it a second time. */
   sent: turn.messageId !== undefined,
   ...(turn.payload.clientId ? { clientId: turn.payload.clientId } : {}),
+  ...(turn.payload.sessionId !== undefined ? { sessionId: turn.payload.sessionId } : {}),
   createdAt: turn.createdAt,
 });
 

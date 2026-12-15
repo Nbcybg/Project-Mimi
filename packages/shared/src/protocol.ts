@@ -260,6 +260,10 @@ export interface SessionView {
   isChapter?: boolean;
   /** Parent session when nested under one. */
   parentId?: number | null;
+  /** True when this is a side session: a room nested in a direct chat, opened for one activity. */
+  side?: boolean;
+  /** How many times a side session was finished and reported back (absent/0 = never). */
+  finishRound?: number;
 }
 
 /** A coding session of the Workspace window. Not a chat: the main chat list never holds one. */
@@ -1164,6 +1168,8 @@ export interface QueuedTurnView {
   /** The message already shows in the chat: resuming sends it a second time. */
   sent: boolean;
   clientId?: string;
+  /** The exact session the turn belongs to (a side or older session); absent = the chat's main session. */
+  sessionId?: number;
   createdAt: string;
 }
 
@@ -1479,9 +1485,11 @@ export type ClientMessage =
    */
   | { type: 'chat-open'; chatId: number; sessionId?: number; beforeId?: number; afterId?: number }
   /** Sends a message to a chat. `attachments` are ids returned by `POST /api/upload`. */
-  | { type: 'chat-send'; chatId: number; text: string; attachments?: string[]; replyTo?: number; clientId?: string; forward?: { from: string; chat: string }; /** This client can show `ask_user` questions: only then is the agent offered the tool. */ canAsk?: boolean }
+  | { type: 'chat-send'; chatId: number; text: string; attachments?: string[]; replyTo?: number; clientId?: string; forward?: { from: string; chat: string }; /** This client can show `ask_user` questions: only then is the agent offered the tool. */ canAsk?: boolean; /** Send into this exact session (a side or older one) instead of the chat's current main session. Sent only when the core advertised `chat-history.defaultSessionId`; an older core would ignore it and the message would land in the wrong room. */ sessionId?: number; /** This client can open side sessions (and show their cards): only then is the agent offered the side-session tools. */ canSide?: boolean }
   /** Starts a new session by hand; the next message goes there. */
   | { type: 'session-new'; chatId: number }
+  /** Finishes a side session now: summarise what happened in it since the last finish and report back to the main room. Answered by the report message/card plus `chat-sessions`/`chats`; when there is nothing new to report the core answers with an `error`. */
+  | { type: 'session-finish'; sessionId: number }
   /**
    * Organises a session: rename / pin / archive / chapter / nest / mark unread, or `fork` it
    * (copying its messages into a new session, optionally up to `messageId`).
@@ -1920,6 +1928,12 @@ export type ServerMessage =
       beforeId?: number;
       /** Set when this answers `afterId`: only the messages after it (oldest first). */
       afterId?: number;
+      /**
+       * The chat's current main (non-side) session: the one a plain `chat-send` lands in.
+       * Older cores omit it, and then `sessions[0]` is the latest instead. Clients only
+       * send `chat-send.sessionId` for a non-main room when this field arrived.
+       */
+      defaultSessionId?: number;
       /** Every pinned message of the chat, newest pin first. */
       pins?: PinView[];
       /** A turn still streaming in this chat, to rebuild while it continues. */
@@ -1929,6 +1943,12 @@ export type ServerMessage =
   | { type: 'message-marks'; chatId: number; sessionId: number; messageId: number; pinned: boolean; reactions: string[]; pins: PinView[] }
   /** A turn landed in this session; `started` when the session was opened for it. */
   | { type: 'chat-session'; chatId: number; session: SessionView; started: boolean }
+  /**
+   * A chat's session list changed outside the main room (a side session was opened or
+   * finished, or a non-main session changed). Clients update the list and the flags of
+   * the room on screen; unlike `chat-session` this never switches the screen.
+   */
+  | { type: 'chat-sessions'; chatId: number; sessions: SessionView[]; defaultSessionId?: number }
   | { type: 'session-context'; chatId: number; sessionId: number; context: SessionContextView }
   /** Every coding session, archived ones too, pinned first then newest first; sent to everyone whenever one changes. */
   | { type: 'code-sessions'; sessions: CodeSessionView[] }

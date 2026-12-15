@@ -28,6 +28,14 @@ export interface Session {
   isChapter: boolean;
   /** Parent session when nested; null at the top level. */
   parentId: number | null;
+  /** A side session (ห้องลูก): a room nested under a main session for one activity. */
+  side: boolean;
+  /** What the side session is for, in the main session's words; '' for a main session. */
+  brief: string;
+  /** How many times a side session was finished and reported back; 0 = never. */
+  finishRound: number;
+  /** The last message id of the side session included in the latest finish report. */
+  finishedUpto: number;
 }
 
 interface ChatRow {
@@ -51,6 +59,10 @@ interface SessionRow {
   archived: number;
   is_chapter: number;
   parent_id: number | null;
+  side: number;
+  brief: string;
+  finish_round: number;
+  finished_upto: number;
 }
 
 const toChat = (row: ChatRow): Chat => ({
@@ -74,6 +86,10 @@ const toSession = (row: SessionRow): Session => ({
   archived: row.archived === 1,
   isChapter: row.is_chapter === 1,
   parentId: row.parent_id,
+  side: row.side === 1,
+  brief: row.brief,
+  finishRound: row.finish_round,
+  finishedUpto: row.finished_upto,
 });
 
 /**
@@ -178,6 +194,14 @@ export class ChatStore {
     return row && toSession(row);
   }
 
+  /** The newest main (non-side) session of a chat; side sessions never take this place. */
+  defaultSession(chatId: number): Session | undefined {
+    const row = this.db
+      .prepare(`SELECT * FROM sessions WHERE chat_id = ? AND side = 0 ORDER BY id DESC LIMIT 1`)
+      .get(chatId) as SessionRow | undefined;
+    return row && toSession(row);
+  }
+
   newSession(chatId: number, auto: boolean): Session {
     const stamp = this.now().toISOString();
     const id = Number(
@@ -189,6 +213,39 @@ export class ChatStore {
     return this.getSession(id)!;
   }
 
+  /** Opens a side session nested under `parentId`, with its own thread and brief. */
+  newSideSession(input: { chatId: number; parentId: number; title: string; brief: string }): Session {
+    const stamp = this.now().toISOString();
+    const id = Number(
+      this.db
+        .prepare(
+          `INSERT INTO sessions (chat_id, thread, title, brief, side, parent_id, created_at, last_message_at)
+           VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
+        )
+        .run(input.chatId, `s-${randomUUID()}`, input.title.trim(), input.brief, input.parentId, stamp, stamp).lastInsertRowid,
+    );
+    this.changed();
+    return this.getSession(id)!;
+  }
+
+  /** True when the thread holds a visible user message (hidden/rewound ones do not count). */
+  hasUserMessage(thread: string): boolean {
+    return (
+      this.db.prepare(`SELECT 1 FROM messages WHERE thread = ? AND role = 'user' AND hidden_at IS NULL LIMIT 1`).get(thread) !==
+      undefined
+    );
+  }
+
+  /** Marks a side session finished up to a message; returns the new finish round (1-based). */
+  markFinished(id: number, uptoMessageId: number): number {
+    const session = this.getSession(id);
+    if (!session) throw new Error(`No session #${id}.`);
+    const round = session.finishRound + 1;
+    this.db.prepare(`UPDATE sessions SET finish_round = ?, finished_upto = ? WHERE id = ?`).run(round, uptoMessageId, id);
+    this.changed();
+    return round;
+  }
+
   /**
    * The session a new message belongs to. If the chat has been silent for longer than
    * `idleMs`, a new session starts by itself; `previous` is then the one that just ended.
@@ -198,7 +255,7 @@ export class ChatStore {
     idleMs: number,
     maxTokens = 0,
   ): { session: Session; previous: Session | null; started: boolean } {
-    const [latest] = this.sessions(chatId, 1);
+    const latest = this.defaultSession(chatId);
     if (!latest) return { session: this.newSession(chatId, true), previous: null, started: true };
     const idle = this.now().getTime() - new Date(latest.lastMessageAt).getTime();
     // A session nobody has written in yet is reused, however old it is.
@@ -245,10 +302,13 @@ export class ChatStore {
     return this.db.prepare(`SELECT 1 FROM messages WHERE thread = ? LIMIT 1`).get(thread) !== undefined;
   }
 
-  /** The session before `session` in the same chat, whose summary carries context forward. */
+  /**
+   * The main session before `session` in the same chat, whose summary carries context
+   * forward. Side sessions are skipped: they never carry the main conversation over.
+   */
   previousSession(session: Session): Session | undefined {
     const row = this.db
-      .prepare(`SELECT * FROM sessions WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT 1`)
+      .prepare(`SELECT * FROM sessions WHERE chat_id = ? AND side = 0 AND id < ? ORDER BY id DESC LIMIT 1`)
       .get(session.chatId, session.id) as SessionRow | undefined;
     return row && toSession(row);
   }

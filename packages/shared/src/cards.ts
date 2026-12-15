@@ -14,7 +14,7 @@ export interface CardView {
 }
 
 /** The types of the catalog. A client treats any other `type` as unknown and shows `fallback`. */
-export const CARD_TYPES = ['comparison_products', 'code_report'] as const;
+export const CARD_TYPES = ['comparison_products', 'code_report', 'side_session'] as const;
 export type CardType = (typeof CARD_TYPES)[number];
 
 /** Most cards a single message keeps; more are dropped. */
@@ -46,6 +46,17 @@ export interface CodeReportData {
   folder: string;
   /** finished | failed | stopped | waiting (for a permission) | paused */
   status: string;
+}
+
+/** `data` of a `side_session` card: the side room to open, opened (`opened`) or reported back (`report`). */
+export interface SideSessionData {
+  chatId: number;
+  /** The side session to open. */
+  sessionId: number;
+  title: string;
+  kind: 'opened' | 'report';
+  /** Finish round of a `report` card (1-based); 0 on the `opened` card. */
+  round: number;
 }
 
 /** `data` of a `comparison_products` card. */

@@ -80,6 +80,50 @@ test('chat store: one-to-one and group chats; a session starts by itself after a
   assert.deepEqual(chats.listChats().map((chat) => chat.kind), ['direct'], 'a group left with one member is removed');
 });
 
+test('side sessions: the main session stays current, and finishing counts rounds', () => {
+  let now = new Date('2026-10-12T08:00:00Z');
+  const db = openDb(':memory:');
+  const chats = new ChatStore(db, () => now);
+  const messages = new MessagesRepo(db);
+  const direct = chats.directChat('mimi');
+  assert.equal(chats.defaultSession(direct.id), undefined, 'no session yet');
+
+  const main = chats.currentSession(direct.id, 60_000).session;
+  assert.deepEqual([main.side, main.brief, main.finishRound, main.finishedUpto], [false, '', 0, 0], 'a main session by default');
+  messages.append({ thread: main.thread, traceId: 't', agent: 'mimi', role: 'user', content: 'hi', text: 'hi' });
+  chats.touch(main.id);
+
+  const side = chats.newSideSession({ chatId: direct.id, parentId: main.id, title: 'Quiz', brief: 'เล่นเกมทายคำ' });
+  assert.deepEqual([side.side, side.parentId, side.title, side.brief, side.finishRound, side.finishedUpto], [true, main.id, 'Quiz', 'เล่นเกมทายคำ', 0, 0]);
+  assert.notEqual(side.thread, main.thread, 'a side session has its own thread');
+  assert.equal(chats.defaultSession(direct.id)?.id, main.id, 'the newer side room does not become the default');
+
+  now = new Date('2026-10-12T08:00:30Z');
+  const within = chats.currentSession(direct.id, 60_000);
+  assert.deepEqual([within.session.id, within.started], [main.id, false], 'a plain message still lands in the main room');
+
+  messages.append({ thread: side.thread, traceId: 't', agent: 'mimi', role: 'assistant', content: 'มาเล่นกัน', text: 'มาเล่นกัน' });
+  assert.equal(chats.hasUserMessage(side.thread), false, 'the opening words alone are not a user message');
+  assert.equal(chats.hasUserMessage(main.thread), true);
+  const asked = messages.append({ thread: side.thread, traceId: 't', agent: 'mimi', role: 'user', content: 'คำใบ้หน่อย', text: 'คำใบ้หน่อย' });
+  assert.equal(chats.hasUserMessage(side.thread), true);
+  assert.equal(messages.hideFrom(side.thread, asked), 1);
+  assert.equal(chats.hasUserMessage(side.thread), false, 'a hidden message does not count');
+  const last = messages.append({ thread: side.thread, traceId: 't', agent: 'mimi', role: 'user', content: 'ตอบแล้ว', text: 'ตอบแล้ว' });
+
+  assert.equal(chats.markFinished(side.id, last), 1, 'the first finish is round 1');
+  assert.deepEqual([chats.getSession(side.id)!.finishRound, chats.getSession(side.id)!.finishedUpto], [1, last]);
+  assert.equal(chats.markFinished(side.id, last), 2, 'finishing again is the next round (the caller checks for new messages first)');
+  assert.throws(() => chats.markFinished(999_999, last), /No session #999999/);
+
+  now = new Date('2026-10-12T08:05:00Z');
+  const next = chats.currentSession(direct.id, 60_000);
+  assert.deepEqual([next.started, next.previous?.id, next.session.side], [true, main.id, false], 'after the silence a new main room starts, over the side one');
+  assert.equal(chats.previousSession(next.session)?.id, main.id, 'carry-over skips the side room');
+  assert.equal(chats.previousSession(side)?.id, main.id);
+  assert.equal(chats.defaultSession(direct.id)?.id, next.session.id);
+});
+
 test('messages: rewinding hides rows from every read, and search can span sessions', () => {
   const db = openDb(':memory:');
   const repo = new MessagesRepo(db);

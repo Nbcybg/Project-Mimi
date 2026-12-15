@@ -130,6 +130,8 @@ export function createChatApi(context: ChatApiContext) {
     archived: session.archived,
     isChapter: session.isChapter,
     parentId: session.parentId,
+    side: session.side,
+    finishRound: session.finishRound,
   });
 
   /** The running turn of each coding session, by session id: what stops it, and what says it is busy. */
@@ -330,8 +332,12 @@ export function createChatApi(context: ChatApiContext) {
   const historyMessage = (chatId: number, sessionId?: number, beforeId?: number, afterId?: number): ServerMessage => {
     const chat = chats.getChat(chatId);
     if (!chat) throw new Error(`Chat #${chatId} does not exist.`);
-    const sessions = chats.sessions(chat.id, 200);
-    const session = sessionId === undefined ? sessions[0] : sessions.find((entry) => entry.id === sessionId);
+    // The main room leads the list, the rest newest first; `defaultSessionId` names it, so a
+    // client can tell a newer side room from the session a plain chat-send lands in.
+    const main = chats.defaultSession(chat.id);
+    const listed = chats.sessions(chat.id, 200);
+    const sessions = main ? [main, ...listed.filter((entry) => entry.id !== main.id)] : listed;
+    const session = sessionId === undefined ? (main ?? sessions[0]) : sessions.find((entry) => entry.id === sessionId);
     if (sessionId !== undefined && !session) throw new Error(`Session #${sessionId} does not exist.`);
     const pageSize = afterId !== undefined ? NEWER_PAGE : beforeId === undefined ? FIRST_PAGE : OLDER_PAGE;
     const rows = !session
@@ -356,6 +362,7 @@ export function createChatApi(context: ChatApiContext) {
       chat: chatView(chat),
       session: session ? sessionView(session) : null,
       sessions: sessions.map(sessionView),
+      ...(main ? { defaultSessionId: main.id } : {}),
       messages: messageViews(page),
       hasMore,
       beforeId,
@@ -811,6 +818,14 @@ export function createChatApi(context: ChatApiContext) {
         const session = chats.newSession(chat.id, false);
         broadcast({ type: 'chat-session', chatId: chat.id, session: sessionView(session), started: true });
         reply(historyMessage(chat.id, session.id));
+        return true;
+      }
+      case 'session-finish': {
+        // Finishing waits for the chat to go idle and summarises (WP-B), so it answers later;
+        // a failure (nothing new to report, a failed summary) goes back as an `error` frame.
+        answerLater(reply, async () => {
+          await core.sideSessions.finish(Number(message.sessionId));
+        }, message.type);
         return true;
       }
       case 'session-update': {

@@ -45,6 +45,7 @@ const MIGRATIONS = [
   '037-code-jobs.sql',
   '038-code-folders-queue.sql',
   '039-usage-detail.sql',
+  '040-side-sessions.sql',
 ];
 
 function migrate(db: Db): void {

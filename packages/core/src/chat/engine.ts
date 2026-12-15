@@ -93,6 +93,12 @@ export interface ChatEngineDeps {
   /** One budget for everything a user message sets off. */
   endTrace(traceId: string): void;
   budgetFor(traceId: string): RunInput['budget'];
+  /**
+   * Extra lines for the first user message of a side session (its brief and opening
+   * words), from the side-session service. Optional so engines built without one
+   * carry nothing over — and never the main room's history.
+   */
+  sideContext?: (session: Session) => string;
 }
 
 const SUMMARY_MESSAGES = 60;
@@ -191,7 +197,19 @@ export class ChatEngine {
     }
     const group = chat.kind === 'group';
 
-    const { session, started } = deps.chats.currentSession(chat.id, deps.idleMs, deps.maxSessionTokens);
+    // An explicit sessionId is honoured exactly: no idle/size rollover, and it must
+    // belong to this chat. Without one, the chat's current main session is used
+    // (which may start a new one after a long silence or once it outgrew its size).
+    let session: Session;
+    let started = false;
+    if (input.sessionId !== undefined) {
+      const target = deps.chats.getSession(input.sessionId);
+      if (!target) throw new Error(`Session #${input.sessionId} does not exist.`);
+      if (target.chatId !== chat.id) throw new Error(`Session #${input.sessionId} does not belong to chat #${chat.id}.`);
+      session = target;
+    } else {
+      ({ session, started } = deps.chats.currentSession(chat.id, deps.idleMs, deps.maxSessionTokens));
+    }
     yield { type: 'session', chat, session, started };
     const thread = session.thread;
 
@@ -217,7 +235,15 @@ export class ChatEngine {
       });
     }
     const isFirstMessage = deps.messages.page(thread, undefined, 1).length === 0;
-    const carried = isFirstMessage ? await this.carryOver(session, first, traceId, input.signal) : '';
+    // A side room starts from its own brief, never from the main room's carry-over:
+    // it already holds the agent's opening words, so "no user message yet" (not an
+    // empty thread) is what marks its first user message.
+    const carried =
+      session.side && !deps.chats.hasUserMessage(thread)
+        ? (deps.sideContext?.(session) ?? '')
+        : isFirstMessage
+          ? await this.carryOver(session, first, traceId, input.signal)
+          : '';
     // A reply quotes the message it answers, so the agents read it in context.
     const original = input.replyTo !== undefined ? deps.messages.get(input.replyTo) : undefined;
     if (input.replyTo !== undefined && !original) throw new Error(`Message #${input.replyTo} does not exist.`);
@@ -281,6 +307,7 @@ export class ChatEngine {
             .join('\n\n') || undefined,
           context: pendingUserText !== undefined ? carried : undefined,
           ...(input.canAsk ? { canAsk: true } : {}),
+          ...(input.canSide ? { canSide: true } : {}),
         };
         let speaker = agent.name;
         const run = deps.run(runInput, thread);

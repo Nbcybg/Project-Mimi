@@ -134,6 +134,35 @@ export function createChatApi(context: ChatApiContext) {
     finishRound: session.finishRound,
   });
 
+  /** A chat's sessions with the current main room first, the rest newest first, plus that main room. */
+  const orderedSessions = (chatId: number): { main: Session | undefined; sessions: Session[] } => {
+    const main = chats.defaultSession(chatId);
+    const listed = chats.sessions(chatId, 200);
+    return { main, sessions: main ? [main, ...listed.filter((entry) => entry.id !== main.id)] : listed };
+  };
+  /** The session list of a chat, for the `chat-sessions` frame: it never switches a client's screen. */
+  const sessionsMessage = (chatId: number): ServerMessage => {
+    const { main, sessions } = orderedSessions(chatId);
+    return {
+      type: 'chat-sessions',
+      chatId,
+      sessions: sessions.map(sessionView),
+      ...(main ? { defaultSessionId: main.id } : {}),
+    };
+  };
+  /**
+   * Announces a session change. `chat-session` goes out only for the chat's current
+   * main room (an older client would switch its screen to any other room it names);
+   * every other room is announced with `chat-sessions` instead.
+   */
+  const broadcastSession = (chatId: number, session: Session, started: boolean): void => {
+    if (chats.defaultSession(chatId)?.id === session.id) {
+      broadcast({ type: 'chat-session', chatId, session: sessionView(session), started });
+    } else {
+      broadcast(sessionsMessage(chatId));
+    }
+  };
+
   /** The running turn of each coding session, by session id: what stops it, and what says it is busy. */
   const codeRuns = new Map<number, AbortController>();
   /** The first message of each running turn: a fork taken meanwhile stops short of it. */
@@ -252,7 +281,8 @@ export function createChatApi(context: ChatApiContext) {
   };
 
   const chatView = (chat: Chat): ChatView => {
-    const [latest] = chats.sessions(chat.id, 1);
+    // The chat list follows the main room: a newer side room must not take its preview.
+    const latest = chats.defaultSession(chat.id);
     const [last] = latest ? messages.page(latest.thread, undefined, 1) : [];
     return {
       id: chat.id,
@@ -334,9 +364,7 @@ export function createChatApi(context: ChatApiContext) {
     if (!chat) throw new Error(`Chat #${chatId} does not exist.`);
     // The main room leads the list, the rest newest first; `defaultSessionId` names it, so a
     // client can tell a newer side room from the session a plain chat-send lands in.
-    const main = chats.defaultSession(chat.id);
-    const listed = chats.sessions(chat.id, 200);
-    const sessions = main ? [main, ...listed.filter((entry) => entry.id !== main.id)] : listed;
+    const { main, sessions } = orderedSessions(chat.id);
     const session = sessionId === undefined ? (main ?? sessions[0]) : sessions.find((entry) => entry.id === sessionId);
     if (sessionId !== undefined && !session) throw new Error(`Session #${sessionId} does not exist.`);
     const pageSize = afterId !== undefined ? NEWER_PAGE : beforeId === undefined ? FIRST_PAGE : OLDER_PAGE;
@@ -408,7 +436,7 @@ export function createChatApi(context: ChatApiContext) {
           // Sending a message is reading the session up to now: only replies after it are new.
           chats.markRead(sessionId);
           const current = chats.getSession(sessionId) ?? item.session;
-          broadcast({ type: 'chat-session', chatId, session: sessionView(current), started: item.started });
+          broadcastSession(chatId, current, item.started);
         } else if (item.type === 'user-message') {
           broadcast({
             type: 'chat-message',
@@ -468,7 +496,7 @@ export function createChatApi(context: ChatApiContext) {
       const names = (agent: string) => (core.agents.names().includes(agent) ? core.agents.get(agent).displayName || agent : agent);
       context.channelFinished?.(turn.channel, said.map((message) => ({ agent: names(message.agent), text: message.text })), failure);
     }
-    if (session) broadcast({ type: 'chat-session', chatId, session: sessionView(session), started: false });
+    if (session) broadcastSession(chatId, session, false);
     broadcast(chatsMessage());
   };
 
@@ -749,6 +777,15 @@ export function createChatApi(context: ChatApiContext) {
         const replyTo = message.replyTo === undefined ? undefined : Number(message.replyTo);
         const clientId = typeof message.clientId === 'string' && CLIENT_ID.test(message.clientId) ? message.clientId : undefined;
         const forward = message.forward ? { from: String(message.forward.from), chat: String(message.forward.chat) } : undefined;
+        // A forward never carries a sessionId: it lands in the chat's current main room.
+        const sessionId = !forward && message.sessionId !== undefined ? Number(message.sessionId) : undefined;
+        const target = sessionId === undefined ? undefined : chats.getSession(sessionId);
+        if (sessionId !== undefined && (!Number.isInteger(sessionId) || !target)) {
+          throw new Error(`Session #${message.sessionId} does not exist.`);
+        }
+        if (target && target.chatId !== chatId) {
+          throw new Error(`Session #${message.sessionId} does not belong to chat #${chatId}.`);
+        }
         if (clientId) {
           // A phone on a bad network sends again when it is not sure the first one arrived. The same
           // clientId is the same message: say it arrived and show the stored chat instead of storing it twice.
@@ -762,21 +799,23 @@ export function createChatApi(context: ChatApiContext) {
           }
           if (known || context.isQueued(clientId)) {
             reply({ type: 'chat-ack', chatId, clientId, duplicate: true });
-            reply(historyMessage(chatId));
+            // The room it was sent to, so the client is not pulled back to the main room.
+            reply(historyMessage(chatId, sessionId));
             return true;
           }
           seenSends.set(clientId, { until: now + SEEN_SEND_TTL_MS });
           reply({ type: 'chat-ack', chatId, clientId });
         }
         // A workflow with a chat trigger may take the message; then the agent stays quiet.
-        const triggered = !forward ? core.chatTriggers(chatId, text, attachments) : null;
+        // Chat triggers never take a message sent into a side room.
+        const triggered = !forward && target?.side !== true ? core.chatTriggers(chatId, text, attachments) : null;
         if (triggered?.consumed) {
-          const posted = core.postUserMessage(chatId, text, attachments);
+          const posted = core.postUserMessage(chatId, text, attachments, sessionId);
           const sent = attachments.map((id) => core.attachments.get(id)).filter((file) => file !== undefined);
           const session = chats.getSession(posted.sessionId);
           if (session) {
             chats.markRead(posted.sessionId);
-            broadcast({ type: 'chat-session', chatId, session: sessionView(session), started: false });
+            broadcastSession(chatId, session, false);
           }
           broadcast({
             type: 'chat-message',
@@ -789,7 +828,7 @@ export function createChatApi(context: ChatApiContext) {
           return true;
         }
         // Workflows that let the agent answer too start after the message is stored, so their replies come after it.
-        context.submitTurn(chatId, { text, attachments, ...(replyTo === undefined ? {} : { replyTo }), ...(clientId ? { clientId } : {}), ...(forward ? { forward } : {}), ...(message.canAsk === true ? { canAsk: true } : {}) });
+        context.submitTurn(chatId, { text, attachments, ...(replyTo === undefined ? {} : { replyTo }), ...(clientId ? { clientId } : {}), ...(forward ? { forward } : {}), ...(message.canAsk === true ? { canAsk: true } : {}), ...(sessionId === undefined ? {} : { sessionId }), ...(message.canSide === true ? { canSide: true } : {}) });
         return true;
       }
       case 'cancel-send': {
@@ -816,7 +855,7 @@ export function createChatApi(context: ChatApiContext) {
         const chat = chats.getChat(Number(message.chatId));
         if (!chat) throw new Error(`Chat #${message.chatId} does not exist.`);
         const session = chats.newSession(chat.id, false);
-        broadcast({ type: 'chat-session', chatId: chat.id, session: sessionView(session), started: true });
+        broadcastSession(chat.id, session, true);
         reply(historyMessage(chat.id, session.id));
         return true;
       }
@@ -835,7 +874,7 @@ export function createChatApi(context: ChatApiContext) {
         if (message.fork) {
           const fork = core.forkSession(sessionId, message.messageId === undefined ? undefined : Number(message.messageId));
           broadcast(chatsMessage());
-          broadcast({ type: 'chat-session', chatId: fork.chatId, session: sessionView(fork), started: true });
+          broadcastSession(fork.chatId, fork, true);
           reply(historyMessage(fork.chatId, fork.id));
           return true;
         }
@@ -845,11 +884,12 @@ export function createChatApi(context: ChatApiContext) {
           ...(typeof message.pinned === 'boolean' ? { pinned: message.pinned } : {}),
           ...(typeof message.archived === 'boolean' ? { archived: message.archived } : {}),
           ...(typeof message.isChapter === 'boolean' ? { isChapter: message.isChapter } : {}),
-          ...(message.parentId !== undefined ? { parentId: message.parentId === null ? null : Number(message.parentId) } : {}),
+          // A side room always stays nested under its main room: its parent cannot move.
+          ...(message.parentId !== undefined && !session.side ? { parentId: message.parentId === null ? null : Number(message.parentId) } : {}),
         });
         const updated = chats.getSession(sessionId)!;
         broadcast(chatsMessage());
-        broadcast({ type: 'chat-session', chatId: updated.chatId, session: sessionView(updated), started: false });
+        broadcastSession(updated.chatId, updated, false);
         return true;
       }
       case 'code-sessions-list':
@@ -1069,7 +1109,7 @@ export function createChatApi(context: ChatApiContext) {
       case 'session-context': {
         const chat = chats.getChat(Number(message.chatId));
         if (!chat) throw new Error(`Chat #${message.chatId} does not exist.`);
-        const session = message.sessionId !== undefined ? chats.getSession(Number(message.sessionId)) : chats.sessions(chat.id, 1)[0];
+        const session = message.sessionId !== undefined ? chats.getSession(Number(message.sessionId)) : chats.defaultSession(chat.id);
         if (!session || session.chatId !== chat.id) return true;
         const known = chat.agents.filter((name) => core.agents.names().includes(name));
         if (known.length === 0) return true;
@@ -1402,10 +1442,14 @@ export function createChatApi(context: ChatApiContext) {
   /** Runs a row of the queue. Chat-trigger workflows are matched now, so this works after a restart too. */
   const runQueued = (item: QueuedTurn, signal: AbortSignal, storedAs: (messageId: number) => void) => {
     const { text, attachments, forward } = item.payload;
-    const triggered = !forward ? core.chatTriggers(item.chatId, text, attachments) : null;
+    // Chat triggers never take a message addressed to a side room (matched again here,
+    // on the row's own session, so a turn resumed after a restart behaves the same).
+    const target = item.payload.sessionId !== undefined ? chats.getSession(item.payload.sessionId) : undefined;
+    const skipTriggers = item.payload.sessionId !== undefined && (target === undefined || target.side);
+    const triggered = !forward && !skipTriggers ? core.chatTriggers(item.chatId, text, attachments) : null;
     return runTurn(item.chatId, item.payload, signal, triggered && !triggered.consumed ? triggered.run : undefined, storedAs);
   };
 
   const codeIdOf = (requestId: string): number | undefined => codeRequests.get(requestId);
-  return { handle, chatsMessage, chatView, presetViews, skillsMessage, mcpSkillsMessage, runQueued, codeSessionsMessage, codeIdOf };
+  return { handle, chatsMessage, chatView, sessionsMessage, presetViews, skillsMessage, mcpSkillsMessage, runQueued, codeSessionsMessage, codeIdOf };
 }

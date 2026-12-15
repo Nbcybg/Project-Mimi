@@ -326,8 +326,8 @@ export interface Core {
    */
   /** Workflows a chat message (and its files) starts; `consumed` = the agent stays quiet. */
   chatTriggers(chatId: number, text: string, attachmentIds?: string[]): { consumed: boolean; run(): void };
-  /** Stores a user message in a chat without an agent turn (a chat trigger took it). */
-  postUserMessage(chatId: number, text: string, attachmentIds?: string[]): { sessionId: number; id: number; createdAt: string };
+  /** Stores a user message in a chat without an agent turn (a chat trigger took it); `sessionId` posts into that exact session instead of the current main one. */
+  postUserMessage(chatId: number, text: string, attachmentIds?: string[], sessionId?: number): { sessionId: number; id: number; createdAt: string };
   /** Copies a session's messages into a new one (optionally up to `messageId`), nested under the original. */
   forkSession(sessionId: number, messageId?: number): Session;
   /** The file a thread's messages are mirrored to (`history/<thread>.jsonl`). */
@@ -1915,10 +1915,21 @@ export async function createCore(
     return knowledge.add(collection, { title, text, source });
   }
 
-  function postUserMessage(chatId: number, text: string, attachmentIds: string[] = []): { sessionId: number; id: number; createdAt: string } {
+  function postUserMessage(chatId: number, text: string, attachmentIds: string[] = [], sessionId?: number): { sessionId: number; id: number; createdAt: string } {
     const chat = chats.getChat(chatId);
     if (!chat) throw new Error(`Chat #${chatId} does not exist.`);
-    const { session } = chats.currentSession(chat.id, sessionIdleMs(), sessionMaxTokens());
+    // An explicit session is used exactly (and must belong to the chat); without one
+    // the message lands in the current main session, rolling over as usual. Callers
+    // outside a chat client (channels, triggers) pass none, so they always land main.
+    let session: Session;
+    if (sessionId !== undefined) {
+      const target = chats.getSession(sessionId);
+      if (!target) throw new Error(`Session #${sessionId} does not exist.`);
+      if (target.chatId !== chat.id) throw new Error(`Session #${sessionId} does not belong to chat #${chat.id}.`);
+      session = target;
+    } else {
+      ({ session } = chats.currentSession(chat.id, sessionIdleMs(), sessionMaxTokens()));
+    }
     const id = messages.append({ thread: session.thread, traceId: randomUUID(), agent: chat.agents[0] ?? '', role: 'user', content: text, text });
     if (attachmentIds.length > 0) attachments.link(attachmentIds, id);
     chats.touch(session.id);
@@ -1929,9 +1940,19 @@ export async function createCore(
     const source = chats.getSession(sessionId);
     if (!source) throw new Error(`Session #${sessionId} does not exist.`);
     if (messageId !== undefined && !messages.get(messageId)) throw new Error(`Message #${messageId} does not exist.`);
-    const fork = chats.newSession(source.chatId, false);
-    chats.describe(fork.id, { title: `${source.title || `Session #${source.id}`} (fork)` });
-    chats.organize(fork.id, { parentId: source.id });
+    const title = `${source.title || `Session #${source.id}`} (fork)`;
+    // A fork of a side room stays a side room of the same main room (one level deep,
+    // brief included); a fork of a main room nests under the original, as before.
+    let fork: Session;
+    if (source.side) {
+      const parent = source.parentId !== null ? chats.getSession(source.parentId) : undefined;
+      const parentId = parent && !parent.side ? parent.id : (chats.defaultSession(source.chatId)?.id ?? source.id);
+      fork = chats.newSideSession({ chatId: source.chatId, parentId, title, brief: source.brief });
+    } else {
+      fork = chats.newSession(source.chatId, false);
+      chats.describe(fork.id, { title });
+      chats.organize(fork.id, { parentId: source.id });
+    }
     // Only what is still in the conversation: a rewound message must not come back in the copy.
     for (const row of messages.after(source.thread, 0)) {
       if (messageId !== undefined && row.id > messageId) break;
@@ -2347,6 +2368,9 @@ export async function createCore(
 
   const asBoolean = (value: unknown, fallback: boolean): boolean => (typeof value === 'boolean' ? value : fallback);
 
+  // The side-session service is built below (it summarises through the engine), so
+  // the engine reaches it through this holder, filled in right after its creation.
+  const sideSessionsHolder: { current?: SideSessions } = {};
   const engine = new ChatEngine({
     chats,
     agents,
@@ -2354,6 +2378,7 @@ export async function createCore(
     attachments,
     models,
     usage,
+    sideContext: (session) => sideSessionsHolder.current?.context(session) ?? '',
     // The chat's slash commands run one of the answering agent's skills (the use_skill domain).
     skills: (agent) => skillsOf(agent),
     hooks,
@@ -2399,6 +2424,7 @@ export async function createCore(
       changed: (chatId) => listeners.chatChanged?.(chatId),
     },
   });
+  sideSessionsHolder.current = sideSessions;
 
   const scheduler = new Scheduler({
     store: triggers,

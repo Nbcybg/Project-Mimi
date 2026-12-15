@@ -1964,8 +1964,11 @@ export async function startServer(
 
   // Workflow messages and approval requests land in a chat outside a turn: clients reload it.
   core.listeners.chatChanged = (chatId) => {
-    const [session] = core.chats.sessions(chatId, 1);
+    const session = core.chats.defaultSession(chatId);
     if (session) broadcast({ type: 'chat-changed', chatId, sessionId: session.id });
+    // The list itself may have changed (a side room opened or finished): announce it
+    // without switching anyone's screen.
+    broadcast(chatApi.sessionsMessage(chatId));
     broadcast(chatApi.chatsMessage());
   };
   // Workflows written by an agent show up in every open editor at once.
@@ -3443,7 +3446,7 @@ export async function startServer(
         .sort((a, b) => String(b.view.lastMessageAt).localeCompare(String(a.view.lastMessageAt)))
         .slice(0, 6)
         .map(({ chat, view }) => {
-          const [latest] = core.chats.sessions(chat.id, 1);
+          const latest = core.chats.defaultSession(chat.id);
           const recent = latest ? core.deps.messages.page(latest.thread, undefined, 60) : [];
           // Read state is per session on the server, so the widget agrees with the chat list.
           const readAt = latest?.readAt ?? null;

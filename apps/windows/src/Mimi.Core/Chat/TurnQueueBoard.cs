@@ -5,7 +5,7 @@ namespace Mimi.Core.Chat;
 
 /// <summary>One row of the core's turn queue (<c>QueuedTurnView</c>).</summary>
 /// <param name="Sent">The message already shows in the chat: resuming sends it a second time.</param>
-public sealed record QueuedMessage(long Id, long ChatId, string Status, string Text, int Attachments, bool Sent, string? ClientId)
+public sealed record QueuedMessage(long Id, long ChatId, string Status, string Text, int Attachments, bool Sent, string? ClientId, long? SessionId = null)
 {
     /// <summary>Waits for the person: paused by them, or left over when the server stopped.</summary>
     public bool Stopped => Status is "paused" or "held" or "interrupted";
@@ -55,7 +55,9 @@ public sealed class TurnQueueBoard
     {
         var next = frame.A("items").Select(item => new QueuedMessage(
             Number(item, "id"), Number(item, "chatId"), item.S("status"), item.S("text"), (int)Number(item, "attachments"), item.B("sent"),
-            item.S("clientId") is { Length: > 0 } client ? client : null)).ToList();
+            item.S("clientId") is { Length: > 0 } client ? client : null,
+            // The exact room the turn belongs to (a side or older session); absent = the chat's main session.
+            Number(item, "sessionId") is { } room && room > 0 ? room : null)).ToList();
         var kept = next.Select(item => item.Id).ToHashSet();
         var dropped = items.Where(item => !item.Sent && item.Status != "running" && !kept.Contains(item.Id)).ToList();
         items = next;

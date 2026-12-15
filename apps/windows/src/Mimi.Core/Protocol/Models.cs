@@ -193,7 +193,11 @@ public sealed record SessionView(
     bool Pinned = false,
     bool Archived = false,
     bool IsChapter = false,
-    long? ParentId = null);
+    long? ParentId = null,
+    /// <summary>True when this is a side session: a room nested in a direct chat, opened for one activity.</summary>
+    bool Side = false,
+    /// <summary>How many times a side session was finished and reported back (0 = never).</summary>
+    long FinishRound = 0);
 
 /// <summary>A coding session of the Workspace window (protocol.ts CodeSessionView). Not a chat.</summary>
 public sealed record CodeSessionView(

@@ -34,6 +34,9 @@ public sealed class CardControl : ContentControl
     /// <summary>Opens a coding session in the Workspace window; the app sets it.</summary>
     internal static Action<long>? OpenCodeSession { get; set; }
 
+    /// <summary>Opens a side room of a chat (chat id, session id); the app sets it.</summary>
+    internal static Action<long, long>? OpenSideSession { get; set; }
+
     public CardControl()
     {
         HorizontalAlignment = HorizontalAlignment.Left;
@@ -52,6 +55,7 @@ public sealed class CardControl : ContentControl
         {
             if (Cards.Comparison(card) is { } comparison) drawn = ComparisonTable(comparison);
             else if (Cards.Report(card) is { } report) drawn = CodeReportBox(report);
+            else if (Cards.Side(card) is { } side) drawn = SideSessionBox(side);
         }
         catch (Exception)
         {
@@ -98,6 +102,44 @@ public sealed class CardControl : ContentControl
         var open = new Button { Content = Loc.T("chat.code_open") };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(open, "CodeReportOpen");
         open.Click += (_, _) => OpenCodeSession?.Invoke(report.CodeId);
+        // One under the other: a narrow window keeps the button on it.
+        var column = new StackPanel { Spacing = 8 };
+        column.Children.Add(lines);
+        column.Children.Add(open);
+        return new Border
+        {
+            Background = Brush("MimiPanelBrush"),
+            BorderBrush = Brush("MimiLineBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 8, 12, 8),
+            Child = column,
+        };
+    }
+
+    // A side room the agent offered (or reported back from): its name, and a way into the room.
+    private static Border SideSessionBox(SideSessionCardData side)
+    {
+        var lines = new StackPanel { Spacing = 2, MaxWidth = 320 };
+        lines.Children.Add(new TextBlock
+        {
+            Text = side.Title.Length > 0 ? side.Title : Loc.T("chat.side_room"),
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        if (side.Kind == "report" && side.Round > 0)
+        {
+            lines.Children.Add(new TextBlock
+            {
+                Text = Loc.T("chat.side_report_round", ("round", side.Round)),
+                FontSize = 12,
+                Foreground = Brush("MimiMutedBrush"),
+            });
+        }
+        var open = new Button { Content = Loc.T("chat.side_enter_room") };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(open, "SideCardOpen");
+        open.Click += (_, _) => OpenSideSession?.Invoke(side.ChatId, side.SessionId);
         // One under the other: a narrow window keeps the button on it.
         var column = new StackPanel { Spacing = 8 };
         column.Children.Add(lines);

@@ -7,8 +7,9 @@ namespace Mimi.Core.Chat;
 /// <param name="CreatedAt">เวลาที่พิมพ์ส่ง (ISO) — ใช้เทียบกับข้อความใน log ตอน reload</param>
 /// <param name="Queued">ส่งตอน AI กำลังตอบแบบ "เข้าคิว": รอคำตอบปัจจุบันจบก่อนแล้วค่อยถามต่อ</param>
 /// <param name="Files">The uploaded files and the answered message, kept so a refused send can be tried again.</param>
+/// <param name="SessionId">The exact room the message was sent into (a side or older session), kept so a retry sends it to the same room; null = the chat's main session.</param>
 public sealed record PendingMessage(string ClientId, string Text, IReadOnlyList<string> AttachmentNames, string? Failed = null, IReadOnlyList<string>? AttachmentKinds = null, string? CreatedAt = null, bool Queued = false,
-    IReadOnlyList<AttachmentView>? Files = null, long? ReplyTo = null);
+    IReadOnlyList<AttachmentView>? Files = null, long? ReplyTo = null, long? SessionId = null);
 
 /// <param name="After">The newest message when it happened: the note stays above anything the person says later.</param>
 /// <param name="Detail">Working detail (tokens, cost): shown only with "show prompt" on.</param>
@@ -84,7 +85,10 @@ public sealed record ChatTimeline(
     /// <summary>Tasks started in this chat while it was open (task cards).</summary>
     IReadOnlyList<TaskCard>? Tasks = null,
     ServerFrame.SessionContext? Context = null,
-    IReadOnlyList<QuestionRequest>? Questions = null)
+    IReadOnlyList<QuestionRequest>? Questions = null,
+    /// <summary>The chat's current main session, as the core sent it (<c>chat-history</c>/<c>chat-sessions</c>);
+    /// null on an older core, which is how the app knows a <c>sessionId</c> would be ignored there.</summary>
+    long? DefaultSessionId = null)
 {
     public IReadOnlyList<ChatMessageView> MessageList => Messages ?? [];
     public IReadOnlyList<PendingMessage> PendingList => Pending ?? [];
@@ -96,6 +100,19 @@ public sealed record ChatTimeline(
     public IReadOnlyList<SessionView> SessionList => Sessions ?? [];
     public IReadOnlyList<TaskCard> TaskList => Tasks ?? [];
     public long? LastMessageId => MessageList.Count > 0 ? MessageList[^1].Id : null;
+
+    /// <summary>The room on screen is a side room.</summary>
+    public bool ShowingSide => Session is { Side: true };
+
+    /// <summary>
+    /// The room on screen is the chat's main room: the core's <see cref="DefaultSessionId"/> says so
+    /// when it sent one; on an older core the newest room is the main one, as before.
+    /// </summary>
+    public bool ShowingMain => Session is { } shown && (DefaultSessionId is { } main ? shown.Id == main : Latest && !shown.Side);
+
+    /// <summary>Is <paramref name="shownId"/> the main room, by the core's word when there is one, else by the list's first room?</summary>
+    private static bool ComputeLatest(long? shownId, long? defaultId, IReadOnlyList<SessionView> sessions) =>
+        shownId is null || (defaultId is { } main ? shownId == main : sessions.Count == 0 || sessions[0].Id == shownId);
 
     public ChatTimeline AddPending(PendingMessage message) => this with { Pending = [.. PendingList, message] };
 
@@ -153,11 +170,8 @@ public sealed record ChatTimeline(
     public ChatTimeline Reduce(ServerFrame frame) => frame switch
     {
         ServerFrame.ChatHistory history => history.Chat.Id != ChatId ? this : OnHistory(history),
-        ServerFrame.ChatSession next => next.ChatId != ChatId ? this
-            // An older session on screen stays there; the turn is in the newest one.
-            : !Latest && Session is not null && next.Session.Id != Session.Id ? this
-            : Session is not null && next.Session.Id != Session.Id && next.Started ? this with { Session = next.Session, Messages = [], Live = null, Notes = [], Sessions = PutSession(next.Session) }
-            : this with { Session = next.Session, Sessions = PutSession(next.Session) },
+        ServerFrame.ChatSession next => next.ChatId != ChatId ? this : OnChatSession(next),
+        ServerFrame.ChatSessions sessions => sessions.ChatId != ChatId ? this : OnSessions(sessions),
         ServerFrame.SessionContext context => context.ChatId == ChatId && (Session is null || context.SessionId == Session.Id) ? this with { Context = context } : this,
         ServerFrame.MessageMarks marks => marks.ChatId != ChatId ? this : this with
         {
@@ -197,6 +211,41 @@ public sealed record ChatTimeline(
         SubAgent = null,
     };
 
+    /// <summary>
+    /// The session list changed (a side room opened or finished, a room elsewhere changed): take the
+    /// server's list and the flags of the room on screen — never switch rooms for it.
+    /// </summary>
+    private ChatTimeline OnSessions(ServerFrame.ChatSessions frame)
+    {
+        var sessions = frame.Sessions.Count > 0 ? frame.Sessions : SessionList;
+        var main = frame.DefaultSessionId ?? DefaultSessionId;
+        // The room on screen keeps its messages; only its flags follow the new list.
+        var shown = Session is { } current ? sessions.FirstOrDefault(entry => entry.Id == current.Id) ?? current : null;
+        return this with
+        {
+            Session = shown,
+            Sessions = sessions,
+            DefaultSessionId = main,
+            Latest = ComputeLatest(shown?.Id, main, sessions),
+        };
+    }
+
+    /// <summary>
+    /// One session changed. The core sends this only for the chat's current main session, so it never
+    /// names the side room on screen: a different room joins the list (and can end the "latest" of the
+    /// room on screen) but the screen stays. Only a started room replaces the main room the person is
+    /// looking at, as before — a frame that merely flags another room must not move <see cref="Session"/>
+    /// (not even with <c>Started = false</c>) while its messages stay on screen.
+    /// </summary>
+    private ChatTimeline OnChatSession(ServerFrame.ChatSession next)
+    {
+        var sessions = PutSession(next.Session);
+        if (Session is null) return this with { Session = next.Session, Sessions = sessions, Latest = ComputeLatest(next.Session.Id, DefaultSessionId, sessions) };
+        if (next.Session.Id == Session.Id) return this with { Session = next.Session, Sessions = sessions };
+        if (!Latest || !next.Started) return this with { Sessions = sessions, Latest = ComputeLatest(Session.Id, DefaultSessionId, sessions) };
+        return this with { Session = next.Session, Messages = [], Live = null, Notes = [], Sessions = sessions, Latest = true };
+    }
+
     /// <summary>A session's flags changed (pin, chapter, unread…): keep the menu in step with the server.</summary>
     private IReadOnlyList<SessionView> PutSession(SessionView next)
     {
@@ -209,7 +258,18 @@ public sealed record ChatTimeline(
 
     private ChatTimeline OnHistory(ServerFrame.ChatHistory frame)
     {
-        if (frame.BeforeId is not null) return this with { Messages = MergeById(frame.Messages, MessageList), HasMore = frame.HasMore };
+        // The main room by the core's word when it sends one; an older core sends none, and the list's
+        // first room (the newest) is the main one then, as before.
+        var main = frame.DefaultSessionId ?? DefaultSessionId;
+        var sessions = frame.Sessions.Count > 0 ? frame.Sessions : SessionList;
+        if (frame.BeforeId is not null) return this with
+        {
+            Messages = MergeById(frame.Messages, MessageList),
+            HasMore = frame.HasMore,
+            Sessions = sessions,
+            DefaultSessionId = main,
+            Latest = ComputeLatest(Session?.Id, main, sessions),
+        };
         // Catching up after a gap (realtime.md 7.3): the messages join the ones on screen, but the streaming
         // answer is the core's snapshot — the bubble here missed whatever came in between, or the turn ended.
         if (frame.AfterId is not null && frame.Session?.Id == Session?.Id) return this with
@@ -218,8 +278,9 @@ public sealed record ChatTimeline(
             Messages = MergeById(MessageList, frame.Messages),
             Loaded = true,
             Pins = frame.Pins ?? PinList,
-            Sessions = frame.Sessions.Count > 0 ? frame.Sessions : SessionList,
-            Latest = frame.Session is null || frame.Sessions.Count == 0 || frame.Sessions[0].Id == frame.Session.Id,
+            Sessions = sessions,
+            DefaultSessionId = main,
+            Latest = ComputeLatest(frame.Session?.Id, main, sessions),
             Live = frame.Live is not null ? ToBubble(frame.Live) : null,
             Earlier = [],
             Permissions = AddPermission(PermissionList, frame.Live?.PendingPermissions ?? []),
@@ -231,8 +292,9 @@ public sealed record ChatTimeline(
         {
             Chat = frame.Chat,
             Session = frame.Session,
-            Latest = frame.Session is null || frame.Sessions.Count == 0 || frame.Sessions[0].Id == frame.Session.Id,
-            Sessions = frame.Sessions.Count > 0 ? frame.Sessions : SessionList,
+            Latest = ComputeLatest(frame.Session?.Id, main, sessions),
+            DefaultSessionId = main,
+            Sessions = sessions,
             Context = Context is not null && Context.SessionId == frame.Session?.Id ? Context : null,
             Pins = frame.Pins ?? PinList,
             Messages = frame.Messages,

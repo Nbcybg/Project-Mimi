@@ -441,6 +441,14 @@ public sealed partial class ChatViewModel : ObservableObject
     [ObservableProperty]
     private bool olderSession;
 
+    /// <summary>The room on screen is a side room: its bar (finish and report / back to the main room) shows.</summary>
+    [ObservableProperty]
+    private bool sideSession;
+
+    /// <summary>The room on screen is an older main room (not the latest, and not a side room): its bar shows.</summary>
+    [ObservableProperty]
+    private bool olderRoom;
+
     public bool HasInfo => Info.Length > 0;
     public bool HasReply => Replying is not null;
     public string ReplyLabel => Replying is { } reply ? $"{Loc.T("chat.reply")} {reply.Who}: {(reply.Text.Length > 0 ? MessageFormat.Preview(reply.Text, 120) : Loc.T("chat.file"))}" : "";
@@ -542,6 +550,9 @@ public sealed partial class ChatViewModel : ObservableObject
         }
         Error = "";
         Info = "";
+        OlderSession = false;
+        SideSession = false;
+        OlderRoom = false;
         Items.Clear();
         UpdateTitle();
         ShowQueue();
@@ -566,6 +577,8 @@ public sealed partial class ChatViewModel : ObservableObject
         Items.Clear();
         Pins = [];
         OlderSession = false;
+        SideSession = false;
+        OlderRoom = false;
         ShowQueue();
     }
 
@@ -751,7 +764,7 @@ public sealed partial class ChatViewModel : ObservableObject
             case ServerFrame.Chats or ServerFrame.Agents:
                 UpdateTitle();
                 break;
-            case ServerFrame.Error error when error.RequestType is "chat-send" or "rewind" or "message-pin" or "message-react" && error.ClientId is null:
+            case ServerFrame.Error error when error.RequestType is "chat-send" or "rewind" or "message-pin" or "message-react" or "session-finish" && error.ClientId is null:
                 // The code says why (E-TIMEOUT, E-BUDGET…); the note in the chat log has it too.
                 Error = error.Code is null ? error.Message : $"[{error.Code}] {error.Message}";
                 break;
@@ -806,6 +819,8 @@ public sealed partial class ChatViewModel : ObservableObject
         OnPropertyChanged(nameof(HasStatus));
         HasMore = timeline.HasMore;
         OlderSession = timeline.Loaded && !timeline.Latest;
+        SideSession = timeline.Loaded && timeline.ShowingSide;
+        OlderRoom = timeline.Loaded && !timeline.Latest && !timeline.ShowingSide;
         if (!ReferenceEquals(timeline.PinList, before.PinList))
         {
             pinIndex = Math.Min(pinIndex, Math.Max(0, timeline.PinList.Count - 1));
@@ -1048,7 +1063,7 @@ public sealed partial class ChatViewModel : ObservableObject
     // ---------- sessions (feature-inventory #14) ----------
 
     public string SessionLabel => timeline.Session is { } shown
-        ? $"{(shown.Title.Length > 0 ? shown.Title : timeline.SessionList.FirstOrDefault(entry => entry.Id == shown.Id)?.Title is { Length: > 0 } listed ? listed : $"Session #{shown.Id}")}{(timeline.Latest ? "" : $" ({Loc.T("chat.older")})")}"
+        ? $"{(shown.Title.Length > 0 ? shown.Title : timeline.SessionList.FirstOrDefault(entry => entry.Id == shown.Id)?.Title is { Length: > 0 } listed ? listed : $"Session #{shown.Id}")}{(shown.Side ? $" ({Loc.T("chat.side_room")})" : timeline.Latest ? "" : $" ({Loc.T("chat.older")})")}"
         : "";
 
     /// <summary>"Context 23% · cache 80% · $0.012" for the header meter.</summary>
@@ -1056,16 +1071,39 @@ public sealed partial class ChatViewModel : ObservableObject
         ? $"context {Math.Round(100.0 * context.UsedTokens / context.WindowTokens)}%{(context.CacheHitPct is { } cache ? $" · cache {Math.Round(cache)}%" : "")} · ${context.CostUsd:0.###}"
         : "";
 
-    /// <summary>The chat's sessions for the session menu: (id, "title · date").</summary>
-    public IReadOnlyList<(long Id, string Label, bool Current, bool Pinned, bool Chapter, bool Archived)> SessionChoices => timeline.SessionList
-        .Select(entry => (
-            entry.Id,
-            $"{(entry.ParentId is { } parent && parent != entry.Id ? "  ↳ " : "")}{(entry.Title.Length > 0 ? entry.Title : $"Session #{entry.Id}")} · {ChatListViewModel.When(entry.LastMessageAt.Length > 0 ? entry.LastMessageAt : entry.CreatedAt, DateTimeOffset.Now)}{(entry.Unread ? $" · {Loc.T("chat.new")}" : "")}{(entry.Pinned ? " 📌" : "")}{(entry.IsChapter ? " 📖" : "")}{(entry.Archived ? $" · {Loc.T("chat.session_archive")}" : "")}",
-            entry.Id == timeline.Session?.Id,
-            entry.Pinned,
-            entry.IsChapter,
-            entry.Archived))
-        .ToList();
+    /// <summary>
+    /// The chat's sessions for the session menu: (id, "title · date", current, pinned, chapter, archived, side).
+    /// A side room stands indented right under its main room, wherever the list itself puts it.
+    /// </summary>
+    public IReadOnlyList<(long Id, string Label, bool Current, bool Pinned, bool Chapter, bool Archived, bool Side)> SessionChoices
+    {
+        get
+        {
+            var ordered = new List<SessionView>();
+            foreach (var entry in timeline.SessionList)
+            {
+                // A side room follows its mother (and any side rooms of hers already placed), not its date.
+                long? mother = entry.Side ? entry.ParentId : null;
+                var at = mother is { } parent && parent != entry.Id ? ordered.FindIndex(placed => placed.Id == parent) : -1;
+                if (at < 0) ordered.Add(entry);
+                else
+                {
+                    var insert = at + 1;
+                    while (insert < ordered.Count && ordered[insert].Side && ordered[insert].ParentId == mother) insert++;
+                    ordered.Insert(insert, entry);
+                }
+            }
+            return ordered.Select(entry => (
+                entry.Id,
+                $"{(entry.Side || entry.ParentId is { } parent && parent != entry.Id ? "  ↳ " : "")}{(entry.Title.Length > 0 ? entry.Title : $"Session #{entry.Id}")} · {ChatListViewModel.When(entry.LastMessageAt.Length > 0 ? entry.LastMessageAt : entry.CreatedAt, DateTimeOffset.Now)}{(entry.Unread ? $" · {Loc.T("chat.new")}" : "")}{(entry.Side ? $" · {Loc.T("chat.side_room")}" : "")}{(entry.Pinned ? " 📌" : "")}{(entry.IsChapter ? " 📖" : "")}{(entry.Archived ? $" · {Loc.T("chat.session_archive")}" : "")}",
+                entry.Id == timeline.Session?.Id,
+                entry.Pinned,
+                entry.IsChapter,
+                entry.Archived,
+                entry.Side))
+                .ToList();
+        }
+    }
 
     /// <summary>Starts a new session by hand; the next message goes there.</summary>
     [RelayCommand]
@@ -1079,8 +1117,47 @@ public sealed partial class ChatViewModel : ObservableObject
     public void OpenSession(long sessionId)
     {
         if (ChatId == 0) return;
-        if (timeline.SessionList.Count > 0 && timeline.SessionList[0].Id == sessionId) Load(ChatId, null, null);
+        // The main room is opened without a sessionId (the core's current main); which room that is
+        // comes from DefaultSessionId when the core sent one — SessionList[0] is only the fallback for
+        // an older core, whose list is newest-first.
+        var main = timeline.DefaultSessionId ?? (timeline.SessionList.Count > 0 ? timeline.SessionList[0].Id : null);
+        if (main == sessionId) Load(ChatId, null, null);
         else Load(ChatId, sessionId, null);
+    }
+
+    /// <summary>Back to the chat's main room (from a side room or an older one).</summary>
+    [RelayCommand]
+    public void BackToMain()
+    {
+        if (ChatId != 0) Load(ChatId, null, null);
+    }
+
+    /// <summary>The core has side sessions: it sent <c>defaultSessionId</c> with a history or session list.</summary>
+    public bool CoreSupportsSide => timeline.DefaultSessionId is not null;
+
+    /// <summary>Finishes the side room on screen and reports back to the main room (the core answers with the report, or an error).</summary>
+    [RelayCommand]
+    public void FinishSide()
+    {
+        if (timeline.Session is not { Side: true } shown) return;
+        if (!CoreSupportsSide)
+        {
+            Error = Loc.T("chat.side_finish_needs_newer_core");
+            return;
+        }
+        Error = "";
+        session.Send(ClientFrames.SessionFinish(shown.Id));
+    }
+
+    /// <summary>
+    /// The exact room a new message belongs to: the room on screen when it is not the main room and
+    /// the core supports side sessions; otherwise null (the core's current main room, as before).
+    /// </summary>
+    internal long? SendTargetSessionId()
+    {
+        if (timeline.Session is not { } shown) return null;
+        if (timeline.DefaultSessionId is not { } main) return null;
+        return shown.Id == main ? null : shown.Id;
     }
 
     /// <summary>The session on screen, for the menu's pin/chapter/nest state.</summary>
@@ -1342,21 +1419,24 @@ public sealed partial class ChatViewModel : ObservableObject
         if ((text.Length == 0 && Staged.Count == 0) || ChatId == 0 || Uploading) return;
         var files = Staged.ToList();
         var replyTo = Replying?.Id;
-        if (!timeline.Latest)
+        // Into the room on screen when the core can be told which room that is (a side room stays on
+        // screen and the message goes there); on an older core a message typed in a non-main room
+        // still goes to the newest session, which comes on screen first.
+        var target = SendTargetSessionId();
+        if (!timeline.Latest && target is null)
         {
-            // The message goes into the newest session: show that one, then send.
             Load(ChatId, null, null);
         }
         Draft = "";
         Replying = null;
         Staged.Clear();
         OnPropertyChanged(nameof(CanSend));
-        Deliver(text, files, replyTo, queued);
+        Deliver(text, files, replyTo, queued, target);
     }
 
     private string NewClientId() => $"w-{Environment.TickCount64:x}-{++sent}";
 
-    private void Deliver(string text, IReadOnlyList<AttachmentView> files, long? replyTo, bool queued)
+    private void Deliver(string text, IReadOnlyList<AttachmentView> files, long? replyTo, bool queued, long? sessionId = null)
     {
         var clientId = NewClientId();
         var before = timeline;
@@ -1370,7 +1450,8 @@ public sealed partial class ChatViewModel : ObservableObject
             DateTimeOffset.UtcNow.ToString("o"),
             queued && timeline.Busy,
             files,
-            replyTo));
+            replyTo,
+            sessionId));
         // แทรก: หยุดเฉพาะ turn ที่กำลังตอบตอนกด Enter — ถ้ารู้ clientId ของมัน ส่ง cancel-send ของตัวนั้นได้เลย
         // (core หยุดเฉพาะ turn นั้น ถ้าจบไปแล้วก็ไม่มีผล ลำดับเฟรมไม่สำคัญ) ไม่อย่างนั้นใช้ abort เดิม
         // "หลัง" ข้อความนี้ออกไปจริง และเฉพาะเมื่อ turn เดิมยังวิ่งอยู่ (ดู AbortTurn).
@@ -1388,7 +1469,7 @@ public sealed partial class ChatViewModel : ObservableObject
         delivering = true;
         try
         {
-            session.Send(ClientFrames.ChatSend(ChatId, text, files.Select(file => file.Id).ToList(), clientId, replyTo));
+            session.Send(ClientFrames.ChatSend(ChatId, text, files.Select(file => file.Id).ToList(), clientId, replyTo, sessionId: sessionId));
         }
         finally
         {
@@ -1433,7 +1514,8 @@ public sealed partial class ChatViewModel : ObservableObject
         }
         else
         {
-            session.Send(ClientFrames.ChatSend(ChatId, failed.Text, (failed.Files ?? []).Select(file => file.Id).ToList(), clientId, failed.ReplyTo));
+            // The same room as the first try (the outbox keeps the frame; this is only its fallback).
+            session.Send(ClientFrames.ChatSend(ChatId, failed.Text, (failed.Files ?? []).Select(file => file.Id).ToList(), clientId, failed.ReplyTo, sessionId: failed.SessionId));
             Render(before);
         }
     }
@@ -1562,7 +1644,7 @@ public sealed partial class ChatViewModel : ObservableObject
     /// <summary>The message whose answer is the newest thing in the chat, or null when there is nothing to redo.</summary>
     private ChatMessageView? RegenerateTarget()
     {
-        if (!timeline.Latest || timeline.Busy || timeline.PendingList.Count > 0 || timeline.Live is { Finished: false }) return null;
+        if (timeline.ShowingSide || !timeline.Latest || timeline.Busy || timeline.PendingList.Count > 0 || timeline.Live is { Finished: false }) return null;
         if (timeline.MessageList.Count == 0 || timeline.MessageList[^1].Role == "user") return null;
         return timeline.MessageList.LastOrDefault(message => message.Role == "user");
     }
@@ -1705,7 +1787,8 @@ public sealed partial class ChatViewModel : ObservableObject
     public string? RewindProblem(long id)
     {
         if (Message(id) is not { Role: "user" }) return Loc.T("chat.only_your_own_messages_can_be");
-        if (!timeline.Latest) return Loc.T("chat.rewinding_works_only_in_the_latest");
+        // Rewind (and answer again) is for the main room only — never a side room or an older one.
+        if (timeline.ShowingSide || !timeline.Latest) return Loc.T("chat.rewinding_works_only_in_the_latest");
         if (Busy) return Loc.T("chat.wait_for_the_answer_to_finish");
         if (timeline.Session is null) return Loc.T("chat.the_chat_is_still_loading");
         return null;

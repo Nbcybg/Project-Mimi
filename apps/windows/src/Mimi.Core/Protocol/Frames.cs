@@ -61,8 +61,13 @@ public abstract record ServerFrame
         long? BeforeId,
         long? AfterId,
         LiveTurnView? Live,
-        IReadOnlyList<PinView>? Pins = null) : ServerFrame;
+        IReadOnlyList<PinView>? Pins = null,
+        /// <summary>The chat's current main session, when the core has side sessions; absent on an older core.</summary>
+        long? DefaultSessionId = null) : ServerFrame;
     public sealed record ChatSession(long ChatId, SessionView Session, bool Started) : ServerFrame;
+    /// <summary>The chat's session list changed (a side room opened or finished, another room changed):
+    /// update the list and the flags of the room on screen, never switch rooms for it.</summary>
+    public sealed record ChatSessions(long ChatId, IReadOnlyList<SessionView> Sessions, long? DefaultSessionId = null) : ServerFrame;
     /// <summary>Every coding session (archived ones too), sent whenever one changes.</summary>
     public sealed record CodeSessions(IReadOnlyList<CodeSessionView> List) : ServerFrame;
     /// <summary>The unattended coding jobs, sent whenever one changes.</summary>
@@ -269,7 +274,8 @@ public static class FrameParser
             Long(json, "beforeId"),
             Long(json, "afterId"),
             Decode<LiveTurnView>(json, "live"),
-            List<PinView>(json, "pins")),
+            List<PinView>(json, "pins"),
+            Long(json, "defaultSessionId")),
         "code-sessions" => new ServerFrame.CodeSessions(List<CodeSessionView>(json, "sessions")),
         "code-jobs" => new ServerFrame.CodeJobs(List<CodeJobView>(json, "jobs")),
         "code-session" => new ServerFrame.CodeSession(Required(Decode<CodeSessionView>(json, "session"), "session")),
@@ -295,6 +301,7 @@ public static class FrameParser
         "code-task-output" => new ServerFrame.CodeTaskOutput(Required(Long(json, "id"), "id"), Long(json, "pid") ?? 0, Str(json, "text") ?? ""),
         "code-activity" => new ServerFrame.CodeActivity(Required(Long(json, "id"), "id"), List<CodeActivityView>(json, "items"), Decode<CodeUsageView>(json, "usage") ?? new CodeUsageView(), List<CodeEventView>(json, "events")),
         "chat-session" => new ServerFrame.ChatSession(Required(Long(json, "chatId"), "chatId"), Required(Decode<SessionView>(json, "session"), "session"), Bool(json, "started")),
+        "chat-sessions" => new ServerFrame.ChatSessions(Required(Long(json, "chatId"), "chatId"), List<SessionView>(json, "sessions"), Long(json, "defaultSessionId")),
         "chat-message" => new ServerFrame.ChatMessage(Required(Long(json, "chatId"), "chatId"), Long(json, "sessionId") ?? 0, Required(Decode<ChatMessageView>(json, "message"), "message")),
         "chat-event" => new ServerFrame.ChatEvent(
             Required(Long(json, "chatId"), "chatId"),
@@ -419,7 +426,13 @@ public static class ClientFrames
         json["agents"] = new JsonArray(agent);
     });
 
-    public static string ChatSend(long chatId, string text, IReadOnlyList<string> attachments, string? clientId, long? replyTo = null, ForwardedFrom? forward = null) => Build("chat-send", json =>
+    /// <summary>
+    /// A chat message. <paramref name="sessionId"/> is the exact room to send into (a side room or an
+    /// older main one); the caller passes it only when the room on screen is not the main one and the
+    /// core sent <c>defaultSessionId</c> — an older core would ignore it and the words would land in
+    /// the wrong room. A forward passes none. This app can open side rooms, so <c>canSide</c> is set.
+    /// </summary>
+    public static string ChatSend(long chatId, string text, IReadOnlyList<string> attachments, string? clientId, long? replyTo = null, ForwardedFrom? forward = null, long? sessionId = null) => Build("chat-send", json =>
     {
         json["chatId"] = chatId;
         json["text"] = text;
@@ -427,9 +440,15 @@ public static class ClientFrames
         if (clientId is not null) json["clientId"] = clientId;
         if (replyTo is not null) json["replyTo"] = replyTo;
         if (forward is not null) json["forward"] = new JsonObject { ["from"] = forward.From, ["chat"] = forward.Chat };
+        if (sessionId is not null) json["sessionId"] = sessionId;
         // This app draws the question card, so the agent may ask (ask_user).
         json["canAsk"] = true;
+        // This app draws the side-session card, so the agent may offer a side room (open_side_session).
+        json["canSide"] = true;
     });
+
+    /// <summary>Finishes a side session now: summarise it since the last finish and report back to the main room.</summary>
+    public static string SessionFinish(long sessionId) => Build("session-finish", json => json["sessionId"] = sessionId);
 
     public static string MessagePin(long messageId, bool pinned) => Build("message-pin", json =>
     {

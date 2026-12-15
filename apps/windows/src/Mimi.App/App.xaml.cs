@@ -192,6 +192,7 @@ public sealed partial class App : Application
         codeBoard = new CodeSessionBoard(Session);
         codeChat = new CodeChat(Session);
         Controls.CardControl.OpenCodeSession = ShowCodeSession;
+        Controls.CardControl.OpenSideSession = (chatId, sessionId) => OpenChat(chatId, sessionId, null);
         Images = new Images(() => Session.Api);
         Images.SetMemoryBytes(Config.Graphics.ImageCacheBytes);
         GraphicsSettings.Changed += () => Images.SetMemoryBytes(GraphicsSettings.Current.ImageCacheBytes);

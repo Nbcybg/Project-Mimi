@@ -216,7 +216,7 @@ public class ChatTimelineTests
     {
         Assert.Equal("""{"type":"hello","role":"client","token":"t","name":"windows","client":{"platform":"windows","version":"1.0","api":1}}""", ClientFrames.Hello("t", "1.0"));
         Assert.Equal("""{"type":"presence","chatId":null,"visible":false}""", ClientFrames.Presence(null, false));
-        Assert.Equal("""{"type":"chat-send","chatId":2,"text":"ไฟล์","attachments":["a"],"clientId":"c","canAsk":true}""", ClientFrames.ChatSend(2, "ไฟล์", ["a"], "c"));
+        Assert.Equal("""{"type":"chat-send","chatId":2,"text":"ไฟล์","attachments":["a"],"clientId":"c","canAsk":true,"canSide":true}""", ClientFrames.ChatSend(2, "ไฟล์", ["a"], "c"));
         Assert.Equal("""{"type":"permission-response","requestId":"p","allow":false}""", ClientFrames.PermissionResponse("p", false));
         Assert.Equal("""{"type":"chat-open","chatId":4,"sessionId":2,"afterId":9}""", ClientFrames.ChatOpen(4, 2, afterId: 9));
     }

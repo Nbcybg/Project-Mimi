@@ -257,9 +257,15 @@
                         Visibility="{x:Bind ViewModel.QueueCanResume, Mode=OneWay}" />
             </Grid>
             <!-- An older session (a search hit, a pin): new messages go to the newest one. -->
-            <Grid ColumnDefinitions="*,Auto" Padding="12,2" Background="{StaticResource MimiPanelBrush}" Visibility="{x:Bind ViewModel.OlderSession, Mode=OneWay}">
+            <Grid ColumnDefinitions="*,Auto" Padding="12,2" Background="{StaticResource MimiPanelBrush}" Visibility="{x:Bind ViewModel.OlderRoom, Mode=OneWay}">
                 <TextBlock x:Name="OlderNote" tr:Tr.Text="chat.viewing_an_older_session" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
                 <HyperlinkButton x:Name="BackToLatestLink" Grid.Column="1" tr:Tr.Content="chat.back_to_the_latest_session" FontSize="12" Command="{x:Bind ViewModel.BackToLatestCommand}" />
+            </Grid>
+            <!-- A side room: finish it (the summary reports back to the main room) or go back there. -->
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Padding="12,2" Background="{StaticResource MimiPanelBrush}" Visibility="{x:Bind ViewModel.SideSession, Mode=OneWay}">
+                <TextBlock tr:Tr.Text="chat.in_side_room" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" AutomationProperties.AutomationId="SideFinish" tr:Tr.Content="chat.side_finish" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.FinishSideCommand}" />
+                <Button Grid.Column="2" AutomationProperties.AutomationId="SideBack" tr:Tr.Content="chat.back_to_main_room" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.BackToMainCommand}" />
             </Grid>
         </StackPanel>
 
@@ -432,6 +438,22 @@
                     <Button Grid.Column="2" Content="{x:Bind local:ChatView.WordQueuePause()}" Style="{StaticResource MimiGhostButton}" Padding="8,2" FontSize="12" Click="OnQueuePause"
                             Visibility="{x:Bind ViewModel.QueueCanPause, Mode=OneWay}" />
                     <Button Grid.Column="3" Content="{x:Bind local:ChatView.WordResume()}" Padding="8,2" FontSize="12" Click="OnQueueResume" Visibility="{x:Bind ViewModel.QueueCanResume, Mode=OneWay}" />
+                </Grid>
+            </Border>
+            <!-- The header's room bars, floating over the stage: the header is hidden on this screen. -->
+            <Border Background="{StaticResource MimiGlassPanelBrush}" BorderBrush="{StaticResource MimiGlassButtonLineBrush}" BorderThickness="1"
+                    CornerRadius="16" Padding="12,2,6,2" Visibility="{x:Bind ViewModel.OlderRoom, Mode=OneWay}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBlock tr:Tr.Text="chat.viewing_an_older_session" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" AutomationProperties.AutomationId="BackToLatest" tr:Tr.Content="chat.back_to_the_latest_session" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.BackToLatestCommand}" />
+                </Grid>
+            </Border>
+            <Border Background="{StaticResource MimiGlassPanelBrush}" BorderBrush="{StaticResource MimiGlassButtonLineBrush}" BorderThickness="1"
+                    CornerRadius="16" Padding="12,2,6,2" Visibility="{x:Bind ViewModel.SideSession, Mode=OneWay}">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                    <TextBlock tr:Tr.Text="chat.in_side_room" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" AutomationProperties.AutomationId="SideFinish" tr:Tr.Content="chat.side_finish" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.FinishSideCommand}" />
+                    <Button Grid.Column="2" AutomationProperties.AutomationId="SideBack" tr:Tr.Content="chat.back_to_main_room" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.BackToMainCommand}" />
                 </Grid>
             </Border>
         </StackPanel>

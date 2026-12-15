@@ -13,8 +13,9 @@ function label(chat: Chat): string {
 
 function line({ session, chat }: { session: Session; chat: Chat }, current: string): string {
   const here = session.thread === current ? ' (this session)' : '';
+  const side = session.side ? ` · side session (ห้องลูก) under session ${session.parentId ?? '?'}` : '';
   const summary = session.summary ? `\n  ${session.summary.replace(/\s+/g, ' ').slice(0, 240)}` : '';
-  return `- session ${session.id}${here} · ${label(chat)} · ${session.lastMessageAt.slice(0, 16)}Z · ${session.title || 'untitled'}${summary}`;
+  return `- session ${session.id}${here}${side} · ${label(chat)} · ${session.lastMessageAt.slice(0, 16)}Z · ${session.title || 'untitled'}${summary}`;
 }
 
 /**

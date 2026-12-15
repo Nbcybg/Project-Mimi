@@ -44,15 +44,16 @@ export type AgentPermissionMode = 'ask' | 'allow' | 'deny' | 'plan';
 export const AGENT_PERMISSION_MODES: readonly AgentPermissionMode[] = ['ask', 'allow', 'deny', 'plan'];
 
 /**
- * Tools that are one family for "allow for this task". Approving the organizer also
- * covers its undo, which only moves those same files back.
+ * Tools that are one family for "allow for this task" (also for a session and forever).
+ * Approving the organizer also covers its undo, which only moves those same files back.
+ * A tool that runs commands (`workspace_run`) is never in a family with tools that do not:
+ * allowing a file to be written must not allow a command to run.
  */
 const TOOL_FAMILIES: Record<string, string> = {
   organize_files: 'files.organize',
   undo_organize: 'files.organize',
   workspace_create: 'files.workspace',
   workspace_info: 'files.workspace',
-  workspace_run: 'files.workspace',
   workspace_checkpoint: 'files.workspace',
   workspace_diff: 'files.workspace',
   workspace_undo: 'files.workspace',

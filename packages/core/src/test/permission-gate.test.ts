@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { RiskLevel } from '@mimi/shared';
+import { pcTools } from '@mimi/pc-agent';
+import { type RiskLevel, toolFamily } from '@mimi/shared';
 import { type PermissionBroker, PermissionGate } from '../permissions/gate.ts';
 import { FakeBroker } from './helpers.ts';
 
@@ -182,6 +183,28 @@ test('old global forever grants still cover every agent', () => {
   assert.equal(gate.modeFor('run_shell', 'shell', 'other', { agent: 'mimi' }), 'auto');
   assert.equal(gate.modeFor('run_shell', 'shell', 'other', { agent: 'tim' }), 'auto');
   assert.deepEqual(gate.alwaysAllowed(), ['run_shell']);
+});
+
+test('allowing file changes never allows commands, and allowing commands never allows file changes', () => {
+  for (const scope of ['task', 'session', 'always'] as const) {
+    const files = new PermissionGate(new FakeBroker(true));
+    assert.equal(files.grant('trace', 'write_file', { scope, thread: 'thread-1', agent: 'mimi' }), true);
+    const options = { thread: 'thread-1', agent: 'mimi' };
+    assert.equal(files.modeFor('edit_file', 'write', 'trace', options), 'auto', scope);
+    assert.equal(files.modeFor('workspace_run', 'shell', 'trace', options), 'ask', scope);
+
+    const commands = new PermissionGate(new FakeBroker(true));
+    assert.equal(commands.grant('trace', 'workspace_run', { scope, thread: 'thread-1', agent: 'mimi' }), true);
+    assert.equal(commands.modeFor('workspace_run', 'shell', 'trace', options), 'auto', scope);
+    assert.equal(commands.modeFor('write_file', 'write', 'trace', options), 'ask', scope);
+  }
+});
+
+test('a tool that runs commands shares a permission family only with other such tools', () => {
+  for (const shell of pcTools.filter((tool) => tool.risk === 'shell')) {
+    const others = pcTools.filter((tool) => tool.risk !== 'shell' && toolFamily(tool.name) === toolFamily(shell.name));
+    assert.deepEqual(others.map((tool) => tool.name), [], shell.name);
+  }
 });
 
 test('browser_fill_secret asks every time: grants and allow overrides do not cover it', () => {

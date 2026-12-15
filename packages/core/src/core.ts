@@ -2418,7 +2418,7 @@ export async function createCore(
     chats,
     messages,
     agents,
-    summarize: (session, agent, traceId, signal) => engine.summarize(session, agent, traceId, signal),
+    summarize: (session, agent, traceId, signal, since) => engine.summarize(session, agent, traceId, signal, since),
     host: {
       busy: (chatId): boolean => code.host?.chatBusy(chatId) ?? false,
       changed: (chatId) => listeners.chatChanged?.(chatId),

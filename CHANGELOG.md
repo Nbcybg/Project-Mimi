@@ -8,7 +8,7 @@
   "never ask again"); the room then runs on its own context: a self-contained brief and the agent's opening
   words, with none of the main room's history carried in. The user finishes with `finish_side_session` or the
   room's "จบและสรุป" button; the activity since the last finish is summarised and posted to the current main
-  room as a quoted report card (`side_session`, kind `report`). The room can be re-entered and finished again
+  room as a report card (`side_session`, kind `report`). The room can be re-entered and finished again
   — each finish appends a new card (round 1, 2, …) and never rewrites earlier ones. Rooms sit one level
   deep, the main room stays the default for plain sends, chat triggers never take side-room messages, and
   Telegram/Slack/background work always land in the main room and cannot open side rooms. The protocol grew

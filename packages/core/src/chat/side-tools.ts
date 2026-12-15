@@ -33,14 +33,8 @@ export function createSideTools(sessions: SideSessions, thread: string): ToolDef
       brief: z.string().trim().min(1).max(SIDE_BRIEF_MAX).describe('What the room is for, self-contained: the room cannot see the main conversation'),
       opening: z.string().trim().max(SIDE_OPENING_MAX).default('').describe('Your opening words for the room, already said here; stored as your first message there'),
     }),
-    summarize: (input) =>
-      [
-        `เปิดห้องลูก: ${input.title}`,
-        `เรื่องของห้อง: ${clip(input.brief, 600)}`,
-        input.opening ? `ข้อความเปิดห้อง: ${clip(input.opening, 300)}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
+    // Short on purpose: the card asks one thing, and its details hold the whole brief and opening.
+    summarize: (input) => `เปิดห้องลูก: ${input.title}\nเรื่องของห้อง: ${clip(input.brief.replace(/\s+/g, ' '), 140)}`,
     async execute(input, context) {
       const origin = originOf(chats, context);
       const from = chats.getSession(origin.sessionId);

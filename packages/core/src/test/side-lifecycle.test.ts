@@ -289,7 +289,7 @@ test('context: a side room is told its brief, its opening words and to finish wh
   assert.match(world.sideSessions.context(bare), /not said anything/);
 });
 
-test('finish: summarises since the last finish, keeps the room title, and posts a quoted report card to the main room', async () => {
+test('finish: summarises since the last finish, keeps the room title, and posts a report card to the main room', async () => {
   const world = makeWorld();
   const side = await openRoom(world);
   world.say(side.thread, 'user', 'คำใบ้หน่อย');
@@ -305,7 +305,7 @@ test('finish: summarises since the last finish, keeps the room title, and posts 
   const reports = reportsIn(world, world.main.thread);
   assert.equal(reports.length, 1);
   assert.match(reports[0]!.text, /^\*\*ยากซี่\*\* · ห้องลูกจบแล้ว \(รอบที่ 1\)/);
-  assert.match(reports[0]!.text, /^> สรุปของ ยากซี่$/m, 'the summary is quoted');
+  assert.match(reports[0]!.text, /^สรุปของ ยากซี่$/m, 'the summary is in the report');
   assert.deepEqual(sideDataOf(reports[0]!), {
     chatId: world.direct.id,
     sessionId: side.id,

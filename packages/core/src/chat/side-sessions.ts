@@ -27,6 +27,8 @@ export type SideSummarize = (
   agent: AgentDefinition,
   traceId?: string,
   signal?: AbortSignal,
+  /** Cover only the messages after this id (0: the whole session). */
+  since?: number,
 ) => Promise<{ title: string; summary: string }>;
 
 export interface SideSessionsDeps {
@@ -49,8 +51,6 @@ export interface OpenSideSessionInput {
 }
 
 const clip = (text: string, max: number): string => ([...text].length > max ? `${[...text].slice(0, max).join('')}…` : text);
-
-const quote = (text: string): string => text.split(/\r?\n/).map((line) => `> ${line}`).join('\n');
 
 /** The `side_session` card view for a room, opened or reported back. */
 export function sideSessionCard(data: SideSessionData): CardView {
@@ -177,7 +177,7 @@ export class SideSessions {
     // `summarize` files its own title over the room's (and the summary); the room keeps the
     // title it was opened with, so it is put back before anything is marked or posted. A failed
     // summary marks nothing: the next finish retries the same stretch.
-    const result = await this.deps.summarize(session, agent, `side-finish:${session.id}:${session.finishRound + 1}`, signal);
+    const result = await this.deps.summarize(session, agent, `side-finish:${session.id}:${session.finishRound + 1}`, signal, session.finishedUpto);
     const summary = result.summary.trim();
     if (!summary) throw new Error(`Summarising session #${session.id} came back empty, so it was not finished.`);
     if (result.title !== session.title) chats.describe(session.id, { title: session.title });
@@ -199,7 +199,7 @@ export class SideSessions {
 
     const round = chats.markFinished(session.id, upto);
     const title = session.title;
-    const text = `**${title}** · ห้องลูกจบแล้ว (รอบที่ ${round})\n\n${quote(summary)}`;
+    const text = `**${title}** · ห้องลูกจบแล้ว (รอบที่ ${round})\n\n${summary}`;
     const messageId = messages.append({
       thread: target.thread,
       traceId: `side-finish:${session.id}:${round}`,

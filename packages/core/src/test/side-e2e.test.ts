@@ -183,7 +183,7 @@ test('e2e: open a side room, play, finish (round 1), play on, finish again (roun
   const round1 = sideCardsIn(main.thread, 'report')[0]!;
   assert.deepEqual(round1.data, { chatId, sessionId: side.id, title: 'ยากซี่', kind: 'report', round: 1 });
   assert.match(round1.message.text, /^\*\*ยากซี่\*\* · ห้องลูกจบแล้ว \(รอบที่ 1\)/);
-  assert.match(round1.message.text, /^> รอบแรก: ผู้ใช้ตอบว่าแมวและจบเกม$/m, 'the summary is quoted in the report');
+  assert.match(round1.message.text, /^รอบแรก: ผู้ใช้ตอบว่าแมวและจบเกม$/m, 'the summary is in the report');
   const afterRound1 = core.chats.getSession(side.id)!;
   assert.deepEqual([afterRound1.finishRound, afterRound1.title], [1, 'ยากซี่'], 'the summariser’s own title is undone');
   assert.deepEqual(sideCardsIn(side.thread, 'report'), [], 'no report inside the side room');
@@ -198,8 +198,11 @@ test('e2e: open a side room, play, finish (round 1), play on, finish again (roun
   const reports = sideCardsIn(main.thread, 'report');
   assert.equal(reports[0]!.message.text, round1.message.text, 'the round 1 report is not rewritten');
   assert.deepEqual(reports[1]!.data, { chatId, sessionId: side.id, title: 'ยากซี่', kind: 'report', round: 2 });
-  assert.match(reports[1]!.message.text, /^> รอบสอง: ผู้ใช้เล่นต่อและตอบว่านกฮูก$/m);
+  assert.match(reports[1]!.message.text, /^รอบสอง: ผู้ใช้เล่นต่อและตอบว่านกฮูก$/m);
   assert.equal(core.chats.getSession(side.id)!.finishRound, 2);
+  const round2Transcript = JSON.stringify(small.doGenerateCalls.at(-1)!.prompt);
+  assert.match(round2Transcript, /ตอบว่านกฮูก/);
+  assert.doesNotMatch(round2Transcript, /ตอบว่าแมว/, 'round 2 is summarised from what came after round 1 only');
   assert.ok(!inbox.slice(mark).some((frame) => frame.type === 'error'), 'the button finish answered without an error');
 
   // 5) Finishing once more with nothing new: an error back to the client, and still exactly two cards.

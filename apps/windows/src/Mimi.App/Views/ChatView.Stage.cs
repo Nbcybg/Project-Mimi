@@ -535,7 +535,7 @@ public sealed partial class ChatView
         else
         {
             var sessions = new StackPanel { Spacing = 3 };
-            foreach (var (id, label, current, _, _, _) in choices.Take(50))
+            foreach (var (id, label, current, _, _, _, _) in choices.Take(50))
             {
                 var row = new Button
                 {
@@ -566,7 +566,7 @@ public sealed partial class ChatView
         else
         {
             var list = new StackPanel { Spacing = 3 };
-            foreach (var (id, label, current, _, _, _) in chapters)
+            foreach (var (id, label, current, _, _, _, _) in chapters)
             {
                 var jump = new Button
                 {

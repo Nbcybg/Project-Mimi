@@ -14,6 +14,10 @@ public sealed record ComparisonCardData(IReadOnlyList<ComparisonItem> Items, IRe
 /// <summary>News of a coding session (a <c>code_report</c> card): enough to name it and to open it.</summary>
 public sealed record CodeReportCardData(long CodeId, string Title, string Folder, string Status);
 
+/// <summary>A side room to open (a <c>side_session</c> card): <c>opened</c> under the invitation in the main room,
+/// <c>report</c> under the summary of a finished round in the main room.</summary>
+public sealed record SideSessionCardData(long ChatId, long SessionId, string Title, string Kind, long Round);
+
 /// <summary>
 /// The catalog of cards (packages/shared/src/cards.ts) as this app knows it. Pure data, tested without a window:
 /// a card whose type is not here, or whose data does not have the expected shape, answers null, and the caller draws
@@ -25,8 +29,23 @@ public static class Cards
 
     public const string CodeReport = "code_report";
 
+    public const string SideSession = "side_session";
+
     /// <summary>True when this app has a component for the type.</summary>
-    public static bool Knows(string type) => type is ComparisonProducts or CodeReport;
+    public static bool Knows(string type) => type is ComparisonProducts or CodeReport or SideSession;
+
+    /// <summary>The data of a <c>side_session</c> card, or null when it names no room of a chat.</summary>
+    public static SideSessionCardData? Side(CardView card)
+    {
+        if (card.Type != SideSession || card.Data.ValueKind != JsonValueKind.Object) return null;
+        var data = card.Data;
+        if (!data.TryGetProperty("chatId", out var chat) || chat.ValueKind != JsonValueKind.Number || !chat.TryGetInt64(out var chatId) || chatId <= 0) return null;
+        if (!data.TryGetProperty("sessionId", out var room) || room.ValueKind != JsonValueKind.Number || !room.TryGetInt64(out var sessionId) || sessionId <= 0) return null;
+        var kind = Text(data, "kind");
+        if (kind is not ("opened" or "report")) return null;
+        var round = data.TryGetProperty("round", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var found) ? found : 0;
+        return new SideSessionCardData(chatId, sessionId, Text(data, "title") ?? "", kind, round);
+    }
 
     /// <summary>The data of a <c>code_report</c> card, or null when it names no session.</summary>
     public static CodeReportCardData? Report(CardView card)

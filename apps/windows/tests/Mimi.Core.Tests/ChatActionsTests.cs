@@ -76,7 +76,7 @@ public class ChatActionsTests
         Assert.Equal("""{"type":"search","query":"แมว"}""", ClientFrames.Search("แมว"));
         Assert.Equal("""{"type":"notifications-read"}""", ClientFrames.NotificationsRead());
         Assert.Equal("""{"type":"notifications-read","ids":[7]}""", ClientFrames.NotificationsRead([7]));
-        Assert.Equal("""{"type":"chat-send","chatId":2,"text":"x","forward":{"from":"คุณ","chat":"แชต"},"canAsk":true}""", ClientFrames.ChatSend(2, "x", [], null, forward: new ForwardedFrom("คุณ", "แชต")));
+        Assert.Equal("""{"type":"chat-send","chatId":2,"text":"x","forward":{"from":"คุณ","chat":"แชต"},"canAsk":true,"canSide":true}""", ClientFrames.ChatSend(2, "x", [], null, forward: new ForwardedFrom("คุณ", "แชต")));
     }
 
     [Fact]

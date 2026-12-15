@@ -386,15 +386,19 @@ public sealed partial class ChatView : UserControl
             items.Add(Item(Loc.T("chat.session_mark_unread"), ViewModel.MarkSessionUnread));
             items.Add(Item(Loc.T("chat.session_rename"), () => _ = RenameSession()));
             items.Add(Item(Loc.T("chat.session_fork"), () => ViewModel.ForkSession()));
-            var nest = new MenuFlyoutSubItem { Text = Loc.T("chat.session_nest") };
-            nest.Items.Add(Item(Loc.T("chat.session_root"), () => ViewModel.NestSession(null)));
-            foreach (var (id, label, _, _, _, _) in ViewModel.SessionChoices.Where(choice => choice.Id != current.Id).Take(20))
-                nest.Items.Add(Item(label, () => ViewModel.NestSession(id)));
-            items.Add(nest);
+            // A side room's parent is fixed by the core: it cannot be nested or moved.
+            if (!current.Side)
+            {
+                var nest = new MenuFlyoutSubItem { Text = Loc.T("chat.session_nest") };
+                nest.Items.Add(Item(Loc.T("chat.session_root"), () => ViewModel.NestSession(null)));
+                foreach (var (id, label, _, _, _, _, side) in ViewModel.SessionChoices.Where(choice => choice.Id != current.Id && !choice.Side).Take(20))
+                    nest.Items.Add(Item(label, () => ViewModel.NestSession(id)));
+                items.Add(nest);
+            }
             items.Add(Item(Loc.T(current.Archived ? "chat.session_unarchive" : "chat.session_archive"), () => ViewModel.ArchiveSession(!current.Archived)));
         }
         if (ViewModel.SessionChoices.Count > 0) items.Add(new MenuFlyoutSeparator());
-        foreach (var (id, label, selected, _, _, _) in ViewModel.SessionChoices.Take(40))
+        foreach (var (id, label, selected, _, _, _, _) in ViewModel.SessionChoices.Take(40))
         {
             var entry = new ToggleMenuFlyoutItem { Text = label, IsChecked = selected };
             entry.Click += (_, _) => ViewModel.OpenSession(id);

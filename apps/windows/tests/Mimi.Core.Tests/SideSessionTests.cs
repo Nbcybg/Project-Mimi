@@ -203,6 +203,82 @@ public class SideSessionTests
     }
 
     [Fact]
+    public void A_side_room_answer_stays_out_of_the_main_room()
+    {
+        var main = new ChatTimeline(1).Reduce(FrameParser.Parse(MainHistory));
+        var after = main.Reduce(FrameParser.Parse(
+            """{"type":"chat-turn-messages","chatId":1,"sessionId":9,"afterId":22,"messages":[{"id":23,"role":"assistant","agent":"mimi","text":"คำตอบในเกม","createdAt":"2026-12-16T01:00:09Z","attachments":[],"tools":[]}]}"""));
+        Assert.Equal([10L], after.MessageList.Select(message => message.Id));
+
+        // The room's own batch still lands, and so does one from a core that names no room.
+        var side = new ChatTimeline(1).Reduce(FrameParser.Parse(SideHistory));
+        foreach (var room in new[] { "\"sessionId\":9,", "" })
+        {
+            var landed = side.Reduce(FrameParser.Parse(
+                $$"""{"type":"chat-turn-messages","chatId":1,{{room}}"afterId":22,"messages":[{"id":23,"role":"assistant","agent":"mimi","text":"คำตอบในเกม","createdAt":"2026-12-16T01:00:09Z","attachments":[],"tools":[]}]}"""));
+            Assert.Equal([20L, 21L, 23L], landed.MessageList.Select(message => message.Id));
+        }
+    }
+
+    [Fact]
+    public async Task A_message_still_on_its_way_is_drawn_only_in_its_own_room()
+    {
+        var (session, socket) = await Connect();
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        socket.Push(SideHistory);
+        await Until(() => chat.SideSession);
+        chat.Draft = "เล่นต่อ";
+        chat.Send();
+        Assert.Single(chat.Items.OfType<PendingItem>());
+
+        // Back to the main room before the echo: the side room's bubble is not this room's,
+        // and Esc / the stop button have nothing here to take back.
+        chat.BackToMain();
+        socket.Push(MainHistory);
+        await Until(() => chat.Timeline.ShowingMain);
+        Assert.Empty(chat.Items.OfType<PendingItem>());
+        Assert.False(chat.HasPending);
+        var cancels = Count(socket, "cancel-send");
+        chat.CancelLatestPending();
+        Assert.Equal(cancels, Count(socket, "cancel-send"));
+
+        // A message of the main room is not drawn in the side room either.
+        chat.Draft = "คุยต่อ";
+        chat.Send();
+        Assert.Equal("คุยต่อ", Assert.Single(chat.Items.OfType<PendingItem>()).Text);
+
+        chat.OpenSession(9);
+        socket.Push(SideHistory);
+        await Until(() => chat.SideSession);
+        Assert.Equal("เล่นต่อ", Assert.Single(chat.Items.OfType<PendingItem>()).Text);
+        session.End();
+    }
+
+    [Fact]
+    public async Task A_new_main_room_after_silence_is_the_main_room_and_is_not_named_on_send()
+    {
+        var (session, socket) = await Connect();
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        socket.Push(MainHistory);
+        await Until(() => chat.Timeline.Loaded);
+
+        // The core started a new main session by itself: only chat-session announces it.
+        chat.Draft = "กลับมาแล้ว";
+        chat.Send();
+        socket.Push("""{"type":"chat-session","chatId":1,"session":{"id":11,"chatId":1,"title":""},"started":true}""");
+        await Until(() => chat.Timeline.Session?.Id == 11);
+        Assert.True(chat.Timeline.ShowingMain);
+        Assert.Single(chat.Items.OfType<PendingItem>());
+
+        chat.Draft = "ต่อ";
+        chat.Send();
+        Assert.False(Last(socket, "chat-send").TryGetProperty("sessionId", out _));
+        session.End();
+    }
+
+    [Fact]
     public void A_queued_turn_carries_its_session_when_the_core_sends_one()
     {
         var board = new TurnQueueBoard();

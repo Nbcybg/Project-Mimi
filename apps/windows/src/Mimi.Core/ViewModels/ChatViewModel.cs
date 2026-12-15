@@ -504,7 +504,7 @@ public sealed partial class ChatViewModel : ObservableObject
     }
     public bool HasStatus => Status.Length > 0;
     /// <summary>A message of this chat is still waiting to reach the core (WP2b's cancel is about it).</summary>
-    public bool HasPending => timeline.PendingList.Count > 0;
+    public bool HasPending => timeline.RoomPending.Count > 0;
     /// <summary>The stop button shows while a turn runs or a message still waits (WP2b).</summary>
     public bool CanStop => Busy || HasPending;
     public ChatTimeline Timeline => timeline;
@@ -894,7 +894,7 @@ public sealed partial class ChatViewModel : ObservableObject
             }
             rows.Add(item);
         }
-        foreach (var pending in timeline.PendingList)
+        foreach (var pending in timeline.RoomPending)
         {
             rows.Add(new PendingItem($"p:{pending.ClientId}", pending.Text, string.Join(", ", pending.AttachmentNames), PendingStatus(pending), pending.Failed is not null));
         }
@@ -1582,7 +1582,7 @@ public sealed partial class ChatViewModel : ObservableObject
     /// <summary>The cancel of WP2b: the newest waiting message first (Esc), then the running answer.</summary>
     public void CancelLatestPending()
     {
-        if (timeline.PendingList.LastOrDefault() is { } last) CancelPending(last.ClientId);
+        if (timeline.RoomPending.LastOrDefault() is { } last) CancelPending(last.ClientId);
     }
 
     /// <summary>

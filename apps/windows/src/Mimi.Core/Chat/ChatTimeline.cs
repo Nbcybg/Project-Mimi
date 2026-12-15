@@ -110,6 +110,15 @@ public sealed record ChatTimeline(
     /// </summary>
     public bool ShowingMain => Session is { } shown && (DefaultSessionId is { } main ? shown.Id == main : Latest && !shown.Side);
 
+    /// <summary>
+    /// The waiting messages of the room on screen: one sent into an exact room is drawn (and cancelled)
+    /// only there, any other only in the main room. An older core names no rooms, so it shows them all.
+    /// </summary>
+    public IReadOnlyList<PendingMessage> RoomPending => PendingList.Where(InRoom).ToList();
+
+    private bool InRoom(PendingMessage sent) =>
+        Session is not { } shown || (sent.SessionId is { } room ? shown.Id == room : DefaultSessionId is not { } main || shown.Id == main);
+
     /// <summary>Is <paramref name="shownId"/> the main room, by the core's word when there is one, else by the list's first room?</summary>
     private static bool ComputeLatest(long? shownId, long? defaultId, IReadOnlyList<SessionView> sessions) =>
         shownId is null || (defaultId is { } main ? shownId == main : sessions.Count == 0 || sessions[0].Id == shownId);
@@ -180,7 +189,7 @@ public sealed record ChatTimeline(
         },
         ServerFrame.ChatMessage message => message.ChatId != ChatId ? this : OnMessage(message),
         ServerFrame.ChatEvent chatEvent => !Showing(chatEvent.ChatId, chatEvent.SessionId) ? this : Apply(chatEvent.Agent, chatEvent.Event),
-        ServerFrame.ChatTurnMessages turn => turn.ChatId != ChatId ? this : OnTurnMessages(turn),
+        ServerFrame.ChatTurnMessages turn => !Showing(turn.ChatId, turn.SessionId) ? this : OnTurnMessages(turn),
         ServerFrame.Busy { ChatId: null } => this with { Busy = false, Transcribing = false, Viewing = false, HandoffFrom = null, HandoffTo = null, SubAgent = null },
         ServerFrame.Busy busy when busy.ChatId != ChatId => this,
         ServerFrame.Busy { Done: true } => this with { Busy = false, Transcribing = false, Viewing = false, HandoffFrom = null, HandoffTo = null, SubAgent = null, Live = Live is { Finished: true } ? Live : null },
@@ -240,10 +249,15 @@ public sealed record ChatTimeline(
     private ChatTimeline OnChatSession(ServerFrame.ChatSession next)
     {
         var sessions = PutSession(next.Session);
-        if (Session is null) return this with { Session = next.Session, Sessions = sessions, Latest = ComputeLatest(next.Session.Id, DefaultSessionId, sessions) };
-        if (next.Session.Id == Session.Id) return this with { Session = next.Session, Sessions = sessions };
-        if (!Latest || !next.Started) return this with { Sessions = sessions, Latest = ComputeLatest(Session.Id, DefaultSessionId, sessions) };
-        return this with { Session = next.Session, Messages = [], Live = null, Notes = [], Sessions = sessions, Latest = true };
+        // A core with side rooms sends this for its main room only, so this is the main room now — also
+        // after it started a new one by itself, which no other frame announces. Keeping the old id would
+        // name the new room on every send, and a named room is never rolled over again.
+        var main = DefaultSessionId is null || next.Session.Side ? DefaultSessionId : next.Session.Id;
+        var known = this with { Sessions = sessions, DefaultSessionId = main };
+        if (Session is null) return known with { Session = next.Session, Latest = ComputeLatest(next.Session.Id, main, sessions) };
+        if (next.Session.Id == Session.Id) return known with { Session = next.Session };
+        if (!Latest || !next.Started) return known with { Latest = ComputeLatest(Session.Id, main, sessions) };
+        return known with { Session = next.Session, Messages = [], Live = null, Notes = [], Latest = true };
     }
 
     /// <summary>A session's flags changed (pin, chapter, unread…): keep the menu in step with the server.</summary>

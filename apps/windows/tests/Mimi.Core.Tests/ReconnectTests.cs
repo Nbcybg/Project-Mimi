@@ -16,6 +16,10 @@ public class ReconnectTests
     private Task Until(Func<bool> condition) => Wait.Until(() =>
     {
         ui.Pump();
+        if (condition()) return true;
+        // One interval on: a held batch of streamed words is drawn.
+        ui.Advance(TimeSpan.FromMilliseconds(33));
+        ui.Pump();
         return condition();
     }, 5000);
 

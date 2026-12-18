@@ -67,7 +67,12 @@ public sealed partial class ChatView
         }
         data.Changed += () => DispatcherQueue.TryEnqueue(RefreshStage);
         StartRuleTimer();
-        Messages.Loaded += (_, _) => HookMessagesScroll();
+        Messages.Loaded += (_, _) =>
+        {
+            HookMessagesScroll();
+            // The list is there now: a chat that opened before it still goes to its newest message.
+            ScrollDown();
+        };
         Messages.ContainerContentChanging += (_, _) => QueueBubbleFade();
         Messages.SizeChanged += (_, _) => QueueBubbleFade();
         BottomDock.SizeChanged += (_, _) => UpdateSoloPadding();

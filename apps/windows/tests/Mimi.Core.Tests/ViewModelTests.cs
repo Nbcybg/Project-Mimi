@@ -437,15 +437,55 @@ public class SocketTests
 }
 
 /// <summary>
+/// The later posts of a test's UI thread: a fake clock. Nothing runs until the test advances time, so a test
+/// sees exactly what one interval of streaming drew (and that nothing was drawn before it).
+/// </summary>
+public sealed class FakeClock
+{
+    private readonly List<(long Due, long Order, Action Action)> waiting = [];
+    private long now;
+    private long order;
+
+    public void After(TimeSpan delay, Action action)
+    {
+        lock (waiting) waiting.Add((now + (long)delay.TotalMilliseconds, ++order, action));
+    }
+
+    /// <summary>Moves time on and returns what came due, oldest first, for the caller to run.</summary>
+    public IReadOnlyList<Action> Advance(TimeSpan by)
+    {
+        lock (waiting)
+        {
+            now += (long)by.TotalMilliseconds;
+            var due = waiting.Where(entry => entry.Due <= now).OrderBy(entry => entry.Due).ThenBy(entry => entry.Order).ToList();
+            foreach (var entry in due) waiting.Remove(entry);
+            return due.Select(entry => entry.Action).ToList();
+        }
+    }
+}
+
+/// <summary>
 /// The UI thread of a test: what the socket posts waits in a queue until the test thread pumps it, so the
 /// view models only ever run on one thread (as on WinUI's dispatcher). Keeps what a handler threw.
 /// </summary>
 public sealed class QueueDispatcher : IUiDispatcher
 {
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> queue = new();
+    private readonly FakeClock clock = new();
     public List<Exception> Errors { get; } = [];
 
+    /// <summary>How much work waits for the next <see cref="Pump"/>.</summary>
+    public int Count => queue.Count;
+
     public void Post(Action action) => queue.Enqueue(action);
+    public void PostNext(Action action) => queue.Enqueue(action);
+    public void PostAfter(TimeSpan delay, Action action) => clock.After(delay, action);
+
+    /// <summary>Moves the fake clock: what came due waits for the next <see cref="Pump"/>, in due order.</summary>
+    public void Advance(TimeSpan by)
+    {
+        foreach (var action in clock.Advance(by)) queue.Enqueue(action);
+    }
 
     public void Pump()
     {
@@ -474,12 +514,24 @@ public sealed class InlineUiDispatcher : IUiDispatcher
     [ThreadStatic] private static bool onUi;
 
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> queue = new();
+    private readonly FakeClock clock = new();
     public List<Exception> Errors { get; } = [];
 
     public void Post(Action action)
     {
         if (onUi) Run(action);
         else queue.Enqueue(action);
+    }
+
+    /// <summary>Like the app's dispatcher: never inline, even on the UI thread.</summary>
+    public void PostNext(Action action) => queue.Enqueue(action);
+
+    public void PostAfter(TimeSpan delay, Action action) => clock.After(delay, action);
+
+    /// <summary>Moves the fake clock: what came due waits for the next <see cref="Pump"/>.</summary>
+    public void Advance(TimeSpan by)
+    {
+        foreach (var action in clock.Advance(by)) queue.Enqueue(action);
     }
 
     public void Pump() => OnUi(() =>
@@ -522,6 +574,12 @@ public class ChatViewModelTests
 
     private Task Until(Func<bool> condition) => Wait.Until(() =>
     {
+        ui.Pump();
+        inline?.Pump();
+        if (condition()) return true;
+        // One interval on: a held batch of streamed words is drawn.
+        ui.Advance(TimeSpan.FromMilliseconds(33));
+        inline?.Advance(TimeSpan.FromMilliseconds(33));
         ui.Pump();
         inline?.Pump();
         return condition();

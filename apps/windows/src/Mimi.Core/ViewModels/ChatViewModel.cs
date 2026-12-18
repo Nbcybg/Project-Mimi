@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -104,10 +105,68 @@ public sealed record ToolRow(string Name, string Arg, string? Risk, bool? Ok, st
     public string Mark => Ok switch { true => "✓", false => "✗", null => "…" };
 }
 
-public sealed record LiveItem(string Key, string Who, IReadOnlyList<object> Parts, string? Helper, bool Finished, int Version) : ChatItem(Key)
+/// <summary>The words of a streaming answer: they change in place, so the bubble's text control is kept, not built again.</summary>
+public sealed class LiveText : ObservableObject
 {
-    public bool Thinking => Parts.Count == 0 && !Finished;
+    private string text;
+
+    public LiveText(string text = "") => this.text = text;
+
+    public string Text
+    {
+        get => text;
+        set => SetProperty(ref text, value);
+    }
+}
+
+public sealed record LiveItem : ChatItem
+{
+    private readonly List<object> visual = [];
+
+    public LiveItem(string key, string who, IReadOnlyList<object> parts, string? helper, bool finished, int version) : base(key)
+    {
+        Who = who;
+        Helper = helper;
+        Finished = finished;
+        Version = version;
+        foreach (var part in parts) visual.Add(part is string text ? new LiveText(text) : part);
+    }
+
+    public string Who { get; }
+    public string? Helper { get; }
+    public bool Finished { get; }
+    /// <summary>Only tells renders apart: it goes up without the row itself changing.</summary>
+    public int Version { get; }
+    /// <summary>What the bubble draws, in order: a <see cref="LiveText"/> for each run of words (it changes in place), tool rows, files and cards.</summary>
+    public IReadOnlyList<object> Visual => visual;
+    /// <summary>The same parts with the words as plain strings (the stage and the tests read them so).</summary>
+    public IReadOnlyList<object> Parts => visual.Select(part => part is LiveText text ? (object)text.Text : part).ToList();
+    public bool Thinking => visual.Count == 0 && !Finished;
     public override string ToString() => $"{Who}: {(Thinking ? Loc.T("common.replying") : string.Join(" ", Parts.OfType<string>()))}";
+
+    /// <summary>Whether drawing the bubble again is only its words grown: the same parts in the same order, the same tools and files.</summary>
+    public bool GrewOnly(IReadOnlyList<object> parts, string who, string? helper, bool finished)
+    {
+        if (finished != Finished || who != Who || helper != Helper || parts.Count != visual.Count) return false;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (visual[i] is LiveText)
+            {
+                if (parts[i] is not string) return false;
+            }
+            else if (!Equals(visual[i], parts[i])) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Shows the same parts again with new words: the row's structure is not touched.</summary>
+    public void ShowText(IReadOnlyList<object> parts)
+    {
+        for (var i = 0; i < visual.Count; i++)
+        {
+            if (visual[i] is LiveText text) text.Text = (string)parts[i];
+        }
+    }
 }
 
 public sealed record NoteItem(string Key, string Text, bool Bad, bool Detail = false) : ChatItem(Key)
@@ -154,6 +213,19 @@ public sealed partial class ChatViewModel : ObservableObject
     private ChatTimeline timeline = new(0);
     private int sent;
     private int liveVersion;
+    /// <summary>At most one streamed drawing per this interval: about thirty a second, as a screen can show.</summary>
+    private static readonly TimeSpan StreamEvery = TimeSpan.FromMilliseconds(33);
+    /// <summary>Streamed words not drawn yet: the deltas of one UI turn are folded into one update.</summary>
+    private readonly StringBuilder pendingText = new();
+    private long pendingChat;
+    private long pendingSession;
+    private string pendingAgent = "";
+    /// <summary>A drawing of the waiting words is already queued (next turn, or after the interval).</summary>
+    private bool flushScheduled;
+    /// <summary>The last drawing is still within its interval: what arrives now waits for its timer.</summary>
+    private bool holding;
+    /// <summary>Goes up with every drawing or reset: the timer of an older drawing then does nothing.</summary>
+    private int drawId;
     private long? jumpTo;
     private int jumpPages;
     private bool jumpWaiting;
@@ -553,6 +625,7 @@ public sealed partial class ChatViewModel : ObservableObject
         OlderSession = false;
         SideSession = false;
         OlderRoom = false;
+        ForgetText();
         Items.Clear();
         UpdateTitle();
         ShowQueue();
@@ -574,6 +647,7 @@ public sealed partial class ChatViewModel : ObservableObject
         Park();
         ChatId = 0;
         timeline = new ChatTimeline(0);
+        ForgetText();
         Items.Clear();
         Pins = [];
         OlderSession = false;
@@ -702,9 +776,19 @@ public sealed partial class ChatViewModel : ObservableObject
             session.Send(ClientFrames.ChatSend(waits.ChatId, waits.Text, waits.Files.Select(file => file.Id).ToList(), NewClientId(), waits.ReplyTo));
         }
         if (ChatId == 0) return;
+        // A streamed token is not drawn on its own: every delta already queued is folded into one update.
+        if (frame is ServerFrame.ChatEvent { Event: AgentEvent.TextDelta delta } streamed && timeline.Shows(streamed.ChatId, streamed.SessionId))
+        {
+            CollectText(streamed.ChatId, streamed.SessionId, streamed.Agent, delta.Text);
+            return;
+        }
+        // Anything that is not more words draws the words still waiting first, at once.
+        DrawWaitingNow();
         var before = timeline;
         timeline = timeline.Reduce(frame);
         NoteToolCalls();
+        // The answer ended (or another room came in): the next first words must not wait for this interval.
+        if (frame is ServerFrame.ChatEvent { Event: AgentEvent.RunFinish } or ServerFrame.Busy { Done: true } or ServerFrame.ChatHistory) ReleaseHold();
         if (frame is ServerFrame.ChatEvent { Event: AgentEvent.RunFinish } ended && ended.ChatId == ChatId)
         {
             // A turn ended: a stop meant for it is done, and must not hit the next turn.
@@ -805,8 +889,119 @@ public sealed partial class ChatViewModel : ObservableObject
 
     private static string Time(string iso) => DateTimeOffset.TryParse(iso, out var at) ? at.ToLocalTime().ToString("HH:mm") : "";
 
+    // ---------- streaming: many deltas, at most one update per frame ----------
+
+    /// <summary>Collects one text delta; the first of a run asks the UI thread to draw them all next turn.</summary>
+    private void CollectText(long chatId, long sessionId, string agent, string text)
+    {
+        if (text.Length == 0) return;
+        // Another room's words in the buffer would join this answer: draw them first (they belong to their own room).
+        if (pendingText.Length > 0 && (pendingChat != chatId || pendingSession != sessionId || pendingAgent != agent)) DrawWaitingNow();
+        pendingChat = chatId;
+        pendingSession = sessionId;
+        pendingAgent = agent;
+        pendingText.Append(text);
+        // The first words of an answer go out on the next turn; after a drawing, the rest waits for its interval.
+        if (flushScheduled || holding) return;
+        flushScheduled = true;
+        session.Ui.PostNext(DrawWaiting);
+    }
+
+    /// <summary>The queued drawing: what waited, unless the last drawing's interval still runs (its timer draws it).</summary>
+    private void DrawWaiting()
+    {
+        flushScheduled = false;
+        if (holding || pendingText.Length == 0) return;
+        Draw();
+    }
+
+    /// <summary>Draws what waited at once, whatever the interval says: a non-text frame comes before it.</summary>
+    private void DrawWaitingNow()
+    {
+        if (pendingText.Length == 0) return;
+        Draw();
+    }
+
+    /// <summary>Appends the waiting words to the open answer and draws it, once.</summary>
+    private void Draw()
+    {
+        var text = pendingText.ToString();
+        var chat = pendingChat;
+        var room = pendingSession;
+        var agent = pendingAgent;
+        pendingText.Clear();
+        // The screen moved on: what waited belongs to a room that is gone (its history has the words).
+        if (chat != ChatId || !timeline.Shows(chat, room)) return;
+        var before = timeline;
+        timeline = timeline.AppendText(chat, room, agent, text);
+        NoteToolCalls();
+        if (ReferenceEquals(before, timeline)) return;
+        // Only the streaming bubble changed: the live row takes the words in place, the chat is not rebuilt.
+        if (!(before.SameExceptLive(timeline) && ShowLiveInPlace())) Render(before);
+        Hold();
+    }
+
+    /// <summary>No drawing for one interval: then what arrived meanwhile is drawn, as one update.</summary>
+    private void Hold()
+    {
+        holding = true;
+        var id = ++drawId;
+        session.Ui.PostAfter(StreamEvery, () =>
+        {
+            if (id != drawId) return;
+            holding = false;
+            if (flushScheduled || pendingText.Length == 0) return;
+            flushScheduled = true;
+            session.Ui.PostNext(DrawWaiting);
+        });
+    }
+
+    /// <summary>Ends the interval now: the next words are drawn at once (an answer or a room ended).</summary>
+    private void ReleaseHold()
+    {
+        drawId++;
+        holding = false;
+    }
+
+    /// <summary>Text still waiting belongs to the room that was on screen; a switch drops it.</summary>
+    private void ForgetText()
+    {
+        pendingText.Clear();
+        pendingChat = 0;
+        pendingSession = 0;
+        pendingAgent = "";
+        ReleaseHold();
+    }
+
+    /// <summary>The live rows on screen take the new words as they are; false when the list must be rebuilt instead.</summary>
+    private bool ShowLiveInPlace()
+    {
+        var bubbles = timeline.EarlierList.Concat(timeline.Live is null ? [] : [timeline.Live]).ToList();
+        var shown = Items.OfType<LiveItem>().ToList();
+        if (bubbles.Count == 0 || shown.Count != bubbles.Count) return false;
+        var parts = bubbles.Select(LiveParts).ToList();
+        for (var i = 0; i < bubbles.Count; i++)
+        {
+            if (shown[i].Key != $"live:{i}" || !shown[i].GrewOnly(parts[i], session.AgentName(bubbles[i].Agent), bubbles[i].Helper, bubbles[i].Finished)) return false;
+        }
+        for (var i = 0; i < bubbles.Count; i++) shown[i].ShowText(parts[i]);
+        Grew?.Invoke();
+        return true;
+    }
+
     private FileItem File(AttachmentView file) =>
         new(file.Name, file.Mime, file.Kind, MimiApi.FilePath(file.Id), file.Caption.Length > 0 ? file.Caption : file.Text, file.DeletedAt is not null, file.Size);
+
+    /// <summary>What the streaming bubble draws, in order: its words (the direction line taken out), tool rows, files and cards.</summary>
+    private List<object> LiveParts(LiveBubble bubble) =>
+        bubble.Segments.Select(segment => segment switch
+        {
+            LiveSegment.Text text => (object)text.Shown,
+            LiveSegment.Tool tool => new ToolRow(tool.Name, tool.Arg, tool.Risk, tool.Ok, tool.Output, tool.Id),
+            LiveSegment.File file => File(file.Attachment),
+            LiveSegment.Card card => card.View,
+            _ => "",
+        }).Where(part => part is not string text || text.Length > 0).ToList();
 
     private void Render(ChatTimeline before)
     {
@@ -902,15 +1097,16 @@ public sealed partial class ChatViewModel : ObservableObject
         for (var i = 0; i < bubbles.Count; i++)
         {
             var bubble = bubbles[i];
-            var parts = bubble.Segments.Select(segment => segment switch
+            var parts = LiveParts(bubble);
+            var key = $"live:{i}";
+            // Only the words grew: the row stays the same object (its text changes in place), so the bubble is not built again.
+            if (Items.FirstOrDefault(row => row.Key == key) is LiveItem shown && shown.GrewOnly(parts, session.AgentName(bubble.Agent), bubble.Helper, bubble.Finished))
             {
-                LiveSegment.Text text => (object)text.Shown,
-                LiveSegment.Tool tool => new ToolRow(tool.Name, tool.Arg, tool.Risk, tool.Ok, tool.Output, tool.Id),
-                LiveSegment.File file => File(file.Attachment),
-                LiveSegment.Card card => card.View,
-                _ => "",
-            }).Where(part => part is not string text || text.Length > 0).ToList();
-            rows.Add(new LiveItem($"live:{i}", session.AgentName(bubble.Agent), parts, bubble.Helper, bubble.Finished, liveVersion));
+                shown.ShowText(parts);
+                rows.Add(shown);
+                continue;
+            }
+            rows.Add(new LiveItem(key, session.AgentName(bubble.Agent), parts, bubble.Helper, bubble.Finished, liveVersion));
         }
         for (var i = 0; i < placed.Length; i++)
         {

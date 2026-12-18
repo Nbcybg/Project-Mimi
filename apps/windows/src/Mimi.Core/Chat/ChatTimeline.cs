@@ -176,6 +176,22 @@ public sealed record ChatTimeline(
     /// <summary>True when the frame belongs to this chat's session on screen (an older session's events are ignored).</summary>
     private bool Showing(long chatId, long sessionId) => chatId == ChatId && (Session is null || sessionId == 0 || Session.Id == sessionId);
 
+    /// <summary>The same rule as <see cref="Reduce"/> uses to ignore another room's frames.</summary>
+    public bool Shows(long chatId, long sessionId) => Showing(chatId, sessionId);
+
+    /// <summary>
+    /// Folds a run of streamed text into the open answer at once: the view model collects the deltas of one
+    /// UI turn and draws them together, instead of concatenating the whole answer for every token.
+    /// </summary>
+    public ChatTimeline AppendText(long chatId, long sessionId, string agent, string text) =>
+        text.Length == 0 || !Showing(chatId, sessionId) ? this : Apply(agent, new AgentEvent.TextDelta(text));
+
+    /// <summary>
+    /// Everything but the streaming bubble is as in <paramref name="other"/>: only the live row needs drawing,
+    /// so the rest of a long chat is not parsed and compared again.
+    /// </summary>
+    public bool SameExceptLive(ChatTimeline other) => (this with { Live = other.Live }) == other;
+
     public ChatTimeline Reduce(ServerFrame frame) => frame switch
     {
         ServerFrame.ChatHistory history => history.Chat.Id != ChatId ? this : OnHistory(history),

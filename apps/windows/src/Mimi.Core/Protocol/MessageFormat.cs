@@ -68,6 +68,36 @@ public static partial class MessageFormat
     }
 
     /// <summary>
+    /// How many blocks of <paramref name="before"/> are still exactly the first blocks of <paramref name="after"/>.
+    /// While an answer streams only the last (open) block changes, so a screen keeps the finished ones and
+    /// builds just the rest instead of every block again.
+    /// </summary>
+    public static int CommonPrefix(IReadOnlyList<Block> before, IReadOnlyList<Block> after)
+    {
+        var count = 0;
+        while (count < before.Count && count < after.Count && Same(before[count], after[count])) count++;
+        return count;
+    }
+
+    private static bool Same(Block a, Block b) => (a, b) switch
+    {
+        (Block.Code x, Block.Code y) => x.Text == y.Text,
+        (Block.Paragraph x, Block.Paragraph y) => Same(x.Spans, y.Spans),
+        (Block.Heading x, Block.Heading y) => x.Level == y.Level && Same(x.Spans, y.Spans),
+        (Block.Bullets x, Block.Bullets y) => x.Ordered == y.Ordered && x.Start == y.Start && Same(x.Items, y.Items),
+        (Block.Table x, Block.Table y) => Same(x.Header, y.Header)
+            && x.Rows.Count == y.Rows.Count && x.Rows.Zip(y.Rows).All(pair => Same(pair.First, pair.Second)),
+        _ => false,
+    };
+
+    // A span is a record: same type and same words.
+    private static bool Same(IReadOnlyList<Span> a, IReadOnlyList<Span> b) =>
+        a.Count == b.Count && a.Zip(b).All(pair => pair.First == pair.Second);
+
+    private static bool Same(IReadOnlyList<IReadOnlyList<Span>> a, IReadOnlyList<IReadOnlyList<Span>> b) =>
+        a.Count == b.Count && a.Zip(b).All(pair => Same(pair.First, pair.Second));
+
+    /// <summary>
     /// The text between code fences: headings, lists and tables, and everything else as paragraphs (blank lines
     /// inside a paragraph stay, as they always did).
     /// </summary>

@@ -26,10 +26,37 @@ namespace Mimi.App;
 /// <summary>Runs work on the window's thread.</summary>
 internal sealed class WinUiDispatcher(DispatcherQueue queue) : IUiDispatcher
 {
+    /// <summary>The timers of delayed posts that have not fired yet (the queue alone would not keep them alive).</summary>
+    private readonly HashSet<Microsoft.UI.Dispatching.DispatcherQueueTimer> timers = [];
+
     public void Post(Action action)
     {
         if (queue.HasThreadAccess) action();
         else queue.TryEnqueue(() => action());
+    }
+
+    /// <summary>Always queued, also from the UI thread: a batch of streaming runs after the frames already waiting.</summary>
+    public void PostNext(Action action) => queue.TryEnqueue(() => action());
+
+    /// <summary>A one-shot timer on the same thread: streaming draws at most one update per interval.</summary>
+    public void PostAfter(TimeSpan delay, Action action)
+    {
+        if (delay <= TimeSpan.Zero)
+        {
+            PostNext(action);
+            return;
+        }
+        var timer = queue.CreateTimer();
+        timer.Interval = delay;
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            timers.Remove(timer);
+            action();
+        };
+        timers.Add(timer);
+        timer.Start();
     }
 }
 

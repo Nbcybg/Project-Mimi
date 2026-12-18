@@ -94,16 +94,18 @@ public sealed class MessageText : ContentControl
 
     private void ApplyMenu(Panel panel)
     {
+        foreach (var child in panel.Children) ApplyMenu(child);
+    }
+
+    private void ApplyMenu(UIElement child)
+    {
         if (fillMenu is null) return;
-        foreach (var child in panel.Children)
+        switch (child)
         {
-            switch (child)
-            {
-                case RichTextBlock rich: rich.ContextFlyout = MessageMenu(); break;
-                case Border { Child: ScrollViewer { Content: TextBlock code } }: code.ContextFlyout = MessageMenu(); break;
-                case Border { Child: RichTextBlock cell }: cell.ContextFlyout = MessageMenu(); break;
-                case Panel inner: ApplyMenu(inner); break;
-            }
+            case RichTextBlock rich: rich.ContextFlyout = MessageMenu(); break;
+            case Border { Child: ScrollViewer { Content: TextBlock code } }: code.ContextFlyout = MessageMenu(); break;
+            case Border { Child: RichTextBlock cell }: cell.ContextFlyout = MessageMenu(); break;
+            case Panel inner: ApplyMenu(inner); break;
         }
     }
 
@@ -122,56 +124,79 @@ public sealed class MessageText : ContentControl
 
     private Brush Ink => TextBrush ?? Brush("MimiInkBrush");
 
+    /// <summary>The blocks drawn so far, with the element each one made: a finished block is kept as it is.</summary>
+    private readonly List<(MBlock Block, UIElement Element)> built = [];
+    private StackPanel? builtPanel;
+    private double builtSize = double.NaN;
+    private Brush? builtBrush;
+
     private void Build()
     {
-        var panel = new StackPanel { Spacing = 6 };
-        foreach (var block in MessageFormat.Blocks(Text ?? ""))
+        if (builtPanel is not { } panel || !ReferenceEquals(Content, panel))
         {
-            if (block is MBlock.Code code)
-            {
-                var framed = new Grid(); // a panel, so the selection and the right-click menu are still found inside
-                framed.Children.Add(new Border
-                {
-                    Background = Brush("MimiCodeBrush"),
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(10, 8, 36, 8),
-                    Child = new ScrollViewer
-                    {
-                        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                        Content = new TextBlock
-                        {
-                            Text = code.Text,
-                            FlowDirection = FlowDirection.LeftToRight,
-                            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                            FontSize = Math.Max(9, TextSize - 1.5),
-                            IsTextSelectionEnabled = true,
-                            Foreground = Ink,
-                        },
-                    },
-                });
-                framed.Children.Add(CopyButton(code.Text));
-                panel.Children.Add(framed);
-                continue;
-            }
-            switch (block)
-            {
-                case MBlock.Heading heading:
-                    panel.Children.Add(Rich(heading.Spans, TextSize + (heading.Level <= 1 ? 6 : heading.Level == 2 ? 4 : heading.Level == 3 ? 2 : 1), FontWeights.SemiBold));
-                    break;
-                case MBlock.Bullets bullets:
-                    panel.Children.Add(BuildList(bullets));
-                    break;
-                case MBlock.Table table:
-                    panel.Children.Add(BuildTable(table));
-                    break;
-                default:
-                    panel.Children.Add(Rich(((MBlock.Paragraph)block).Spans, TextSize));
-                    break;
-            }
+            panel = new StackPanel { Spacing = 6 };
+            Content = panel;
+            builtPanel = panel;
+            built.Clear();
         }
-        Content = panel;
-        ApplyMenu(panel);
+        if (builtSize != TextSize || !ReferenceEquals(builtBrush, TextBrush))
+        {
+            // The size or the colour changed: every block is drawn again.
+            panel.Children.Clear();
+            built.Clear();
+            builtSize = TextSize;
+            builtBrush = TextBrush;
+        }
+        var blocks = MessageFormat.Blocks(Text ?? "");
+        // While an answer streams only the last (open) block changes: everything before it is reused.
+        var keep = MessageFormat.CommonPrefix(built.Select(entry => entry.Block).ToList(), blocks);
+        for (var i = panel.Children.Count - 1; i >= keep; i--) panel.Children.RemoveAt(i);
+        built.RemoveRange(keep, built.Count - keep);
+        for (var i = keep; i < blocks.Count; i++)
+        {
+            var element = Element(blocks[i]);
+            panel.Children.Add(element);
+            built.Add((blocks[i], element));
+            ApplyMenu(element);
+        }
+    }
+
+    /// <summary>The control that draws one block of the message.</summary>
+    private UIElement Element(MBlock block)
+    {
+        if (block is MBlock.Code code)
+        {
+            var framed = new Grid(); // a panel, so the selection and the right-click menu are still found inside
+            framed.Children.Add(new Border
+            {
+                Background = Brush("MimiCodeBrush"),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 8, 36, 8),
+                Child = new ScrollViewer
+                {
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Content = new TextBlock
+                    {
+                        Text = code.Text,
+                        FlowDirection = FlowDirection.LeftToRight,
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                        FontSize = Math.Max(9, TextSize - 1.5),
+                        IsTextSelectionEnabled = true,
+                        Foreground = Ink,
+                    },
+                },
+            });
+            framed.Children.Add(CopyButton(code.Text));
+            return framed;
+        }
+        return block switch
+        {
+            MBlock.Heading heading => Rich(heading.Spans, TextSize + (heading.Level <= 1 ? 6 : heading.Level == 2 ? 4 : heading.Level == 3 ? 2 : 1), FontWeights.SemiBold),
+            MBlock.Bullets bullets => BuildList(bullets),
+            MBlock.Table table => BuildTable(table),
+            _ => Rich(((MBlock.Paragraph)block).Spans, TextSize),
+        };
     }
 
     /// <summary>The corner of a code block: the whole block to the clipboard, with a tick to say it went.</summary>

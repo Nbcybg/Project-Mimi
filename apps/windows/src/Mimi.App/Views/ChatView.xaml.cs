@@ -68,6 +68,8 @@ public sealed partial class ChatView : UserControl
     private AttachTarget recordingFor;
     private readonly Func<nint> window;
     private readonly ScrollFollow follow = new();
+    /// <summary>A scroll to the end is already on its way: one per update is enough.</summary>
+    private bool scrollQueued;
 
     private readonly Controls.ModelList modelList;
 
@@ -222,14 +224,18 @@ public sealed partial class ChatView : UserControl
     private void ScrollDown()
     {
         follow.Saw(ViewModel.Items.OfType<MessageItem>().Where(message => !message.IsUser).Select(message => message.Id));
-        if (follow.Following && ViewModel.Items.Count > 0)
+        // One scroll per update, once the list has measured the new words: no forced layout here. It goes to
+        // the end of the list, never to the top of the last row: a tall streaming answer would scroll up.
+        if (follow.Following && ViewModel.Items.Count > 0 && messagesScroll is not null && !scrollQueued)
         {
-            Messages.ScrollIntoView(ViewModel.Items[^1], ScrollIntoViewAlignment.Leading);
-            if (messagesScroll is { } scroll)
+            scrollQueued = true;
+            DispatcherQueue.TryEnqueue(() =>
             {
-                Messages.UpdateLayout();
-                scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
-            }
+                scrollQueued = false;
+                if (!follow.Following || messagesScroll is not { } scroll) return;
+                follow.ScrollingTo(scroll.ScrollableHeight);
+                scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
+            });
         }
         UpdateJump();
         QueueBubbleFade();

@@ -8,11 +8,25 @@ namespace Mimi.Core;
 public interface IUiDispatcher
 {
     void Post(Action action);
+
+    /// <summary>
+    /// Runs the action on a later turn of the UI thread, never inline: streaming folds every frame already
+    /// queued into one update instead of drawing each token. A dispatcher with no queue runs it at once.
+    /// </summary>
+    void PostNext(Action action);
+
+    /// <summary>
+    /// Runs the action on the UI thread after at least <paramref name="delay"/>: streaming draws at most one
+    /// update per interval, and the first words are not delayed. A dispatcher without a clock runs it at once.
+    /// </summary>
+    void PostAfter(TimeSpan delay, Action action);
 }
 
 public sealed class InlineDispatcher : IUiDispatcher
 {
     public void Post(Action action) => action();
+    public void PostNext(Action action) => action();
+    public void PostAfter(TimeSpan delay, Action action) => action();
 }
 
 /// <summary>
@@ -36,6 +50,9 @@ public sealed class MimiSession : IDisposable
         Socket.StateChanged += next => ui.Post(() => OnState(next));
         Socket.Outbox.Changed += entry => ui.Post(() => OutboxChanged?.Invoke(entry));
     }
+
+    /// <summary>The UI thread work is posted to (a test gives it a queue it pumps).</summary>
+    public IUiDispatcher Ui => ui;
 
     /// <summary>A queued send changed (retrying, failed, confirmed), on the UI thread (WP3).</summary>
     public event Action<Net.OutboxEntry>? OutboxChanged;

@@ -12,8 +12,8 @@
     <!-- The chat is read at length: it is set in Windows' own font, not the app's Kanit. The rows and the message
          box name it again below, because their default styles would bring Kanit back. -->
     <UserControl.Resources>
-        <DataTemplate x:Key="TextPartTemplate" x:DataType="x:String">
-            <controls:MessageText Text="{x:Bind}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" />
+        <DataTemplate x:Key="TextPartTemplate" x:DataType="vm:LiveText">
+            <controls:MessageText Text="{x:Bind Text, Mode=OneWay}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" />
         </DataTemplate>
 
         <DataTemplate x:Key="ToolPartTemplate" x:DataType="vm:ToolRow">
@@ -119,7 +119,7 @@
                     <StackPanel Spacing="6">
                         <TextBlock Text="{x:Bind Who}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" Visibility="{x:Bind local:ChatView.AgentNameRow()}" />
                         <ProgressRing IsActive="{x:Bind Thinking}" Width="18" Height="18" HorizontalAlignment="Left" Visibility="{x:Bind Thinking}" />
-                        <ItemsControl ItemsSource="{x:Bind Parts}" ItemTemplateSelector="{StaticResource PartSelector}" />
+                        <ItemsControl ItemsSource="{x:Bind Visual}" ItemTemplateSelector="{StaticResource PartSelector}" />
                         <TextBlock Text="{x:Bind Helper}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind local:ChatView.HelperVisibility(Helper)}" />
                     </StackPanel>
                 </Border>

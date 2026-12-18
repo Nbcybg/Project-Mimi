@@ -1,0 +1,205 @@
+using System.Collections.Specialized;
+using Mimi.Core.Net;
+using Mimi.Core.Protocol;
+using Mimi.Core.ViewModels;
+
+namespace Mimi.Core.Tests;
+
+/// <summary>
+/// A streaming answer must cost one update per UI turn, not one per token: the live row keeps its object
+/// while only the words grow, and the deltas waiting between two turns are folded into one drawing.
+/// </summary>
+public class StreamingTests
+{
+    private const string RunStart = """{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-start","agent":"mimi","model":"m"}}""";
+
+    private readonly QueueDispatcher ui = new();
+
+    private Task Until(Func<bool> condition) => Wait.Until(() =>
+    {
+        ui.Pump();
+        if (condition()) return true;
+        // One interval on: what arrived meanwhile is drawn, as one update.
+        ui.Advance(TimeSpan.FromMilliseconds(33));
+        ui.Pump();
+        return condition();
+    });
+
+    private static string Delta(string text) =>
+        "{\"type\":\"chat-event\",\"chatId\":1,\"sessionId\":1,\"agent\":\"mimi\",\"event\":{\"type\":\"text-delta\",\"text\":\"" + text + "\"}}";
+
+    private async Task<(MimiSession Session, FakeSocket Socket, ChatViewModel Chat)> Open()
+    {
+        FakeSocket? fake = null;
+        var session = new MimiSession(new HttpClient(), ui, "1.0", () => fake = new FakeSocket());
+        session.Begin("http://localhost:8787", "tok", "", gateway: false, coreApi: 1);
+        await Wait.Until(() => fake is not null);
+        fake!.Push("""{"type":"welcome","agents":[{"name":"mimi","displayName":"มิมิ"}],"defaultAgent":"mimi","busyChats":[],"pendingPermissions":[],"ui":{},"api":1,"minClientApi":1}""");
+        await Until(() => session.State is SocketState.Online);
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        fake.Push("""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[],"hasMore":false}""");
+        await Until(() => chat.Timeline.Loaded);
+        return (session, fake, chat);
+    }
+
+    private static string ShownText(ChatViewModel chat) => string.Concat(chat.Items.OfType<LiveItem>().Single().Parts.OfType<string>());
+
+    [Fact]
+    public async Task A_long_stream_keeps_the_live_row_while_only_its_words_grow()
+    {
+        var (session, socket, chat) = await Open();
+        socket.Push(RunStart);
+        socket.Push(Delta("first "));
+        await Until(() => chat.Items.OfType<LiveItem>().Any() && ShownText(chat) == "first ");
+        var row = chat.Items.OfType<LiveItem>().Single();
+
+        var replaces = 0;
+        chat.Items.CollectionChanged += (_, args) =>
+        {
+            if (args.Action == NotifyCollectionChangedAction.Replace) replaces++;
+        };
+        for (var i = 0; i < 500; i++) socket.Push(Delta("word "));
+        await Until(() => ShownText(chat).Length >= "first ".Length + 500 * "word ".Length);
+
+        Assert.Same(row, chat.Items.OfType<LiveItem>().Single());
+        Assert.Equal(0, replaces);
+        session.End();
+    }
+
+    [Fact]
+    public async Task A_tool_row_is_a_structure_change_and_replaces_the_live_row()
+    {
+        var (session, socket, chat) = await Open();
+        socket.Push(RunStart);
+        socket.Push(Delta("looking "));
+        await Until(() => chat.Items.OfType<LiveItem>().Any() && ShownText(chat) == "looking ");
+        var row = chat.Items.OfType<LiveItem>().Single();
+
+        socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"tool-call","call":{"id":"t1","name":"read_file","input":{"path":"a.txt"}}}}""");
+        await Until(() => chat.Items.OfType<LiveItem>().Any(item => item.Visual.OfType<ToolRow>().Any()));
+
+        Assert.NotSame(row, chat.Items.OfType<LiveItem>().Single());
+        session.End();
+    }
+
+    [Fact]
+    public async Task Run_finish_puts_the_final_text_in_the_live_row()
+    {
+        var (session, socket, chat) = await Open();
+        socket.Push(RunStart);
+        socket.Push(Delta("streamed "));
+        socket.Push(Delta("words"));
+        await Until(() => chat.Items.OfType<LiveItem>().Any() && ShownText(chat) == "streamed words");
+
+        socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-finish","reason":"stop","text":"The final answer."}}""");
+        await Until(() => chat.Timeline.Live is { Finished: true });
+
+        Assert.Equal("The final answer.", ShownText(chat));
+        session.End();
+    }
+
+    [Fact]
+    public async Task The_first_words_of_an_answer_are_drawn_without_waiting_for_the_interval()
+    {
+        var (session, socket, chat) = await Open();
+        socket.Push(RunStart);
+        await Until(() => chat.Items.OfType<LiveItem>().Any());
+
+        socket.Push(Delta("first "));
+        await Wait.Until(() => ui.Count >= 1);
+        ui.Pump();
+
+        // No clock advance: the first words of an answer are not held back.
+        Assert.Equal("first ", ShownText(chat));
+        session.End();
+    }
+
+    [Fact]
+    public async Task Tokens_arriving_faster_than_the_interval_are_drawn_once_per_interval()
+    {
+        var (session, socket, chat) = await Open();
+        socket.Push(RunStart);
+        await Until(() => chat.Items.OfType<LiveItem>().Any());
+
+        var updates = 0;
+        chat.Grew += () => updates++;
+
+        socket.Push(Delta("a"));
+        await Wait.Until(() => ui.Count >= 1);
+        ui.Pump();
+        Assert.Equal(1, updates); // the first words, at once
+
+        for (var i = 0; i < 20; i++) socket.Push(Delta($"{i} "));
+        await Wait.Until(() => ui.Count >= 20);
+        ui.Pump();
+        Assert.Equal(1, updates); // nothing drawn before the interval, whatever arrived
+
+        ui.Advance(TimeSpan.FromMilliseconds(33));
+        ui.Pump();
+        Assert.Equal(2, updates); // all twenty tokens as one drawing
+        Assert.Equal("a" + string.Concat(Enumerable.Range(0, 20).Select(i => $"{i} ")), ShownText(chat));
+        session.End();
+    }
+
+    [Fact]
+    public async Task A_run_finish_right_after_a_delta_shows_the_final_text_at_once()
+    {
+        var (session, socket, chat) = await Open();
+        socket.Push(RunStart);
+        await Until(() => chat.Items.OfType<LiveItem>().Any());
+
+        socket.Push(Delta("streamed "));
+        await Wait.Until(() => ui.Count >= 1);
+        ui.Pump();
+        socket.Push(Delta("words"));
+        await Wait.Until(() => ui.Count >= 1);
+        ui.Pump();
+        Assert.Equal("streamed ", ShownText(chat)); // the second delta is held for the interval
+
+        socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-finish","reason":"stop","text":"The final answer."}}""");
+        await Wait.Until(() => ui.Count >= 1);
+        ui.Pump();
+
+        // The words still waiting were drawn first, and the final text is there without the interval.
+        Assert.Equal("The final answer.", ShownText(chat));
+        session.End();
+    }
+
+    [Fact]
+    public async Task Deltas_between_two_ui_turns_are_drawn_as_one_update()
+    {
+        var (session, socket, chat) = await Open();
+        socket.Push(RunStart);
+        await Until(() => chat.Items.OfType<LiveItem>().Any());
+
+        var updates = 0;
+        chat.Grew += () => updates++;
+        for (var i = 0; i < 50; i++) socket.Push(Delta($"{i} "));
+        // Every frame waits in the UI queue before the next turn runs.
+        await Wait.Until(() => ui.Count >= 50);
+        ui.Pump();
+
+        Assert.Equal(1, updates);
+        Assert.Equal(string.Concat(Enumerable.Range(0, 50).Select(i => $"{i} ")), ShownText(chat));
+        session.End();
+    }
+
+    [Fact]
+    public void Complete_markdown_blocks_are_reused_when_the_answer_grows()
+    {
+        var before = MessageFormat.Blocks("Intro line\n### หัวข้อ\nbody");
+        var after = MessageFormat.Blocks("Intro line\n### หัวข้อ\nbody grows");
+        Assert.Equal(3, before.Count);
+        // The heading and the paragraph before it are complete: only the last block is built again.
+        Assert.Equal(2, MessageFormat.CommonPrefix(before, after));
+        Assert.Equal(before.Count, MessageFormat.CommonPrefix(before, before));
+
+        // Words added after a finished block keep every earlier block.
+        var grown = MessageFormat.Blocks("Intro line\n### หัวข้อ\nbody grows\n\nnext part");
+        Assert.Equal(2, MessageFormat.CommonPrefix(after, grown));
+
+        // An open code fence turns into a real code block: nothing before it may be reused.
+        Assert.Equal(0, MessageFormat.CommonPrefix(MessageFormat.Blocks("```\ncode"), MessageFormat.Blocks("```\ncode\n```\nafter")));
+    }
+}

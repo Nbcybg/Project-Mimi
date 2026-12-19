@@ -60,6 +60,11 @@ public sealed class Lookups
     /// <summary>The settings view as last sent (pages read the time zone, the ready flag…).</summary>
     public JsonElement Settings { get; private set; }
 
+    private SpeechClient? speech;
+
+    /// <summary>The core's speech engine: the voice fields ask it for voices and play a sample.</summary>
+    public SpeechClient Speech => speech ??= new SpeechClient(session.Api);
+
     /// <summary>The accounts an <c>account</c> field offers (feature-tools.js accountOptions): OAuth accounts and mailboxes, of one service or all.</summary>
     public IReadOnlyList<(string Value, string Label)> Accounts(string? service)
     {

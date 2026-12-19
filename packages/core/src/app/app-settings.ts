@@ -25,6 +25,10 @@ export const SETTABLE_KEYS = [
 export const MODEL_KEYS = ['model', 'small_model', 'vision_model', 'transcript_model', 'web_model', 'image_model', 'speech_model', 'video_model'] as const;
 export type ModelKey = (typeof MODEL_KEYS)[number];
 export type ModelDefaults = Partial<Record<ModelKey, string>>;
+/** The voice id saved beside the speech model; it is not a model (no preset, no picker, no capability check). */
+export const SPEECH_VOICE_KEY = 'speech_voice' as const;
+/** What the settings screen stores under `defaults`. */
+export type SavedDefaults = ModelDefaults & { speech_voice?: string };
 
 /** A provider connected in the app: its definition and the model ids it reported. */
 export interface ConnectedProvider {
@@ -38,7 +42,7 @@ interface StoredSettings {
   keys: Record<string, string>;
   providers: Record<string, ConnectedProvider>;
   /** Default model per capability, for agents that do not choose their own. */
-  defaults: ModelDefaults;
+  defaults: SavedDefaults;
   /** The model pool: named presets (model + sampling settings) that agents and skills refer to by name. */
   presets: Record<string, ModelPreset>;
   allowedDirs: string[];
@@ -231,7 +235,7 @@ export class AppSettings {
     return this.data.token;
   }
 
-  get defaults(): ModelDefaults {
+  get defaults(): SavedDefaults {
     return this.data.defaults;
   }
 
@@ -426,9 +430,9 @@ export class AppSettings {
     this.save();
   }
 
-  /** Sets default models; an empty value clears one. */
-  setDefaults(defaults: Partial<Record<ModelKey, string>>): void {
-    for (const key of MODEL_KEYS) {
+  /** Sets default models; an empty value clears one. The voice id is saved beside them, not as a model. */
+  setDefaults(defaults: SavedDefaults): void {
+    for (const key of [...MODEL_KEYS, SPEECH_VOICE_KEY]) {
       const value = defaults[key];
       if (typeof value !== 'string') continue;
       if (value.trim()) this.data.defaults[key] = value.trim();

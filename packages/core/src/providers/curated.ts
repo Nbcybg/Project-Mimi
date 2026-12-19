@@ -76,6 +76,9 @@ export const CURATED_PROVIDERS: readonly CuratedProvider[] = [
   apiKey('opencode', 'OpenCode', 'opencode-icon'),
   apiKey('xiaomi', 'Xiaomi', null),
   apiKey('togetherai', 'Together AI', 'together'),
+  apiKey('elevenlabs', 'ElevenLabs', null, { keyUrl: 'https://elevenlabs.io/app/settings/api-keys' }),
+  apiKey('typecast', 'Typecast', null, { keyUrl: 'https://typecast.ai/developers/api/api-key' }),
+  apiKey('byteplus-speech', 'BytePlus Seed Speech', null, { keyUrl: 'https://console.byteplus.com' }),
 
   // Monthly plans: the user's own subscription, no per-token key.
   {

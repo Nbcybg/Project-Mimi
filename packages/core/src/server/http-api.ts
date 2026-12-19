@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import type http from 'node:http';
-import type { AttachmentView } from '@mimi/shared';
+import type { AttachmentView, SpeechStyle } from '@mimi/shared';
 import { type AgentImages, isImageSlot } from '../chat/agent-images.ts';
 import { AgentAssets } from '../chat/agent-assets.ts';
 import { type Attachment, type AttachmentStore, AttachmentQuotaError, MAX_ATTACHMENT_BYTES } from '../chat/attachments.ts';
@@ -9,6 +9,8 @@ import type { WardrobeStore } from '../wardrobe/wardrobe-store.ts';
 import type { BackgroundStore } from '../backgrounds/background-store.ts';
 import type { GalleryStore } from '../gallery/gallery-store.ts';
 import type { NativePushRegistration, PermissionScope, PushDeviceView } from '@mimi/shared';
+import { SpeechBudgetError, SpeechBusyError, SpeechModelMissingError, SpeechRequestError } from '../speech/speak.ts';
+import type { SpeechVoice } from '../providers/speech/voices.ts';
 import { serveFileRange } from './public-assets.ts';
 import { imageVariant, parseImageWidth } from './image-resize.ts';
 import { UploadConflict, type UploadSessions, UploadTooLarge } from './upload-sessions.ts';
@@ -22,6 +24,19 @@ export interface WebhookReply {
   contentType?: string;
 }
 
+/** The speech calls the HTTP API offers: the same pipeline as the text_to_speech tool. */
+export interface SpeechApiDeps {
+  speak(request: {
+    text: string;
+    agent?: string;
+    model?: string;
+    voice?: string;
+    style?: SpeechStyle;
+    signal?: AbortSignal;
+  }): Promise<{ audio: Uint8Array; mediaType: string; model: string }>;
+  voices(request: { agent?: string; model?: string }): Promise<{ model: string; voices: SpeechVoice[] }>;
+}
+
 export interface HttpApiDeps {
   attachments: AttachmentStore;
   images: AgentImages;
@@ -30,6 +45,8 @@ export interface HttpApiDeps {
   wardrobe: WardrobeStore;
   backgrounds: BackgroundStore;
   gallery: GalleryStore;
+  /** The shared speech pipeline for POST /api/speech and GET /api/speech/voices. */
+  speech?: SpeechApiDeps;
   /** Called after a gallery picture was added, changed or removed. */
   galleryChanged(agent: string): void;
   /** Called after a backdrop's picture changed. */
@@ -94,10 +111,13 @@ export function toAttachmentView(attachment: Attachment): AttachmentView {
 
 class HttpError extends Error {
   readonly status: number;
+  /** Machine-readable reason, for the speech endpoints' contract. */
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -105,10 +125,11 @@ function readBody(request: http.IncomingMessage, limit: number): Promise<Buffer>
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    const described = limit >= 1024 * 1024 ? `${Math.round(limit / 1024 / 1024)} MB` : `${Math.round(limit / 1024)} KB`;
     request.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > limit) {
-        reject(new HttpError(413, `The file is larger than ${Math.round(limit / 1024 / 1024)} MB.`));
+        reject(new HttpError(413, `The file is larger than ${described}.`));
         request.destroy();
         return;
       }
@@ -159,6 +180,62 @@ export async function readJson(request: http.IncomingMessage): Promise<Record<st
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new HttpError(400, 'The request body must be a JSON object.');
   return parsed as Record<string, unknown>;
+}
+
+/** A speech request is text and a few settings, not a file; the endpoint's contract caps it at 64 KB. */
+const MAX_SPEECH_BODY = 64 * 1024;
+/** The engines' own limit for one spoken text (the tool's schema says the same). */
+const MAX_SPEECH_TEXT = 5000;
+/** A voice id is short; anything longer is not one. */
+const MAX_VOICE = 200;
+
+/** Only the style fields the contract knows, trimmed; anything else is dropped. */
+function speechStyleOf(value: unknown): SpeechStyle | undefined {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  if (!raw) return undefined;
+  const style: SpeechStyle = {};
+  for (const key of ['emotion', 'tone', 'voice'] as const) {
+    const text = typeof raw[key] === 'string' ? (raw[key] as string).trim() : '';
+    if (text) style[key] = text.slice(0, MAX_VOICE);
+  }
+  if (typeof raw.speed === 'number' && Number.isFinite(raw.speed)) style.speed = raw.speed;
+  return Object.keys(style).length > 0 ? style : undefined;
+}
+
+async function readSpeechBody(request: http.IncomingMessage): Promise<Record<string, unknown>> {
+  let raw: Buffer;
+  try {
+    raw = await readBody(request, MAX_SPEECH_BODY);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 413) {
+      throw new HttpError(413, 'The request body is larger than 64 KB.', 'text_too_long');
+    }
+    throw error;
+  }
+  const text = raw.toString('utf8').trim();
+  if (!text) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'The request body must be JSON.', 'invalid_request');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'The request body must be a JSON object.', 'invalid_request');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/** A speech error as the contract sends it: the same message the tool gives, plus a code. */
+function speechError(error: unknown): HttpError {
+  if (error instanceof SpeechModelMissingError) return new HttpError(409, error.message, 'no_speech_model');
+  if (error instanceof SpeechBudgetError) return new HttpError(409, error.message, 'over_budget');
+  if (error instanceof SpeechBusyError) return new HttpError(429, error.message, 'busy');
+  if (error instanceof SpeechRequestError) return new HttpError(400, error.message, 'invalid_request');
+  // The vendor's status and message, never its headers or key: the connectors build these
+  // messages from the answer body alone.
+  const message = String((error as Error | undefined)?.message ?? error ?? '').replace(/\s+/g, ' ').trim();
+  return new HttpError(502, message.slice(0, 500) || 'The speech engine failed.', 'speech_failed');
 }
 
 /** A skill folder to move between machines is text and a few assets, not a media library. */
@@ -254,7 +331,66 @@ export async function handleHttpApi(
       throw new HttpError(507, `User media storage is full (${mb(used)} MB of ${mb(limit)} MB). Delete some pictures or raise the quota in Settings.`);
     };
 
-    if (resource === 'export' && request.method === 'GET' && deps.chatCsv) {
+    if (resource === 'speech' && deps.speech) {
+      // POST /api/speech {text, agent?, model?, voice?, style?} -> audio bytes.
+      // GET  /api/speech/voices?model=provider/model -> the voices of that engine, Thai first.
+      if (rest.length === 0 && request.method === 'POST') {
+        const body = await readSpeechBody(request);
+        const text = typeof body.text === 'string' ? body.text : '';
+        if (!text.trim()) throw new HttpError(400, 'text is required.', 'invalid_request');
+        if (text.length > MAX_SPEECH_TEXT) {
+          throw new HttpError(413, `The text is longer than ${MAX_SPEECH_TEXT} characters.`, 'text_too_long');
+        }
+        const short = (value: unknown): string | undefined => {
+          const text = typeof value === 'string' ? value.trim() : '';
+          return text ? text.slice(0, MAX_VOICE) : undefined;
+        };
+        const agent = short(body.agent);
+        const model = short(body.model);
+        const voice = short(body.voice);
+        const style = speechStyleOf(body.style);
+        // The client going away cancels its vendor call once no other request waits for it.
+        const controller = new AbortController();
+        const gone = () => {
+          if (!response.writableEnded) controller.abort();
+        };
+        response.on('close', gone);
+        try {
+          const result = await deps.speech.speak({
+            text,
+            ...(agent ? { agent } : {}),
+            ...(model ? { model } : {}),
+            ...(voice ? { voice } : {}),
+            ...(style ? { style } : {}),
+            signal: controller.signal,
+          });
+          if (response.writableEnded || response.destroyed) return true;
+          response.writeHead(200, {
+            'content-type': result.mediaType || 'audio/mpeg',
+            'content-length': result.audio.byteLength,
+            'cache-control': 'no-store',
+            'x-mimi-speech-model': result.model,
+          });
+          response.end(Buffer.from(result.audio));
+        } catch (error) {
+          // A client that left gets no answer; its call was already aborted.
+          if (controller.signal.aborted || response.destroyed) return true;
+          throw speechError(error);
+        } finally {
+          response.off('close', gone);
+        }
+      } else if (rest.length === 1 && rest[0] === 'voices' && request.method === 'GET') {
+        const model = url.searchParams.get('model')?.trim() || undefined;
+        const agent = url.searchParams.get('agent')?.trim() || undefined;
+        try {
+          sendJson(response, 200, await deps.speech.voices({ ...(model ? { model } : {}), ...(agent ? { agent } : {}) }));
+        } catch (error) {
+          throw speechError(error);
+        }
+      } else {
+        throw new HttpError(404, 'Not found.');
+      }
+    } else if (resource === 'export' && request.method === 'GET' && deps.chatCsv) {
       const all = rest.length === 1 && rest[0] === 'chats.csv';
       const one = rest.length === 2 && rest[0] === 'chat' && /^\d+\.csv$/.test(rest[1] ?? '');
       if (!all && !one) throw new HttpError(404, 'Not found.');
@@ -659,8 +795,13 @@ export async function handleHttpApi(
     }
   } catch (error) {
     const status = error instanceof HttpError ? error.status : 400;
-    if (!response.headersSent) sendJson(response, status, { error: (error as Error).message });
-    else response.destroy();
+    if (!response.headersSent) {
+      sendJson(
+        response,
+        status,
+        error instanceof HttpError && error.code ? { error: error.message, code: error.code } : { error: (error as Error).message },
+      );
+    } else response.destroy();
   }
   return true;
 }

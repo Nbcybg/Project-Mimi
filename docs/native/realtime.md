@@ -7,7 +7,7 @@
 ## 1. ภาพรวม
 
 - **ทุกอย่างที่ไม่ใช่ไฟล์วิ่งบน WebSocket เส้นเดียว**: แชต, รายการแชต, ตั้งค่า, agent, workflow, การแจ้งเตือนสด ฯลฯ
-  HTTP มีไว้สำหรับ bytes (อัปโหลด/ดาวน์โหลดไฟล์, รูป, เพลง) ดู `api-contract.md`
+  HTTP มีไว้สำหรับ bytes (อัปโหลด/ดาวน์โหลดไฟล์, รูป, เพลง, เสียงพูดจาก `/api/speech`) ดู `api-contract.md`
 - URL: `wss://<host>/ws` (หรือ `ws://` สำหรับ http) — core `server.ts:2300-2313`, gateway `gateway.ts:394-407`
 - ทุก frame เป็น **JSON object หนึ่งตัวต่อหนึ่ง text frame** (`protocol.ts:10-13`) ไม่มี binary frame จาก client
 - ขนาด frame สูงสุด **4 MB** ทั้งสองทาง (`maxPayload`, `server.ts:2303`, `gateway.ts:50`) เกินแล้ว socket ถูกปิด (close `1009`)

@@ -41,6 +41,8 @@ const FrontmatterSchema = z.strictObject({
   web_model: modelRefString.optional(),
   image_model: modelRefString.optional(),
   speech_model: modelRefString.optional(),
+  /** The speech engine's voice id; kept with the models but not a model itself. */
+  speech_voice: z.string().max(200).optional(),
   video_model: modelRefString.optional(),
   tools: z.array(z.string()).default([]),
   /** Load tools on demand with tool_search instead of sending every schema up front. */
@@ -322,7 +324,8 @@ export function serializeAgent(agent: AgentDefinition): string {
   if (agent.description) frontmatter.description = agent.description;
   if (agent.intro) frontmatter.intro = agent.intro;
   // One model per capability; a capability left out falls back to the global default.
-  for (const key of ['model', 'small_model', 'vision_model', 'transcript_model', 'web_model', 'image_model', 'speech_model', 'video_model'] as const) {
+  // The voice is not a model, but it is saved and read beside the speech model.
+  for (const key of ['model', 'small_model', 'vision_model', 'transcript_model', 'web_model', 'image_model', 'speech_model', 'video_model', 'speech_voice'] as const) {
     if (agent.models[key]) frontmatter[key] = agent.models[key];
   }
   frontmatter.tools = agent.tools;

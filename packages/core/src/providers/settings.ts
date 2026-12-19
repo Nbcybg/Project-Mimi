@@ -97,6 +97,8 @@ export const SettingsSchema = z.strictObject({
   image_model: modelRefString.optional(),
   /** Text-to-speech (text_to_speech); no fallback. */
   speech_model: modelRefString.optional(),
+  /** The speech engine's voice id, used with speech_model (not a model of its own). */
+  speech_voice: z.string().max(200).optional(),
   /** Makes videos (generate_video); no fallback. */
   video_model: modelRefString.optional(),
   /** The agent that answers the user unless a client picks another, and that speaks reminders. */

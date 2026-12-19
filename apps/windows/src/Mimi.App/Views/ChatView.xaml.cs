@@ -72,6 +72,11 @@ public sealed partial class ChatView : UserControl
     private readonly ScrollFollow follow = new();
     /// <summary>A scroll to the end is already on its way: one per update is enough.</summary>
     private bool scrollQueued;
+    /// <summary>An answer is being read aloud right now (the app posts the speaker's state here).</summary>
+    private bool reading;
+
+    /// <summary>The person asked to stop reading aloud (the menu, the button, or turning auto-read off).</summary>
+    public event Action? StopReading;
 
     private readonly Controls.ModelList modelList;
 
@@ -225,6 +230,15 @@ public sealed partial class ChatView : UserControl
     private void OnLiveStop(object sender, RoutedEventArgs e) => ViewModel.Stop();
 
     public void FocusComposer() => Composer.Focus(FocusState.Programmatic);
+
+    /// <summary>Something is being read aloud: the stop button shows, and the message menu offers to stop it.</summary>
+    public void SetReading(bool value)
+    {
+        reading = value;
+        StopReadingButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnStopReading(object sender, RoutedEventArgs e) => StopReading?.Invoke();
 
     private void OnQueueToggle(object sender, RoutedEventArgs e)
     {
@@ -504,7 +518,12 @@ public sealed partial class ChatView : UserControl
     private void FillChat(IList<MenuFlyoutItemBase> items)
     {
         var speak = new ToggleMenuFlyoutItem { Text = Loc.T("chat.read_new_answers_aloud"), IsChecked = ViewModel.AutoSpeak };
-        speak.Click += (_, _) => ViewModel.AutoSpeak = speak.IsChecked;
+        speak.Click += (_, _) =>
+        {
+            ViewModel.AutoSpeak = speak.IsChecked;
+            // Turning it off also ends what is being read now.
+            if (!speak.IsChecked) StopReading?.Invoke();
+        };
         items.Add(speak);
         items.Add(Item(Loc.T(ViewModel.Chat?.Kind == "group" ? "chat.rename_and_members" : "chat.rename_chat"), () => _ = EditChat()));
         items.Add(Item(Loc.T("chat.download_this_chat_csv"), () => _ = App.Instance?.Download($"/api/export/chat/{ViewModel.ChatId}.csv", $"mimi-chat-{ViewModel.ChatId}.csv")));
@@ -711,7 +730,9 @@ public sealed partial class ChatView : UserControl
         if (forward.Items.Count == 0) forward.Items.Add(new MenuFlyoutItem { Text = Loc.T("chat.no_other_chat_to_forward_to"), IsEnabled = false });
         menu.Items.Add(forward);
         if (message.HasText) menu.Items.Add(Item(Loc.T("chat.copy_text"), () => Copy(ViewModel.TextOf(message.Id)), "\uE8C8"));
-        if (!message.IsUser && message.HasText) menu.Items.Add(Item(Loc.T("chat.read_aloud"), () => ViewModel.Speak(message.Id), "\uE767"));
+        if (!message.IsUser && message.HasText) menu.Items.Add(reading
+            ? Item(Loc.T("chat.stop_reading"), () => StopReading?.Invoke(), "\uE71A")
+            : Item(Loc.T("chat.read_aloud"), () => ViewModel.Speak(message.Id), "\uE767"));
         if (message.CanRegenerate) menu.Items.Add(Item(Loc.T("chat.answer_again"), () => _ = AskAnswerAgain(), Controls.Ui.GlyphRefresh));
         menu.Items.Add(Item(Loc.T(message.Pinned ? "chat.unpin" : "chat.pin"), () => ViewModel.TogglePin(message.Id), message.Pinned ? "\uE77A" : "\uE718"));
         menu.Items.Add(Item(Loc.T("chat.fork_from_here"), () => ViewModel.ForkSession(message.Id), "\uE8EE"));

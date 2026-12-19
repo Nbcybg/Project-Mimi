@@ -370,6 +370,8 @@
 
         <!-- The web's composer (.composer .box): text on top, attach / mic / emoji / send under it. -->
         <StackPanel x:Name="ComposerArea" Padding="10,4,10,8" Spacing="3">
+            <Button x:Name="StopReadingButton" AutomationProperties.AutomationId="StopReading" tr:Tr.Content="chat.stop_reading" tr:Tr.Name="chat.stop_reading"
+                    HorizontalAlignment="Left" FontSize="12" Padding="10,3" CornerRadius="16" Visibility="Collapsed" Click="OnStopReading" />
             <Border x:Name="ComposerBox" Background="{StaticResource MimiPanelBrush}" BorderBrush="{StaticResource MimiLineBrush}" BorderThickness="1" CornerRadius="28" Padding="8,7">
                 <!-- The web's mobile order: mic, attach, text, emoji, send; no send while there is nothing to send. -->
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="2">

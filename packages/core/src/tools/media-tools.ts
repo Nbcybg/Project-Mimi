@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AttachmentView } from '@mimi/shared';
-import { experimental_generateVideo, generateImage, generateSpeech, type ImageModel, type SpeechModel } from 'ai';
+import { experimental_generateVideo, generateImage, type ImageModel } from 'ai';
 import { z } from 'zod';
 import type { Attachment, AttachmentStore } from '../chat/attachments.ts';
 import { MAX_ATTACHMENT_BYTES } from '../chat/attachments.ts';
 import type { ModelInfo, ModelRef } from '../providers/registry.ts';
 import type { MediaKind, ModelSelection, ModelService, VideoModel } from '../providers/routing.ts';
+import { speak, type SpeakDeps } from '../speech/speak.ts';
 import type { UsageLogger } from '../usage/logger.ts';
 import { allowedPath, kindOfFile } from '../workflows/file-nodes.ts';
 import { safeFetch } from '../workflows/net-guard.ts';
@@ -27,6 +28,8 @@ export interface MediaToolDeps {
   /** A message when today's spending limit is reached. */
   budgetCheck?: () => string | null;
   fetchFn?: typeof fetch;
+  /** The shared speech pipeline (voice choice, cache, budget, usage); without it text_to_speech is not offered. */
+  speech?: SpeakDeps;
 }
 
 const MAX_REDIRECTS = 3;
@@ -231,21 +234,21 @@ export function createMediaTools(deps: MediaToolDeps): ToolDefinition<any>[] {
     }),
     summarize: (input) => `Speak: ${input.text.slice(0, 100)}`,
     async execute(input, context) {
-      const { model, ref } = await modelFor<SpeechModel>('speech', context);
-      const startedAt = Date.now();
-      const result = await generateSpeech({
-        model,
+      // The same pipeline as POST /api/speech: budget, voice choice, cache and usage.
+      if (!deps.speech) throw new Error('Making media is not available here.');
+      const result = await speak(deps.speech, {
         text: input.text,
+        agent: context.agent,
         ...(input.voice ? { voice: input.voice } : {}),
         ...(input.instructions ? { instructions: input.instructions } : {}),
-        abortSignal: context.signal,
+        traceId: context.traceId,
+        ...(context.signal ? { signal: context.signal } : {}),
       });
-      logMedia('speech', ref, context, startedAt);
-      const mime = result.audio.mediaType || 'audio/wav';
+      const mime = result.mediaType || 'audio/mpeg';
       return deliver(context, {
         name: mediaFileName(input.text, mime, 'speech'),
         mime,
-        data: Buffer.from(result.audio.uint8Array),
+        data: Buffer.from(result.audio),
         text: input.text,
       });
     },

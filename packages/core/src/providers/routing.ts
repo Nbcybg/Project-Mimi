@@ -20,6 +20,8 @@ export interface ModelSelection {
   web_model?: string;
   image_model?: string;
   speech_model?: string;
+  /** The speech engine's voice id for `speech_model`; a voice belongs to one engine, so it is not a model. */
+  speech_voice?: string;
   video_model?: string;
 }
 

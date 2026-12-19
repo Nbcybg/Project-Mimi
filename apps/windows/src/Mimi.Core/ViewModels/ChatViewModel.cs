@@ -972,7 +972,7 @@ public sealed partial class ChatViewModel : ObservableObject
         // The finished answer is read aloud when the person chose so.
         if (frame is ServerFrame.ChatEvent { Event: AgentEvent.RunFinish { Reason: "stop" } finish } finished && finished.ChatId == ChatId && AutoSpeak && finish.Text.Length > 0)
         {
-            SpeakRequested?.Invoke(Speech.Parse(finish.Text).Text, finish.Speech);
+            SpeakRequested?.Invoke(Speech.Parse(finish.Text).Text, finish.Speech, finished.Agent);
         }
         if (frame is ServerFrame.Busy { Done: true } over && over.ChatId == ChatId) AskContext();
         switch (frame)
@@ -1719,8 +1719,8 @@ public sealed partial class ChatViewModel : ObservableObject
 
     // ---------- reading aloud (feature-inventory #20) ----------
 
-    /// <summary>An answer to read aloud: (text, how it should sound). The app's speaker does it.</summary>
-    public event Action<string, SpeechStyle?>? SpeakRequested;
+    /// <summary>An answer to read aloud: (text, how it should sound, the agent that said it). The app's speaker does it.</summary>
+    public event Action<string, SpeechStyle?, string>? SpeakRequested;
 
     /// <summary>Read every new answer aloud (the web's 🔊 auto, <c>mimi.autoSpeak</c> shared by the devices).</summary>
     public bool AutoSpeak
@@ -1735,7 +1735,7 @@ public sealed partial class ChatViewModel : ObservableObject
 
     public void Speak(long id)
     {
-        if (Message(id) is { } message) SpeakRequested?.Invoke(TextOf(id), message.Speech ?? Speech.Parse(message.Text).Speech);
+        if (Message(id) is { } message) SpeakRequested?.Invoke(TextOf(id), message.Speech ?? Speech.Parse(message.Text).Speech, message.Agent);
     }
 
     /// <summary>The line under the message box: what the keys do with the switch as it is.</summary>

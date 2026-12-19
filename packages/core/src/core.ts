@@ -84,8 +84,11 @@ import { AgentWorkspaces, ConfinedExecutor } from './workspaces/agent-workspaces
 import { createShareTools, FileTransferStore, SHARE_TOOL_NAMES } from './workspaces/file-transfers.ts';
 import { ProviderPriceCache } from './providers/price-cache.ts';
 import { type ModelInfo, parseModelRef, ProviderRegistry, providerOptionsFor, userPricesFromUi } from './providers/registry.ts';
-import { ModelRouter, type ModelService } from './providers/routing.ts';
+import { ModelRouter, type ModelSelection, type ModelService } from './providers/routing.ts';
 import { loadSettings, type Settings } from './providers/settings.ts';
+import type { SpeechVoice } from './providers/speech/voices.ts';
+import { listSpeechVoices, speak, type SpeakDeps, type SpeakRequest, type SpeakResult } from './speech/speak.ts';
+import { SpeechCache } from './speech/speech-cache.ts';
 import { Scheduler } from './scheduler/scheduler.ts';
 import { TriggerFiles } from './scheduler/trigger-files.ts';
 import { type Trigger, TriggerStore } from './scheduler/triggers.ts';
@@ -219,6 +222,11 @@ export interface Core {
   /** Name of the agent used when none is given; null while no agent exists. */
   defaultAgentName(): string | null;
   models: ModelService;
+  /** The shared speech pipeline: the text_to_speech tool and POST /api/speech both use it. */
+  speech: {
+    speak(request: SpeakRequest): Promise<SpeakResult>;
+    voices(request: { agent?: string; model?: string }): Promise<{ model: string; voices: SpeechVoice[] }>;
+  };
   memory: MemoryStore;
   chats: ChatStore;
   /** The coding sessions of the Workspace window (not chats). */
@@ -449,23 +457,22 @@ export async function createCore(
     providerPricing: () => providerPricing.all(),
   });
   // Defaults chosen in the app sit on top of the settings file.
+  const modelDefaults = (): ModelSelection & { model: string } => ({
+    model: settings.model,
+    small_model: settings.small_model,
+    vision_model: settings.vision_model,
+    transcript_model: settings.transcript_model,
+    web_model: settings.web_model,
+    image_model: settings.image_model,
+    speech_model: settings.speech_model,
+    // A voice id, not a model: it rides beside the speech model everywhere the choice is sent.
+    speech_voice: settings.speech_voice,
+    video_model: settings.video_model,
+    ...options.app?.defaults,
+  });
   const models =
     options.models ??
-    new ModelRouter(
-      () => ({
-        model: settings.model,
-        small_model: settings.small_model,
-        vision_model: settings.vision_model,
-        transcript_model: settings.transcript_model,
-        web_model: settings.web_model,
-        image_model: settings.image_model,
-        speech_model: settings.speech_model,
-        video_model: settings.video_model,
-        ...options.app?.defaults,
-      }),
-      registry,
-      () => options.app?.presets ?? {},
-    );
+    new ModelRouter(modelDefaults, registry, () => options.app?.presets ?? {});
   models.failover?.configure(options.app?.fallback.models ?? [], (options.app?.fallback.cooldownSeconds ?? 60) * 1000);
 
   const db = openDb(config.dbPath);
@@ -674,6 +681,27 @@ export async function createCore(
     return `Today's spending limit is reached (${spent.toFixed(2)} of ${limit.toFixed(2)}).${incompleteNote} Raise it in Settings, or wait until tomorrow.`;
   };
 
+  // Made speech audio, under the machine-local data folder: a repeated request is free
+  // for a day and never logged as usage.
+  const speechCache = new SpeechCache(path.join(config.dataDir, 'speech-cache'));
+  const speakDeps: SpeakDeps = {
+    models,
+    modelsOf: (agent) => agents.get(agent).models,
+    usage,
+    budgetCheck: () => budgetCheck(),
+    appSelection: modelDefaults,
+    defaultAgent: defaultAgentName,
+    cache: speechCache,
+  };
+  const speech = {
+    speak: (request: SpeakRequest) => speak(speakDeps, request),
+    voices: (request: { agent?: string; model?: string }) =>
+      listSpeechVoices(
+        { models, registry, modelsOf: (agent) => agents.get(agent).models, defaultAgent: defaultAgentName },
+        request,
+      ),
+  };
+
   const knowledge = new KnowledgeStore(db, async (model, texts, signal) => {
     const overBudget = budgetCheck();
     if (overBudget) throw new Error(overBudget);
@@ -767,6 +795,7 @@ export async function createCore(
       usage,
       modelsOf: (agent) => agents.get(agent).models,
       budgetCheck: () => budgetCheck(),
+      speech: speakDeps,
     },
     // The web digest model (WP5 5c) shares the media wiring, plus the trace budget: every
     // web-model call charges the trace it ran in, like a chat round (E-BUDGET counts both).
@@ -2455,6 +2484,7 @@ export async function createCore(
     agents,
     defaultAgentName,
     models,
+    speech,
     memory,
     chats,
     codeSessions,

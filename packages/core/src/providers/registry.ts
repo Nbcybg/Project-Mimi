@@ -3,6 +3,7 @@ import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createAzure } from '@ai-sdk/azure';
 import { createDeepSeek } from '@ai-sdk/deepseek';
+import { createElevenLabs } from '@ai-sdk/elevenlabs';
 import { createGateway } from '@ai-sdk/gateway';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
@@ -19,6 +20,9 @@ import { isClaudeSubscription } from './claude-subscription.ts';
 import type { ModelCatalog } from './catalog.ts';
 import { isAcpRuntime } from './runtimes/adapters.ts';
 import type { ModelDef, ProviderDef, Settings } from './settings.ts';
+import { createSeedTts } from './speech/seed-tts-3.ts';
+import { SPEECH_PROVIDERS, withSpeechProvider } from './speech/providers.ts';
+import { createTypecast } from './speech/typecast.ts';
 
 type SharedProviderOptions = NonNullable<SystemModelMessage['providerOptions']>;
 
@@ -221,6 +225,9 @@ export const BUNDLED: Record<string, ProviderFactory> = {
   '@ai-sdk/amazon-bedrock': createAmazonBedrock as unknown as ProviderFactory,
   '@ai-sdk/gateway': createGateway as unknown as ProviderFactory,
   '@ai-sdk/togetherai': createTogetherAI as unknown as ProviderFactory,
+  '@ai-sdk/elevenlabs': createElevenLabs as unknown as ProviderFactory,
+  'mimi:typecast': createTypecast as unknown as ProviderFactory,
+  'mimi:seed-tts-3': createSeedTts as unknown as ProviderFactory,
 };
 
 /**
@@ -370,7 +377,9 @@ export class ProviderRegistry {
     // its name, URL, options and listed models.
     const canonical = layers.findLast((layer) => layer.canonical !== undefined)?.canonical;
     const catalogId = canonical && canonical !== id ? canonical : id;
-    const base = this.catalog.provider(catalogId);
+    // Speech cards have built-in metadata, merged under the catalog so it and the user's
+    // own settings still win.
+    const base = withSpeechProvider(catalogId, this.catalog.provider(catalogId));
     if (!base && layers.length === 0) {
       throw new Error(
         `Unknown provider "${id}". Connect it in the app's settings (id, URL, API key), or define it under "provider" in the settings file.`,
@@ -731,7 +740,12 @@ export class ProviderRegistry {
   available(): Array<{ id: string; name: string; models: ModelInfo[] }> {
     const extra = this.sources.extra?.() ?? {};
     const listed = this.sources.listed?.() ?? {};
-    const ids = new Set([...this.catalog.providerIds(), ...Object.keys(this.overrides), ...Object.keys(extra)]);
+    const ids = new Set([
+      ...this.catalog.providerIds(),
+      ...Object.keys(SPEECH_PROVIDERS),
+      ...Object.keys(this.overrides),
+      ...Object.keys(extra),
+    ]);
     const result: Array<{ id: string; name: string; models: ModelInfo[] }> = [];
     for (const id of ids) {
       let provider: ResolvedProvider;

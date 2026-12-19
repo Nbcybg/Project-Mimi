@@ -346,7 +346,7 @@ public class ManageTests
         var (session, socket) = await Connect();
         var chat = new ChatViewModel(session);
         var spoken = new List<string>();
-        chat.SpeakRequested += (text, _) => spoken.Add(text);
+        chat.SpeakRequested += (text, _, _) => spoken.Add(text);
         chat.Open(1);
         socket.Push("""{"type":"chat-history","chat":{"id":1,"kind":"group","agents":["mimi","bob"]},"session":{"id":5,"chatId":1},"sessions":[],"messages":[],"hasMore":false}""");
         await Until(() => chat.Timeline.Loaded);

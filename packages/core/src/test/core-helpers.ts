@@ -87,6 +87,8 @@ export interface TestCoreOptions {
   imageInput?: boolean;
   /** The catalog's input modalities for the chat models. */
   inputs?: string[];
+  /** The provider package the fake models report (speech cards read it, e.g. 'mimi:seed-tts-3'). */
+  npm?: string;
   media?: FakeModelsOptions['media'];
   /** Connectors (and their triggers) call this instead of the net-guard transport. */
   fetchFn?: typeof fetch;
@@ -126,6 +128,7 @@ export function testCoreParts(options: TestCoreOptions = {}) {
       byModel: options.models,
       imageInput: options.imageInput,
       inputs: options.inputs,
+      ...(options.npm ? { npm: options.npm } : {}),
       media: options.media,
     }),
   };

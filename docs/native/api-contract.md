@@ -106,6 +106,46 @@ X-Mimi-Caption: <คำอธิบาย url-encoded>        (ไม่บั�
 `/api/agent-image/mimi/avatar?v=<agent.avatar>` (`app.js` ใช้รูปแบบนี้, `feature-stage.js:331`)
 ยกเว้น `GET /api/widget` ที่ให้ path พร้อม `?v=` มาแล้ว
 
+### A.5.1 เสียงพูด (speech)
+
+สร้างเสียงพูดจากข้อความ และดูรายชื่อเสียงของแต่ละ engine (เอาไว้ทำหน้าตั้งค่าเสียง)
+ทั้งคู่ต้องมี token เหมือน `/api/*` ทุกตัว · engine ที่รองรับและวิธีเลือกเสียง: `speech-engines.md`
+
+```http
+POST /api/speech
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"text":"สวัสดีค่ะ","agent":"mimi","voice":"<voice id>",
+ "style":{"emotion":"ดีใจ","tone":"นุ่มนวล","voice":"soft","speed":1.1}}
+```
+
+- `text` บังคับ ยาว 1–5000 ตัวอักษร · `agent` ไม่ส่ง = agent หลักของแอป · `model` (`provider/model`) ส่งได้เฉพาะตอนลองเสียงในหน้าตั้งค่า
+  ต้องเป็น speech model ของ provider ที่เชื่อมต่อแล้ว · `voice` ทับเสียงที่บันทึกไว้ · `style` ไม่บังคับ:
+  `emotion`/`tone` กลายเป็นคำสั่งให้ engine, `speed` คือความเร็ว, `voice` เป็น **คำบรรยาย** (เช่น `"soft"`) ที่รวมเข้าไปในคำสั่ง
+  ไม่ใช่ id ของเสียง
+- ลำดับการเลือกเสียง: `voice` ที่ส่งมา → เสียงของ agent (`models.speech_voice` ใน `agent.md`) → เสียงของแอป
+  (`defaults.speech_voice`) **เฉพาะเมื่อ agent ใช้ speech model เดียวกับแอป** (เสียงหนึ่งเป็นของ engine เดียว) → เสียงเริ่มต้นของ engine
+- ตอบ `200` เป็น bytes ของเสียง, `content-type` ตามที่ engine ทำ (`audio/mpeg` เป็นหลัก) และ header
+  `x-mimi-speech-model: provider/model` (โมเดลที่พูดจริง)
+- ข้อความเดิมที่ขอซ้ำภายใน 24 ชั่วโมงตอบจาก cache บนดิสก์ของ core (`speech-cache/`) ไม่เรียก vendor และไม่นับเป็นการใช้โมเดล
+  (เก็บเฉพาะเสียง ไม่เก็บข้อความ)
+- error เป็น JSON `{"error":"…","code":"…"}`:
+
+| status | code | เมื่อไร |
+|---|---|---|
+| `401` | – | ไม่มี token / token ผิด |
+| `400` | `invalid_request` | `text` ว่าง, `model` ไม่ใช่ speech model ของ provider ที่เชื่อมต่อ, agent ไม่มีจริง |
+| `409` | `no_speech_model` | ยังไม่ได้เลือก speech model (ของ agent หรือค่าเริ่มต้นของแอป) |
+| `409` | `over_budget` | ถึงงบรายวันแล้ว — ข้อความเดียวกับที่เครื่องมือ `text_to_speech` ตอบ |
+| `413` | `text_too_long` | `text` เกิน 5000 ตัวอักษร (หรือ body เกิน 64 KB) |
+| `429` | `busy` | มีการเรียก vendor 4 ทางพร้อมกันอยู่ และรอ 10 วินาทีแล้วยังไม่ว่าง |
+| `502` | `speech_failed` | vendor ปฏิเสธหรือล้มเหลว — ข้อความมี status และข้อความของ vendor ไม่มี header หรือ API key |
+
+`GET /api/speech/voices?model=<provider/model>` (ไม่ส่ง `model` = speech model เริ่มต้น; `agent=<ชื่อ>` เลือกเสียงตาม agent) →
+`{"model":"typecast/ssfm-v31","voices":[{"id":"…","name":"…","languages":["th"],"gender":"female","description":"…","previewUrl":"…"}]}`
+เสียงภาษาไทยมาก่อนเสมอ (`languages` เป็น ISO 639-1, ไม่มีเมื่อ vendor ไม่ได้บอก) · `409 no_speech_model` เมื่อยังไม่มีโมเดลให้ถาม
+
 ### A.6 Widget และแจ้งเตือนแบบ poll (ออกแบบมาเพื่อ Android)
 
 **`GET /api/widget[?since=<ISO>]`** — แชตล่าสุด 6 แชตที่มีข้อความ (`server.ts:2151-2189`) จริง:

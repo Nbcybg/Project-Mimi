@@ -22,6 +22,7 @@ test('curated: the card list is the three categories in display order, with logo
     'nvidia', 'minimax', 'moonshotai', 'alibaba', 'cohere', 'cerebras', 'chutes', 'digitalocean',
     'fireworks-ai', 'groq', 'huggingface', 'mistral', 'ollama-cloud', 'openrouter', 'orcarouter',
     'siliconflow', 'vultr', 'venice', 'vercel', 'opencode', 'xiaomi', 'togetherai',
+    'elevenlabs', 'typecast', 'byteplus-speech',
   ]);
   assert.deepEqual(byCategory('plan'), ['claude-agent', 'chatgpt', 'github-copilot', 'opencode-go', 'google-ultra']);
   assert.deepEqual(byCategory('local'), ['ollama', 'lmstudio', 'vllm']);
@@ -29,7 +30,7 @@ test('curated: the card list is the three categories in display order, with logo
   // No devicons slug exists for these four: the UI falls back to a monogram.
   assert.deepEqual(
     CURATED_PROVIDERS.filter((entry) => entry.logoSlug === null).map((entry) => entry.id),
-    ['chutes', 'orcarouter', 'siliconflow', 'xiaomi'],
+    ['chutes', 'orcarouter', 'siliconflow', 'xiaomi', 'elevenlabs', 'typecast', 'byteplus-speech'],
   );
   const special = (id: string) => CURATED_PROVIDERS.find((entry) => entry.id === id)?.special;
   assert.equal(special('azure'), 'azure-resource-name');
@@ -279,6 +280,9 @@ test('curated: every API-key card resolves to an SDK that ships (bundled factory
     opencode: '@ai-sdk/openai-compatible',
     xiaomi: '@ai-sdk/openai-compatible',
     togetherai: '@ai-sdk/togetherai',
+    elevenlabs: '@ai-sdk/elevenlabs',
+    typecast: 'mimi:typecast',
+    'byteplus-speech': 'mimi:seed-tts-3',
   };
   const raw: Record<string, unknown> = {};
   for (const entry of CURATED_PROVIDERS.filter((candidate) => candidate.category === 'apikey')) {

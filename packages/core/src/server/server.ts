@@ -75,6 +75,8 @@ import { COPILOT_PLAN_API, COPILOT_PLAN_ID, COPILOT_PLAN_NPM } from '../provider
 import { buildCuratedView, curatedForProvider } from '../providers/curated.ts';
 import { type DiscoveredModel, DiscoveryError, discoverModels } from '../providers/discovery.ts';
 import { adapterByProvider } from '../providers/runtimes/adapters.ts';
+import { checkSpeechKey, isSpeechModelInfo, speechKindOf } from '../providers/speech/providers.ts';
+import { SpeechRequestError, SpeechSlots } from '../speech/speak.ts';
 import { queuedView, TurnQueueStore } from '../chat/turn-queue.ts';
 import type { ProviderDef } from '../providers/settings.ts';
 import {
@@ -322,6 +324,7 @@ export async function startServer(
     web_model: appSettings.defaults.web_model ?? core.settings.web_model,
     image_model: appSettings.defaults.image_model ?? core.settings.image_model,
     speech_model: appSettings.defaults.speech_model ?? core.settings.speech_model,
+    speech_voice: appSettings.defaults.speech_voice ?? core.settings.speech_voice,
     video_model: appSettings.defaults.video_model ?? core.settings.video_model,
   });
   /** A model string is `provider/model` or the name of a preset from the model pool. */
@@ -545,6 +548,9 @@ export async function startServer(
       const value = view.models?.[key]?.trim();
       if (value) models[key] = value;
     }
+    // The voice rides with the models but is not one: no capability check, no preset.
+    const speechVoice = view.models?.speech_voice?.trim().slice(0, 200);
+    if (speechVoice) models.speech_voice = speechVoice;
     checkModels(models);
     const tools = withoutRetiredTools((view.tools ?? []).map(String));
     core.tools.select(tools); // unknown tools, or untrusted-content + shell together
@@ -1102,6 +1108,7 @@ export async function startServer(
     if (baseURL && !/^https?:\/\//i.test(baseURL)) throw new Error('The base URL must start with http:// or https://');
 
     const npm = known?.npm ?? CUSTOM_PROVIDER_NPM;
+    const speechKind = speechKindOf(npm);
     const existingKey = (() => {
       try {
         return core.registry.credentialFor(id);
@@ -1124,6 +1131,12 @@ export async function startServer(
       // and the AWS credential chain is only exercised by a real call.
       discovered = catalogModels();
       if (discovered.length === 0) throw new Error('The provider catalog has no Amazon Bedrock models. List the model ids by hand.');
+    } else if (speechKind) {
+      // Speech engines have no OpenAI-style /models: the built-in model list is the offer,
+      // and the key is checked through the voices endpoint where the vendor has one.
+      discovered = catalogModels();
+      if (discovered.length === 0) throw new Error(`No models are known for ${known?.name ?? id}. List the model ids by hand.`);
+      await checkSpeechKey({ provider: speechKind, model: discovered[0]!.id, apiKey, baseURL });
     } else {
       try {
         discovered = await discoverModels({ npm, baseURL, apiKey, headers: core.registry.discoveryHeaders(id, baseURL) });
@@ -3382,6 +3395,8 @@ export async function startServer(
     }
     return clientAddress(request, config.clientIpHeader);
   };
+  /** At most four speech vendor calls at once; the rest wait up to 10 s for a place, then are told "busy". */
+  const speechSlots = new SpeechSlots(4, 10_000);
   const httpApi = {
     attachments: core.attachments,
     images,
@@ -3390,6 +3405,26 @@ export async function startServer(
     backgrounds: core.backgrounds,
     gallery: core.gallery,
     uploads: new UploadSessions({ maxBytes: MAX_ATTACHMENT_BYTES }),
+    speech: {
+      speak: async (request: { text: string; agent?: string; model?: string; voice?: string; style?: SpeechStyle; signal?: AbortSignal }) => {
+        if (request.model) {
+          // Trying a voice in settings: only a connected provider's speech model is worth calling.
+          try {
+            const ref = modelRef(request.model);
+            const info = core.registry.info(ref);
+            // A model with no type metadata (a listed chat model) is not speech just
+            // because nothing says it is: the contract answers 400, not a vendor 502.
+            if (!isSpeechModelInfo(info)) throw new Error(`"${request.model}" is not a speech model.`);
+            if (!usable(ref)) throw new Error(`The provider of "${request.model}" is not connected.`);
+          } catch (error) {
+            throw error instanceof SpeechRequestError ? error : new SpeechRequestError((error as Error).message);
+          }
+        }
+        const result = await core.speech.speak({ ...request, limit: (run) => speechSlots.run(run, request.signal) });
+        return { audio: result.audio, mediaType: result.mediaType, model: result.model };
+      },
+      voices: (request: { agent?: string; model?: string }) => core.speech.voices(request),
+    },
     galleryChanged: (agent: string) => broadcast({ type: 'gallery-changed', agent }),
     backgroundsChanged: () => broadcast(backgroundsMessage()),
     wardrobeChanged: () => broadcast({ type: 'wardrobe', outfits: core.wardrobe.list() }),

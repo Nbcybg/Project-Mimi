@@ -255,6 +255,8 @@ public sealed partial class App : Application
         chatListView.SetupRequested += ShowSetup;
         chatList.OpenRequested += OpenChat;
         chatView = new ChatView(chat, () => window.Handle);
+        // The chat's stop button, its menu and the auto-read switch all stop the same reading.
+        chatView.StopReading += () => speaker?.Stop();
         stageData = new StageData(Session);
         chat.PropertyChanged += (_, e) =>
         {
@@ -263,14 +265,21 @@ public sealed partial class App : Application
                 window.SetTitle(chat.Title);
                 window.RefreshAttention();
             }
+            // A stop also ends an answer being read aloud.
+            if (e.PropertyName == nameof(ChatViewModel.Stopping) && chat.Stopping) speaker?.Stop();
         };
         chat.Sound += Sounds.Play;
-        chat.SpeakRequested += (text, style) =>
+        chat.SpeakRequested += (text, style, agent) =>
         {
             try
             {
-                speaker ??= new Speaker();
-                _ = speaker.Say(text, style);
+                if (speaker is null)
+                {
+                    speaker = new Speaker(Session, message => ui.Post(() => chat.Error = Loc.T("app.could_not_read_aloud", ("message", message))));
+                    // Reading comes and goes off the UI thread: the chat's stop button follows it there.
+                    speaker.ReadingChanged += value => ui.Post(() => chatView.SetReading(value));
+                }
+                speaker.Say(text, style, agent);
             }
             catch (Exception error)
             {
@@ -598,6 +607,8 @@ public sealed partial class App : Application
         signingOut = true;
         try
         {
+            // Nothing is read aloud for an account that is leaving.
+            speaker?.Stop();
             var was = current;
             current = null;
             await pc.Stop();
@@ -1195,6 +1206,8 @@ public sealed partial class App : Application
     internal void OpenChat(long chatId, long? sessionId, long? messageId)
     {
         if (current is null || HoldForUnsaved(() => OpenChat(chatId, sessionId, messageId))) return;
+        // Another chat starts: what was being read in the old one ends.
+        speaker?.Stop();
         window.Show(Page.Chat, Session.Chats.FirstOrDefault(item => item.Id == chatId) is { } found ? Session.ChatTitle(found) : Loc.T("common.chat"));
         chat.Open(chatId, sessionId, messageId);
         ApplyTheme();

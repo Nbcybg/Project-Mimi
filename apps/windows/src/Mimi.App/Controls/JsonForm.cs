@@ -9,7 +9,9 @@ using Mimi.Core.Hub;
 using Mimi.Core;
 using Mimi.App.Views;
 using Mimi.App.Services;
+using Mimi.Core.Chat;
 using Mimi.Core.Desktop;
+using Mimi.Core.Net;
 
 namespace Mimi.App.Controls;
 
@@ -28,6 +30,7 @@ public sealed class JsonForm : StackPanel
 
     private readonly List<(FrameworkElement Element, FieldSpec Field)> conditional = [];
     private readonly List<(StackPanel Box, FieldSpec Field, string[] Shape)> dynamics = [];
+    private readonly List<VoiceSlot> voices = [];
 
     public JsonForm(JsonObject item, IReadOnlyList<FieldSpec>? fields, Lookups lookups)
     {
@@ -36,6 +39,7 @@ public sealed class JsonForm : StackPanel
         Spacing = 10;
         foreach (var field in fields ?? Infer(item)) Children.Add(Build(field));
         Refresh();
+        Unloaded += (_, _) => CloseVoices();
     }
 
     /// <summary>Fields that show only for some values (an IMAP account's server, not a Gmail one's) follow the item.</summary>
@@ -50,6 +54,15 @@ public sealed class JsonForm : StackPanel
             if (now.SequenceEqual(shape)) continue;
             dynamics[i] = (box, field, now);
             Fill(box, field, fields);
+        }
+        // A voice field follows the speech model chosen beside it in the same form.
+        foreach (var slot in voices)
+        {
+            var model = Show(Get(ModelPath(slot.Field.Path))).Trim();
+            if (model == slot.Model) continue;
+            var changed = slot.Model is not null;
+            slot.Model = model;
+            _ = LoadVoices(slot, model, changed);
         }
     }
 
@@ -194,7 +207,7 @@ public sealed class JsonForm : StackPanel
             FieldKind.Multiline => Text(field, multiline: true),
             FieldKind.Number => Number(field),
             FieldKind.Bool => Toggle(field),
-            FieldKind.Choice => field.OptionsFrom is "models" or "models-only" ? ModelChoice(field) : Choice(field),
+            FieldKind.Choice => field.OptionsFrom == "speech-voices" ? SpeechVoiceField(field) : field.OptionsFrom is "models" or "models-only" ? ModelChoice(field) : Choice(field),
             FieldKind.List => List(field),
             FieldKind.Json => Json(field),
             FieldKind.Secret => Secret(field),
@@ -316,6 +329,193 @@ public sealed class JsonForm : StackPanel
             Presets = field.OptionsFrom == "models",
             Capability = field.Path.Split('.').LastOrDefault() is { Length: > 0 } key ? key : null,
         }, field.Label);
+    }
+
+    /// <summary>
+    /// The voice of the speech model chosen in the same form (the sibling <c>speech_model</c> field):
+    /// the model's voices with name, gender and languages, Thai first, the id always typeable, and a
+    /// button that plays one short sentence with the chosen voice.
+    /// </summary>
+    private FrameworkElement SpeechVoiceField(FieldSpec field)
+    {
+        var box = new ComboBox { IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = Loc.T("form.empty") };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, field.Label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(box, "SpeechVoice");
+        var tryButton = new Button { Content = Loc.T("manage.try_this_voice"), Margin = new Thickness(0, 4, 0, 0), CornerRadius = new CornerRadius(18) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(tryButton, "TryVoice");
+        var status = Caption("");
+        var slot = new VoiceSlot(field, box, tryButton, status);
+        voices.Add(slot);
+
+        var current = Show(Get(field.Path));
+        if (current.Length > 0) box.Items.Add(new ComboBoxItem { Content = current, Tag = current });
+        box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => (string)entry.Tag == current);
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedItem is ComboBoxItem chosen) Set(field.Path, ((string)chosen.Tag).Length == 0 ? null : JsonValue.Create((string)chosen.Tag));
+        };
+        // A voice id typed by hand (the engine's list is empty, failed, or has a new voice).
+        box.TextSubmitted += (_, args) =>
+        {
+            var typed = args.Text.Trim();
+            var known = box.Items.OfType<ComboBoxItem>().FirstOrDefault(entry => (string)entry.Content == typed || (string)entry.Tag == typed);
+            if (known is not null) return;
+            Set(field.Path, typed.Length == 0 ? null : JsonValue.Create(typed));
+            var entry = new ComboBoxItem { Content = typed, Tag = typed };
+            box.Items.Add(entry);
+            box.SelectedItem = entry;
+            args.Handled = true;
+        };
+        tryButton.Click += async (_, _) => await TryVoice(slot);
+
+        var panel = new StackPanel { Spacing = 4 };
+        panel.Children.Add(box);
+        panel.Children.Add(tryButton);
+        panel.Children.Add(status);
+        return panel;
+    }
+
+    /// <summary>The model field beside a voice field (<c>defaults.speech_voice</c> → <c>defaults.speech_model</c>).</summary>
+    private static string ModelPath(string path) =>
+        path.EndsWith("speech_voice", StringComparison.Ordinal) ? path[..^"speech_voice".Length] + "speech_model" : path;
+
+    /// <summary>Asks the core for the model's voices and fills the list; no model says to pick one first, a failed list lets the id be typed.</summary>
+    private async Task LoadVoices(VoiceSlot slot, string model, bool modelChanged)
+    {
+        slot.Loading?.Cancel();
+        slot.Loading?.Dispose();
+        slot.Loading = new CancellationTokenSource();
+        slot.Playing?.Cancel();
+        var token = slot.Loading.Token;
+        slot.Try.IsEnabled = false;
+        if (model.Length == 0)
+        {
+            slot.Box.Items.Clear();
+            slot.Box.IsEnabled = false;
+            slot.Status.Text = Loc.T("manage.pick_a_speech_model_first");
+            return;
+        }
+        slot.Box.IsEnabled = true;
+        slot.Status.Text = Loc.T("form.loading_options_you_can_type_a");
+        var list = await lookups.Speech.Voices(model, token);
+        if (token.IsCancellationRequested) return;
+        var current = Show(Get(slot.Field.Path));
+        slot.Box.Items.Clear();
+        foreach (var voice in list)
+        {
+            var parts = new List<string> { voice.Name };
+            if (voice.Gender.Length > 0) parts.Add(voice.Gender);
+            if (voice.Languages.Count > 0) parts.Add(string.Join(", ", voice.Languages));
+            slot.Box.Items.Add(new ComboBoxItem { Content = string.Join(" · ", parts), Tag = voice.Id });
+        }
+        if (list.Count == 0)
+        {
+            if (current.Length > 0)
+            {
+                var entry = new ComboBoxItem { Content = current, Tag = current };
+                slot.Box.Items.Add(entry);
+                slot.Box.SelectedItem = entry;
+            }
+            else slot.Box.Text = "";
+            slot.Status.Text = Loc.T("manage.no_voices_type_the_voice_id");
+        }
+        else if (SpeechVoices.Clear(current, list.Select(voice => voice.Id), modelChanged))
+        {
+            // Another model may name its voices differently: a voice of the old one is not kept.
+            Set(slot.Field.Path, null);
+            slot.Status.Text = Loc.T("manage.the_old_voice_is_not_in_this");
+        }
+        else
+        {
+            if (current.Length > 0)
+            {
+                var entry = slot.Box.Items.OfType<ComboBoxItem>().FirstOrDefault(chosen => (string)chosen.Tag == current);
+                if (entry is null)
+                {
+                    // Kept from before the list was known (typed by hand, or past the end of it): its own entry.
+                    entry = new ComboBoxItem { Content = current, Tag = current };
+                    slot.Box.Items.Add(entry);
+                }
+                slot.Box.SelectedItem = entry;
+            }
+            else slot.Box.Text = "";
+            slot.Status.Text = "";
+        }
+        slot.Try.IsEnabled = true;
+    }
+
+    /// <summary>Plays one short sentence with the chosen model and voice.</summary>
+    private async Task TryVoice(VoiceSlot slot)
+    {
+        var model = Show(Get(ModelPath(slot.Field.Path))).Trim();
+        var voice = Show(Get(slot.Field.Path)).Trim();
+        if (model.Length == 0)
+        {
+            slot.Status.Text = Loc.T("manage.pick_a_speech_model_first");
+            return;
+        }
+        slot.Playing?.Cancel();
+        slot.Playing?.Dispose();
+        slot.Playing = new CancellationTokenSource();
+        var token = slot.Playing.Token;
+        slot.Try.IsEnabled = false;
+        try
+        {
+            // No voice chosen: the engine's default (the field says empty = default).
+            var result = await lookups.Speech.Synthesize(Loc.T("manage.try_voice_sentence"), agent: null, style: null, voice: voice.Length == 0 ? null : voice, model: model, cancel: token);
+            if (token.IsCancellationRequested) return;
+            if (result is SpeechResult.Audio audio)
+            {
+                slot.Playback ??= new SpeechPlayback();
+                using var stream = await SpeechPlayback.StreamOf(audio.Value.Bytes);
+                await slot.Playback.Play(stream, audio.Value.ContentType, token);
+                if (!token.IsCancellationRequested) slot.Status.Text = "";
+            }
+            else
+            {
+                slot.Status.Text = result switch
+                {
+                    SpeechResult.NoModel => Loc.T("manage.pick_a_speech_model_first"),
+                    SpeechResult.Offline => Loc.T("speech.offline"),
+                    SpeechResult.Failed failed => failed.Message,
+                    _ => "",
+                };
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception error)
+        {
+            slot.Status.Text = Loc.T("manage.voice_preview_failed", ("message", error.Message));
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) slot.Try.IsEnabled = true;
+        }
+    }
+
+    private void CloseVoices()
+    {
+        foreach (var slot in voices)
+        {
+            slot.Loading?.Cancel();
+            slot.Playing?.Cancel();
+            slot.Playback?.Dispose();
+            slot.Playback = null;
+        }
+    }
+
+    private sealed class VoiceSlot(FieldSpec field, ComboBox box, Button tryButton, TextBlock status)
+    {
+        public FieldSpec Field { get; } = field;
+        public ComboBox Box { get; } = box;
+        public Button Try { get; } = tryButton;
+        public TextBlock Status { get; } = status;
+        public string? Model { get; set; }
+        public CancellationTokenSource? Loading { get; set; }
+        public CancellationTokenSource? Playing { get; set; }
+        public SpeechPlayback? Playback { get; set; }
     }
 
     private FrameworkElement List(FieldSpec field)

@@ -611,6 +611,11 @@ export interface ModelChoice {
   web_model?: string;
   image_model?: string;
   speech_model?: string;
+  /**
+   * The speech engine's voice id, saved next to `speech_model`. It is not a model:
+   * no capability check, no preset, no model picker reads it.
+   */
+  speech_voice?: string;
   video_model?: string;
 }
 

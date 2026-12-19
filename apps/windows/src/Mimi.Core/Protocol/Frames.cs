@@ -8,6 +8,10 @@ public abstract record AgentEvent
 {
     public sealed record RunStart(string Agent, string Model) : AgentEvent;
     public sealed record TextDelta(string Text) : AgentEvent;
+    /// <summary>The model's thinking, as it comes (only a client that declared `thinking` gets it).</summary>
+    public sealed record ReasoningDelta(string Text) : AgentEvent;
+    /// <summary>The model began writing a tool call: its name only, never its arguments.</summary>
+    public sealed record ToolInputStart(string Id, string Name) : AgentEvent;
     public sealed record ToolCall(string Id, string Name, JsonElement Input, string? Risk) : AgentEvent;
     public sealed record ToolResult(string CallId, bool Ok, string Output) : AgentEvent;
     public sealed record Attachment(AttachmentView File) : AgentEvent;
@@ -158,6 +162,10 @@ public static class FrameParser
                 return new AgentEvent.RunStart(Str(json, "agent") ?? "", Str(json, "model") ?? "");
             case "text-delta":
                 return new AgentEvent.TextDelta(Str(json, "text") ?? "");
+            case "reasoning-delta":
+                return new AgentEvent.ReasoningDelta(Str(json, "text") ?? "");
+            case "tool-input-start":
+                return new AgentEvent.ToolInputStart(Str(json, "id") ?? "", Str(json, "name") ?? "");
             case "tool-call":
             {
                 var call = Get(json, "call");

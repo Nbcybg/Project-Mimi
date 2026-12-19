@@ -18,7 +18,7 @@ public static class ClientHello
     /// tray need <c>chat-event</c>s (permission questions, answers) of chats that are not on screen —
     /// and <c>notify-only</c>, which is for a background service, not the app.
     /// </summary>
-    public static readonly IReadOnlyList<string> Caps = ["chat-delta", "welcome-lite", "upload-resume", "image-width"];
+    public static readonly IReadOnlyList<string> Caps = ["chat-delta", "welcome-lite", "upload-resume", "image-width", "thinking"];
 
     public static string Frame(string token, string appVersion)
     {

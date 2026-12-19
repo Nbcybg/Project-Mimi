@@ -45,6 +45,10 @@ export const CLOSE_CLIENT_TOO_OLD = 4426;
  * - `notify-only`: the connection is a background notification service: it gets a short
  *   `welcome`, `notification`, `error` (not a chat's failed turn), `pong`, answers to what it
  *   asks itself, and close frames; nothing else is pushed to it.
+ * - `thinking`: the connection can show the model at work: it may get `reasoning-delta` (the
+ *   model's thinking text, merged like `text-delta` when it also declared `chat-delta`) and
+ *   `tool-input-start` (a tool call began; only its name, never its arguments) as chat events.
+ *   A client without it gets neither, exactly as before.
  *
  * Not a capability, but API 3 as well: `/ws?deflate=0` withdraws a client's
  * permessage-deflate offer for that connection (for a proxy that breaks compression).
@@ -56,6 +60,7 @@ export const CLIENT_CAPABILITIES = [
   'upload-resume',
   'image-width',
   'notify-only',
+  'thinking',
 ] as const;
 export type ClientCapability = (typeof CLIENT_CAPABILITIES)[number];
 
@@ -239,6 +244,15 @@ export interface LiveTurnView {
   pendingPermissions: PermissionRequest[];
   /** Questions of `ask_user` still waiting; left out when there are none. */
   pendingQuestions?: QuestionRequest[];
+  /**
+   * The model is thinking right now (a reasoning stretch): a client shows a running counter from
+   * `thinkingSince`. False or absent on an older core, and when it is writing an answer instead.
+   */
+  thinking?: boolean;
+  /** When that thinking started (UTC ISO-8601), so a client that joins late shows the same seconds. */
+  thinkingSince?: string;
+  /** The tool whose arguments the model is writing right now; only the name travels, never the arguments. */
+  writingTool?: string;
 }
 
 /** One stretch of a chat; a new one starts by itself after a long silence. */

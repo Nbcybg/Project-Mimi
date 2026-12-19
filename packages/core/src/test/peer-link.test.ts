@@ -112,6 +112,43 @@ test('peer-link: text deltas merge for a chat-delta client and keep their order'
   assert.deepEqual(merged.event, { type: 'text-delta', text: 'สวัสดีค่ะ นายท่าน' });
 });
 
+test('peer-link: thinking and a tool being written reach only a client that declared `thinking`', () => {
+  const chatEvent = (event: Extract<ServerMessage, { type: 'chat-event' }>['event']): Extract<ServerMessage, { type: 'chat-event' }> => ({ type: 'chat-event', chatId: 1, sessionId: 2, agent: 'mimi', event });
+
+  const socket = new FakeSocket();
+  const peer = peerOf(socket, { caps: ['thinking'] });
+  peer.chatEvent(chatEvent({ type: 'reasoning-delta', text: 'คิดอยู่' }));
+  peer.chatEvent(chatEvent({ type: 'tool-input-start', id: 'c1', name: 'write_file' }));
+  assert.deepEqual(
+    socket.sent.map((message) => (message.type === 'chat-event' ? message.event : message.type)),
+    [{ type: 'reasoning-delta', text: 'คิดอยู่' }, { type: 'tool-input-start', id: 'c1', name: 'write_file' }],
+  );
+
+  // Without the capability the client gets exactly what it got before: neither event.
+  const plain = new FakeSocket();
+  const old = peerOf(plain);
+  old.chatEvent(chatEvent({ type: 'reasoning-delta', text: 'คิดอยู่' }));
+  old.chatEvent(chatEvent({ type: 'tool-input-start', id: 'c1', name: 'write_file' }));
+  old.flush();
+  assert.equal(plain.sent.length, 0);
+});
+
+test('peer-link: reasoning deltas merge among themselves, never into the answer text', () => {
+  const socket = new FakeSocket();
+  const peer = peerOf(socket, { caps: ['chat-delta', 'thinking'] });
+  const chatEvent = (event: Extract<ServerMessage, { type: 'chat-event' }>['event']) => peer.chatEvent({ type: 'chat-event', chatId: 1, sessionId: 2, agent: 'mimi', event });
+  chatEvent({ type: 'reasoning-delta', text: 'คิด ' });
+  chatEvent({ type: 'reasoning-delta', text: 'ต่อ' });
+  chatEvent({ type: 'text-delta', text: 'ตอบ' });
+  chatEvent({ type: 'reasoning-delta', text: 'อีก' });
+  peer.flush();
+  assert.deepEqual(
+    socket.sent.map((message) => (message.type === 'chat-event' ? message.event : message.type)),
+    [{ type: 'reasoning-delta', text: 'คิด ต่อ' }, { type: 'text-delta', text: 'ตอบ' }, { type: 'reasoning-delta', text: 'อีก' }],
+    'the order of thinking and answering is kept',
+  );
+});
+
 test('peer-link: a non-delta event flushes the text before it; a plain client gets every delta', () => {
   const socket = new FakeSocket();
   const peer = peerOf(socket, { caps: ['chat-delta'] });

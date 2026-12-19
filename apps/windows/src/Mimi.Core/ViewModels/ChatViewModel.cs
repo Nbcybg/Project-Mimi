@@ -119,16 +119,134 @@ public sealed class LiveText : ObservableObject
     }
 }
 
+/// <summary>
+/// The thinking line of a streaming answer. It changes in place (the seconds tick, the reasoning
+/// grows), so the chat is not rebuilt for it: only the text blocks bound to it change.
+/// </summary>
+public sealed class ThinkingRow : ObservableObject
+{
+    private string label = "";
+    private string text = "";
+    private string preparing = "";
+    private string quiet = "";
+    private bool expanded;
+    private bool running;
+
+    /// <summary>"กำลังคิด… 12 วิ" while thinking, "คิดไป 16 วิ" after; empty = no line.</summary>
+    public string Label
+    {
+        get => label;
+        set
+        {
+            if (SetProperty(ref label, value)) OnPropertyChanged(nameof(HasLabel));
+        }
+    }
+
+    public bool HasLabel => Label.Length > 0;
+
+    /// <summary>The reasoning text, readable when the line is expanded (a core that joined late sends none).</summary>
+    public string Text
+    {
+        get => text;
+        set
+        {
+            if (SetProperty(ref text, value)) OnPropertyChanged(nameof(HasText));
+        }
+    }
+
+    public bool HasText => Text.Length > 0;
+
+    /// <summary>"กำลังเตรียม write_file…" while a tool's arguments are written.</summary>
+    public string Preparing
+    {
+        get => preparing;
+        set
+        {
+            if (SetProperty(ref preparing, value)) OnPropertyChanged(nameof(HasPreparing));
+        }
+    }
+
+    public bool HasPreparing => Preparing.Length > 0;
+
+    /// <summary>The silence watch: "ไม่ได้ยินอะไรเลย 34 วิ" while a busy chat hears nothing.</summary>
+    public string Quiet
+    {
+        get => quiet;
+        set
+        {
+            if (SetProperty(ref quiet, value)) OnPropertyChanged(nameof(HasQuiet));
+        }
+    }
+
+    public bool HasQuiet => Quiet.Length > 0;
+
+    public bool Expanded
+    {
+        get => expanded;
+        set
+        {
+            if (!SetProperty(ref expanded, value)) return;
+            OnPropertyChanged(nameof(ShowsText));
+            OnPropertyChanged(nameof(Chevron));
+        }
+    }
+
+    /// <summary>The reasoning is open: the person clicked the line.</summary>
+    public bool ShowsText => Expanded && HasText;
+
+    public string Chevron => Expanded ? "\uE70E" : "\uE70D";
+
+    /// <summary>Thinking right now (the ring spins).</summary>
+    public bool Running
+    {
+        get => running;
+        set => SetProperty(ref running, value);
+    }
+
+    public void Toggle() => Expanded = !Expanded;
+
+    /// <summary>Folds the bubble's thinking and tool-writing state in (the same words are not raised again).</summary>
+    public void Show(LiveThinking? thinking, string? writingTool, DateTimeOffset at)
+    {
+        if (thinking is { } thought)
+        {
+            var seconds = Math.Max(0, (int)thought.Elapsed(at).TotalSeconds);
+            Label = thought.Running
+                ? Loc.T("chat.thinking_seconds", ("seconds", seconds))
+                : Loc.T("chat.thought_for_seconds", ("seconds", seconds));
+            Text = thought.Text;
+            // The answer began: the line becomes a collapsed header.
+            if (!thought.Running && Running) Expanded = false;
+            Running = thought.Running;
+        }
+        else
+        {
+            Label = "";
+            Text = "";
+            Running = false;
+        }
+        Preparing = writingTool is { Length: > 0 } tool ? Loc.T("chat.preparing_tool", ("tool", tool)) : "";
+    }
+
+    /// <summary>The running counter, updated once a second without touching the rest of the chat.</summary>
+    public void Tick(int seconds)
+    {
+        if (Running) Label = Loc.T("chat.thinking_seconds", ("seconds", seconds));
+    }
+}
+
 public sealed record LiveItem : ChatItem
 {
     private readonly List<object> visual = [];
 
-    public LiveItem(string key, string who, IReadOnlyList<object> parts, string? helper, bool finished, int version) : base(key)
+    public LiveItem(string key, string who, IReadOnlyList<object> parts, string? helper, bool finished, int version, bool thinking = false) : base(key)
     {
         Who = who;
         Helper = helper;
         Finished = finished;
         Version = version;
+        // Working with nothing to show yet: a reasoning stretch, or only the (still empty) thinking line.
+        Thinking = !finished && (thinking || parts.All(part => part is ThinkingRow));
         foreach (var part in parts) visual.Add(part is string text ? new LiveText(text) : part);
     }
 
@@ -141,7 +259,8 @@ public sealed record LiveItem : ChatItem
     public IReadOnlyList<object> Visual => visual;
     /// <summary>The same parts with the words as plain strings (the stage and the tests read them so).</summary>
     public IReadOnlyList<object> Parts => visual.Select(part => part is LiveText text ? (object)text.Text : part).ToList();
-    public bool Thinking => visual.Count == 0 && !Finished;
+    /// <summary>The model is working and nothing is on screen yet (the ring spins).</summary>
+    public bool Thinking { get; }
     public override string ToString() => $"{Who}: {(Thinking ? Loc.T("common.replying") : string.Join(" ", Parts.OfType<string>()))}";
 
     /// <summary>Whether drawing the bubble again is only its words grown: the same parts in the same order, the same tools and files.</summary>
@@ -217,6 +336,10 @@ public sealed partial class ChatViewModel : ObservableObject
     private static readonly TimeSpan StreamEvery = TimeSpan.FromMilliseconds(33);
     /// <summary>Streamed words not drawn yet: the deltas of one UI turn are folded into one update.</summary>
     private readonly StringBuilder pendingText = new();
+    /// <summary>The model's thinking not drawn yet, merged the same way as text (never mixed with it).</summary>
+    private readonly StringBuilder pendingReasoning = new();
+    /// <summary>What the waiting words are: text and thinking are drawn in order, never merged together.</summary>
+    private bool pendingIsReasoning;
     private long pendingChat;
     private long pendingSession;
     private string pendingAgent = "";
@@ -262,6 +385,20 @@ public sealed partial class ChatViewModel : ObservableObject
     private (int Turn, string ClientId)? stopMeant;
     /// <summary>The words the last cancel put back in the box: Esc still stops while they sit there untouched.</summary>
     private string takenBack = "";
+
+    /// <summary>The clock behind the thinking counter (a test replaces it with its fake one).</summary>
+    internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
+
+    /// <summary>The thinking / preparing / silence line of the live bubble; it changes in place.</summary>
+    private readonly ThinkingRow hint = new();
+    /// <summary>Seconds without any frame for the open chat, counted while a turn runs (the silence watch).</summary>
+    private int quietSeconds;
+    /// <summary>After this long with nothing at all, the live bubble says so and offers Stop.</summary>
+    internal const int QuietAfterSeconds = 30;
+    /// <summary>The one-second timer is running (a turn is busy).</summary>
+    private bool ticking;
+    /// <summary>Goes up with every start or stop: an old timer then does nothing.</summary>
+    private int tickId;
 
     private sealed record Unsent(string Draft, IReadOnlyList<AttachmentView> Staged, ReplyTarget? Replying, IReadOnlyList<PendingMessage> Pending);
 
@@ -625,6 +762,7 @@ public sealed partial class ChatViewModel : ObservableObject
         OlderSession = false;
         SideSession = false;
         OlderRoom = false;
+        StopTicker();
         ForgetText();
         Items.Clear();
         UpdateTitle();
@@ -647,6 +785,7 @@ public sealed partial class ChatViewModel : ObservableObject
         Park();
         ChatId = 0;
         timeline = new ChatTimeline(0);
+        StopTicker();
         ForgetText();
         Items.Clear();
         Pins = [];
@@ -776,16 +915,29 @@ public sealed partial class ChatViewModel : ObservableObject
             session.Send(ClientFrames.ChatSend(waits.ChatId, waits.Text, waits.Files.Select(file => file.Id).ToList(), NewClientId(), waits.ReplyTo));
         }
         if (ChatId == 0) return;
+        // Anything of the turn arriving again resets the silence watch (it counts only real quiet).
+        if (frame is ServerFrame.ChatEvent or ServerFrame.ChatMessage or ServerFrame.ChatTurnMessages or ServerFrame.ChatHistory or ServerFrame.Busy)
+        {
+            quietSeconds = 0;
+            hint.Quiet = "";
+        }
         // A streamed token is not drawn on its own: every delta already queued is folded into one update.
         if (frame is ServerFrame.ChatEvent { Event: AgentEvent.TextDelta delta } streamed && timeline.Shows(streamed.ChatId, streamed.SessionId))
         {
-            CollectText(streamed.ChatId, streamed.SessionId, streamed.Agent, delta.Text);
+            CollectStream(streamed.ChatId, streamed.SessionId, streamed.Agent, delta.Text, reasoning: false);
+            return;
+        }
+        // Thinking is throttled exactly like text: one drawing per interval, never one per token.
+        // An empty one is the "thinking began" signal: no words to fold, so it goes the plain way.
+        if (frame is ServerFrame.ChatEvent { Event: AgentEvent.ReasoningDelta thought } thinking && thought.Text.Length > 0 && timeline.Shows(thinking.ChatId, thinking.SessionId))
+        {
+            CollectStream(thinking.ChatId, thinking.SessionId, thinking.Agent, thought.Text, reasoning: true);
             return;
         }
         // Anything that is not more words draws the words still waiting first, at once.
         DrawWaitingNow();
         var before = timeline;
-        timeline = timeline.Reduce(frame);
+        timeline = timeline.Reduce(frame, Clock());
         NoteToolCalls();
         // The answer ended (or another room came in): the next first words must not wait for this interval.
         if (frame is ServerFrame.ChatEvent { Event: AgentEvent.RunFinish } or ServerFrame.Busy { Done: true } or ServerFrame.ChatHistory) ReleaseHold();
@@ -891,16 +1043,18 @@ public sealed partial class ChatViewModel : ObservableObject
 
     // ---------- streaming: many deltas, at most one update per frame ----------
 
-    /// <summary>Collects one text delta; the first of a run asks the UI thread to draw them all next turn.</summary>
-    private void CollectText(long chatId, long sessionId, string agent, string text)
+    /// <summary>Collects one streamed delta (text or thinking); the first of a run asks the UI thread to draw them all next turn.</summary>
+    private void CollectStream(long chatId, long sessionId, string agent, string text, bool reasoning)
     {
         if (text.Length == 0) return;
-        // Another room's words in the buffer would join this answer: draw them first (they belong to their own room).
-        if (pendingText.Length > 0 && (pendingChat != chatId || pendingSession != sessionId || pendingAgent != agent)) DrawWaitingNow();
+        // Another room's words in the buffer would join this answer, and text and thinking must keep their
+        // order: draw what waited first when either changes.
+        if ((pendingText.Length > 0 || pendingReasoning.Length > 0) && (pendingChat != chatId || pendingSession != sessionId || pendingAgent != agent || pendingIsReasoning != reasoning)) DrawWaitingNow();
         pendingChat = chatId;
         pendingSession = sessionId;
         pendingAgent = agent;
-        pendingText.Append(text);
+        pendingIsReasoning = reasoning;
+        (reasoning ? pendingReasoning : pendingText).Append(text);
         // The first words of an answer go out on the next turn; after a drawing, the rest waits for its interval.
         if (flushScheduled || holding) return;
         flushScheduled = true;
@@ -911,31 +1065,37 @@ public sealed partial class ChatViewModel : ObservableObject
     private void DrawWaiting()
     {
         flushScheduled = false;
-        if (holding || pendingText.Length == 0) return;
+        if (holding || (pendingText.Length == 0 && pendingReasoning.Length == 0)) return;
         Draw();
     }
 
     /// <summary>Draws what waited at once, whatever the interval says: a non-text frame comes before it.</summary>
     private void DrawWaitingNow()
     {
-        if (pendingText.Length == 0) return;
+        if (pendingText.Length == 0 && pendingReasoning.Length == 0) return;
         Draw();
     }
 
-    /// <summary>Appends the waiting words to the open answer and draws it, once.</summary>
+    /// <summary>Appends the waiting words (thinking first, then text: they never mix) to the open answer and draws it, once.</summary>
     private void Draw()
     {
+        var reasoning = pendingReasoning.ToString();
         var text = pendingText.ToString();
         var chat = pendingChat;
         var room = pendingSession;
         var agent = pendingAgent;
+        pendingReasoning.Clear();
         pendingText.Clear();
         // The screen moved on: what waited belongs to a room that is gone (its history has the words).
         if (chat != ChatId || !timeline.Shows(chat, room)) return;
         var before = timeline;
-        timeline = timeline.AppendText(chat, room, agent, text);
+        var at = Clock();
+        if (reasoning.Length > 0) timeline = timeline.AppendReasoning(chat, room, agent, reasoning, at);
+        if (text.Length > 0) timeline = timeline.AppendText(chat, room, agent, text, at);
         NoteToolCalls();
         if (ReferenceEquals(before, timeline)) return;
+        // The thinking line changes in place, with the same throttle as the words.
+        UpdateHint();
         // Only the streaming bubble changed: the live row takes the words in place, the chat is not rebuilt.
         if (!(before.SameExceptLive(timeline) && ShowLiveInPlace())) Render(before);
         Hold();
@@ -950,7 +1110,7 @@ public sealed partial class ChatViewModel : ObservableObject
         {
             if (id != drawId) return;
             holding = false;
-            if (flushScheduled || pendingText.Length == 0) return;
+            if (flushScheduled || (pendingText.Length == 0 && pendingReasoning.Length == 0)) return;
             flushScheduled = true;
             session.Ui.PostNext(DrawWaiting);
         });
@@ -967,11 +1127,68 @@ public sealed partial class ChatViewModel : ObservableObject
     private void ForgetText()
     {
         pendingText.Clear();
+        pendingReasoning.Clear();
         pendingChat = 0;
         pendingSession = 0;
         pendingAgent = "";
+        pendingIsReasoning = false;
         ReleaseHold();
     }
+
+    // ---------- the seconds of a running answer: the thinking counter and the silence watch ----------
+
+    /// <summary>Starts the one-second timer when a turn begins (once).</summary>
+    private void StartTicker()
+    {
+        if (ticking) return;
+        ticking = true;
+        quietSeconds = 0;
+        ScheduleTick();
+    }
+
+    private void ScheduleTick()
+    {
+        var id = ++tickId;
+        session.Ui.PostAfter(TimeSpan.FromSeconds(1), () =>
+        {
+            if (id != tickId || !ticking) return;
+            Tick();
+            if (ticking) ScheduleTick();
+        });
+    }
+
+    private void StopTicker()
+    {
+        if (!ticking) return;
+        ticking = false;
+        tickId++;
+        quietSeconds = 0;
+        hint.Quiet = "";
+    }
+
+    /// <summary>
+    /// One second of a running turn: the thinking line counts on, and a chat that heard nothing at all
+    /// for <see cref="QuietAfterSeconds"/> says so (a core that sends no thinking events is covered
+    /// too, since this counts frames, not reasoning). Only text inside the live row changes.
+    /// </summary>
+    private void Tick()
+    {
+        if (!timeline.Busy)
+        {
+            StopTicker();
+            return;
+        }
+        quietSeconds++;
+        // A finished answer is not "stuck": the watch is for a turn that is still meant to say something.
+        var waiting = timeline.Live is not { Finished: true };
+        hint.Quiet = !waiting || quietSeconds < QuietAfterSeconds ? ""
+            : timeline.Live?.Thinking is { Running: true } ? Loc.T("chat.no_reply_yet")
+            : Loc.T("chat.no_sound_for_seconds", ("seconds", quietSeconds));
+        if (timeline.Live?.Thinking is { Running: true } thinking) hint.Tick(Math.Max(0, (int)thinking.Elapsed(Clock()).TotalSeconds));
+    }
+
+    /// <summary>The thinking line mirrors the answer running now (it is drawn in place, never rebuilt).</summary>
+    private void UpdateHint() => hint.Show(timeline.Live?.Thinking, timeline.Live?.WritingTool, Clock());
 
     /// <summary>The live rows on screen take the new words as they are; false when the list must be rebuilt instead.</summary>
     private bool ShowLiveInPlace()
@@ -979,7 +1196,7 @@ public sealed partial class ChatViewModel : ObservableObject
         var bubbles = timeline.EarlierList.Concat(timeline.Live is null ? [] : [timeline.Live]).ToList();
         var shown = Items.OfType<LiveItem>().ToList();
         if (bubbles.Count == 0 || shown.Count != bubbles.Count) return false;
-        var parts = bubbles.Select(LiveParts).ToList();
+        var parts = bubbles.Select((bubble, i) => LiveParts(bubble, timeline.Live is not null && i == bubbles.Count - 1)).ToList();
         for (var i = 0; i < bubbles.Count; i++)
         {
             if (shown[i].Key != $"live:{i}" || !shown[i].GrewOnly(parts[i], session.AgentName(bubbles[i].Agent), bubbles[i].Helper, bubbles[i].Finished)) return false;
@@ -992,22 +1209,34 @@ public sealed partial class ChatViewModel : ObservableObject
     private FileItem File(AttachmentView file) =>
         new(file.Name, file.Mime, file.Kind, MimiApi.FilePath(file.Id), file.Caption.Length > 0 ? file.Caption : file.Text, file.DeletedAt is not null, file.Size);
 
-    /// <summary>What the streaming bubble draws, in order: its words (the direction line taken out), tool rows, files and cards.</summary>
-    private List<object> LiveParts(LiveBubble bubble) =>
-        bubble.Segments.Select(segment => segment switch
+    /// <summary>
+    /// What the streaming bubble draws, in order: its thinking line (only on the answer running now),
+    /// its words (the direction line taken out), tool rows, files and cards.
+    /// </summary>
+    private List<object> LiveParts(LiveBubble bubble, bool active)
+    {
+        var parts = new List<object>();
+        // The thinking line leads the bubble and keeps its object for the whole answer, so the row is
+        // never rebuilt just because its seconds changed.
+        if (active) parts.Add(hint);
+        parts.AddRange(bubble.Segments.Select(segment => segment switch
         {
             LiveSegment.Text text => (object)text.Shown,
             LiveSegment.Tool tool => new ToolRow(tool.Name, tool.Arg, tool.Risk, tool.Ok, tool.Output, tool.Id),
             LiveSegment.File file => File(file.Attachment),
             LiveSegment.Card card => card.View,
             _ => "",
-        }).Where(part => part is not string text || text.Length > 0).ToList();
+        }).Where(part => part is not string text || text.Length > 0));
+        return parts;
+    }
 
     private void Render(ChatTimeline before)
     {
         Busy = timeline.Busy;
         Transcribing = timeline.Transcribing;
         Viewing = timeline.Viewing;
+        if (timeline.Busy) StartTicker();
+        else StopTicker();
         OnPropertyChanged(nameof(HasPending));
         OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(Status)); // the answering agent can change while Busy stays on
@@ -1094,11 +1323,15 @@ public sealed partial class ChatViewModel : ObservableObject
             rows.Add(new PendingItem($"p:{pending.ClientId}", pending.Text, string.Join(", ", pending.AttachmentNames), PendingStatus(pending), pending.Failed is not null));
         }
         var bubbles = timeline.EarlierList.Concat(timeline.Live is null ? [] : [timeline.Live]).ToList();
+        // Only the answer running now carries the thinking line (a finished one keeps its words).
+        UpdateHint();
         for (var i = 0; i < bubbles.Count; i++)
         {
             var bubble = bubbles[i];
-            var parts = LiveParts(bubble);
+            var active = timeline.Live is not null && i == bubbles.Count - 1;
+            var parts = LiveParts(bubble, active);
             var key = $"live:{i}";
+            var thinking = bubble.Thinking is { Running: true };
             // Only the words grew: the row stays the same object (its text changes in place), so the bubble is not built again.
             if (Items.FirstOrDefault(row => row.Key == key) is LiveItem shown && shown.GrewOnly(parts, session.AgentName(bubble.Agent), bubble.Helper, bubble.Finished))
             {
@@ -1106,7 +1339,7 @@ public sealed partial class ChatViewModel : ObservableObject
                 rows.Add(shown);
                 continue;
             }
-            rows.Add(new LiveItem(key, session.AgentName(bubble.Agent), parts, bubble.Helper, bubble.Finished, liveVersion));
+            rows.Add(new LiveItem(key, session.AgentName(bubble.Agent), parts, bubble.Helper, bubble.Finished, liveVersion, thinking));
         }
         for (var i = 0; i < placed.Length; i++)
         {

@@ -19,7 +19,7 @@ public class ClientHelloTests
         Assert.Equal("1.2.3", client.GetProperty("version").GetString());
         Assert.Equal(3, client.GetProperty("api").GetInt32());
         var caps = client.GetProperty("caps").EnumerateArray().Select(cap => cap.GetString()).ToList();
-        Assert.Equal(["chat-delta", "welcome-lite", "upload-resume", "image-width"], caps);
+        Assert.Equal(["chat-delta", "welcome-lite", "upload-resume", "image-width", "thinking"], caps);
         // Permission questions of other chats reach the attention board only without chat-subscribe.
         Assert.DoesNotContain("chat-subscribe", caps);
         Assert.DoesNotContain("notify-only", caps);

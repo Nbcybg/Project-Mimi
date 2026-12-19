@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import zlib from 'node:zlib';
 import { API_VERSION, type AgentEvent, type ClientInfo, type ClientMessage, type ServerMessage } from '@mimi/shared';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { WebSocket as WsClient } from 'ws';
 import { renderIconPng } from '../app/icon.ts';
@@ -186,6 +187,141 @@ test('api 3: text deltas are merged for a chat-delta client and still complete',
     assert.ok(frames(old) > 50, `an old client gets one frame per delta (${frames(old)})`);
     assert.ok(frames(merged) <= 3, `a chat-delta client gets merged frames (${frames(merged)})`);
   } finally {
+    await app.stop();
+  }
+});
+
+test('api 3: thinking and a tool being written reach only a `thinking` client, and the live snapshot has them', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let call = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      call += 1;
+      if (call > 1) return { stream: simulateReadableStream({ chunks: textStep('เสร็จแล้ว') }) };
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'reasoning-start', id: 'r1' });
+            controller.enqueue({ type: 'reasoning-delta', id: 'r1', delta: 'คิดเรื่องคำตอบ' });
+            controller.enqueue({ type: 'tool-input-start', id: 'call-9', toolName: 'write_file' });
+            held.then(() => {
+              controller.enqueue({ type: 'tool-input-delta', id: 'call-9', delta: '{"path":"a.txt","content":"x"}' });
+              controller.enqueue({ type: 'tool-input-end', id: 'call-9' });
+              controller.enqueue({ type: 'tool-call', toolCallId: 'call-9', toolName: 'write_file', input: '{"path":"a.txt","content":"x"}' });
+              controller.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'tool-calls', raw: undefined },
+                usage: {
+                  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: undefined },
+                  outputTokens: { total: 5, text: 5, reasoning: undefined },
+                },
+              });
+              controller.close();
+            });
+          },
+        }),
+      };
+    },
+  });
+  const app = await boot(model);
+  try {
+    const plain = await Client.open(app.url);
+    const thinking = await Client.open(app.url, { client: { platform: 'windows', api: 3, caps: ['thinking'] } });
+    await Promise.all([plain.waitFor('welcome'), thinking.waitFor('welcome')]);
+    const chatId = await newChat(plain);
+    plain.send({ type: 'chat-send', chatId, text: 'คิดแล้วเขียนไฟล์', clientId: 'think-1' });
+    await thinking.waitFor('chat-event', (message) => message.event.type === 'tool-input-start');
+
+    const seen = thinking.chatEvents();
+    assert.equal(seen.flatMap((event) => (event.type === 'reasoning-delta' ? [event.text] : [])).join(''), 'คิดเรื่องคำตอบ');
+    assert.deepEqual(seen.find((event) => event.type === 'tool-input-start'), { type: 'tool-input-start', id: 'call-9', name: 'write_file' });
+    assert.equal(JSON.stringify(seen).includes('tool-input-delta'), false, 'the arguments never stream');
+    assert.equal(
+      plain.chatEvents().some((event) => event.type === 'reasoning-delta' || event.type === 'tool-input-start'),
+      false,
+      'a client without the capability sees neither',
+    );
+
+    // A client that joins mid-answer gets the same state from the live snapshot.
+    const late = await Client.open(app.url);
+    await late.waitFor('welcome');
+    late.send({ type: 'chat-open', chatId });
+    const history = await late.waitFor('chat-history', (message) => message.live != null);
+    assert.equal(history.live?.thinking, true);
+    assert.ok(history.live?.thinkingSince && !Number.isNaN(Date.parse(history.live.thinkingSince)), 'a start time to count from');
+    assert.equal(history.live?.writingTool, 'write_file');
+
+    release();
+    await thinking.waitFor('chat-event', (message) => message.event.type === 'run-finish', 15_000);
+  } finally {
+    release();
+    await app.stop();
+  }
+});
+
+test('api 3: a model that thinks without revealing text still sends one empty reasoning-delta and a start time', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let call = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      call += 1;
+      if (call > 1) return { stream: simulateReadableStream({ chunks: textStep('จบ') }) };
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'reasoning-start', id: 'r1' });
+            held.then(() => {
+              controller.enqueue({ type: 'reasoning-end', id: 'r1' });
+              controller.enqueue({ type: 'text-start', id: 't1' });
+              controller.enqueue({ type: 'text-delta', id: 't1', delta: 'จบ' });
+              controller.enqueue({ type: 'text-end', id: 't1' });
+              controller.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: undefined },
+                usage: {
+                  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: undefined },
+                  outputTokens: { total: 1, text: 1, reasoning: undefined },
+                },
+              });
+              controller.close();
+            });
+          },
+        }),
+      };
+    },
+  });
+  const app = await boot(model);
+  try {
+    const thinking = await Client.open(app.url, { client: { platform: 'windows', api: 3, caps: ['thinking'] } });
+    const plain = await Client.open(app.url);
+    await Promise.all([thinking.waitFor('welcome'), plain.waitFor('welcome')]);
+    const chatId = await newChat(plain);
+    plain.send({ type: 'chat-send', chatId, text: 'เงียบ ๆ', clientId: 'empty-think-1' });
+    await thinking.waitFor('chat-event', (message) => message.event.type === 'reasoning-delta');
+
+    // One empty delta says "thinking began"; no text follows it.
+    const reasoning = thinking.chatEvents().flatMap((event) => (event.type === 'reasoning-delta' ? [event.text] : []));
+    assert.deepEqual(reasoning, ['']);
+    assert.equal(plain.chatEvents().some((event) => event.type === 'reasoning-delta'), false, 'a client without the capability sees nothing');
+
+    // A client joining now learns it from the live snapshot, though no reasoning text exists.
+    const late = await Client.open(app.url);
+    await late.waitFor('welcome');
+    late.send({ type: 'chat-open', chatId });
+    const history = await late.waitFor('chat-history', (message) => message.live != null);
+    assert.equal(history.live?.thinking, true);
+    assert.ok(history.live?.thinkingSince && !Number.isNaN(Date.parse(history.live.thinkingSince)));
+
+    release();
+    await thinking.waitFor('chat-event', (message) => message.event.type === 'run-finish', 15_000);
+  } finally {
+    release();
     await app.stop();
   }
 });

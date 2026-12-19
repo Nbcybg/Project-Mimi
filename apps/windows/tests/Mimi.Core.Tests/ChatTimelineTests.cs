@@ -30,6 +30,63 @@ public class ChatTimelineTests
         ("{'type':'chat-event','chatId':1,'sessionId':1,'agent':'" + agent + "','event':{" + body + "}}").Replace('\'', '"');
 
     [Fact]
+    public void The_new_thinking_frames_parse()
+    {
+        Assert.Equal(new AgentEvent.ReasoningDelta("คิดอยู่"), FrameParser.ParseEvent(System.Text.Json.JsonDocument.Parse("""{"type":"reasoning-delta","text":"คิดอยู่"}""").RootElement));
+        Assert.Equal(new AgentEvent.ToolInputStart("c1", "write_file"), FrameParser.ParseEvent(System.Text.Json.JsonDocument.Parse("""{"type":"tool-input-start","id":"c1","name":"write_file"}""").RootElement));
+    }
+
+    [Fact]
+    public void Thinking_then_text_stays_in_one_bubble_and_keeps_what_it_thought()
+    {
+        var at = new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero);
+        var state = new ChatTimeline(1, Session: new SessionView(1, 1)).Reduce(
+            FrameParser.Parse(Ev("mimi", "'type':'run-start','agent':'mimi','model':'m'")), at);
+        state = state.Reduce(FrameParser.Parse(Ev("mimi", "'type':'reasoning-delta','text':'คิดก่อน '")), at.AddSeconds(2));
+        state = state.Reduce(FrameParser.Parse(Ev("mimi", "'type':'reasoning-delta','text':'แล้วตอบ'")), at.AddSeconds(4));
+        var thinking = state.Live!.Thinking!;
+        Assert.True(thinking.Running);
+        Assert.Equal("คิดก่อน แล้วตอบ", thinking.Text);
+        Assert.Equal(at, thinking.StartedAt); // counted from the start of the turn
+        Assert.Equal(TimeSpan.FromSeconds(4), thinking.Elapsed(at.AddSeconds(4)));
+
+        state = state.Reduce(FrameParser.Parse(Ev("mimi", "'type':'text-delta','text':'คำตอบ'")), at.AddSeconds(16));
+        var bubble = state.Live!;
+        Assert.False(bubble.Thinking!.Running);
+        Assert.Equal(TimeSpan.FromSeconds(16), bubble.Thinking.Elapsed(at.AddSeconds(16)));
+        // Still the same bubble: the answer joined the thinking, it did not replace it.
+        Assert.Equal("คำตอบ", Assert.IsType<LiveSegment.Text>(Assert.Single(bubble.Segments)).Raw);
+        Assert.Equal("คิดก่อน แล้วตอบ", bubble.Thinking.Text);
+    }
+
+    [Fact]
+    public void A_tool_being_written_is_named_until_its_call_is_complete()
+    {
+        var at = new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero);
+        var state = new ChatTimeline(1, Session: new SessionView(1, 1)).Reduce(
+            FrameParser.Parse(Ev("mimi", "'type':'run-start','agent':'mimi','model':'m'")), at);
+        state = state.Reduce(FrameParser.Parse(Ev("mimi", "'type':'reasoning-delta','text':'คิด'")), at);
+        state = state.Reduce(FrameParser.Parse(Ev("mimi", "'type':'tool-input-start','id':'c1','name':'write_file'")), at.AddSeconds(3));
+        Assert.Equal("write_file", state.Live!.WritingTool);
+        // Writing the arguments is still working: the thinking counter did not stop for it.
+        Assert.True(state.Live.Thinking!.Running);
+        state = state.Reduce(FrameParser.Parse(Ev("mimi", "'type':'tool-call','call':{'id':'c1','name':'write_file','input':{'path':'a.txt'}}")), at.AddSeconds(9));
+        Assert.Null(state.Live!.WritingTool);
+        Assert.False(state.Live.Thinking!.Running);
+    }
+
+    [Fact]
+    public void The_live_snapshot_restores_thinking_and_the_tool_being_written()
+    {
+        var state = new ChatTimeline(1).Reduce(FrameParser.Parse(
+            """{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[],"hasMore":false,"live":{"sessionId":1,"agent":"mimi","model":"m","text":"","rounds":0,"usage":{"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":0},"tools":[],"attachments":[],"pendingPermissions":[],"thinking":true,"thinkingSince":"2026-12-19T03:00:00Z","writingTool":"write_file"}}"""));
+        var bubble = state.Live!;
+        Assert.True(bubble.Thinking!.Running);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-19T03:00:00Z"), bubble.Thinking.StartedAt);
+        Assert.Equal("write_file", bubble.WritingTool);
+    }
+
+    [Fact]
     public void A_handoff_and_a_sub_agent_show_who_is_working_until_the_next_run()
     {
         var start = Fold(new ChatTimeline(1), ["""{"type":"busy","chatId":1}""", Ev("mimi", "'type':'run-start','agent':'mimi','model':'m'")]);

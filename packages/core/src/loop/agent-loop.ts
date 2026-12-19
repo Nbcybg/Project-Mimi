@@ -863,13 +863,23 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
             continue;
           }
           const part = item.part;
-          if (ttftMs === null && (part.type === 'text-delta' || part.type === 'reasoning-delta' || part.type === 'tool-call' || part.type === 'tool-input-delta')) {
+          if (ttftMs === null && (part.type === 'text-delta' || part.type === 'reasoning-start' || part.type === 'reasoning-delta' || part.type === 'tool-call' || part.type === 'tool-input-delta')) {
             ttftMs = Date.now() - callStartedAt;
           }
           if (part.type === 'text-delta') {
             text += part.text;
             const visible = stream.push(part.text);
             if (visible) yield { type: 'text-delta', text: visible };
+          } else if (part.type === 'reasoning-start') {
+            // Thinking began. Some models think without ever revealing the text (an empty reasoning
+            // part), so say so at once with an empty delta: a client shows the wait from here.
+            yield { type: 'reasoning-delta', text: '' };
+          } else if (part.type === 'reasoning-delta') {
+            // The model's thinking: shown (to clients that asked) but never stored as the answer.
+            yield { type: 'reasoning-delta', text: part.text };
+          } else if (part.type === 'tool-input-start') {
+            // A tool call began; its arguments may be long or secret, so only the name goes out.
+            yield { type: 'tool-input-start', id: part.id, name: part.toolName };
           } else if (part.type === 'tool-call') {
             if (part.providerExecuted) continue; // the CLI already ran it through the bridge
             callsThisRun++;

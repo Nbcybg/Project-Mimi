@@ -148,6 +148,8 @@ Chat (ChatView)             id, kind: direct|group, agents[], title, preview, un
 | `chat-transcribing {on}` / `chat-viewing {on}` | สถานะ "กำลังถอดเสียง…" / "AI กำลังดูรูป…" |
 | `chat-event` → `run-start` | สร้าง bubble ของ assistant (agent = `event.agent`) แสดงตัวกำลังคิด |
 | `chat-event` → `text-delta` | ต่อ `text` เข้า buffer ของ bubble ปัจจุบัน render ไม่เกินหนึ่งครั้งต่อ frame ของจอ (`app.js:1459-1470`) · ไคลเอนต์ `chat-delta` อาจได้หลาย delta รวมเป็นอันเดียว (ต่อข้อความตามลำดับเหมือนเดิม) |
+| `chat-event` → `reasoning-delta` | ความคิดของโมเดล (reasoning) — **เฉพาะไคลเอนต์ `thinking`** (§9.9) ต่อเข้าบรรทัด thinking ของ bubble เดียวกัน ไม่ใช่คำตอบ และไม่ถูกเก็บ |
+| `chat-event` → `tool-input-start` | โมเดลเริ่มเขียน tool call (`{id, name}`) — **เฉพาะไคลเอนต์ `thinking`**: แสดง "กำลังเตรียม `<name>`" · arguments ไม่ถูกส่งมา (`tool-input-delta` ไม่มีใน protocol, §9.9) |
 | `chat-event` → `tool-call` | ปิด bubble ข้อความปัจจุบัน แล้วเพิ่มแถวเครื่องมือ `call.name` + preview ของ `call.input` + ป้าย `risk` — **ข้อความที่มาหลังเครื่องมือขึ้น bubble ใหม่** (`app.js:1513-1525`) |
 | `chat-event` → `tool-result` | ปิดแถวเครื่องมือที่ `callId` ตรงกัน ✓/✗ + `output` |
 | `chat-event` → `attachment` | ไฟล์ที่ agent ส่ง แสดงใต้ข้อความ (โหลดจาก `/api/files/<id>`) |
@@ -180,9 +182,10 @@ Chat (ChatView)             id, kind: direct|group, agents[], title, preview, un
 
 ### 4.4 เปิดแชตกลางคันที่ turn ยังวิ่ง (`live`)
 
-`chat-history.live` (`LiveTurnView`, `protocol.ts:136-152`) คือ turn ที่ยัง stream อยู่ใน session ที่เปิด:
-`text` ที่พิมพ์มาแล้ว, `tools[]` (`ok: null` = ยังวิ่ง), `attachments[]`, `pendingPermissions[]`
-แอปสร้าง bubble จาก `live` แล้ว **ต่อด้วย `text-delta` ที่ตามมา** (`server.ts:965-1034`)
+`chat-history.live` (`LiveTurnView`) คือ turn ที่ยัง stream อยู่ใน session ที่เปิด:
+`text` ที่พิมพ์มาแล้ว, `tools[]` (`ok: null` = ยังวิ่ง), `attachments[]`, `pendingPermissions[]`,
+`thinking` / `thinkingSince` / `writingTool` (§9.9 — มีใน core ใหม่เท่านั้น ช่องที่ไม่มี = false/null)
+แอปสร้าง bubble จาก `live` แล้ว **ต่อด้วย `text-delta` ที่ตามมา**
 หมายเหตุ: `live.speech` ไม่เคยถูกตั้งค่า (G-CHAT-3) ใช้ `run-finish.speech` แทน
 
 ### 4.5 คำสั่งที่ใช้ระหว่าง turn
@@ -366,7 +369,7 @@ key ที่เว็บใช้ (`app.js:30-37`): `mimi.setupDone`, `mimi.cha
 
 - อ่านเฉพาะเมื่อ `hello.client.api >= 3` · ไม่ส่ง `caps` = เหมือนเดิม · ชื่อที่ไม่รู้จักให้ข้าม
 - `welcome.caps` บอกความสามารถที่เซิร์ฟเวอร์เปิดให้จริงในเส้นนี้ (ไว้ debug) และ `welcome.api` คือ API ของ core
-- รายการปัจจุบัน: `chat-delta` · `chat-subscribe` · `welcome-lite` · `upload-resume` · `image-width` · `notify-only`
+- รายการปัจจุบัน: `chat-delta` · `chat-subscribe` · `welcome-lite` · `upload-resume` · `image-width` · `notify-only` · `thinking` (§9.9)
 
 ### 9.2 `chat-delta` — รวมก้อน text-delta
 
@@ -462,4 +465,32 @@ key ที่เว็บใช้ (`app.js:30-37`): `mimi.setupDone`, `mimi.cha
   - นับเฉพาะ **socket ที่ส่ง `chat-send` ของ turn นั้น** (ต้องมี `clientId`): PC agent, บริการ notify-only หรืออุปกรณ์อื่นหลุด ไม่ทำให้ turn ของคนอื่นหยุด
     (แก้ 2026-12-10 รอบตรวจซ้ำ — เดิมนับทุก socket) · ไม่มี device id จึงถือว่า **ไคลเอนต์ใดก็ได้ที่ `hello` สำเร็จ (ไม่ใช่ notify-only) ระหว่าง grace = เครื่องเดิมกลับมา**
     แล้วไม่หยุด turn · `chat-send` ที่ไม่มี `clientId` (ไคลเอนต์เก่ามาก) ไม่ถูกหยุดด้วยกลไกนี้
+
+### 9.9 `thinking` — เห็นโมเดลกำลังคิดและกำลังเขียน tool
+
+> อยู่ใน `packages/shared/src/protocol.ts` (`CLIENT_CAPABILITIES`, `LiveTurnView`) และ `events.ts` (`AgentEvent`)
+> ไคลเอนต์ที่ไม่ประกาศ **ไม่เห็นอะไรเปลี่ยน**: ไม่มี event ใหม่สักตัว
+
+ประกาศ `"caps":["thinking"]` (ต้อง `api >= 3`) แล้วอาจได้ `chat-event` เพิ่ม 2 ชนิด:
+
+```json
+{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"reasoning-delta","text":"ผู้ใช้ถามเรื่อง…"}}
+{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"tool-input-start","id":"call-9","name":"write_file"}}
+```
+
+- `reasoning-delta` = ข้อความที่โมเดลกำลังคิด (reasoning) มาทีละก้อนเหมือน `text-delta` · ถ้าประกาศ `chat-delta` ด้วย
+  ก้อนติดกันของ turn เดียวอาจถูกรวมเป็นอันเดียว แต่ **ไม่ถูกรวมปนกับ `text-delta` ของคำตอบ** และลำดับคิด/ตอบคงเดิม
+- `reasoning-delta` ที่ `text` เป็น `""` = **"เริ่มคิดแล้ว ยังไม่มีข้อความให้อ่าน"** (core ส่งให้ตอนได้ `reasoning-start`
+  หรือตอนโมเดลคิดแต่ไม่เปิดเผยข้อความเลย) · ไคลเอนต์ควรเริ่มตัวนับ/สถานะกำลังคิดได้ แต่ยังไม่ต้องมีช่องขยายจนกว่าจะมีข้อความจริง
+- `tool-input-start` = โมเดลเริ่มเขียน tool call · ส่งแค่ `id` กับ `name` **ไม่ส่ง arguments** (อาจยาวมากหรือเป็นความลับ)
+  arguments ที่เสร็จแล้วยังมาใน `tool-call` เดิมตามปกติ
+- events ใหม่นี้เป็นของ stream ระหว่างตอบเท่านั้น: ไม่แสดงใน chat log ไม่ส่งไป channel (Telegram/Slack ฯลฯ)
+  ไม่ไป memory/summary text ไม่เข้า usage log และไม่เป็นข้อความแจ้งเตือน (reasoning ที่ provider แนบมากับ assistant
+  message ยังอยู่ในประวัติเหมือนเดิม เพราะบางผู้ให้บริการต้องส่ง reasoning กลับเมื่อใช้ tool ต่อ)
+- `chat-history.live` (`LiveTurnView`) มีสถานะล่าสุดให้ไคลเอนต์ที่เปิดแชตกลางคัน:
+  `thinking: true/false` · `thinkingSince` (UTC ISO เวลาเริ่มคิดรอบปัจจุบัน มีเมื่อ `thinking` เป็น true) ·
+  `writingTool` (ชื่อ tool ที่กำลังเขียน arguments) → ตัวนับวินาทีต่อจาก `thinkingSince` ได้เหมือนไคลเอนต์ที่ดูตั้งแต่ต้น
+  (ข้อความ reasoning ใน snapshot ยังไม่ส่ง: เอาตาม stream)
+- การนับวินาทีและการเตือนว่า "เงียบ" เป็นเรื่องของไคลเอนต์: core ไม่ส่ง heartbeat ของ reasoning
+  (ไคลเอนต์ที่ไม่ได้ประกาศก็ใช้ `LiveTurnView` และการเงียบของ socket ได้เหมือนกัน)
 

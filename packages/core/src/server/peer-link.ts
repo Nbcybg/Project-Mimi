@@ -1,4 +1,4 @@
-import type { ClientCapability, ServerMessage } from '@mimi/shared';
+import type { AgentEvent, ClientCapability, ServerMessage } from '@mimi/shared';
 import { WebSocket } from 'ws';
 
 /**
@@ -6,7 +6,7 @@ import { WebSocket } from 'ws';
  * per-connection part of a slow link:
  *
  * - liveness by progress (a client that is still reading a big frame is not dead),
- * - merging of consecutive `text-delta` events for clients that can take it,
+ * - merging of consecutive `text-delta` (and `reasoning-delta`) events for clients that can take it,
  * - chat subscription (only the chat this connection last opened),
  * - keeping only the newest snapshot frame while the outgoing queue is full,
  * - notify-only connections (a background notification service).
@@ -74,7 +74,9 @@ const BACKLOG_LIMIT = 64 * 1024;
 const DELTA_MS = 180;
 const DELTA_MAX_MS = 1500;
 
-type DeltaEvent = Extract<ServerMessage, { type: 'chat-event' }> & { event: { type: 'text-delta'; text: string } };
+/** The two streaming events that are merged for a `chat-delta` client (kept apart: text is the answer, reasoning is thinking). */
+type DeltaKind = 'text-delta' | 'reasoning-delta';
+type DeltaEvent = Extract<ServerMessage, { type: 'chat-event' }> & { event: { type: DeltaKind; text: string } };
 
 function sentBytes(socket: WebSocket): number {
   // ws writes through the net/tls socket. Its counter grows for every byte
@@ -116,7 +118,7 @@ export class PeerLink {
   private buffered = 0;
   /** Bytes that left the transport buffer (sentBytes - still queued) at the last sample. */
   private delivered = 0;
-  private readonly deltas = new Map<string, { chatId: number; sessionId: number; agent: string; text: string }>();
+  private readonly deltas = new Map<string, { chatId: number; sessionId: number; agent: string; kind: DeltaKind; text: string }>();
   private deltaTimer: NodeJS.Timeout | null = null;
   private deltaDue = 0;
   /** When the oldest text still waiting was queued. */
@@ -189,6 +191,16 @@ export class PeerLink {
     return this.chatId !== null && this.chatId === chatId;
   }
 
+  /**
+   * True when this connection may see this agent event at all: the model's thinking and a tool call
+   * starting go only to a client that declared `thinking` (a sub-agent's event counts the same).
+   */
+  acceptsEvent(event: AgentEvent): boolean {
+    let inner = event;
+    while (inner.type === 'agent-activity') inner = inner.event;
+    return (inner.type !== 'reasoning-delta' && inner.type !== 'tool-input-start') || this.caps.has('thinking');
+  }
+
   /** Sends one frame now, after the text buffered before it (order is kept). */
   send(message: ServerMessage): void {
     this.flush();
@@ -201,19 +213,31 @@ export class PeerLink {
   }
 
   /**
-   * A chat event: text deltas are merged and sent a little later for clients that
-   * declared `chat-delta`; everything else (and every other client) goes at once.
+   * A chat event: text (and, for a `thinking` client, reasoning) deltas are merged and sent a
+   * little later for clients that declared `chat-delta`; everything else goes at once. A client
+   * that did not declare `thinking` never sees the model's reasoning or a tool call starting.
    */
   chatEvent(message: Extract<ServerMessage, { type: 'chat-event' }>): void {
-    if (!this.caps.has('chat-delta') || message.event.type !== 'text-delta') {
+    const event = message.event;
+    if (!this.acceptsEvent(event)) return;
+    const kind: DeltaKind | null = event.type === 'text-delta' || event.type === 'reasoning-delta' ? event.type : null;
+    if (event.type === 'tool-input-start') {
+      this.send(message);
+      return;
+    }
+    if (kind === null || !this.caps.has('chat-delta')) {
       this.send(message);
       return;
     }
     const delta = message as DeltaEvent;
     const key = `${delta.chatId}:${delta.sessionId}:${delta.agent}`;
+    // Text and thinking of one turn are never merged together, and their order is kept:
+    // what waited goes out before a delta of the other kind starts a new run.
+    const waiting = this.deltas.get(key);
+    if (waiting && waiting.kind !== kind) this.flush();
     const pending = this.deltas.get(key);
     if (pending) pending.text += delta.event.text;
-    else this.deltas.set(key, { chatId: delta.chatId, sessionId: delta.sessionId, agent: delta.agent, text: delta.event.text });
+    else this.deltas.set(key, { chatId: delta.chatId, sessionId: delta.sessionId, agent: delta.agent, kind, text: delta.event.text });
     const backlog = this.socket.bufferedAmount;
     const delay = backlog > 1_000_000 ? DELTA_MAX_MS : backlog > 256 * 1024 ? 1000 : backlog > BACKLOG_LIMIT ? 500 : DELTA_MS;
     const now = this.now();
@@ -248,7 +272,7 @@ export class PeerLink {
         chatId: entry.chatId,
         sessionId: entry.sessionId,
         agent: entry.agent,
-        event: { type: 'text-delta', text: entry.text },
+        event: entry.kind === 'reasoning-delta' ? { type: 'reasoning-delta', text: entry.text } : { type: 'text-delta', text: entry.text },
       });
     }
   }

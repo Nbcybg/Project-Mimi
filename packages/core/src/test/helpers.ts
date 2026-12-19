@@ -58,6 +58,29 @@ export function toolStep(toolName: string, input: unknown, id = 'call-1', usage:
   ];
 }
 
+/** A streamed model step that thinks first (reasoning parts), then answers. */
+export function reasoningStep(reasoning: string, text: string, usage: StepUsage = {}): Chunk[] {
+  return [
+    { type: 'reasoning-start', id: 'r1' },
+    { type: 'reasoning-delta', id: 'r1', delta: reasoning },
+    { type: 'reasoning-end', id: 'r1' },
+    ...textStep(text, usage),
+  ];
+}
+
+/** A streamed model step that writes a tool call argument by argument, as a real provider does. */
+export function writingToolStep(toolName: string, input: unknown, id = 'call-1', usage: StepUsage = {}): Chunk[] {
+  const args = JSON.stringify(input);
+  return [
+    { type: 'tool-input-start', id, toolName },
+    { type: 'tool-input-delta', id, delta: args.slice(0, 2) },
+    { type: 'tool-input-delta', id, delta: args.slice(2) },
+    { type: 'tool-input-end', id },
+    { type: 'tool-call', toolCallId: id, toolName, input: args },
+    finishChunk('tool-calls', usage),
+  ];
+}
+
 /** Mock chat model that plays `steps` in order; the last step repeats once the list runs out. */
 export function scriptedModel(steps: Chunk[][]): MockLanguageModelV4 {
   let call = 0;

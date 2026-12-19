@@ -49,9 +49,11 @@ public sealed partial class PartSelector : DataTemplateSelector
     public DataTemplate? Tool { get; set; }
     public DataTemplate? File { get; set; }
     public DataTemplate? Card { get; set; }
+    public DataTemplate? Thinking { get; set; }
 
     protected override DataTemplate? SelectTemplateCore(object item) => item switch
     {
+        ThinkingRow => Thinking,
         ToolRow => Tool,
         FileItem => File,
         CardView => Card,
@@ -211,6 +213,16 @@ public sealed partial class ChatView : UserControl
     public static string WordPutBack() => Loc.T("chat.put_files_back");
     public static string WordSendAgain() => Loc.T("chat.send_again");
     public static string WordBackToBox() => Loc.T("chat.back_to_box");
+    public static string WordStop() => Loc.T("chat.stop");
+
+    /// <summary>The thinking line was clicked: open or close the reasoning text.</summary>
+    private void OnThinkingToggle(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is ThinkingRow row) row.Toggle();
+    }
+
+    /// <summary>The Stop button beside the silence watch: the same action as the composer's.</summary>
+    private void OnLiveStop(object sender, RoutedEventArgs e) => ViewModel.Stop();
 
     public void FocusComposer() => Composer.Focus(FocusState.Programmatic);
 

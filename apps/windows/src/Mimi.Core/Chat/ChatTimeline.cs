@@ -36,13 +36,42 @@ public abstract record LiveSegment
     public sealed record Card(CardView View) : LiveSegment;
 }
 
+/// <summary>
+/// The thinking stretch of a streaming answer: the model's reasoning text, when it began, and when
+/// it ended (null = still thinking). Only clients that declared <c>thinking</c> receive the text.
+/// </summary>
+public sealed record LiveThinking(string Text, DateTimeOffset StartedAt, DateTimeOffset? EndedAt = null)
+{
+    /// <summary>How much reasoning text one bubble keeps; the rest is dropped (the counter is unaffected).</summary>
+    public const int MaxText = 16_000;
+
+    /// <summary>A wait this short (with nothing to read) is not worth a header once the answer starts.</summary>
+    public static readonly TimeSpan MinHeader = TimeSpan.FromSeconds(3);
+
+    public bool Running => EndedAt is null;
+
+    /// <summary>How long it thought (or has been thinking) by <paramref name="at"/>.</summary>
+    public TimeSpan Elapsed(DateTimeOffset at) => (EndedAt ?? at) - StartedAt;
+
+    public LiveThinking Grow(string more)
+    {
+        if (more.Length == 0 || Text.Length >= MaxText) return this;
+        var all = Text + more;
+        return this with { Text = all.Length > MaxText ? all[..MaxText] : all };
+    }
+}
+
 public sealed record LiveBubble(
     string Agent,
     IReadOnlyList<LiveSegment> Segments,
     SpeechStyle? Speech = null,
     /// <summary>A sub-agent working for this one, shown as a small line.</summary>
     string? Helper = null,
-    bool Finished = false)
+    bool Finished = false,
+    /// <summary>The thinking of this answer, while it runs and after (kept to be read).</summary>
+    LiveThinking? Thinking = null,
+    /// <summary>A tool whose arguments the model is writing right now (its name only).</summary>
+    string? WritingTool = null)
 {
     public LiveBubble(string agent) : this(agent, []) { }
 }
@@ -170,7 +199,14 @@ public sealed record ChatTimeline(
         foreach (var file in live.Attachments ?? []) segments.Add(new LiveSegment.File(file));
         foreach (var card in live.Cards ?? []) segments.Add(new LiveSegment.Card(card));
         if (live.Text.Length > 0) segments.Add(new LiveSegment.Text(live.Text));
-        return new LiveBubble(live.Agent, segments, live.Speech);
+        // The core says whether it is thinking and since when, so a late join shows the same seconds.
+        LiveThinking? thinking = live.Thinking && live.ThinkingSince is { } since && DateTimeOffset.TryParse(since, out var started)
+            ? new LiveThinking("", started)
+            : null;
+        // An older core sends no thinking fields at all: while nothing is on screen yet, the wait still
+        // counts (from now: the real start was before this connection and is not known).
+        if (thinking is null && live.Text.Length == 0 && (live.Tools?.Count ?? 0) == 0) thinking = new LiveThinking("", DateTimeOffset.Now);
+        return new LiveBubble(live.Agent, segments, live.Speech, Thinking: thinking, WritingTool: live.WritingTool is { Length: > 0 } writing ? writing : null);
     }
 
     /// <summary>True when the frame belongs to this chat's session on screen (an older session's events are ignored).</summary>
@@ -183,8 +219,12 @@ public sealed record ChatTimeline(
     /// Folds a run of streamed text into the open answer at once: the view model collects the deltas of one
     /// UI turn and draws them together, instead of concatenating the whole answer for every token.
     /// </summary>
-    public ChatTimeline AppendText(long chatId, long sessionId, string agent, string text) =>
-        text.Length == 0 || !Showing(chatId, sessionId) ? this : Apply(agent, new AgentEvent.TextDelta(text));
+    public ChatTimeline AppendText(long chatId, long sessionId, string agent, string text, DateTimeOffset? at = null) =>
+        text.Length == 0 || !Showing(chatId, sessionId) ? this : Apply(agent, new AgentEvent.TextDelta(text), at ?? DateTimeOffset.Now);
+
+    /// <summary>The same for the model's thinking, which is drawn (and throttled) like text.</summary>
+    public ChatTimeline AppendReasoning(long chatId, long sessionId, string agent, string text, DateTimeOffset? at = null) =>
+        text.Length == 0 || !Showing(chatId, sessionId) ? this : Apply(agent, new AgentEvent.ReasoningDelta(text), at ?? DateTimeOffset.Now);
 
     /// <summary>
     /// Everything but the streaming bubble is as in <paramref name="other"/>: only the live row needs drawing,
@@ -192,7 +232,8 @@ public sealed record ChatTimeline(
     /// </summary>
     public bool SameExceptLive(ChatTimeline other) => (this with { Live = other.Live }) == other;
 
-    public ChatTimeline Reduce(ServerFrame frame) => frame switch
+    /// <param name="at">The clock for "thinking for N s" (a test passes its own; left out = now).</param>
+    public ChatTimeline Reduce(ServerFrame frame, DateTimeOffset? at = null) => frame switch
     {
         ServerFrame.ChatHistory history => history.Chat.Id != ChatId ? this : OnHistory(history),
         ServerFrame.ChatSession next => next.ChatId != ChatId ? this : OnChatSession(next),
@@ -204,7 +245,7 @@ public sealed record ChatTimeline(
             Messages = MessageList.Select(message => message.Id == marks.MessageId ? message with { Pinned = marks.Pinned, Reactions = marks.Reactions } : message).ToList(),
         },
         ServerFrame.ChatMessage message => message.ChatId != ChatId ? this : OnMessage(message),
-        ServerFrame.ChatEvent chatEvent => !Showing(chatEvent.ChatId, chatEvent.SessionId) ? this : Apply(chatEvent.Agent, chatEvent.Event),
+        ServerFrame.ChatEvent chatEvent => !Showing(chatEvent.ChatId, chatEvent.SessionId) ? this : Apply(chatEvent.Agent, chatEvent.Event, at ?? DateTimeOffset.Now),
         ServerFrame.ChatTurnMessages turn => !Showing(turn.ChatId, turn.SessionId) ? this : OnTurnMessages(turn),
         ServerFrame.Busy { ChatId: null } => this with { Busy = false, Transcribing = false, Viewing = false, HandoffFrom = null, HandoffTo = null, SubAgent = null },
         ServerFrame.Busy busy when busy.ChatId != ChatId => this,
@@ -453,7 +494,16 @@ public sealed record ChatTimeline(
         return new Note(Loc.T("chat.team_objection", ("reason", objection.Reason), ("evidence", evidence)), false, LastMessageId ?? 0);
     }
 
-    private ChatTimeline Apply(string agent, AgentEvent agentEvent)
+    /// <summary>The thinking stretch ends (answer text, a finished tool call, the end of the run).</summary>
+    private static LiveThinking? Settled(LiveThinking? thinking, DateTimeOffset at)
+    {
+        if (thinking is not { Running: true } running) return thinking;
+        // A quick answer with nothing to read shows no header at all; anything worth reading stays.
+        if (at - running.StartedAt < LiveThinking.MinHeader && running.Text.Length == 0) return null;
+        return running with { EndedAt = at };
+    }
+
+    private ChatTimeline Apply(string agent, AgentEvent agentEvent, DateTimeOffset at)
     {
         switch (agentEvent)
         {
@@ -461,7 +511,8 @@ public sealed record ChatTimeline(
                 return this with
                 {
                     Earlier = Live is { Finished: true } ? [.. EarlierList, Live] : EarlierList,
-                    Live = new LiveBubble(start.Agent.Length > 0 ? start.Agent : agent),
+                    // The wait shows from the first moment, even for a model that never sends thinking text.
+                    Live = new LiveBubble(start.Agent.Length > 0 ? start.Agent : agent, [], Thinking: new LiveThinking("", at)),
                     Busy = true,
                     HandoffFrom = null,
                     HandoffTo = null,
@@ -473,12 +524,33 @@ public sealed record ChatTimeline(
                 var segments = bubble.Segments.ToList();
                 if (segments.Count > 0 && segments[^1] is LiveSegment.Text last) segments[^1] = new LiveSegment.Text(last.Raw + delta.Text);
                 else segments.Add(new LiveSegment.Text(delta.Text));
-                return this with { Live = bubble with { Segments = segments } };
+                // The answer began: thinking is over and no tool is being written any more.
+                return this with { Live = bubble with { Segments = segments, Thinking = Settled(bubble.Thinking, at), WritingTool = null } };
+            }
+            case AgentEvent.ReasoningDelta thought:
+            {
+                var bubble = Live ?? new LiveBubble(agent);
+                // More thinking of the same stretch grows it; thinking after an answer or a tool call
+                // is a new stretch (its own counter), with what was thought before kept above it.
+                // An empty delta is only the "thinking began" signal: it starts the line, never a stretch.
+                var thinking = bubble.Thinking switch
+                {
+                    { Running: true } running => running.Grow(thought.Text),
+                    { } ended => thought.Text.Length == 0 ? ended : new LiveThinking(ended.Text, at).Grow(thought.Text),
+                    null => new LiveThinking(thought.Text, at),
+                };
+                return this with { Live = bubble with { Thinking = thinking } };
+            }
+            case AgentEvent.ToolInputStart writing:
+            {
+                var bubble = Live ?? new LiveBubble(agent);
+                return this with { Live = bubble with { WritingTool = writing.Name } };
             }
             case AgentEvent.ToolCall call:
             {
                 var bubble = Live ?? new LiveBubble(agent);
-                return this with { Live = bubble with { Segments = [.. bubble.Segments, new LiveSegment.Tool(call.Id, call.Name, PreviewOf(call.Input), call.Risk)] } };
+                // The arguments are complete: nothing is being written any more.
+                return this with { Live = bubble with { Segments = [.. bubble.Segments, new LiveSegment.Tool(call.Id, call.Name, PreviewOf(call.Input), call.Risk)], WritingTool = null, Thinking = Settled(bubble.Thinking, at) } };
             }
             case AgentEvent.ToolResult result:
                 if (Live is null) return this;
@@ -555,7 +627,7 @@ public sealed record ChatTimeline(
                 if (finish.Usage is { } usage && usage.InputTokens + usage.OutputTokens > 0) notes = [.. notes, UsageNote(finish.Rounds, usage)];
                 return this with
                 {
-                    Live = bubble with { Segments = segments, Speech = finish.Speech ?? bubble.Speech, Finished = true },
+                    Live = bubble with { Segments = segments, Speech = finish.Speech ?? bubble.Speech, Finished = true, Thinking = Settled(bubble.Thinking, at), WritingTool = null },
                     Notes = notes,
                     HandoffFrom = handingOff ? bubble.Agent : null,
                     HandoffTo = handingOff ? finish.HandoffTo : null,

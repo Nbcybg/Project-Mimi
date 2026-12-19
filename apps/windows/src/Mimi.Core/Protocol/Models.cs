@@ -352,7 +352,13 @@ public sealed record LiveTurnView(
     IReadOnlyList<AttachmentView>? Attachments = null,
     IReadOnlyList<PermissionRequest>? PendingPermissions = null,
     IReadOnlyList<CardView>? Cards = null,
-    IReadOnlyList<QuestionRequest>? PendingQuestions = null);
+    IReadOnlyList<QuestionRequest>? PendingQuestions = null,
+    /// <summary>The model is thinking right now (the snapshot of the core); the start time is <c>ThinkingSince</c>.</summary>
+    bool Thinking = false,
+    /// <summary>When that thinking began (UTC ISO), so the seconds count from the same moment.</summary>
+    string? ThinkingSince = null,
+    /// <summary>The tool whose arguments the model is writing right now.</summary>
+    string? WritingTool = null);
 
 public sealed record AgentSummary(string Name, string? DisplayName = null, string Description = "");
 

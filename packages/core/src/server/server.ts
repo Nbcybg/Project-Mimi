@@ -199,6 +199,8 @@ export async function startServer(
         peer.chatEvent(message);
         continue;
       }
+      // The same rule for the other frames that carry agent events: thinking only where it was asked for.
+      if ((message.type === 'code-event' || message.type === 'event') && !peer.acceptsEvent(message.event)) continue;
       // A snapshot the peer parked because its queue was full is sent later.
       if (!peer.canSend(message)) continue;
       // Anything that is not a text delta goes out only after the text before it.
@@ -1549,6 +1551,10 @@ export async function startServer(
       attachments: AttachmentView[];
       cards: CardView[];
       perms: Map<string, PermissionRequest>;
+      /** When the current thinking stretch began (epoch ms); null = not thinking. */
+      thinkingSince: number | null;
+      /** The tool whose arguments the model is writing now, if any. */
+      writingTool: string | null;
     }
   >();
   const argPreview = (input: unknown) => {
@@ -1695,16 +1701,40 @@ export async function startServer(
           attachments: [],
           cards: [],
           perms: new Map(),
+          thinkingSince: null,
+          writingTool: null,
         });
         break;
       case 'text-delta':
         // Something reached the screen: from here on the turn is not "silent work" any more.
         showedOutput.add(chatId);
         clearGone(chatId);
-        if (live) live.text += event.text;
+        if (live) {
+          live.text += event.text;
+          // The answer began: the thinking stretch (if any) is over.
+          live.thinkingSince = null;
+        }
+        break;
+      case 'reasoning-delta':
+        // Thinking is output too: the person can read it, so the turn is not silent.
+        showedOutput.add(chatId);
+        clearGone(chatId);
+        if (live) {
+          live.thinkingSince ??= Date.now();
+          live.writingTool = null;
+        }
+        break;
+      case 'tool-input-start':
+        // Still no answer text: the thinking counter keeps running while the arguments are written.
+        if (live) live.writingTool = event.name;
         break;
       case 'tool-call':
-        if (live) live.tools.set(event.call.id, { id: event.call.id, name: event.call.name, arg: argPreview(event.call.input), risk: event.risk, ok: null, output: '' });
+        if (live) {
+          // The arguments are complete: neither writing nor thinking is going on.
+          live.writingTool = null;
+          live.thinkingSince = null;
+          live.tools.set(event.call.id, { id: event.call.id, name: event.call.name, arg: argPreview(event.call.input), risk: event.risk, ok: null, output: '' });
+        }
         break;
       case 'tool-result':
         if (live) {
@@ -1785,6 +1815,10 @@ export async function startServer(
       ...(live.cards.length > 0 ? { cards: live.cards } : {}),
       pendingPermissions: [...live.perms.values()].map((request) => ({ ...request, chatId })),
       ...(openQuestions().some((request) => request.chatId === chatId) ? { pendingQuestions: openQuestions().filter((request) => request.chatId === chatId) } : {}),
+      // What the model is doing right now, so a client that joins mid-answer shows the same state.
+      thinking: live.thinkingSince !== null,
+      ...(live.thinkingSince !== null ? { thinkingSince: new Date(live.thinkingSince).toISOString() } : {}),
+      ...(live.writingTool !== null ? { writingTool: live.writingTool } : {}),
     };
   };
 

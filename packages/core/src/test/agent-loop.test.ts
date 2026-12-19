@@ -8,9 +8,11 @@ import {
   eventsOf,
   makeAgent,
   makeHarness,
+  reasoningStep,
   scriptedModel,
   textStep,
   toolStep,
+  writingToolStep,
 } from './helpers.ts';
 
 interface RunRow {
@@ -65,6 +67,41 @@ test('plain answer: streams text, stores both messages, logs usage', async () =>
   assert.equal(runRow(harness.db).status, 'stop');
   const calls = harness.db.prepare('SELECT COUNT(*) AS n FROM usage_log').get() as { n: number };
   assert.equal(calls.n, 1);
+});
+
+test('thinking streams as reasoning-delta, apart from the answer', async () => {
+  const model = scriptedModel([reasoningStep('ช้าก่อน คิดดูก่อน', 'นี่คือคำตอบ')]);
+  const harness = makeHarness(model);
+
+  const events = await collect(runAgent(harness.deps, { agent: makeAgent(), userText: 'คิดหน่อย' }));
+
+  assert.equal(eventsOf(events, 'reasoning-delta').map((event) => event.text).join(''), 'ช้าก่อน คิดดูก่อน');
+  // Thinking is not the answer: the visible text and the final answer stay the answer alone.
+  assert.equal(eventsOf(events, 'text-delta').map((event) => event.text).join(''), 'นี่คือคำตอบ');
+  assert.equal(eventsOf(events, 'run-finish')[0]!.text, 'นี่คือคำตอบ');
+});
+
+test('thinking that reveals no text still starts the line with one empty reasoning-delta', async () => {
+  // Some models emit a reasoning part whose text is empty: the client should still know it thinks.
+  const model = scriptedModel([[{ type: 'reasoning-start', id: 'r1' }, ...textStep('ตอบ')]]);
+  const harness = makeHarness(model);
+
+  const events = await collect(runAgent(harness.deps, { agent: makeAgent(), userText: 'hi' }));
+
+  assert.deepEqual(eventsOf(events, 'reasoning-delta').map((event) => event.text), ['']);
+  assert.equal(eventsOf(events, 'text-delta').map((event) => event.text).join(''), 'ตอบ');
+});
+
+test('a tool being written is announced by name, without its arguments', async () => {
+  const model = scriptedModel([writingToolStep('echo', { text: 'ping' }), textStep('done')]);
+  const harness = makeHarness(model);
+
+  const events = await collect(runAgent(harness.deps, { agent: makeAgent(), userText: 'echo it' }));
+
+  const starts = eventsOf(events, 'tool-input-start');
+  assert.deepEqual(starts.map((event) => ({ id: event.id, name: event.name })), [{ id: 'call-1', name: 'echo' }]);
+  // The argument text never streams as an event of its own (it is in the finished tool-call only).
+  assert.ok(!events.some((event) => (event.type as string) === 'tool-input-delta'));
 });
 
 test('voice direction is stored apart from the visible answer', async () => {

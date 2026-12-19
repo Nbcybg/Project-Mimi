@@ -65,6 +65,10 @@ export type AgentEvent =
       userMessageId?: number;
     }
   | { type: 'text-delta'; text: string }
+  /** The model's thinking, as it comes; never stored or sent to a client that did not ask for it. */
+  | { type: 'reasoning-delta'; text: string }
+  /** The model began writing a tool call: its name only (the arguments may be big or secret, so they are not streamed). */
+  | { type: 'tool-input-start'; id: string; name: string }
   | { type: 'tool-call'; call: ToolCall; risk: RiskLevel | null }
   | { type: 'permission-request'; request: PermissionRequest }
   /** The agent waits for the user to answer its questions (`ask_user`); answered with `question-response`. */

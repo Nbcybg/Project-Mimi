@@ -20,6 +20,33 @@
             <controls:ToolRowView Row="{x:Bind}" Visibility="{x:Bind local:ChatView.ToolRowVisibility(IsChecklist)}" />
         </DataTemplate>
 
+        <!-- The thinking line of the answer running now: a counter that opens into the reasoning text,
+             and the silence watch with the Stop button. It changes in place, never the whole chat. -->
+        <DataTemplate x:Key="ThinkingTemplate" x:DataType="vm:ThinkingRow">
+            <StackPanel Spacing="2" Margin="0,0,0,2">
+                <Button Click="OnThinkingToggle" Background="Transparent" BorderThickness="0" Padding="4,1" MinHeight="0" HorizontalAlignment="Left"
+                        AutomationProperties.AutomationId="ThinkingToggle" AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                        Visibility="{x:Bind local:ChatView.Show(HasLabel), Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{x:Bind Label, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" />
+                        <FontIcon Glyph="{x:Bind Chevron, Mode=OneWay}" FontSize="10" Foreground="{StaticResource MimiMutedBrush}"
+                                  Visibility="{x:Bind local:ChatView.Show(HasText), Mode=OneWay}" />
+                    </StackPanel>
+                </Button>
+                <ScrollViewer MaxHeight="180" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                              Visibility="{x:Bind local:ChatView.Show(ShowsText), Mode=OneWay}">
+                    <TextBlock Text="{x:Bind Text, Mode=OneWay}" IsTextSelectionEnabled="True" TextWrapping="Wrap"
+                               FontSize="12" Foreground="{StaticResource MimiInk2Brush}" Margin="20,0,4,4" />
+                </ScrollViewer>
+                <TextBlock Text="{x:Bind Preparing, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInfoBrush}" Margin="4,0,0,0"
+                           Visibility="{x:Bind local:ChatView.Show(HasPreparing), Mode=OneWay}" />
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="4,0,0,0" Visibility="{x:Bind local:ChatView.Show(HasQuiet), Mode=OneWay}">
+                    <TextBlock Text="{x:Bind Quiet, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiWarnBrush}" VerticalAlignment="Center" />
+                    <Button Content="{x:Bind local:ChatView.WordStop()}" FontSize="12" Padding="10,2" MinHeight="0" Click="OnLiveStop" AutomationProperties.AutomationId="LiveStop" />
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+
         <DataTemplate x:Key="FileTemplate" x:DataType="vm:FileItem">
             <controls:AttachmentView File="{x:Bind}" />
         </DataTemplate>
@@ -29,7 +56,7 @@
             <controls:CardControl Card="{x:Bind}" Margin="0,2" />
         </DataTemplate>
 
-        <local:PartSelector x:Key="PartSelector" Text="{StaticResource TextPartTemplate}" Tool="{StaticResource ToolPartTemplate}" File="{StaticResource FileTemplate}" Card="{StaticResource CardTemplate}" />
+        <local:PartSelector x:Key="PartSelector" Text="{StaticResource TextPartTemplate}" Tool="{StaticResource ToolPartTemplate}" File="{StaticResource FileTemplate}" Card="{StaticResource CardTemplate}" Thinking="{StaticResource ThinkingTemplate}" />
         <!-- A message stored on the server. -->
         <DataTemplate x:Key="MessageTemplate" x:DataType="vm:MessageItem">
             <StackPanel Margin="0,6" MaxWidth="840" Spacing="8" Visibility="{x:Bind local:ChatView.MessageBlockVisibility(IsUser, HasText, HasFiles, HasCards, HasApproval, HasQuote, HasForwarded)}">

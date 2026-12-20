@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { startBackground } from '@mimi/pc-agent';
+import { shellStopTool, startBackground } from '@mimi/pc-agent';
 import { startServer } from '../server/server.ts';
 import { testCoreParts } from './core-helpers.ts';
 
@@ -115,3 +115,46 @@ test('the log of a background command says how it ended', async () => {
   fs.rmSync(cwd, { recursive: true, force: true });
   fs.rmSync(job.logFile, { force: true });
 });
+
+test(
+  'a command stopped while its program is starting leaves nothing behind',
+  { skip: process.platform !== 'win32' ? 'the orphan sweep is Windows-only' : false },
+  async (t) => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'mimi-bg-'));
+    const jobs = await Promise.all(Array.from({ length: 6 }, () => startBackground(COMMAND, { cwd })));
+    t.after(() => {
+      for (const job of jobs) fs.rmSync(job.logFile, { force: true });
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    });
+    // 'close' may come before anyone waits for it: listen from the start.
+    const closed = jobs.map((job) => new Promise<void>((resolve) => job.child.once('close', () => resolve())));
+    const waits = [150, 200, 250, 300, 350, 400];
+    await Promise.all(
+      jobs.map(async (job, index) => {
+        await sleep(waits[index]!);
+        await shellStopTool.execute({ pid: job.pid }, { traceId: 't', thread: 'th', agent: 'mimi', allowedDirs: [cwd] });
+      }),
+    );
+    // A program PowerShell starts just as taskkill lists the tree holds the pipe:
+    // without the sweep, 'close' would never come.
+    await Promise.all(
+      closed.map(
+        (done, index) =>
+          new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`no close of ${jobs[index]!.pid} within 15 s`)), 15_000);
+            done.then(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+          }),
+      ),
+    );
+    for (const job of jobs) {
+      await until(() => (/process exited/.test(fs.readFileSync(job.logFile, 'utf8')) ? true : undefined), 'exit line', 5_000);
+      const pid = printedPid(job.logFile)();
+      if (pid === undefined) continue;
+      reap(t, pid);
+      assert.equal(alive(pid), false, `the program ${pid} of ${job.pid} is gone`);
+    }
+  },
+);

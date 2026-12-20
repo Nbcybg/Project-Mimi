@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineTool, userCommandEnv } from '@mimi/shared';
 import { z } from 'zod';
-import { shellInvocation } from '../process.ts';
+import { killTree, shellInvocation } from '../process.ts';
 import { resolveAllowedPath } from './path-guard.ts';
 
 const MAX_JOBS = 20;
@@ -27,23 +27,12 @@ interface Job {
 
 const jobs = new Map<number, Job>();
 
-function killTree(pid: number): void {
-  if (process.platform === 'win32') spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
-  else {
-    try {
-      process.kill(-pid, 'SIGKILL');
-    } catch {
-      // already gone
-    }
-  }
-}
-
 function prune(): void {
   while (jobs.size >= MAX_JOBS) {
     const oldest = jobs.values().next().value as Job | undefined;
     if (!oldest) return;
     jobs.delete(oldest.pid);
-    if (oldest.exitCode === undefined && oldest.child.pid) killTree(oldest.child.pid);
+    if (oldest.exitCode === undefined && oldest.child.pid) killTree(oldest.child);
     void fsp.rm(oldest.logFile, { force: true }).catch(() => {});
   }
 }
@@ -55,7 +44,7 @@ export const backgroundOwner = (pid: number): string | undefined => jobs.get(pid
 export function stopBackgroundOf(owner: string): void {
   for (const job of jobs.values()) {
     if (job.owner !== owner || job.exitCode !== undefined) continue;
-    killTree(job.pid);
+    killTree(job.child);
     if (job.timer) clearTimeout(job.timer);
   }
 }
@@ -93,7 +82,7 @@ export async function startBackground(command: string, options: { cwd: string; e
   };
   if (options.timeoutMs) {
     job.timer = setTimeout(() => {
-      if (job.exitCode === undefined && job.child.pid) killTree(job.child.pid);
+      if (job.exitCode === undefined && job.child.pid) killTree(job.child);
     }, options.timeoutMs);
     job.timer.unref?.();
   }
@@ -122,7 +111,7 @@ export async function stopAllBackground(waitMs = 5_000): Promise<void> {
   const gone = running.map((job) => {
     const closed = new Promise<void>((resolve) => job.child.once('close', () => resolve()));
     if (job.timer) clearTimeout(job.timer);
-    killTree(job.pid);
+    killTree(job.child);
     return closed;
   });
   let timer: NodeJS.Timeout | undefined;
@@ -196,7 +185,7 @@ export const shellStopTool = defineTool({
     const job = jobs.get(input.pid);
     if (!job) throw new Error(`No background process with pid ${input.pid}.`);
     if (job.exitCode !== undefined) return `Process ${job.pid} already exited (${job.exitCode}).`;
-    killTree(job.pid);
+    killTree(job.child);
     if (job.timer) clearTimeout(job.timer);
     return `Stopping background pid ${job.pid}. Its last output stays in ${job.logFile}.`;
   },

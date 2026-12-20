@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { userCommandEnv } from '@mimi/shared';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -35,16 +35,79 @@ export interface CommandOptions {
   binary?: boolean;
 }
 
-function killTree(pid: number, platform: NodeJS.Platform): void {
-  if (platform === 'win32') {
-    spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-  } else {
+/** The children whose killTree already runs a sweep, so a second call starts no second one. */
+const sweeping = new WeakSet<ChildProcess>();
+
+/** Kills the children of `pid` that started no later than the child exited (1 s of slack: a reused id is not ours). */
+function sweepOrphans(pid: number, exitedAt: Date): void {
+  const script = [
+    `$since = [DateTime]::Parse('${exitedAt.toISOString()}', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)`,
+    `Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}" |`,
+    `  Where-Object { $_.CreationDate -and $_.CreationDate.ToUniversalTime() -le $since.AddSeconds(1) } |`,
+    `  ForEach-Object { taskkill /PID $_.ProcessId /T /F }`,
+  ].join('\n');
+  spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+}
+
+/**
+ * Kills a child and everything it started. `taskkill /T` lists the tree once, so a
+ * program PowerShell starts at that very moment is missed: it survives, holds the
+ * shell's stdout pipe and 'close' never comes. After the kill, sweep the child's
+ * children by parent id and start time until 'close' arrives.
+ */
+export function killTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  if (process.platform !== 'win32') {
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
       // already gone
     }
+    return;
   }
+  const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  if (sweeping.has(child)) {
+    killer.on('error', () => {});
+    return;
+  }
+  sweeping.add(child);
+
+  let closed = false;
+  let exitedAt = child.exitCode !== null || child.signalCode !== null ? new Date() : undefined;
+  let taskkillDone = false;
+  let scheduled = false;
+  const maybeSweep = () => {
+    if (scheduled || closed || !taskkillDone || exitedAt === undefined) return;
+    scheduled = true;
+    const at = exitedAt;
+    let sweeps = 0;
+    const sweep = () => {
+      if (closed || sweeps >= 3) return;
+      sweeps += 1;
+      sweepOrphans(pid, at);
+      setTimeout(sweep, 1_000).unref();
+    };
+    setTimeout(sweep, 500).unref();
+  };
+
+  child.once('close', () => {
+    closed = true;
+  });
+  if (exitedAt === undefined) {
+    child.once('exit', () => {
+      exitedAt = new Date();
+      maybeSweep();
+    });
+  }
+  killer.once('close', () => {
+    taskkillDone = true;
+    maybeSweep();
+  });
+  killer.once('error', () => {
+    taskkillDone = true;
+    maybeSweep();
+  });
 }
 
 /** Runs one program without a shell. Used for git and other fixed commands. */
@@ -100,7 +163,7 @@ export function runProcess(file: string, args: string[], options: CommandOptions
       stopReason ??= reason;
       if (reason === 'timeout') timedOut = true;
       else cancelled = true;
-      if (child.pid !== undefined) killTree(child.pid, platform);
+      killTree(child);
     };
     const timer = setTimeout(() => stop('timeout'), timeoutMs);
     const onAbort = () => stop('cancel');

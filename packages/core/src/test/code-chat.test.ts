@@ -86,7 +86,7 @@ async function boot(chat: ReturnType<typeof scriptedModel>, extra: Record<string
     async stop() {
       socket.close();
       await server.close();
-      fs.rmSync(parts.root, { recursive: true, force: true });
+      fs.rmSync(parts.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     },
   };
 }
@@ -531,7 +531,8 @@ test('the tasks tab: a command the agent started in the background is listed for
 
     // The output arrives once the process wrote it.
     let text = '';
-    for (let tries = 0; tries < 40 && !text.includes('server up'); tries++) {
+    const outputDeadline = Date.now() + 20_000;
+    while (!text.includes('server up') && Date.now() < outputDeadline) {
       text = (await app.ask({ type: 'code-task-output', id: created.id, pid: task.pid }, 'code-task-output')).text;
       if (!text.includes('server up')) await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -539,7 +540,8 @@ test('the tasks tab: a command the agent started in the background is listed for
 
     const stopped = await app.ask({ type: 'code-task-stop', id: created.id, pid: task.pid }, 'code-tasks');
     let running = stopped.items[0]?.running;
-    for (let tries = 0; tries < 30 && running; tries++) {
+    const stopDeadline = Date.now() + 15_000;
+    while (running && Date.now() < stopDeadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       running = (await app.ask({ type: 'code-tasks', id: created.id }, 'code-tasks')).items[0]?.running;
     }

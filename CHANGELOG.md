@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-20
+
+- **Workspace: a Usage tab and a station rail (Windows app).** The Usage tab shows the context against the
+  model's window, the cache share, tokens and cost of the session and of its whole fork tree, a graph of the
+  context per model call with a forecast, what fills the context, and the newest turn with a running clock. A
+  price nobody knows is written as "price unknown", never US$0.00. The rail beside the chat has one dot per
+  message to jump to and shows where forks left the conversation.
+- **Read answers aloud with ElevenLabs, Typecast or Seed TTS 3.0 (BytePlus).** The Windows app reads answers with
+  the chosen engine, with a voice picker, "Try this voice" and "Stop reading"; the Windows voice is the fallback.
+  The core has `POST /api/speech` and `GET /api/speech/voices`, a one-day audio cache and the daily spending
+  limit. Tested against mock servers only: no real vendor key has been used yet.
+- **The model's thinking is shown instead of a silent bubble (Windows app).** A "Thinking... N s" counter, the
+  thinking text behind a click, and a notice with Stop after 30 s of silence. Clients that do not declare the
+  `thinking` capability get what they got before.
+- **Fixed: typing stuttered while an answer streamed (Windows app).** Streamed words are drawn at most once per
+  33 ms and finished markdown is reused: typing p95 went from 48 ms to about 10 ms in a 3,590-token stream, and a
+  long answer keeps following the newest words.
 - **Side sessions (ห้องลูก): a separate room for one activity, summarised back to the main room.**
   In a one-to-one chat the agent can propose a side session — a game, roleplay or a long aside — with the
   `open_side_session` tool. Every opening asks for confirmation on a card under the agent's message (no

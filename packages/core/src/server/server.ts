@@ -1211,11 +1211,14 @@ export async function startServer(
 
   /** Agent CLIs and local model servers, as the settings screen shows them. */
   const runtimesMessage = async (saved = false): Promise<ServerMessage> => {
+    // detectLocal first: a message started before a connect must not be broadcast
+    // after it with the state read before its await finished.
+    const local = await core.runtimes.detectLocal();
     const stored = core.providers.list();
     return {
       type: 'runtimes',
       runtimes: core.runtimes.views((id) => stored[id] !== undefined),
-      local: core.runtimes.localViews(await core.runtimes.detectLocal(), (id) => stored[id]?.models),
+      local: core.runtimes.localViews(local, (id) => stored[id]?.models),
       ...(saved ? { saved: true } : {}),
     };
   };

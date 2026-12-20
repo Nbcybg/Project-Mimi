@@ -9,9 +9,12 @@ class FakeSocket {
   bufferedAmount = 0;
   readyState = WebSocket.OPEN;
   readonly sent: ServerMessage[] = [];
-  _socket = { bytesWritten: 0, writableLength: 0, once: () => {} };
-  send(text: string): void {
+  /** What ws would run once each frame has left, in send order. */
+  readonly callbacks: Array<() => void> = [];
+  _socket = { bytesWritten: 0, writableLength: 0 };
+  send(text: string, callback?: () => void): void {
     this.sent.push(JSON.parse(text) as ServerMessage);
+    if (callback) this.callbacks.push(callback);
   }
 }
 
@@ -195,6 +198,22 @@ test('peer-link: a full queue keeps only the newest snapshot per type', () => {
   const sent = socket.sent.filter((message): message is Extract<ServerMessage, { type: 'chats' }> => message.type === 'chats');
   assert.equal(sent.length, 1, 'the older snapshot was replaced, not queued twice');
   assert.equal(sent[0]!.chats[0]!.id, 7);
+});
+
+test('peer-link: parked snapshots go out when the frame before them has left, without a drain event', () => {
+  const socket = new FakeSocket();
+  const peer = peerOf(socket);
+  // A big frame first: ws gets a callback that runs once it has left.
+  peer.send({ type: 'error', message: 'x'.repeat(4096) });
+  assert.equal(socket.callbacks.length, 1);
+  socket.bufferedAmount = 128 * 1024;
+  assert.equal(peer.canSend({ type: 'chats', chats: [] }), false, 'parked while the queue is full');
+  // The callback while the queue is still full sends nothing and keeps the snapshot.
+  socket.callbacks[0]!();
+  assert.equal(socket.sent.filter((message) => message.type === 'chats').length, 0);
+  socket.bufferedAmount = 0;
+  socket.callbacks[0]!();
+  assert.equal(socket.sent.filter((message) => message.type === 'chats').length, 1, 'the parked snapshot went out without a drain event');
 });
 
 test('peer-link: a steady stream of deltas still goes out every ~180 ms, not only when it stops', async () => {

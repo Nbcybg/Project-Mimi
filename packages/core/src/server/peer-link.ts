@@ -94,10 +94,6 @@ function queuedBytes(socket: WebSocket): number {
   return typeof transport?.writableLength === 'number' ? transport.writableLength : socket.bufferedAmount;
 }
 
-function transportOf(socket: WebSocket): { once?: (event: string, listener: () => void) => unknown } | undefined {
-  return (socket as unknown as { _socket?: { once?: (event: string, listener: () => void) => unknown } })._socket;
-}
-
 export interface PeerOptions {
   caps?: Iterable<ClientCapability>;
   notifyOnly?: boolean;
@@ -124,7 +120,6 @@ export class PeerLink {
   /** When the oldest text still waiting was queued. */
   private deltaSince = 0;
   private readonly snapshots = new Map<string, ServerMessage>();
-  private drainBound = false;
 
   constructor(socket: WebSocket, options: PeerOptions = {}) {
     this.socket = socket;
@@ -209,7 +204,12 @@ export class PeerLink {
 
   /** Sends without flushing: for a pong, which must not wait behind queued text. */
   raw(message: ServerMessage): void {
-    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    if (this.socket.readyState !== WebSocket.OPEN) return;
+    // Not the transport's 'drain': with perMessageDeflate, bufferedAmount counts
+    // uncompressed bytes while ws sends compressed ones, so the frame is often
+    // under the high water mark, write never returns false and 'drain' never
+    // fires. ws calls this callback once the frame has left.
+    this.socket.send(JSON.stringify(message), () => this.pump());
   }
 
   /**
@@ -293,7 +293,6 @@ export class PeerLink {
       // Map order is first-parked order; a replacement keeps its place.
       this.snapshots.set(key, message);
     }
-    this.bindDrain();
     return false;
   }
 
@@ -326,16 +325,5 @@ export class PeerLink {
     this.deltaDue = 0;
     this.deltas.clear();
     this.snapshots.clear();
-  }
-
-  private bindDrain(): void {
-    if (this.drainBound) return;
-    const transport = transportOf(this.socket);
-    if (!transport?.once) return;
-    this.drainBound = true;
-    transport.once('drain', () => {
-      this.drainBound = false;
-      this.pump();
-    });
   }
 }

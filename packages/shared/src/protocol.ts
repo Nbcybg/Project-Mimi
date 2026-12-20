@@ -304,6 +304,46 @@ export interface CodeTaskView {
 export interface CodeUsageView {
   tokens: number;
   costUsd: number;
+  /** Input / output / cached tokens behind `tokens`, for the cache share (older cores send none). */
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedTokens?: number;
+  /** The prompt size of the last call (the context now) and the model's window; 0 = unknown. */
+  contextTokens?: number;
+  windowTokens?: number;
+  /** The size the user chose to compact at (0 = automatic). */
+  compactAtTokens?: number;
+  /** Tokens of the whole session tree: this session and the sessions forked from it. */
+  treeTokens?: number;
+  /** The tree's estimated cost, and how many of the tree's calls nobody could price. */
+  treeCostUsd?: number;
+  treeUnknownCalls?: number;
+  /** Calls of this session nobody could price: their cost is unknown, never a quiet $0. */
+  unknownCalls?: number;
+  /** The newest turn only: everything logged since the newest user message. Absent before one. */
+  turn?: { startedAt: string; tokens: number; edits: number; errors: number; costUsd: number; unknownCalls: number };
+  /** One entry per conversation call, oldest first: the graph draws these. */
+  steps?: CodeUsageStepView[];
+  /** What fills the context now (zones, parts and the named pieces), for the breakdown cards. Estimates. */
+  context?: CodeContextView;
+}
+
+/** What fills a coding session's context, as the Usage tab breaks it down. Estimates (loop/tokens.ts). */
+export interface CodeContextView {
+  messageCount: number;
+  zones: Array<{ key: string; tokens: number }>;
+  parts: Array<{ key: string; tokens: number }>;
+  mcp: Array<{ name: string; tools: number; tokens: number; calls: number }>;
+  skills: Array<{ name: string; tokens: number; calls: number }>;
+  memory: string[];
+}
+
+/** One model call of a coding session, for the usage graph. */
+export interface CodeUsageStepView {
+  at: string;
+  contextTokens: number;
+  outputTokens: number;
+  costUsd: number;
 }
 
 /** One tool call of a coding session's agent. */
@@ -401,6 +441,8 @@ export interface SessionContextDetail {
   inputTokens: number;
   cachedTokens: number;
   parts: Array<{ key: 'messages' | 'system' | 'tools' | 'mcp' | 'skills' | 'memory' | 'summaries'; tokens: number }>;
+  /** The same context by what it holds, for a zone graph: files, thinking, shell, tools, skills, the rest. */
+  zones?: Array<{ key: 'file' | 'thinking' | 'shell' | 'tool' | 'skill' | 'other'; tokens: number }>;
   messageCount: number;
   /** MCP servers offering the agent tools (or called in this session). */
   mcp: Array<{ name: string; tools: number; tokens: number; calls: number }>;

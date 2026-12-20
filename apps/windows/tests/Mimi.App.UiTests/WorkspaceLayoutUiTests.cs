@@ -472,6 +472,31 @@ public sealed partial class SignInChatMusicTests
             workspace.SetForeground();
             LeaveHome(workspace);
 
+            // The test core's nest demo, when it has one: opening its root shows the forks as branches of
+            // the rail (the dot of each branch opens that session). Guarded, so a bare core skips it.
+            if (WithPrefix(workspace, "WorkspaceSession-").FirstOrDefault(row => row.Properties.AutomationId.Value == "WorkspaceSession-101") is { } nestRoot)
+            {
+                try
+                {
+                    Press(nestRoot);
+                    // It lives in another folder: keep this window's folder instead of switching.
+                    if (Retry(() => workspace.FindFirstDescendant(cf => cf.ByName("เปิดโดยไม่สลับ")) ?? app_find(workspace, "WorkspaceBranch-102"), "the rail or the folder question", 20) is { } first
+                        && first.Properties.AutomationId.Value != "WorkspaceBranch-102")
+                        Press(first);
+                    Retry(() => workspace.FindFirstDescendant(cf => cf.ByAutomationId("WorkspaceChatTitle")) is { } title && title.Properties.Name.ValueOrDefault == "Nest root" ? title : null, "the nest session open", 30);
+                    Retry(() => app_find(workspace, "WorkspaceBranch-102"), "a branch on the rail", 30);
+                    ScreenShot(workspace, "ws-rail-branches");
+                    Press(ById(workspace, "WorkspaceNewSession"));
+                }
+                catch (Exception)
+                {
+                    ScreenShot(workspace, "ws-rail-branches-failure");
+                    var dir = Environment.GetEnvironmentVariable("MIMI_UI_TEST_SHOTS") ?? Path.GetTempPath();
+                    File.WriteAllLines(Path.Combine(dir, "ws-rail-elements.txt"), workspace.FindAllDescendants().Select(element => $"{element.Properties.ControlType.ValueOrDefault} id={element.Properties.AutomationId.ValueOrDefault} name={element.Properties.Name.ValueOrDefault} off={element.Properties.IsOffscreen.ValueOrDefault}"));
+                    throw;
+                }
+            }
+
             Press(ById(workspace, "WorkspaceMode"));
             Press(Retry(() => app_find(workspace, "WorkspaceMode-plan"), "the Plan mode"));
             Thread.Sleep(400);
@@ -493,10 +518,29 @@ public sealed partial class SignInChatMusicTests
                 return again is null || again.IsOffscreen ? workspace : null;
             }, "the plan approved", 30);
 
+            // The subway rail beside the chat: a dot per thing said, and a dot jumps to its line.
+            var station = Retry(() => app_find(workspace, "WorkspaceStation-0"), "a station on the rail", 30);
+            Press(station);
+            Thread.Sleep(300);
+
             // Activity: the plan_write call is listed.
             Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_7);
             Retry(() => workspace.FindFirstDescendant(cf => cf.ByAutomationId("WorkspaceActivity-plan_write")), "plan_write in the activity", 40);
             ScreenShot(workspace, "ws-activity-tab");
+
+            // Usage: the same frame's tokens and cost, as numbers (opened from "+" like the other tabs).
+            Press(ById(workspace, "WorkspaceTabAdd"));
+            MenuItem(workspace, "การใช้งาน");
+            Retry(() => app_find(workspace, "WorkspaceUsageTokens"), "the usage numbers", 30);
+            ScreenShot(workspace, "ws-usage-tab");
+            // The lower cards (breakdown, turn): fold the three above them, then shoot again.
+            foreach (var id in new[] { "WorkspaceUsageCard", "WorkspaceUsageGraphCard", "WorkspaceUsageZonesCard" })
+            {
+                if (app_find(workspace, id) is { } card && card.Patterns.ExpandCollapse.IsSupported)
+                    card.Patterns.ExpandCollapse.Pattern.Collapse();
+            }
+            Thread.Sleep(500);
+            ScreenShot(workspace, "ws-usage-tab-lower");
             workspace.Close();
         }
         finally

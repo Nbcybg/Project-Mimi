@@ -585,7 +585,7 @@ internal sealed partial class Workspace
     {
         var usage = code?.Timeline is null ? new CodeUsageView() : code.Usage;
         var tokens = usage.Tokens >= 1_000_000 ? $"{usage.Tokens / 1_000_000.0:0.#}M" : usage.Tokens >= 1000 ? $"{usage.Tokens / 1000}k" : usage.Tokens.ToString();
-        usageText.Text = Loc.T("workspace.usage_text", ("tokens", tokens), ("cost", usage.CostUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)));
+        usageText.Text = Loc.T("workspace.usage_text", ("tokens", tokens), ("cost", CostText.Format(usage.CostUsd, usage.UnknownCalls ?? 0)));
     }
 
     /// <summary>What a choice that acts on a session says while there is none.</summary>

@@ -82,6 +82,57 @@ test('logger writes one usage row per call and closes the run', () => {
   assert.match(formatCallsTable(calls), /deepseek\/m.*40%/);
 });
 
+test('the graph counts the conversation only: helper calls and budget refusals are not steps', () => {
+  const db = openDb(':memory:');
+  const logger = new UsageLogger(db);
+  const call = (kind: 'chat' | 'web', input: number, output: number, extra: { outcome?: 'reject' } = {}) =>
+    logger.logCall({ runId: null, traceId: `t-${kind}-${input}`, agent: 'mimi', kind, model, inputTokens: input, outputTokens: output, cachedTokens: 0, durationMs: 1, ...extra });
+  call('chat', 40_000, 100);
+  call('chat', 60_000, 200);
+  call('web', 900, 50);
+  call('chat', 0, 0, { outcome: 'reject' });
+
+  const steps = logger.callsOf('mimi');
+  assert.deepEqual(steps.map((step) => step.contextTokens), [40_000, 60_000]);
+  assert.equal(steps.length, 2);
+  // What was spent still counts every kind.
+  assert.equal(logger.totalsOf('mimi').tokens, 40_100 + 60_200 + 950);
+});
+
+test('the turn counts only what came after the newest user message, and its edits and errors in SQL', () => {
+  const db = openDb(':memory:');
+  const logger = new UsageLogger(db);
+  const message = (at: string) =>
+    db.prepare(`INSERT INTO messages (thread, trace_id, agent, role, content, text, created_at) VALUES ('th', 't', 'user', 'user', '"hi"', 'hi', ?)`).run(at);
+  const usage = (at: string, input: number, output: number, cost: number, unknown = 0) =>
+    db
+      .prepare(`INSERT INTO usage_log (trace_id, agent, capability, provider, model, input_tokens, output_tokens, cost_usd, cost_unknown, created_at) VALUES ('t', 'mimi', 'chat', 'deepseek', 'm', ?, ?, ?, ?, ?)`)
+      .run(input, output, cost, unknown, at);
+  const tool = (at: string, name: string, ok: number) =>
+    db.prepare(`INSERT INTO tool_calls (created_at, trace_id, agent, tool, ok, duration_ms) VALUES (?, 't', 'mimi', ?, ?, 1)`).run(at, name, ok);
+
+  message('2026-01-01T00:00:00.000Z');
+  usage('2026-01-01T00:00:05.000Z', 1000, 10, 0.001);
+  tool('2026-01-01T00:00:06.000Z', 'write_file', 1);
+  message('2026-01-01T00:01:00.000Z');
+  usage('2026-01-01T00:01:05.000Z', 2000, 20, 0.002);
+  usage('2026-01-01T00:01:06.000Z', 0, 0, 0, 1);
+  tool('2026-01-01T00:01:07.000Z', 'write_file', 1);
+  tool('2026-01-01T00:01:08.000Z', 'edit_file', 1);
+  tool('2026-01-01T00:01:09.000Z', 'apply_patch', 0);
+  tool('2026-01-01T00:01:10.000Z', 'read_file', 1);
+
+  assert.deepEqual(logger.turnOf('mimi', 'th'), {
+    startedAt: '2026-01-01T00:01:00.000Z',
+    tokens: 2020,
+    edits: 2,
+    errors: 1,
+    costUsd: 0.002,
+    unknownCalls: 1,
+  });
+  assert.equal(logger.turnOf('mimi', 'nobody'), undefined);
+});
+
 test('usage detail: outcome/http/ttft/reasoning/cache are stored and sent back, headers are allowlisted', () => {
   const db = openDb(':memory:');
   const logger = new UsageLogger(db);

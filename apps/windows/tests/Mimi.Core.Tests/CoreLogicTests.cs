@@ -683,7 +683,7 @@ public class WorkspaceLayoutTests
         Assert.Equal(DockTabs.Files, DockTabs.Normalize(null));
         Assert.Equal(DockTabs.Files, DockTabs.Normalize("sessions"));
         Assert.All(DockTabs.All, id => Assert.Equal(id, DockTabs.Normalize(id)));
-        Assert.Equal(7, DockTabs.All.Count);
+        Assert.Equal(8, DockTabs.All.Count);
     }
 
     [Fact]

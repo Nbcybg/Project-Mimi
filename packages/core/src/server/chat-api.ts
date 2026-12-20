@@ -6,6 +6,7 @@ import type {
   ClientMessage,
   CodeSessionView,
   CodeTaskView,
+  CodeUsageView,
   LiveTurnView,
   MessageRole,
   PermissionRequest,
@@ -28,7 +29,8 @@ import { MAX_CHAT_ATTACHMENTS, stripAttachments } from '../chat/attachments.ts';
 import type { QueuedTurn, TurnPayload } from '../chat/turn-queue.ts';
 import type { Chat, Session } from '../chat/chat-store.ts';
 import { insideFolder } from '../chat/work-folders.ts';
-import { codeAgentName, type CodeOutputStyle, isCodeOutputStyle } from '../chat/code-session-agent.ts';
+import { buildCodeSessionAgent, codeAgentName, type CodeOutputStyle, isCodeOutputStyle } from '../chat/code-session-agent.ts';
+import { sessionTreeIds } from '../chat/code-session-tree.ts';
 import { type CodeTurnDeps, runCodeTurn } from '../chat/code-turn.ts';
 import { CodeQueueStore, type CodeSendOptions } from '../chat/code-queue.ts';
 import type { CodeTurnOptions, CodeTurnOutcome } from '../chat/code-host.ts';
@@ -228,13 +230,80 @@ export function createChatApi(context: ChatApiContext) {
     folder: core.planFiles.folder,
     plans: core.planFiles.list(session.thread).map((plan) => ({ file: plan.file, title: plan.title, createdAt: plan.createdAt, updatedAt: plan.updatedAt })),
   });
+  /** What the session's model calls used: totals, context against the window, cache share and the steps of the graph. */
+  const codeUsageMessage = (session: CodeSession): CodeUsageView => {
+    const agent = codeAgentName(session.id);
+    const steps = core.usage.callsOf(agent);
+    // The context now is the last call that recorded a prompt: a call of unknown usage is not a 0 context.
+    const last = [...steps].reverse().find((step) => step.contextTokens > 0);
+    let windowTokens = 0;
+    try {
+      windowTokens = core.compactor.contextWindow(buildCodeSessionAgent(session));
+    } catch {
+      windowTokens = 0; // no model picked yet: the meter shows nothing rather than a guess
+    }
+    // The whole tree, not only this session: a fork is nested under the one it came from.
+    // One totals read per session serves the tree numbers and this session's own.
+    const treeTotals = [...sessionTreeIds(core.codeSessions.list({ includeArchived: true }), session.id)].map((id) => ({
+      id,
+      totals: core.usage.totalsOf(codeAgentName(id)),
+    }));
+    const totals = treeTotals.find((entry) => entry.id === session.id)!.totals;
+    const treeTokens = treeTotals.reduce((sum, entry) => sum + entry.totals.tokens, 0);
+    const treeCostUsd = treeTotals.reduce((sum, entry) => sum + entry.totals.costUsd, 0);
+    const treeUnknownCalls = treeTotals.reduce((sum, entry) => sum + entry.totals.unknownCalls, 0);
+    const turn = core.usage.turnOf(agent, session.thread);
+    // What fills the context now: the same detail the chat's context page gets, for the breakdown cards.
+    let context: CodeUsageView['context'];
+    try {
+      const detail = contextDetail(
+        {
+          deps: core.deps,
+          skills: core.skills(),
+          mcpServers: core.tools.mcp?.views().map((server) => server.name) ?? [],
+          connectors: core.connections.views().filter((connection) => connection.connected).map((connection) => `${connection.connector}: ${connection.name}`),
+          plugins: core.customNodes.names(),
+        },
+        session.thread,
+        buildCodeSessionAgent(session),
+        { inputTokens: totals.inputTokens, cachedTokens: totals.cachedTokens },
+      );
+      context = {
+        messageCount: detail.messageCount,
+        zones: detail.zones ?? [],
+        parts: detail.parts,
+        mcp: detail.mcp,
+        skills: detail.skills,
+        memory: detail.memory.map((entry) => entry.path),
+      };
+    } catch {
+      context = undefined; // a session whose prompt cannot be built still shows its totals
+    }
+    return {
+      tokens: totals.tokens,
+      costUsd: totals.costUsd,
+      unknownCalls: totals.unknownCalls,
+      inputTokens: totals.inputTokens,
+      outputTokens: totals.outputTokens,
+      cachedTokens: totals.cachedTokens,
+      contextTokens: last ? last.contextTokens : 0,
+      windowTokens,
+      compactAtTokens: appSettings.session.compactAtTokens ?? 0,
+      treeTokens,
+      treeCostUsd,
+      treeUnknownCalls,
+      ...(turn ? { turn } : {}),
+      steps,
+      ...(context ? { context } : {}),
+    };
+  };
   /** What a session's agent did with tools, newest first. */
   const codeActivityMessage = (session: CodeSession): Extract<ServerMessage, { type: 'code-activity' }> => ({
     type: 'code-activity',
     id: session.id,
     items: core.usage.toolCallsOf(codeAgentName(session.id)),
     events: core.codeSessions.events(session.id),
-    usage: core.usage.totalsOf(codeAgentName(session.id)),
+    usage: codeUsageMessage(session),
   });
   /** Every session, archived ones too (the client hides them); pinned first, then the newest. */
   const codeSessionsMessage = (): ServerMessage => ({

@@ -259,7 +259,80 @@ public sealed record CodeJobView(
 public sealed record CodePlanView(string File, string Title = "", string CreatedAt = "", string UpdatedAt = "");
 
 /// <summary>What a coding session's model calls have used so far (protocol.ts CodeUsageView).</summary>
-public sealed record CodeUsageView(long Tokens = 0, double CostUsd = 0);
+public sealed record CodeUsageView(
+    long Tokens = 0,
+    double CostUsd = 0,
+    /// <summary>Input / output / cached tokens behind <paramref name="Tokens"/>; older cores send none.</summary>
+    long InputTokens = 0,
+    long OutputTokens = 0,
+    long CachedTokens = 0,
+    /// <summary>The prompt size of the last call (the context now) and the model's window; 0 = unknown.</summary>
+    long ContextTokens = 0,
+    long WindowTokens = 0,
+    /// <summary>The size the user chose to compact at (0 = automatic).</summary>
+    long CompactAtTokens = 0,
+    /// <summary>Tokens of the whole session tree: this session and the sessions forked from it.</summary>
+    long TreeTokens = 0,
+    /// <summary>One entry per model call, oldest first: the graph draws these.</summary>
+    IReadOnlyList<CodeUsageStepView>? Steps = null,
+    /// <summary>What fills the context now, for the breakdown cards; null from an older core.</summary>
+    CodeContextView? Context = null,
+    /// <summary>Calls of this session whose price nobody knows (their cost is left out of <paramref name="CostUsd"/>).</summary>
+    int? UnknownCalls = null,
+    /// <summary>The tree's cost and its calls without a price, like <paramref name="TreeTokens"/>; null from an older core.</summary>
+    double? TreeCostUsd = null,
+    int? TreeUnknownCalls = null,
+    /// <summary>The newest turn only; null before the first message or from an older core.</summary>
+    CodeTurnView? Turn = null)
+{
+    public IReadOnlyList<CodeUsageStepView> StepList => Steps ?? [];
+}
+
+/// <summary>
+/// The newest turn of a session: everything logged at or after its newest user message
+/// (<paramref name="StartedAt"/> is that message's time).
+/// </summary>
+public sealed record CodeTurnView(
+    string StartedAt = "",
+    long Tokens = 0,
+    int Edits = 0,
+    int Errors = 0,
+    double CostUsd = 0,
+    int UnknownCalls = 0);
+
+/// <summary>
+/// What fills a coding session's context, as the Usage tab breaks it down (protocol.ts CodeContextView).
+/// Every list is an estimate made by the core; only the provider's own total is exact.
+/// </summary>
+public sealed record CodeContextView(
+    int MessageCount = 0,
+    IReadOnlyList<CodeContextRow>? Zones = null,
+    IReadOnlyList<CodeContextRow>? Parts = null,
+    IReadOnlyList<CodeContextServer>? Mcp = null,
+    IReadOnlyList<CodeContextSkill>? Skills = null,
+    IReadOnlyList<string>? Memory = null)
+{
+    public IReadOnlyList<CodeContextRow> ZoneList => Zones ?? [];
+    public IReadOnlyList<CodeContextRow> PartList => Parts ?? [];
+    public IReadOnlyList<CodeContextServer> McpList => Mcp ?? [];
+    public IReadOnlyList<CodeContextSkill> SkillList => Skills ?? [];
+    public IReadOnlyList<string> MemoryList => Memory ?? [];
+
+    /// <summary>The tokens of one part (or 0), by its key.</summary>
+    public long Part(string key) => PartList.FirstOrDefault(part => part.Key == key)?.Tokens ?? 0;
+}
+
+/// <summary>One slice of the context: a zone (file, thinking, …) or a part (system, messages, …) and its tokens.</summary>
+public sealed record CodeContextRow(string Key = "", long Tokens = 0);
+
+/// <summary>An MCP server offering tools (or called) in the session.</summary>
+public sealed record CodeContextServer(string Name = "", int Tools = 0, long Tokens = 0, int Calls = 0);
+
+/// <summary>A skill in the agent's list or loaded in the session.</summary>
+public sealed record CodeContextSkill(string Name = "", long Tokens = 0, int Calls = 0);
+
+/// <summary>One model call of a coding session, for the usage graph (protocol.ts CodeUsageStepView).</summary>
+public sealed record CodeUsageStepView(string At = "", long ContextTokens = 0, long OutputTokens = 0, double CostUsd = 0);
 
 /// <summary>A command the agent of a coding session started in the background (protocol.ts CodeTaskView).</summary>
 public sealed record CodeTaskView(long Pid, bool Running = false, long? ExitCode = null, string StartedAt = "", string Cwd = "", string Command = "");

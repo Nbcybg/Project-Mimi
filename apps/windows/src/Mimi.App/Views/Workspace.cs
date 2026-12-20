@@ -68,6 +68,8 @@ internal sealed partial class Workspace : Window
     private readonly WorkspaceLayoutState layout;
     /// <summary>The zone the person opened last: the first to give way when the window is too narrow for both.</summary>
     private WorkspaceSide lastOpened = WorkspaceSide.Right;
+    /// <summary>The dock is really on screen: open and not squeezed out by a narrow window.</summary>
+    private bool rightZoneShown = true;
     private double bodyWidth;
     private readonly ColumnDefinition sessionsColumn = new(), sessionsBarColumn = new(), chatColumn = new() { Width = new GridLength(1, GridUnitType.Star) }, dockBarColumn = new(), dockColumn = new();
     private FrameworkElement? sessionsZone, dockZone;
@@ -113,6 +115,7 @@ internal sealed partial class Workspace : Window
 
         this.save = save;
         layout = config.WorkspaceLayout;
+        rightZoneShown = layout.RightVisible;
         if (code is not null)
         {
             code.Style = layout.OutputStyle;
@@ -194,6 +197,7 @@ internal sealed partial class Workspace : Window
         LayoutDirection.Follow(this, page);
         Closed += (_, _) =>
         {
+            StopTurnClock();
             shell?.Dispose();
             shell = null;
             CloseTerminal();
@@ -651,6 +655,7 @@ internal sealed partial class Workspace : Window
         dockPanes[DockTabs.Tasks] = TasksPane();
         dockPanes[DockTabs.Plan] = PlanPane();
         dockPanes[DockTabs.Activity] = ActivityPane();
+        dockPanes[DockTabs.Usage] = UsagePane();
 
         // One line like a browser's: the tabs that are open (icon + name, the chosen one lifted and outlined), then a "+" that
         // opens the others. Closing a tab only takes it out of the strip: what it holds (the shell, the page, unsaved text) stays.
@@ -807,6 +812,7 @@ internal sealed partial class Workspace : Window
         DockTabs.Terminal => "\uE756",
         DockTabs.Tasks => "\uE121",
         DockTabs.Plan => "\uE7C3",
+        DockTabs.Usage => "\uE9D9",
         _ => "\uE81C",
     };
 
@@ -933,6 +939,7 @@ internal sealed partial class Workspace : Window
         DockTabs.Terminal => Loc.T("workspace.tab_terminal"),
         DockTabs.Tasks => Loc.T("workspace.tab_tasks"),
         DockTabs.Plan => Loc.T("workspace.tab_plan"),
+        DockTabs.Usage => Loc.T("workspace.tab_usage"),
         _ => Loc.T("workspace.tab_activity"),
     };
 
@@ -953,6 +960,16 @@ internal sealed partial class Workspace : Window
         // A closed zone is collapsed, not just 0 wide: its web pages must not stay as a rectangle over the others.
         sessionsZone.Visibility = sessionsBar.Visibility = zones.LeftShown ? Visibility.Visible : Visibility.Collapsed;
         dockZone.Visibility = dockBar.Visibility = zones.RightShown ? Visibility.Visible : Visibility.Collapsed;
+        if (rightZoneShown != zones.RightShown)
+        {
+            rightZoneShown = zones.RightShown;
+            // The Usage tab's clock (and its 5 s refresh) runs only while it is on screen.
+            if (layout.DockTab == DockTabs.Usage)
+            {
+                if (zones.RightShown) PaintUsagePane();
+                else StopTurnClock();
+            }
+        }
         if (sessionsToggle is not null) sessionsToggle.Foreground = Theme.Brush(layout.LeftVisible ? "Accent" : "Muted");
         if (dockToggle is not null) dockToggle.Foreground = Theme.Brush(layout.RightVisible ? "Accent" : "Muted");
     }
@@ -1036,6 +1053,15 @@ internal sealed partial class Workspace : Window
         FitTabs();
         if (id == DockTabs.Plan) code?.SeenPlan();
         if (id == DockTabs.Tasks) code?.RefreshTasks();
+        if (id == DockTabs.Usage)
+        {
+            code?.RefreshActivity(); // the zones and the turn's counts want the newest frame
+            PaintUsagePane();
+        }
+        else
+        {
+            StopTurnClock();
+        }
         if (id == DockTabs.Changes) _ = RefreshChanges();
         if (id == DockTabs.Browser) _ = RefreshFirefox();
         if (id == DockTabs.Terminal)

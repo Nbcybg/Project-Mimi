@@ -99,6 +99,28 @@ export function contextDetail(
   const system = buildSystem({ agent, workingDir: deps.workingDir?.(), extras: deps.promptExtras?.(agent), memorySnapshot: state.memorySnapshot, summaries });
   const systemTokens = Math.max(0, system.reduce((sum, block) => sum + estimateTokens(block.content), 0) - memoryTokens - summaryTokens - skillTokens);
   const mcpTokens = mcp.reduce((sum, server) => sum + server.tokens, 0);
+  const plainToolTokens = tools.filter((tool) => !serverOf(tool.name)).reduce((sum, tool) => sum + toolTokens(tool), 0);
+  // The same context by what it holds, for the zone graph of the Usage tab: a file tool's calls and
+  // results, thinking, the shell, other tools, skills, and the rest (text, pictures, MCP, system).
+  const zones: Record<'file' | 'thinking' | 'shell' | 'tool' | 'skill' | 'other', number> = { file: 0, thinking: 0, shell: 0, tool: 0, skill: 0, other: 0 };
+  const FILE_TOOLS = new Set(['read_file', 'write_file', 'edit_file', 'apply_patch', 'list_dir', 'find_files', 'grep', 'git_status', 'git_diff', 'git_log', 'git_commit']);
+  const SHELL_TOOLS = new Set(['run_shell', 'shell_output', 'shell_stop']);
+  const SKILL_TOOLS = new Set(['use_skill', 'load_skill']);
+  const zoneOf = (tool: string): keyof typeof zones =>
+    SHELL_TOOLS.has(tool) ? 'shell' : FILE_TOOLS.has(tool) ? 'file' : SKILL_TOOLS.has(tool) ? 'skill' : tool.startsWith('mcp_') ? 'other' : 'tool';
+  for (const message of messages) {
+    if (!Array.isArray(message.content)) {
+      zones.other += estimateMessageTokens(message);
+      continue;
+    }
+    for (const part of message.content as Array<{ type?: string; toolName?: string }>) {
+      const zone = part.type === 'reasoning' ? 'thinking' : (part.type === 'tool-call' || part.type === 'tool-result') && part.toolName ? zoneOf(part.toolName) : 'other';
+      zones[zone] += estimateTokens(JSON.stringify(part));
+    }
+  }
+  zones.other += systemTokens + memoryTokens + summaryTokens + mcpTokens;
+  zones.skill += skillTokens;
+  zones.tool += plainToolTokens;
 
   return {
     inputTokens: usage.inputTokens,
@@ -106,12 +128,13 @@ export function contextDetail(
     parts: [
       { key: 'messages', tokens: messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0) },
       { key: 'system', tokens: systemTokens },
-      { key: 'tools', tokens: tools.filter((tool) => !serverOf(tool.name)).reduce((sum, tool) => sum + toolTokens(tool), 0) },
+      { key: 'tools', tokens: plainToolTokens },
       { key: 'mcp', tokens: mcpTokens },
       { key: 'skills', tokens: skillTokens },
       { key: 'memory', tokens: memoryTokens },
       { key: 'summaries', tokens: summaryTokens },
     ],
+    zones: (['file', 'thinking', 'shell', 'tool', 'skill', 'other'] as const).map((key) => ({ key, tokens: zones[key] })),
     messageCount: messages.filter((message) => message.role === 'user' || message.role === 'assistant').length,
     mcp,
     skills,

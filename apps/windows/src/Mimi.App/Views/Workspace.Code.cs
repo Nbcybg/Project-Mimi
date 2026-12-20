@@ -27,6 +27,19 @@ internal sealed partial class Workspace
     private readonly TextBox sessionSearch = new() { FontSize = 13, BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly StackPanel timelineStack = new() { Spacing = 10, Padding = new Thickness(18, 14, 18, 14), MaxWidth = 900 };
     private readonly ScrollViewer timelineScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled };
+    /// <summary>The subway line beside the chat: one dot per thing said, each a jump to it.</summary>
+    private readonly Canvas stationRail = new() { Width = 26 };
+    private readonly List<Button> railDots = [];
+    private readonly List<TextBlock> railTips = [];
+    private readonly List<double> railTops = [];
+    private IReadOnlyList<ChatStation> railStations = [];
+    private IReadOnlyList<ChatBranch> railBranches = [];
+    private IReadOnlyList<int> railDrawn = [];
+    private string railKey = "";
+    private int? railPinnedLine;
+    private double? railTarget;
+    private bool railArrived;
+    private bool measurePending;
     private readonly TextBlock chatTitle = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock codeProblem = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 6, 14, 0), Visibility = Visibility.Collapsed };
     private TextBlock timelineHint = new();
@@ -278,9 +291,39 @@ internal sealed partial class Workspace
         timelineHint.Margin = new Thickness(24);
         timelineScroll.Content = timelineStack;
         AutomationProperties.SetAutomationId(timelineStack, "WorkspaceTimeline");
-        timelineScroll.ViewChanged += (_, _) => stickToBottom = timelineScroll.VerticalOffset >= timelineScroll.ScrollableHeight - 60;
+        AutomationProperties.SetAutomationId(timelineScroll, "WorkspaceTimelineScroll");
+        timelineScroll.ViewChanged += (_, e) =>
+        {
+            stickToBottom = timelineScroll.VerticalOffset >= timelineScroll.ScrollableHeight - 60;
+            // The dot just pressed stays current through the glide (its intermediate offsets are not the
+            // person scrolling); it is let go once the glide has arrived and the view moves away, or when
+            // a glide the person interrupted ends somewhere else.
+            if (railPinnedLine is not null && railTarget is { } target)
+            {
+                var away = Math.Abs(timelineScroll.VerticalOffset - target) > 4;
+                if (!e.IsIntermediate && !away)
+                {
+                    railArrived = true;
+                }
+                else if (away && (railArrived || !e.IsIntermediate))
+                {
+                    railPinnedLine = null;
+                    railTarget = null;
+                    railArrived = false;
+                }
+            }
+            UpdateRailCurrent();
+        };
+        timelineScroll.SizeChanged += (_, _) => MeasureRailSoon();
+        AutomationProperties.SetAutomationId(stationRail, "WorkspaceStationRail");
+        stationRail.SizeChanged += (_, _) => DrawRail();
         var holder = new Grid();
+        holder.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        holder.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(timelineScroll, 1);
+        holder.Children.Add(stationRail);
         holder.Children.Add(timelineScroll);
+        Grid.SetColumnSpan(timelineHint, 2);
         holder.Children.Add(timelineHint);
         return holder;
     }
@@ -289,6 +332,7 @@ internal sealed partial class Workspace
     {
         var session = OpenSessionView;
         chatTitle.Text = session is null ? Loc.T("workspace.session_untitled") : session.Title.Length > 0 ? session.Title : Loc.T("workspace.session_untitled");
+        AutomationProperties.SetAutomationId(chatTitle, "WorkspaceChatTitle");
         chatFolder.Text = FolderName(session?.Folder ?? root);
         PaintUsage();
         PaintComposer();
@@ -297,6 +341,8 @@ internal sealed partial class Workspace
     private void PaintChat()
     {
         PaintHeader();
+        // The turn card's clock follows a turn as soon as it starts, without repainting the Usage pane.
+        SyncTurnClock();
         var timeline = code?.Timeline;
         var open = timeline is not null;
         timelineHint.Visibility = open && (timeline!.Loaded || timeline.PendingList.Count > 0) && timeline.Lines().Count > 0 || timeline?.PermissionList.Count > 0 || timeline?.QuestionList.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -306,18 +352,31 @@ internal sealed partial class Workspace
         if (sendButton is not null) PaintSend();
         var fresh = timeline is not null && timeline.SessionId != shownId;
         shownId = timeline?.SessionId ?? 0;
-        if (fresh) stickToBottom = true;
+        if (fresh)
+        {
+            stickToBottom = true;
+            // Another session: the dot pinned in the last one means nothing here, nor do its measured lines.
+            railPinnedLine = null;
+            railTarget = null;
+            railArrived = false;
+            railTops.Clear();
+        }
         var follow = stickToBottom;
         PaintTodos(timeline);
         timelineStack.Children.Clear();
-        if (timeline is null) return;
-        foreach (var line in timeline.Lines())
+        if (timeline is null)
         {
-            // Transcript view: what was said, not the commands run to say it.
-            if (layout.TranscriptOnly && line is CodeLine.Command) continue;
-            if (CodeTodos.Hides(line)) continue;
-            timelineStack.Children.Add(LineView(line));
+            BuildRail([]);
+            MeasureRailSoon();
+            return;
         }
+        // Transcript view: what was said, not the commands run to say it (the rail follows the same list).
+        var lines = timeline.Lines()
+            .Where(line => !(layout.TranscriptOnly && line is CodeLine.Command) && !CodeTodos.Hides(line))
+            .ToList();
+        foreach (var line in lines) timelineStack.Children.Add(LineView(line));
+        BuildRail(ChatStations.Of(lines));
+        MeasureRailSoon();
         foreach (var request in timeline.PermissionList) timelineStack.Children.Add(PermissionCard(request));
         foreach (var request in timeline.QuestionList) timelineStack.Children.Add(QuestionCardFor(request));
         foreach (var gone in questionCards.Keys.Where(id => timeline.QuestionList.All(request => request.Id != id)).ToList()) questionCards.Remove(gone);
@@ -329,6 +388,236 @@ internal sealed partial class Workspace
             timelineStack.Children.Add(working);
         }
         if (follow) DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => timelineScroll.ChangeView(null, timelineScroll.ScrollableHeight, null, true));
+    }
+
+    /// <summary>
+    /// The rail beside the chat: a line from the first dot to the last (never past them), one dot per thing
+    /// said (subway style), each a jump to its line, and a branch peeling off where a fork left the session.
+    /// Dots share the height evenly, so a long session shows every message at once without scrolling.
+    /// A repaint that changed no station and no branch only renames the dots: nothing is rebuilt (and no
+    /// tooltip being read is closed).
+    /// </summary>
+    private void BuildRail(IReadOnlyList<ChatStation> stations)
+    {
+        var branches = code?.OpenId is { } open && board is not null
+            ? ChatBranches.Of(code.Timeline?.MessageList ?? [], board.Sessions, open)
+            : [];
+        var key = ChatStations.KeyOf(stations, branches);
+        railBranches = branches;
+        if (key == railKey)
+        {
+            UpdateRailNames(stations);
+            return;
+        }
+        railKey = key;
+        railStations = stations;
+        stationRail.Visibility = stations.Count > 0 || branches.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DrawRail();
+        // A rail that was collapsed has no size until the layout after this paint: draw again then.
+        if ((stations.Count > 0 || branches.Count > 0) && (stationRail.ActualWidth <= 0 || stationRail.ActualHeight < 8))
+            DispatcherQueue.TryEnqueue(DrawRail);
+    }
+
+    /// <summary>The words of stations that stayed: the same dots, renamed (a streaming answer only grows).</summary>
+    private void UpdateRailNames(IReadOnlyList<ChatStation> stations)
+    {
+        for (var at = 0; at < railDots.Count && at < railDrawn.Count && at < railTips.Count; at++)
+        {
+            var index = railDrawn[at];
+            if (index < 0 || index >= stations.Count) continue;
+            var station = stations[index];
+            AutomationProperties.SetName(railDots[at], station.Preview);
+            if (railTips[at].Text != station.Preview) railTips[at].Text = station.Preview;
+        }
+        railStations = stations;
+    }
+
+    /// <summary>Puts the dots, the branches and the line between the first and the last stop on the rail; again on resize.</summary>
+    private void DrawRail()
+    {
+        stationRail.Children.Clear();
+        railDots.Clear();
+        railTips.Clear();
+        var width = stationRail.ActualWidth;
+        var height = stationRail.ActualHeight;
+        railDrawn = ChatStations.Choose(railStations, height);
+        if ((railStations.Count == 0 && railBranches.Count == 0) || width <= 0 || height < 8) return;
+        // From a small margin at the top to one at the bottom: the first stop hugs the edge.
+        const double margin = ChatStations.RailMargin;
+        var span = Math.Max(0, height - margin * 2);
+        var count = railDrawn.Count;
+        double Y(int i) => count <= 1 ? height / 2 : margin + span * i / (count - 1);
+        var mainX = 8.0;
+        var top = count > 0 ? Y(0) : margin;
+        var bottom = count > 0 ? Y(count - 1) : height - margin;
+
+        // Branches first, so the main line stays on top: a fork leaves the line at its elbow and ends on a dot.
+        var branchX = width - 5;
+        var ordered = railBranches.OrderBy(branch => branch.At).ToList();
+        // The elbow starts at the Y of the dot the fork left from (the start of the line before every dot).
+        var spots = ordered.Select(branch =>
+        {
+            var at = ChatStations.LeaveIndex(railStations, railDrawn, branch.At);
+            return at < 0 ? top : Y(at);
+        }).ToList();
+        // Keep the dots apart: push down what is too close, then pull the chain up away from the bottom.
+        for (var i = 1; i < spots.Count; i++) spots[i] = Math.Max(spots[i], spots[i - 1] + 16);
+        for (var i = spots.Count - 1; i >= 0; i--) spots[i] = Math.Min(spots[i], i == spots.Count - 1 ? height - margin : spots[i + 1] - 16);
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var branch = ordered[i];
+            var forkY = Math.Max(margin, spots[i]);
+            var endY = Math.Min(height - margin, forkY + 10);
+            var path = new Microsoft.UI.Xaml.Shapes.Polyline { Stroke = Theme.Brush("Violet"), StrokeThickness = 1.4, Opacity = 0.9, StrokeLineJoin = Microsoft.UI.Xaml.Media.PenLineJoin.Round };
+            path.Points.Add(new Windows.Foundation.Point(mainX, forkY));
+            path.Points.Add(new Windows.Foundation.Point(branchX - 3, forkY));
+            path.Points.Add(new Windows.Foundation.Point(branchX, forkY + 3));
+            path.Points.Add(new Windows.Foundation.Point(branchX, endY));
+            stationRail.Children.Add(path);
+            var dot = new Button
+            {
+                Width = 8,
+                Height = 8,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+                BorderThickness = new Thickness(0),
+                Background = Theme.Brush("Violet"),
+            };
+            AutomationProperties.SetAutomationId(dot, $"WorkspaceBranch-{branch.SessionId}");
+            AutomationProperties.SetName(dot, branch.Title);
+            ToolTipService.SetToolTip(dot, new TextBlock
+            {
+                Text = branch.Below > 0 ? $"{branch.Title} (+{branch.Below})" : branch.Title,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 260,
+                FontSize = 12,
+            });
+            var id = branch.SessionId;
+            dot.Click += (_, _) => OpenCode(id);
+            Canvas.SetLeft(dot, branchX - 4);
+            Canvas.SetTop(dot, endY - 4);
+            stationRail.Children.Add(dot);
+        }
+
+        // The line runs dot centre to dot centre: it never sticks out beyond the start or the end.
+        if (count > 1)
+            stationRail.Children.Add(new Microsoft.UI.Xaml.Shapes.Line
+            {
+                X1 = mainX,
+                X2 = mainX,
+                Y1 = Y(0),
+                Y2 = Y(count - 1),
+                Stroke = Theme.Brush("Line"),
+                StrokeThickness = 2,
+            });
+        for (var at = 0; at < count; at++)
+        {
+            var station = railStations[railDrawn[at]];
+            // What was said is a big stop; a command or a notice is a small one.
+            var big = station.Kind is "user" or "reply";
+            var size = big ? 14.0 : 8.0;
+            var dot = new Button
+            {
+                Width = size,
+                Height = size,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(size / 2),
+                BorderThickness = new Thickness(2),
+                BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Background = Theme.Brush(station.Kind switch
+                {
+                    "user" => "Accent", // a person's own words
+                    "reply" => "Muted", // the agent's answer
+                    "notice" => "Warn",
+                    _ => "Faint", // a command run
+                }),
+            };
+            AutomationProperties.SetAutomationId(dot, $"WorkspaceStation-{at}");
+            AutomationProperties.SetName(dot, station.Preview);
+            // Hover: the short summary of what that message is (kept as it grows, never replaced).
+            var tip = new TextBlock { Text = station.Preview, TextWrapping = TextWrapping.Wrap, MaxWidth = 280, FontSize = 12 };
+            ToolTipService.SetToolTip(dot, tip);
+            railTips.Add(tip);
+            var line = station.Line;
+            dot.Click += (_, _) => JumpToLine(line);
+            Canvas.SetLeft(dot, mainX - size / 2);
+            Canvas.SetTop(dot, Y(at) - size / 2);
+            stationRail.Children.Add(dot);
+            railDots.Add(dot);
+        }
+        UpdateRailCurrent();
+        MeasureRailSoon();
+    }
+
+    /// <summary>The dot the person is at is outlined: the last line at or above the top of the view, or the one just pressed.</summary>
+    private void UpdateRailCurrent()
+    {
+        if (railDots.Count == 0) return;
+        var at = ChatStations.CurrentIndex(railTops, timelineScroll.VerticalOffset, timelineScroll.ScrollableHeight);
+        if (railPinnedLine is { } pinned)
+        {
+            for (var i = 0; i < railDrawn.Count; i++)
+            {
+                if (railStations[railDrawn[i]].Line == pinned)
+                {
+                    at = i;
+                    break;
+                }
+            }
+        }
+        at = Math.Clamp(at, 0, railDots.Count - 1);
+        for (var i = 0; i < railDots.Count; i++)
+            railDots[i].BorderBrush = i == at ? Theme.Brush("Ink") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    /// <summary>Measures where the drawn stations' lines are, after the layout that put them there (not on every scroll tick).</summary>
+    private void MeasureRailSoon()
+    {
+        if (measurePending) return;
+        measurePending = true;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            measurePending = false;
+            MeasureRail();
+        });
+    }
+
+    private void MeasureRail()
+    {
+        railTops.Clear();
+        var last = 0.0;
+        foreach (var index in railDrawn)
+        {
+            var y = last;
+            if (index >= 0 && index < railStations.Count
+                && railStations[index].Line is var line && line >= 0 && line < timelineStack.Children.Count
+                && timelineStack.Children[line] is FrameworkElement element && element.IsLoaded)
+            {
+                y = last = element.TransformToVisual(timelineStack).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            }
+            railTops.Add(y);
+        }
+        UpdateRailCurrent();
+    }
+
+    /// <summary>Scrolls the chat to one line: the scrollbar is hard to aim, a station is not.</summary>
+    private void JumpToLine(int index)
+    {
+        if (index < 0 || index >= timelineStack.Children.Count) return;
+        var line = (FrameworkElement)timelineStack.Children[index];
+        var y = line.TransformToVisual(timelineStack).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        stickToBottom = false; // the next paint keeps the place instead of jumping to the end
+        var target = Math.Clamp(y - 12, 0, Math.Max(0, timelineScroll.ScrollableHeight));
+        railPinnedLine = index;
+        railTarget = target;
+        railArrived = false;
+        var animate = GraphicsSettings.Current.WinUiAnimations;
+        timelineScroll.ChangeView(null, target, null, disableAnimation: !animate);
+        UpdateRailCurrent();
     }
 
     /// <summary>The blocks the user opened, so a repaint (the next event of the turn) does not close them again.</summary>

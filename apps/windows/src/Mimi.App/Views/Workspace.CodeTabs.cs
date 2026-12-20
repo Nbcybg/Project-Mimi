@@ -133,6 +133,7 @@ internal sealed partial class Workspace
         PaintActivity();
         PaintTasks();
         PaintUsage();
+        PaintUsagePane();
     }
 
     private void PaintPlan()

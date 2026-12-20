@@ -307,17 +307,68 @@ export class UsageLogger {
       .run(call.traceId, call.agent, call.tool, call.risk, call.ok ? 1 : 0, Math.round(call.durationMs), call.error?.slice(0, 500) ?? null, call.input?.slice(0, 300) ?? null);
   }
 
-  /** Tokens (in + out) and estimated cost of every model call one agent made; `unknownCalls` had no known price. */
-  totalsOf(agent: string): { tokens: number; costUsd: number; unknownCalls: number } {
+  /** Tokens (in + out), their split and estimated cost of every model call one agent made; `unknownCalls` had no known price. */
+  totalsOf(agent: string): { tokens: number; costUsd: number; unknownCalls: number; inputTokens: number; outputTokens: number; cachedTokens: number } {
     const row = this.db
       .prepare(
         `SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens,
                 COALESCE(SUM(cost_usd), 0) AS cost,
-                COALESCE(SUM(CASE WHEN cost_unknown = 1 THEN 1 ELSE 0 END), 0) AS unknownCalls
+                COALESCE(SUM(CASE WHEN cost_unknown = 1 THEN 1 ELSE 0 END), 0) AS unknownCalls,
+                COALESCE(SUM(input_tokens), 0) AS inputTokens,
+                COALESCE(SUM(output_tokens), 0) AS outputTokens,
+                COALESCE(SUM(cached_tokens), 0) AS cachedTokens
            FROM usage_log WHERE agent = ?`,
       )
-      .get(agent) as { tokens: number; cost: number; unknownCalls: number };
-    return { tokens: row.tokens, costUsd: row.cost, unknownCalls: row.unknownCalls };
+      .get(agent) as { tokens: number; cost: number; unknownCalls: number; inputTokens: number; outputTokens: number; cachedTokens: number };
+    return { tokens: row.tokens, costUsd: row.cost, unknownCalls: row.unknownCalls, inputTokens: row.inputTokens, outputTokens: row.outputTokens, cachedTokens: row.cachedTokens };
+  }
+
+  /**
+   * The newest conversation calls of one agent (up to `limit`), oldest first: the steps of a usage graph.
+   * Helper calls (web, speech...) logged under the same agent and budget refusals are left out: they are
+   * not part of the conversation, and their prompt is not its context.
+   */
+  callsOf(agent: string, limit = 300): Array<{ at: string; contextTokens: number; outputTokens: number; costUsd: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT created_at, input_tokens, output_tokens, cost_usd FROM (
+           SELECT id, created_at, input_tokens, output_tokens, cost_usd
+             FROM usage_log
+            WHERE agent = ? AND capability = 'chat' AND COALESCE(outcome, '') <> 'reject'
+            ORDER BY id DESC LIMIT ?
+         ) ORDER BY id ASC`,
+      )
+      .all(agent, Math.max(1, Math.min(1000, Math.floor(limit)))) as Array<{ created_at: string; input_tokens: number; output_tokens: number; cost_usd: number }>;
+    return rows.map((row) => ({ at: row.created_at, contextTokens: row.input_tokens, outputTokens: row.output_tokens, costUsd: row.cost_usd }));
+  }
+
+  /**
+   * The newest turn of one agent: everything logged at or after the newest user message of `thread`.
+   * Counted in SQL over the whole tables, not from the capped activity list. Timestamps are ISO-8601
+   * UTC text in both tables, so comparing them as text is comparing them in time.
+   */
+  turnOf(agent: string, thread: string): { startedAt: string; tokens: number; edits: number; errors: number; costUsd: number; unknownCalls: number } | undefined {
+    const message = this.db
+      .prepare(`SELECT created_at FROM messages WHERE thread = ? AND role = 'user' AND hidden_at IS NULL ORDER BY id DESC LIMIT 1`)
+      .get(thread) as { created_at: string } | undefined;
+    if (!message) return undefined;
+    const startedAt = message.created_at;
+    const usage = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens,
+                COALESCE(SUM(cost_usd), 0) AS costUsd,
+                COALESCE(SUM(CASE WHEN cost_unknown = 1 THEN 1 ELSE 0 END), 0) AS unknownCalls
+           FROM usage_log WHERE agent = ? AND created_at >= ?`,
+      )
+      .get(agent, startedAt) as { tokens: number; costUsd: number; unknownCalls: number };
+    const tools = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(CASE WHEN ok = 1 AND tool IN ('write_file', 'edit_file', 'apply_patch') THEN 1 ELSE 0 END), 0) AS edits,
+                COALESCE(SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END), 0) AS errors
+           FROM tool_calls WHERE agent = ? AND created_at >= ?`,
+      )
+      .get(agent, startedAt) as { edits: number; errors: number };
+    return { startedAt, tokens: usage.tokens, edits: tools.edits, errors: tools.errors, costUsd: usage.costUsd, unknownCalls: usage.unknownCalls };
   }
 
   /** The newest tool calls of one agent, newest first. */

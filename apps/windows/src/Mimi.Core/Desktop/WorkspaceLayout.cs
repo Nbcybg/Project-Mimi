@@ -19,9 +19,10 @@ public static class DockTabs
     public const string Tasks = "tasks";
     public const string Plan = "plan";
     public const string Activity = "activity";
+    public const string Usage = "usage";
 
     /// <summary>In the order the tab strip shows them.</summary>
-    public static readonly IReadOnlyList<string> All = [Changes, Browser, Files, Terminal, Tasks, Plan, Activity];
+    public static readonly IReadOnlyList<string> All = [Changes, Browser, Files, Terminal, Tasks, Plan, Activity, Usage];
 
     /// <summary>People who knew the old Workspace find the file tree first.</summary>
     public const string Default = Files;

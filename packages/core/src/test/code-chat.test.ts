@@ -21,11 +21,11 @@ const TOKEN = 'code-chat-token';
 const CATALOG = new ModelCatalog({ lab: { name: 'Lab', npm: '@ai-sdk/openai-compatible', api: 'http://127.0.0.1:1/v1', env: [], models: { flash: { name: 'Flash' } } } });
 
 /** A server whose default chat model plays `chat`; the socket keeps every frame it receives. */
-async function boot(chat: ReturnType<typeof scriptedModel>, extra: Record<string, unknown> = {}, connectorFetch?: typeof fetch) {
+async function boot(chat: ReturnType<typeof scriptedModel>, extra: Record<string, unknown> = {}, connectorFetch?: typeof fetch, models?: ReturnType<typeof fakeModels>) {
   const parts = testCoreParts({ settings: { model: 'lab/flash', provider: { lab: {} }, ...extra } });
   const server = await startServer(
     { ...parts.config, token: TOKEN, host: '127.0.0.1', port: 0 },
-    { settings: parts.settings, catalog: CATALOG, models: fakeModels({ chat, small: replyingModel([{ text: 'nothing' }]) }), ...(connectorFetch ? { connectorFetch } : {}) },
+    { settings: parts.settings, catalog: CATALOG, models: models ?? fakeModels({ chat, small: replyingModel([{ text: 'nothing' }]) }), ...(connectorFetch ? { connectorFetch } : {}) },
   );
   const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
   const inbox: ServerMessage[] = [];
@@ -166,6 +166,119 @@ test('a message sent to a code session runs the loop, streams it, stores both si
     assert.deepEqual(copied.messages.map((m) => [m.role, m.text]), again.messages.map((m) => [m.role, m.text]));
     assert.equal((await app.ask({ type: 'code-open', id: created.id }, 'code-history')).messages.length, 4, 'the original is untouched');
     assert.match((await app.ask({ type: 'code-session-fork', id: 9999 }, 'error')).message, /does not exist/);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('the usage card counts the whole session tree: two levels, back on main, and five levels down', async () => {
+  const app = await boot(scriptedModel([textStep('ok')]));
+  try {
+    /** One turn in a session, waited out, so its agent has usage. */
+    const say = async (id: number) => {
+      const from = app.inbox.length;
+      app.send({ type: 'code-send', id, text: 'go' });
+      await app.until('code-sessions', (frame) => frame.sessions.find((s) => s.id === id)?.running === true, from);
+      await app.until('code-sessions', (frame) => frame.sessions.find((s) => s.id === id)?.running === false, from);
+    };
+    const fork = async (id: number) => (await app.ask({ type: 'code-session-fork', id }, 'code-session')).session;
+    const usageOf = async (id: number) => (await app.ask({ type: 'code-activity', id }, 'code-activity', (frame) => frame.id === id)).usage;
+
+    const root = (await app.ask({ type: 'code-session-create', folder: app.project }, 'code-session')).session;
+    await say(root.id);
+    // Two levels: a fork of the root, then a fork of the root again (back on main: a sibling, not nested).
+    const two = await fork(root.id);
+    await say(two.id);
+    const backOnMain = await fork(root.id);
+    await say(backOnMain.id);
+    // Five levels under the root: each fork of the one before.
+    const chain: number[] = [];
+    let parent = root.id;
+    for (let i = 0; i < 5; i++) {
+      const next = await fork(parent);
+      chain.push(next.id);
+      parent = next.id;
+      await say(next.id);
+    }
+
+    const all = [root.id, two.id, backOnMain.id, ...chain];
+    const own = new Map<number, number>();
+    const ownCost = new Map<number, number>();
+    for (const id of all) {
+      const used = await usageOf(id);
+      own.set(id, used.tokens);
+      ownCost.set(id, used.costUsd);
+    }
+    assert.ok([...own.values()].every((tokens) => tokens > 0), 'every session had a model call');
+    const sumOf = (ids: number[]) => ids.reduce((sum, id) => sum + own.get(id)!, 0);
+    const sumCostOf = (ids: number[]) => ids.reduce((sum, id) => sum + ownCost.get(id)!, 0);
+    const same = (actual: number | undefined, expected: number) => assert.ok(actual !== undefined && Math.abs(actual - expected) < 1e-12, `${actual} != ${expected}`);
+
+    // The root sees the 2-level forks and the 5-level chain; a fork sees only what hangs under it.
+    const rootUsage = await usageOf(root.id);
+    assert.equal(rootUsage.treeTokens, sumOf(all));
+    assert.equal((await usageOf(two.id)).treeTokens, own.get(two.id));
+    assert.equal((await usageOf(chain[1]!)).treeTokens, sumOf(chain.slice(1)));
+    assert.equal((await usageOf(chain[4]!)).treeTokens, own.get(chain[4]!));
+    // "tokens" stays this session's own number; only "treeTokens" adds the nested ones.
+    assert.equal(rootUsage.tokens, own.get(root.id));
+    // The cost beside the tree's tokens is the tree's too, not one session's.
+    same(rootUsage.treeCostUsd, sumCostOf(all));
+    same((await usageOf(two.id)).treeCostUsd, ownCost.get(two.id)!);
+    assert.equal(rootUsage.treeUnknownCalls, 0);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('a call nobody can price is reported as unknown, for the session and for its tree', async () => {
+  const priced = fakeModels({ chat: scriptedModel([textStep('ok')]), small: replyingModel([{ text: 'nothing' }]) });
+  const unpriced: typeof priced = { ...priced, info: (ref) => ({ ...priced.info(ref), cost: null }) };
+  const app = await boot(scriptedModel([textStep('ok')]), {}, undefined, unpriced);
+  try {
+    const say = async (id: number) => {
+      const from = app.inbox.length;
+      app.send({ type: 'code-send', id, text: 'go' });
+      await app.until('code-sessions', (frame) => frame.sessions.find((s) => s.id === id)?.running === true, from);
+      await app.until('code-sessions', (frame) => frame.sessions.find((s) => s.id === id)?.running === false, from);
+    };
+    const usageOf = async (id: number) => (await app.ask({ type: 'code-activity', id }, 'code-activity', (frame) => frame.id === id)).usage;
+    const root = (await app.ask({ type: 'code-session-create', folder: app.project }, 'code-session')).session;
+    await say(root.id);
+    const child = (await app.ask({ type: 'code-session-fork', id: root.id }, 'code-session')).session;
+    await say(child.id);
+
+    const rootUsage = await usageOf(root.id);
+    assert.equal(rootUsage.unknownCalls, 1, 'the session says one call has no known price');
+    assert.equal(rootUsage.treeUnknownCalls, 2, 'and the tree adds the fork’s');
+    assert.equal((await usageOf(child.id)).treeUnknownCalls, 1);
+    assert.equal(rootUsage.costUsd, 0, 'an unknown price is never a guessed cost');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('the usage card’s turn holds only the newest turn: a call before the last user message is not in it', async () => {
+  const app = await boot(scriptedModel([textStep('a', { input: 40_000, output: 100 }), textStep('b', { input: 60_000, output: 200 })]));
+  try {
+    const session = (await app.ask({ type: 'code-session-create', folder: app.project }, 'code-session')).session;
+    const say = async (text: string) => {
+      const from = app.inbox.length;
+      app.send({ type: 'code-send', id: session.id, text });
+      const user = await app.until('code-message', (frame) => frame.id === session.id && frame.message.role === 'user', from);
+      await app.until('code-sessions', (frame) => frame.sessions.find((s) => s.id === session.id)?.running === false, from);
+      return user.message.createdAt;
+    };
+    await say('first');
+    // The turn starts at the newest message; a little time keeps the two turns apart.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const startedAt = await say('second');
+
+    const usage = (await app.ask({ type: 'code-activity', id: session.id }, 'code-activity')).usage;
+    assert.equal(usage.turn?.startedAt, startedAt);
+    assert.deepEqual(usage.turn && [usage.turn.tokens, usage.turn.edits, usage.turn.errors], [60_200, 0, 0], 'only the second turn is in it');
+    assert.equal(usage.tokens, 100_300, 'the card’s total keeps both turns');
+    assert.deepEqual(usage.steps?.map((step) => step.contextTokens), [40_000, 60_000]);
   } finally {
     await app.stop();
   }
@@ -321,9 +434,10 @@ test('the plan tab: a saved plan is announced, can be listed, read and deleted b
     const activity = await app.ask({ type: 'code-activity', id: session.id }, 'code-activity');
     assert.deepEqual(activity.items.map((item) => [item.tool, item.ok]), [['plan_write', true]]);
     assert.ok(activity.usage.tokens > 0, 'the model calls of the session are counted');
+    assert.ok(activity.usage.steps!.length > 0, 'and kept as the steps of the usage graph');
     const idle = await app.ask({ type: 'code-activity', id: other.id }, 'code-activity');
     assert.deepEqual(idle.items, []);
-    assert.deepEqual(idle.usage, { tokens: 0, costUsd: 0, unknownCalls: 0 });
+    assert.deepEqual([idle.usage.tokens, idle.usage.costUsd, idle.usage.steps], [0, 0, []]);
 
     assert.deepEqual((await app.ask({ type: 'code-plan-delete', id: session.id, file }, 'code-plans', (frame) => frame.plans.length === 0)).plans, []);
     assert.ok(!fs.existsSync(path.join(app.planDir, file)));

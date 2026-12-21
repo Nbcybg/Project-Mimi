@@ -79,6 +79,29 @@ http
       if (body.stream && codingFlow(body, res)) return;
       // A message holding "#write-file\" makes the model ask for write_file once (a Code session in manual mode asks permission first);
       // the answer after the tool's result is a plain line. With "#long" too, the file has 30 lines.
+      // QA security script (2026-12-14): "#qa-write <path>" asks for write_file, "#qa-edit <path>" for
+      // edit_file (replacing the "qa5-ok" a qa-write put there), "#qa-shell <command>" for run_shell and
+      // "#qa-shellcwd <cwd> | <command>" for run_shell in a named working folder. The answer after the
+      // tool result stays the plain line below, so a test can read the tool outcome from the chat.
+      const qa = /^#qa-(write|edit|shell|shellcwd) +(.+)$/.exec(said);
+      const qaTool = qa && !afterTool && Array.isArray(body.tools) ? body.tools.some((tool) => tool.function?.name === ({ write: 'write_file', edit: 'edit_file', shell: 'run_shell', shellcwd: 'run_shell' })[qa[1]]) : false;
+      if (body.stream && qa && qaTool) {
+        const qaPiece = (delta, finish) => `data: ${JSON.stringify({ id: 'mock', object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+        const qaPath = qa[2].trim().split(/\s+/)[0];
+        const [name, args] =
+          qa[1] === 'write'
+            ? ['write_file', { path: qaPath, content: 'qa5-ok' }]
+            : qa[1] === 'edit'
+              ? ['edit_file', { path: qaPath, old_string: 'qa5-ok', new_string: 'qa5-edited' }]
+              : qa[1] === 'shellcwd' && qa[2].includes('|')
+                ? ['run_shell', { cwd: qa[2].split('|')[0].trim(), command: qa[2].split('|').slice(1).join('|').trim() }]
+                : ['run_shell', { command: qa[2].trim() }];
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        res.write(qaPiece({ role: 'assistant', content: '' }, null));
+        res.write(qaPiece({ tool_calls: [{ index: 0, id: 'call_qa', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, null));
+        res.write(qaPiece({}, 'tool_calls'));
+        return res.end('data: [DONE]\n\n');
+      }
       const wantsPlan = !afterTool && said.includes('#plan') && Array.isArray(body.tools) && body.tools.some((tool) => tool.function?.name === 'plan_write');
       const wantsFile = !afterTool && said.includes('#write-file') && Array.isArray(body.tools) && body.tools.some((tool) => tool.function?.name === 'write_file');
       if (body.stream && (wantsFile || wantsPlan || afterTool)) {
@@ -95,7 +118,7 @@ http
           res.write(piece({}, 'tool_calls'));
         } else {
           res.write(piece({ role: 'assistant', content: '' }, null));
-          res.write(piece({ content: 'เสร็จแล้วค่ะ เขียนไฟล์ให้แล้ว' }, null));
+          res.write(piece({ content: `เสร็จแล้วค่ะ เขียนไฟล์ให้แล้ว (${said})` }, null));
           res.write(piece({}, 'stop'));
         }
         return res.end('data: [DONE]\n\n');

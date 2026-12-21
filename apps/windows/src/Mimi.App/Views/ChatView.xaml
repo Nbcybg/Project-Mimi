@@ -20,7 +20,8 @@
             <controls:ToolRowView Row="{x:Bind}" Visibility="{x:Bind local:ChatView.ToolRowVisibility(IsChecklist)}" />
         </DataTemplate>
 
-        <!-- The thinking line of the answer running now: a counter that opens into the reasoning text,
+        <!-- The thinking line of the answer running now: a pill that carries the reply from sending to
+             done (spinner, phase words, then the thought's summary), which opens into the reasoning text,
              and the silence watch with the Stop button. It changes in place, never the whole chat. -->
         <DataTemplate x:Key="ThinkingTemplate" x:DataType="vm:ThinkingRow">
             <StackPanel Spacing="2" Margin="0,0,0,2">
@@ -28,18 +29,17 @@
                         AutomationProperties.AutomationId="ThinkingToggle" AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
                         Visibility="{x:Bind local:ChatView.Show(HasLabel), Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock Text="{x:Bind Label, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiMutedBrush}" VerticalAlignment="Center" />
+                        <controls:ThinkingPill Text="{x:Bind Label, Mode=OneWay}" Waiting="{x:Bind Waiting, Mode=OneWay}" Done="{x:Bind Done, Mode=OneWay}" VerticalAlignment="Center" />
                         <FontIcon Glyph="{x:Bind Chevron, Mode=OneWay}" FontSize="10" Foreground="{StaticResource MimiMutedBrush}"
                                   Visibility="{x:Bind local:ChatView.Show(HasText), Mode=OneWay}" />
                     </StackPanel>
                 </Button>
                 <ScrollViewer MaxHeight="180" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                              controls:RevealOnShow.Enabled="True"
                               Visibility="{x:Bind local:ChatView.Show(ShowsText), Mode=OneWay}">
                     <TextBlock Text="{x:Bind Text, Mode=OneWay}" IsTextSelectionEnabled="True" TextWrapping="Wrap"
                                FontSize="12" Foreground="{StaticResource MimiInk2Brush}" Margin="20,0,4,4" />
                 </ScrollViewer>
-                <TextBlock Text="{x:Bind Preparing, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiInfoBrush}" Margin="4,0,0,0"
-                           Visibility="{x:Bind local:ChatView.Show(HasPreparing), Mode=OneWay}" />
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="4,0,0,0" Visibility="{x:Bind local:ChatView.Show(HasQuiet), Mode=OneWay}">
                     <TextBlock Text="{x:Bind Quiet, Mode=OneWay}" FontSize="12" Foreground="{StaticResource MimiWarnBrush}" VerticalAlignment="Center" />
                     <Button Content="{x:Bind local:ChatView.WordStop()}" FontSize="12" Padding="10,2" MinHeight="0" Click="OnLiveStop" AutomationProperties.AutomationId="LiveStop" />
@@ -126,7 +126,7 @@
                     <StackPanel Spacing="4">
                         <controls:MessageText Text="{x:Bind Text}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" TextBrush="{x:Bind local:ChatView.UserInk()}" />
                         <TextBlock Text="{x:Bind Files}" Style="{StaticResource MimiCaption}" />
-                        <TextBlock Text="{x:Bind Status}" FontSize="11" Foreground="{x:Bind local:ChatView.UserTime()}" Visibility="{x:Bind local:ChatView.Not(HasFailed)}" />
+                        <controls:ThinkingPill Text="{x:Bind Status}" Waiting="True" FontSize="11" Foreground="{x:Bind local:ChatView.UserTime()}" Visibility="{x:Bind local:ChatView.Not(HasFailed)}" />
                         <TextBlock Text="{x:Bind Status}" FontSize="12" Foreground="{StaticResource MimiBadBrush}" TextWrapping="Wrap" Visibility="{x:Bind HasFailed}" />
                         <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind HasFailed}">
                             <Button Content="{x:Bind local:ChatView.WordSendAgain()}" FontSize="12" Padding="10,3" Tag="{x:Bind}" Click="OnSendAgain" AutomationProperties.AutomationId="SendAgain" />
@@ -145,7 +145,6 @@
                 <Border Background="{x:Bind local:ChatView.AgentBubble()}" BorderBrush="{x:Bind local:ChatView.AgentBubbleLine()}" BorderThickness="1" CornerRadius="{x:Bind local:ChatView.AgentRadius()}" Padding="{x:Bind local:ChatView.AgentPadding()}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="{x:Bind Who}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MimiAccentTextBrush}" Visibility="{x:Bind local:ChatView.AgentNameRow()}" />
-                        <ProgressRing IsActive="{x:Bind Thinking}" Width="18" Height="18" HorizontalAlignment="Left" Visibility="{x:Bind Thinking}" />
                         <ItemsControl ItemsSource="{x:Bind Visual}" ItemTemplateSelector="{StaticResource PartSelector}" />
                         <TextBlock Text="{x:Bind Helper}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind local:ChatView.HelperVisibility(Helper)}" />
                     </StackPanel>
@@ -161,7 +160,8 @@
 
         <!-- A tool asks before it runs (realtime.md 5). -->
         <DataTemplate x:Key="PermissionTemplate" x:DataType="vm:PermissionItem">
-            <Border Margin="0,6" MaxWidth="840" Background="{StaticResource MimiRaisedBrush}" BorderBrush="{StaticResource MimiWarnBrush}" BorderThickness="1" CornerRadius="12" Padding="12,10">
+            <Border Margin="0,6" MaxWidth="840" Background="{StaticResource MimiRaisedBrush}" BorderBrush="{StaticResource MimiWarnBrush}" BorderThickness="1" CornerRadius="12" Padding="12,10"
+                    Loaded="OnPermissionCardLoaded" DataContextChanged="OnPermissionCardDataChanged">
                 <StackPanel Spacing="8">
                     <TextBlock Text="{x:Bind Who}" FontSize="12" Foreground="{StaticResource MimiWarnBrush}" FontWeight="SemiBold" />
                     <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
@@ -173,19 +173,27 @@
                         <TextBlock Text="{x:Bind MailAttachments}" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
                         <TextBlock Text="{x:Bind local:ChatView.MailConfirmHint()}" Style="{StaticResource MimiCaption}" Foreground="{StaticResource MimiWarnBrush}" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Button Content="{x:Bind AllowLabel}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnAllowOnce" AutomationProperties.AutomationId="AllowOnce" />
-                        <DropDownButton Content="{x:Bind local:ChatView.WordAllowMore()}" Visibility="{x:Bind CanGrant}">
-                            <DropDownButton.Flyout>
-                                <MenuFlyout>
-                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordForTask()}" Tag="{x:Bind}" Click="OnAllowTask" />
-                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordForSession()}" Tag="{x:Bind}" Click="OnAllowSession" />
-                                    <MenuFlyoutItem Text="{x:Bind local:ChatView.WordAlways()}" Tag="{x:Bind}" Click="OnAllowAlways" />
-                                </MenuFlyout>
-                            </DropDownButton.Flyout>
-                        </DropDownButton>
-                        <Button Content="{x:Bind DenyLabel}" Tag="{x:Bind}" Click="OnDeny" />
-                    </StackPanel>
+                    <!-- The buttons and, over them once answered, the check or cross and what was chosen:
+                         the row goes as soon as the core takes the request away. -->
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="6" Tag="permission-buttons">
+                            <Button Content="{x:Bind AllowLabel}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnAllowOnce" AutomationProperties.AutomationId="AllowOnce" />
+                            <DropDownButton Content="{x:Bind local:ChatView.WordAllowMore()}" Visibility="{x:Bind CanGrant}">
+                                <DropDownButton.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="{x:Bind local:ChatView.WordForTask()}" Tag="{x:Bind}" Click="OnAllowTask" />
+                                        <MenuFlyoutItem Text="{x:Bind local:ChatView.WordForSession()}" Tag="{x:Bind}" Click="OnAllowSession" />
+                                        <MenuFlyoutItem Text="{x:Bind local:ChatView.WordAlways()}" Tag="{x:Bind}" Click="OnAllowAlways" />
+                                    </MenuFlyout>
+                                </DropDownButton.Flyout>
+                            </DropDownButton>
+                            <Button Content="{x:Bind DenyLabel}" Tag="{x:Bind}" Click="OnDeny" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="6" Tag="permission-result" Visibility="Collapsed">
+                            <FontIcon FontSize="13" VerticalAlignment="Center" Tag="permission-result-icon" />
+                            <TextBlock Style="{StaticResource MimiCaption}" VerticalAlignment="Center" Tag="permission-result-text" />
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -298,25 +306,31 @@
 
         <!-- The stage keeps its left and right: the character's saved position is measured on them. -->
         <Grid x:Name="StageHost" Grid.Row="1" FlowDirection="LeftToRight" />
-        <ListView x:Name="Messages" Grid.Row="1" AutomationProperties.AutomationId="Messages" ItemsSource="{x:Bind ViewModel.Items}" ItemTemplateSelector="{StaticResource RowSelector}"
-                  SelectionMode="None" IsItemClickEnabled="False" Padding="10,6,10,6" Background="Transparent">
-            <ListView.Header>
-                <HyperlinkButton x:Name="LoadOlderLink" tr:Tr.Content="chat.load_earlier_messages" HorizontalAlignment="Center" Click="OnLoadOlderClick" Visibility="{x:Bind ViewModel.HasMore, Mode=OneWay}" />
-            </ListView.Header>
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Padding" Value="0" />
-                    <Setter Property="MinHeight" Value="0" />
-                    <Setter Property="FontFamily" Value="XamlAutoFontFamily" />
-                </Style>
-            </ListView.ItemContainerStyle>
-            <ListView.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" VerticalAlignment="Bottom" />
-                </ItemsPanelTemplate>
-            </ListView.ItemsPanel>
-        </ListView>
+        <!-- The list, and on the character screen its gradient mask over it: the list fades under the floating
+             bar and composer instead of being cut (whole-row opacity could never fade one long answer's top). -->
+        <Grid x:Name="MessagesHost" Grid.Row="1">
+            <ListView x:Name="Messages" AutomationProperties.AutomationId="Messages" ItemsSource="{x:Bind ViewModel.Items}" ItemTemplateSelector="{StaticResource RowSelector}"
+                      SelectionMode="None" IsItemClickEnabled="False" Padding="10,6,10,6" Background="Transparent">
+                <ListView.Header>
+                    <HyperlinkButton x:Name="LoadOlderLink" tr:Tr.Content="chat.load_earlier_messages" HorizontalAlignment="Center" Click="OnLoadOlderClick" Visibility="{x:Bind ViewModel.HasMore, Mode=OneWay}" />
+                </ListView.Header>
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="FontFamily" Value="XamlAutoFontFamily" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" VerticalAlignment="Bottom" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
+            </ListView>
+        </Grid>
+        <!-- The masked copy of the list, drawn by FadeMask; empty and never hit when the mask is off. -->
+        <Grid x:Name="MessagesMask" Grid.Row="1" IsHitTestVisible="False" />
 
         <StackPanel x:Name="BottomDock" Grid.Row="2" Grid.RowSpan="2" MaxWidth="840" VerticalAlignment="Stretch" Spacing="0">
         <!-- Up in the list while reading older words; floats over it, taking no height of its own. -->
@@ -349,7 +363,7 @@
                 <Button Grid.Column="1" Content="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Padding="6,3" Background="Transparent" BorderThickness="0"
                         tr:Tr.Name="chat.cancel_reply" Command="{x:Bind ViewModel.CancelReplyCommand}" />
             </Grid>
-            <ItemsControl ItemsSource="{x:Bind ViewModel.Staged}">
+            <ItemsControl x:Name="StagedChips" ItemsSource="{x:Bind ViewModel.Staged}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <StackPanel Orientation="Horizontal" Spacing="6" />

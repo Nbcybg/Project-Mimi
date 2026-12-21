@@ -56,6 +56,10 @@ internal sealed class ModelList
     private double width;
     private string fillCurrent = "";
     private IReadOnlyList<PickerModel> fillModels = [];
+    /// <summary>A pop-up opening is queued (or playing): a newer open or a close cancels it.</summary>
+    private int popupGeneration;
+    /// <summary>The panel is fading away: the next hide really closes it.</summary>
+    private bool popupClosing;
 
     private sealed record EmptyItem(string Words);
     private sealed record HintItem(string Text);
@@ -106,10 +110,55 @@ internal sealed class ModelList
             search.Text = "";
             Fill();
         };
-        Flyout.Opened += (_, _) => search.Focus(FocusState.Programmatic);
+        Flyout.Opened += (_, _) =>
+        {
+            search.Focus(FocusState.Programmatic);
+            popupClosing = false;
+            if (!Motion.Micro) return;
+            var token = ++popupGeneration;
+            // After layout: the panel has its size and the repeater has made the rows on screen.
+            content.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (token != popupGeneration || !Motion.Micro) return;
+                var side = SideOf(Flyout.Placement);
+                Motion.PopupIn(PopupPanel(), side);
+                var rows = new List<FrameworkElement>();
+                for (var i = 0; i < MotionTokens.PopupRows; i++)
+                    if (list.TryGetElement(i) is FrameworkElement row) rows.Add(row);
+                Motion.PopupRows(rows, side);
+            });
+        };
+        Flyout.Closing += (_, args) =>
+        {
+            popupGeneration++;
+            if (popupClosing || !Motion.Micro) return;
+            args.Cancel = true;
+            popupClosing = true;
+            Motion.PopupOut(PopupPanel(), () => Flyout.Hide());
+        };
     }
 
     public Flyout Flyout { get; }
+
+    /// <summary>The panel a pop-up animation moves: the flyout's own frame when it can be found, else the content.</summary>
+    private FrameworkElement PopupPanel()
+    {
+        for (DependencyObject? node = content; node is not null; node = VisualTreeHelper.GetParent(node))
+            if (node is FlyoutPresenter presenter) return presenter;
+        return content;
+    }
+
+    /// <summary>Which side of the list faces the box it opens from, from where the flyout is placed.</summary>
+    private static Motion.PopupSide SideOf(FlyoutPlacementMode placement)
+    {
+        // By the first word of the placement only: the edge-aligned forms open from the same side.
+        var name = placement.ToString();
+        return name.StartsWith("Top", StringComparison.Ordinal) ? Motion.PopupSide.Bottom
+            : name.StartsWith("Bottom", StringComparison.Ordinal) ? Motion.PopupSide.Top
+            : name.StartsWith("Left", StringComparison.Ordinal) ? Motion.PopupSide.Right
+            : name.StartsWith("Right", StringComparison.Ordinal) ? Motion.PopupSide.Left
+            : Motion.PopupSide.Bottom;
+    }
 
     private static Style Presenter()
     {

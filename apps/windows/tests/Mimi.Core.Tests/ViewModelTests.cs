@@ -736,6 +736,8 @@ public class ChatViewModelTests
         Assert.Equal("กำลังถอดเสียง…", ChatViewModel.PendingStatusOf(busy: true, transcribing: true, viewing: false, ["audio"], null));
         Assert.Equal("AI กำลังดูรูป…", ChatViewModel.PendingStatusOf(busy: true, transcribing: false, viewing: true, ["image"], null));
         Assert.Equal("AI กำลังดูรูป…", ChatViewModel.PendingStatusOf(busy: true, transcribing: true, viewing: true, ["image"], null));
+        // The chat's own agent looks at the pictures, never the app's name (owner, 2026-12-21).
+        Assert.Equal("Eva กำลังดูรูป…", ChatViewModel.PendingStatusOf(busy: true, transcribing: false, viewing: true, ["image"], null, agent: "Eva"));
         Assert.Equal("ส่งไม่ได้", ChatViewModel.PendingStatusOf(busy: false, transcribing: false, viewing: false, null, "ส่งไม่ได้"));
         // Ctrl+Enter ระหว่างตอบ: เข้าคิวรอคำตอบปัจจุบันจบ ไม่ใช่กำลังส่งหรือกำลังตอบ
         Assert.Equal("อยู่ในคิว รอคำตอบนี้จบ…", ChatViewModel.PendingStatusOf(busy: true, transcribing: false, viewing: false, null, null, queued: true));

@@ -16,8 +16,13 @@ internal sealed class SlashList : UserControl
 {
     private readonly StackPanel rows = new() { Spacing = 1 };
     private readonly ScrollViewer scroll;
+    private readonly Border frame;
     private readonly List<(Button Button, SlashItem Item)> shown = [];
     private int chosen;
+    /// <summary>A newer show or hide cancels the one queued before it.</summary>
+    private int generation;
+    /// <summary>The list is fading away: a show takes it back, another hide lets it finish.</summary>
+    private bool leaving;
 
     /// <summary>The line taken, by key or click.</summary>
     public event Action<SlashItem>? Picked;
@@ -25,7 +30,7 @@ internal sealed class SlashList : UserControl
     public SlashList()
     {
         scroll = Ui.Scroll(rows, maxHeight: 280);
-        Content = new Border
+        frame = new Border
         {
             Child = scroll,
             Padding = new Thickness(4),
@@ -34,6 +39,7 @@ internal sealed class SlashList : UserControl
             Background = Theme.Brush("Panel"),
             BorderBrush = Theme.Brush("LineStrong"),
         };
+        Content = frame;
         IsTabStop = false;
         FontFamily = (FontFamily)Application.Current.Resources["MimiFont"];
         Visibility = Visibility.Collapsed;
@@ -42,10 +48,30 @@ internal sealed class SlashList : UserControl
 
     public bool Shown => Visibility == Visibility.Visible;
 
-    public void Hide() => Visibility = Visibility.Collapsed;
+    public void Hide()
+    {
+        if (!Shown || !Motion.Micro)
+        {
+            Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (leaving) return;
+        leaving = true;
+        var token = ++generation;
+        Motion.PopupOut(frame, () =>
+        {
+            if (token != generation) return;
+            leaving = false;
+            Visibility = Visibility.Collapsed;
+        });
+    }
 
     public void Show(IReadOnlyList<SlashItem> items)
     {
+        var wasShown = Shown && !leaving;
+        // A fade still on its way must not hide the list again once it is back.
+        generation++;
+        leaving = false;
         rows.Children.Clear();
         shown.Clear();
         chosen = 0;
@@ -67,8 +93,19 @@ internal sealed class SlashList : UserControl
             shown.Add((button, item));
             rows.Children.Add(button);
         }
-        Visibility = shown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (shown.Count == 0)
+        {
+            Visibility = Visibility.Collapsed;
+            return;
+        }
+        Visibility = Visibility.Visible;
         Paint();
+        // Typing to filter rebuilds the rows: only a list that was not on screen arrives.
+        if (!wasShown)
+        {
+            Motion.PopupIn(frame, Motion.PopupSide.Bottom);
+            Motion.PopupRows(rows.Children.OfType<FrameworkElement>().ToList(), Motion.PopupSide.Bottom);
+        }
     }
 
     /// <summary>True when the key was for the list, so the composer must not act on it.</summary>

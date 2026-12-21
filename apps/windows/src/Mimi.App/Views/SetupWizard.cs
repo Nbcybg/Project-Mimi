@@ -337,6 +337,7 @@ internal sealed partial class SetupWizard : UserControl
         fold.Expanding += (_, _) => apiKeyOpen = true;
         fold.Collapsed += (_, _) => apiKeyOpen = false;
         AutomationProperties.SetAutomationId(fold, "SetupApiKey");
+        Motion.Accordion(fold);
         panel.Children.Add(fold);
 
         // โมเดลที่รันอยู่ในเครื่องแล้ว: ไม่ต้องมีคีย์และไม่มีเรื่องเงื่อนไขของบริการภายนอก
@@ -529,6 +530,7 @@ internal sealed partial class SetupWizard : UserControl
         expander.Expanding += (_, _) => advancedOpen = true;
         expander.Collapsed += (_, _) => advancedOpen = false;
         AutomationProperties.SetAutomationId(expander, "SetupAdvanced");
+        Motion.Accordion(expander);
         return expander;
     }
 

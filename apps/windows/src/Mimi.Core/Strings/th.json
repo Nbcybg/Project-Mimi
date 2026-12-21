@@ -215,6 +215,11 @@
   "chat.pause": "หยุดชั่วคราว",
   "chat.paused": "หยุดชั่วคราว",
   "chat.paused_2": "พักไว้",
+  "chat.permission_allowed_always": "อนุญาตเสมอแล้ว",
+  "chat.permission_allowed_once": "อนุญาตครั้งนี้แล้ว",
+  "chat.permission_allowed_session": "อนุญาตตลอด session นี้แล้ว",
+  "chat.permission_allowed_task": "อนุญาตตลอดงานนี้แล้ว",
+  "chat.permission_denied": "ปฏิเสธแล้ว",
   "chat.picture": "รูป: {label}",
   "chat.pin": "ปักหมุด",
   "chat.pinned_messages": "ข้อความที่ปักหมุด",
@@ -2404,5 +2409,12 @@
   "manage.group_look": "หน้าตาและแพ็ก",
   "manage.group_other": "อื่น ๆ",
   "tools.yes": "ใช่",
-  "tools.no": "ยังไม่ใช่"
+  "tools.no": "ยังไม่ใช่",
+  "chat.agent_looking_at_the_pictures": "{agent} กำลังดูรูป…",
+  "chat.agent_thinking": "{agent} กำลังคิด…",
+  "chat.agent_thinking_seconds": "{agent} กำลังคิด… {seconds} วิ",
+  "chat.thinking": "กำลังคิด…",
+  "chat.searching_the_web": "กำลังค้นเว็บ…",
+  "chat.reading_a_web_page": "กำลังอ่านหน้าเว็บ…",
+  "chat.thought_steps": " · {steps} ขั้นตอน"
 }

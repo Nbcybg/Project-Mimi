@@ -311,12 +311,144 @@ public sealed partial class ChatView : UserControl
 
     private void OnLoadOlderClick(object sender, RoutedEventArgs e) => LoadOlderKeepingPlace(() => ViewModel.LoadOlder());
 
-    private void OnAllowOnce(object sender, RoutedEventArgs e) => ViewModel.Answer(Tagged<PermissionItem>(sender).Request.Id, true, "once");
-    private void OnAllowTask(object sender, RoutedEventArgs e) => ViewModel.Answer(Tagged<PermissionItem>(sender).Request.Id, true, "task");
-    private void OnAllowSession(object sender, RoutedEventArgs e) => ViewModel.Answer(Tagged<PermissionItem>(sender).Request.Id, true, "session");
-    private void OnAllowAlways(object sender, RoutedEventArgs e) => ViewModel.Answer(Tagged<PermissionItem>(sender).Request.Id, true, "always");
-    private void OnDeny(object sender, RoutedEventArgs e) => ViewModel.Answer(Tagged<PermissionItem>(sender).Request.Id, false);
-    private void OnUnstage(object sender, RoutedEventArgs e) => ViewModel.Unstage(Tagged<AttachmentView>(sender));
+    private void OnAllowOnce(object sender, RoutedEventArgs e) => AnswerPermission(sender, true, "once");
+    private void OnAllowTask(object sender, RoutedEventArgs e) => AnswerPermission(sender, true, "task");
+    private void OnAllowSession(object sender, RoutedEventArgs e) => AnswerPermission(sender, true, "session");
+    private void OnAllowAlways(object sender, RoutedEventArgs e) => AnswerPermission(sender, true, "always");
+    private void OnDeny(object sender, RoutedEventArgs e) => AnswerPermission(sender, false);
+    private void OnUnstage(object sender, RoutedEventArgs e) => UnstageChip(Tagged<AttachmentView>(sender));
+
+    // ---------- the permission card: its arrival, its pressed buttons and the answer it shows ----------
+
+    /// <summary>The permission cards on screen, by request id: an answer animates the card it was given on.</summary>
+    private readonly Dictionary<string, WeakReference<Border>> permissionCards = new();
+
+    /// <summary>A card has come into view: it rises in, and its buttons get their pressed size.</summary>
+    private void OnPermissionCardLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Border card) return;
+        Controls.Motion.PermissionIn(card);
+        foreach (var button in Elements(card).OfType<Button>())
+        {
+            WirePress(button);
+            // The task / session / always answers are menu items, made only when the menu opens.
+            if (button is DropDownButton { Flyout: MenuFlyout menu })
+            {
+                menu.Opening -= OnAllowMenuOpening;
+                menu.Opening += OnAllowMenuOpening;
+            }
+        }
+        if (card.DataContext is not PermissionItem item) return;
+        // A recycled card may still be filed under the request it showed before.
+        foreach (var key in permissionCards.Where(pair => pair.Value.TryGetTarget(out var other) && ReferenceEquals(other, card)).Select(pair => pair.Key).ToList())
+            permissionCards.Remove(key);
+        permissionCards[item.Request.Id] = new WeakReference<Border>(card);
+    }
+
+    /// <summary>The answers inside the "Allow…" menu are pressed like the card's buttons.</summary>
+    private void OnAllowMenuOpening(object? sender, object e)
+    {
+        if (sender is not MenuFlyout menu) return;
+        foreach (var entry in menu.Items.OfType<MenuFlyoutItem>()) WirePress(entry);
+    }
+
+    /// <summary>A button of an answer scales while it is pressed (set once per element, never twice).</summary>
+    private void WirePress(FrameworkElement target)
+    {
+        target.PointerPressed -= OnPressDown;
+        target.PointerPressed += OnPressDown;
+        target.PointerReleased -= OnPressUp;
+        target.PointerReleased += OnPressUp;
+        target.PointerCanceled -= OnPressUp;
+        target.PointerCanceled += OnPressUp;
+        target.PointerExited -= OnPressUp;
+        target.PointerExited += OnPressUp;
+        target.PointerCaptureLost -= OnPressUp;
+        target.PointerCaptureLost += OnPressUp;
+    }
+
+    private static void OnPressDown(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement target) Controls.Motion.Press(target, true);
+    }
+
+    private static void OnPressUp(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement target) Controls.Motion.Press(target, false);
+    }
+
+    /// <summary>
+    /// The list reuses a card for another request: it must show that request's buttons again, not the
+    /// answer of the one before (else the new request could not be answered).
+    /// </summary>
+    private void OnPermissionCardDataChanged(FrameworkElement sender, DataContextChangedEventArgs e)
+    {
+        if (sender is not Border card) return;
+        if (FindTagged(card, "permission-buttons") is { } buttons)
+        {
+            buttons.IsHitTestVisible = true;
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(buttons);
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 1;
+        }
+        if (FindTagged(card, "permission-result") is { } result) result.Visibility = Visibility.Collapsed;
+        if (e.NewValue is not PermissionItem item) return;
+        foreach (var key in permissionCards.Where(pair => pair.Value.TryGetTarget(out var other) && ReferenceEquals(other, card)).Select(pair => pair.Key).ToList())
+            permissionCards.Remove(key);
+        permissionCards[item.Request.Id] = new WeakReference<Border>(card);
+    }
+
+    /// <summary>
+    /// The answer goes to the core at once; then the card shows what was chosen (a check or cross and one
+    /// line) while its buttons fade, so the person sees it before the row goes. Nothing here delays the reply.
+    /// </summary>
+    private void AnswerPermission(object sender, bool allow, string scope = "once")
+    {
+        if (sender is not FrameworkElement { Tag: PermissionItem item }) return;
+        ViewModel.Answer(item.Request.Id, allow, scope);
+        if (!Controls.Motion.Micro) return;
+        if (!permissionCards.TryGetValue(item.Request.Id, out var known) || !known.TryGetTarget(out var card) || !Equals(card.DataContext, item)) return;
+        ShowPermissionResult(card, allow, scope);
+    }
+
+    /// <summary>The answered card: its buttons leave and its one-line result pops in.</summary>
+    private static void ShowPermissionResult(Border card, bool allow, string scope)
+    {
+        if (FindTagged(card, "permission-buttons") is { } buttons)
+        {
+            // No second answer while the card waits to go.
+            buttons.IsHitTestVisible = false;
+            Controls.Motion.FadeOut(buttons);
+        }
+        if (FindTagged(card, "permission-result") is not { } result) return;
+        if (FindTagged(card, "permission-result-icon") is FontIcon icon)
+        {
+            icon.Glyph = allow ? "\uE73E" : "\uE711";
+            icon.Foreground = (Brush)Application.Current.Resources[allow ? "MimiOkBrush" : "MimiBadBrush"];
+        }
+        if (FindTagged(card, "permission-result-text") is TextBlock text) text.Text = PermissionResultText(allow, scope);
+        result.Visibility = Visibility.Visible;
+        if (FindTagged(card, "permission-result-icon") is FrameworkElement pop) Controls.Motion.PopIn(pop);
+        if (FindTagged(card, "permission-result-text") is FrameworkElement line) Controls.Motion.FadeIn(line);
+    }
+
+    private static string PermissionResultText(bool allow, string scope) =>
+        !allow ? Loc.T("chat.permission_denied")
+        : scope == "task" ? Loc.T("chat.permission_allowed_task")
+        : scope == "session" ? Loc.T("chat.permission_allowed_session")
+        : scope == "always" ? Loc.T("chat.permission_allowed_always")
+        : Loc.T("chat.permission_allowed_once");
+
+    /// <summary>Every element under a node, itself included.</summary>
+    private static IEnumerable<FrameworkElement> Elements(DependencyObject root)
+    {
+        if (root is FrameworkElement element) yield return element;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var child in Elements(VisualTreeHelper.GetChild(root, i))) yield return child;
+    }
+
+    private static FrameworkElement? FindTagged(DependencyObject root, string tag) =>
+        Elements(root).FirstOrDefault(element => element.Tag as string == tag);
 
     // ---------- emoji, task cards, sessions, the chat menu ----------
 

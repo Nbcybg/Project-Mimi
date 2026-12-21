@@ -79,7 +79,9 @@ public sealed partial class ManagePage
         {
             body.Children.Add(new TextBlock { Text = Loc.T("page.folder_uses_all_allowed_folders"), FontSize = 13 });
             // Chosen before looking, so the preview shows what still works with these.
-            body.Children.Add(new Expander { Header = Loc.T("page.what_to_add_when_isolating_the"), Content = access, HorizontalAlignment = HorizontalAlignment.Stretch });
+            var accessFold = new Expander { Header = Loc.T("page.what_to_add_when_isolating_the"), Content = access, HorizontalAlignment = HorizontalAlignment.Stretch };
+            Motion.Accordion(accessFold);
+            body.Children.Add(accessFold);
             var preview = new StackPanel { Spacing = 8 };
             var open = Ui.Button(Loc.T("page.preview_isolating_the_folder"), () => _ = ShowWorkspacePreview(agent, chosenShell, preview), "", "AgentFolderPreview");
             body.Children.Add(open);

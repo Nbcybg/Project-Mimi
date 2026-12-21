@@ -20,6 +20,9 @@ public sealed class ToolRowView : ContentControl
 
     private const int Shown = 8000;
 
+    /// <summary>The next build is the one that opens the row: its output fades and slides in.</summary>
+    private bool reveal;
+
     public ToolRowView()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -78,14 +81,18 @@ public sealed class ToolRowView : ContentControl
         head.Click += (_, _) =>
         {
             if (!Flipped.Remove(key)) Flipped.Add(key);
+            reveal = !open;
             Build();
         };
 
         var body = new StackPanel();
         body.Children.Add(head);
+        var justOpened = reveal;
+        reveal = false;
+        ScrollViewer? opened = null;
         if (open && row.Output.Length > 0)
         {
-            body.Children.Add(new ScrollViewer
+            var output = new ScrollViewer
             {
                 MaxHeight = 220,
                 Padding = new Thickness(28, 0, 10, 8),
@@ -98,8 +105,12 @@ public sealed class ToolRowView : ContentControl
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = true,
                 },
-            });
+            };
+            body.Children.Add(output);
+            if (justOpened) opened = output;
         }
         Content = new Border { Child = body, Background = Brush("MimiCodeBrush"), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 2, 0, 2) };
+        // After the content is in place: the element has a visual only once it is part of this row.
+        if (opened is not null) Motion.Reveal(opened);
     }
 }

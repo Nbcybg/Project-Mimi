@@ -90,13 +90,15 @@ internal static class ResultView
     {
         var text = Ui.Mono(JsonSerializer.Serialize(Strip(reply), Pretty), 11);
         text.MaxLines = 400;
-        return new Expander
+        var expander = new Expander
         {
             Header = Loc.T("result.view_json"),
             Content = text,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
+        Motion.Accordion(expander);
+        return expander;
     }
 
     // ---------- chat channels ----------
@@ -123,13 +125,15 @@ internal static class ResultView
             var head = Ui.Row(8, new TextBlock { Text = Loc.T("result.version", ("number", revision.S("number"))), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
                 Ui.Hint(Loc.T("result.file_s", ("time", Time(revision.S("at"))), ("files", revision.S("files")))));
             if (revision.B("current")) head.Children.Add(Ui.Pill(Loc.T("result.in_use"), "Ok"));
-            panel.Children.Add(new Expander
+            var revisionCard = new Expander
             {
                 Header = head,
                 Content = Ui.Mono(revision.S("body"), 12),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            });
+            };
+            Motion.Accordion(revisionCard);
+            panel.Children.Add(revisionCard);
         }
     }
 
@@ -161,7 +165,9 @@ internal static class ResultView
             panel.Children.Add(card);
             if (item.S("systemPrompt") is { Length: > 0 } prompt)
             {
-                panel.Children.Add(new Expander { Header = Loc.T("result.new_instructions_of", ("name", item.S("name"))), Content = Ui.Mono(prompt, 12), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
+                var promptCard = new Expander { Header = Loc.T("result.new_instructions_of", ("name", item.S("name"))), Content = Ui.Mono(prompt, 12), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                Motion.Accordion(promptCard);
+                panel.Children.Add(promptCard);
             }
         }
         if (items.Count == 0 && ok) panel.Children.Add(Ui.Hint(Loc.T("result.the_new_version_changes_no_agent")));
@@ -309,6 +315,7 @@ internal static class ResultView
             body.Children.Add(Items(Loc.T("result.input"), node.A("input")));
             body.Children.Add(Items(Loc.T("result.output"), node.A("output")));
             expander.Content = body;
+            Motion.Accordion(expander);
             panel.Children.Add(expander);
         }
     }

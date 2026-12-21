@@ -34,6 +34,7 @@ public sealed partial class ManagePage
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         AutomationProperties.SetAutomationId(expander, "preset-extras");
+        Motion.Accordion(expander);
         return expander;
     }
 

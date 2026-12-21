@@ -33,6 +33,8 @@ public sealed partial class ChatView
     private double keepFromBottom = -1;
     private int keepTries;
     private bool bubbleFadeQueued;
+    private FadeMask? fadeMask;
+    private bool maskFailed;
     private Border? stageFade;
     private readonly Dictionary<string, TextBox> statusBoxes = [];
 
@@ -146,7 +148,8 @@ public sealed partial class ChatView
         ChatHeader.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         SoloBar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         Grid.SetRowSpan(StageHost, on ? 3 : 1);
-        Grid.SetRowSpan(Messages, on ? 3 : 1);
+        Grid.SetRowSpan(MessagesHost, on ? 3 : 1);
+        Grid.SetRowSpan(MessagesMask, on ? 3 : 1);
         if (scene is not null) Grid.SetRowSpan(scene, on ? 3 : 1);
         // The character screen floats the status/composer dock over the stage (the web's mobile .solo),
         // so the character fills the window and the messages reserve only the dock's real height.
@@ -198,6 +201,7 @@ public sealed partial class ChatView
             if (on) stageFade.Height = StageHost.ActualHeight * 0.62;
         }
         // The web's .solo .log.fade-top fades the bubbles themselves, not a black panel over them.
+        ApplyMessageMask();
         QueueBubbleFade();
         PaintChatBrushes();
         // The name row and the brushes in the realised rows: a fresh pass of the item templates.
@@ -291,6 +295,37 @@ public sealed partial class ChatView
         Messages.Padding = new Thickness(10, 62, 10, Math.Max(72, height + 10));
     }
 
+    /// <summary>
+    /// The character screen's list edge fade: a gradient mask over the list itself (FadeMask), on while solo
+    /// is on. Where the system cannot draw one, the list shows whole and the old per-row fade stays.
+    /// </summary>
+    private void ApplyMessageMask()
+    {
+        if (!solo)
+        {
+            fadeMask?.Dispose();
+            fadeMask = null;
+            MessagesHost.Opacity = 1;
+            return;
+        }
+        if (maskFailed) return;
+        if (fadeMask is not null)
+        {
+            fadeMask.Update();
+            return;
+        }
+        try
+        {
+            fadeMask = new FadeMask(Messages, MessagesHost, MessagesMask, SoloBar, BottomDock);
+        }
+        catch
+        {
+            fadeMask = null;
+            maskFailed = true;
+            MessagesHost.Opacity = 1;
+        }
+    }
+
     private void QueueBubbleFade()
     {
         if (bubbleFadeQueued) return;
@@ -309,6 +344,16 @@ public sealed partial class ChatView
     private void ApplyBubbleFade()
     {
         if (Messages.ItemsPanelRoot is not Panel panel) return;
+        // While the gradient mask works, the rows themselves stay fully opaque: the mask fades
+        // their tops under the bar, which whole-row opacity can never do for one long answer.
+        if (fadeMask is not null)
+        {
+            foreach (var child in panel.Children)
+            {
+                if (child is UIElement element) element.Opacity = 1;
+            }
+            return;
+        }
         var fade = solo && messagesScroll is { VerticalOffset: > 8 };
         foreach (var child in panel.Children)
         {
@@ -333,9 +378,6 @@ public sealed partial class ChatView
         var shown = Messages.ActualHeight;
         var progress = shown <= 0 ? 0 : (top + height / 2) / shown;
         var opacity = Math.Clamp((progress - 0.18) / (0.46 - 0.18), 0, 1);
-        // The bottom edge too: rows slide under the floating glass composer, so they dissolve
-        // as they reach it instead of being cut off at the screen's edge.
-        opacity = Math.Min(opacity, Math.Clamp((1.08 - progress) / 0.11, 0, 1));
         element.Opacity = shown <= 0 ? 1 : opacity;
         }
     }

@@ -127,12 +127,13 @@ public sealed class ThinkingRow : ObservableObject
 {
     private string label = "";
     private string text = "";
-    private string preparing = "";
     private string quiet = "";
     private bool expanded;
     private bool running;
+    private bool waiting;
+    private bool done;
 
-    /// <summary>"กำลังคิด… 12 วิ" while thinking, "คิดไป 16 วิ" after; empty = no line.</summary>
+    /// <summary>"Eva is thinking… 12 s" while thinking, "Thought for 16 s · 2 steps" after; empty = no line.</summary>
     public string Label
     {
         get => label;
@@ -155,18 +156,6 @@ public sealed class ThinkingRow : ObservableObject
     }
 
     public bool HasText => Text.Length > 0;
-
-    /// <summary>"กำลังเตรียม write_file…" while a tool's arguments are written.</summary>
-    public string Preparing
-    {
-        get => preparing;
-        set
-        {
-            if (SetProperty(ref preparing, value)) OnPropertyChanged(nameof(HasPreparing));
-        }
-    }
-
-    public bool HasPreparing => Preparing.Length > 0;
 
     /// <summary>The silence watch: "ไม่ได้ยินอะไรเลย 34 วิ" while a busy chat hears nothing.</summary>
     public string Quiet
@@ -196,42 +185,39 @@ public sealed class ThinkingRow : ObservableObject
 
     public string Chevron => Expanded ? "\uE70E" : "\uE70D";
 
-    /// <summary>Thinking right now (the ring spins).</summary>
+    /// <summary>Thinking right now (new reasoning can still be opened).</summary>
     public bool Running
     {
         get => running;
         set => SetProperty(ref running, value);
     }
 
-    public void Toggle() => Expanded = !Expanded;
-
-    /// <summary>Folds the bubble's thinking and tool-writing state in (the same words are not raised again).</summary>
-    public void Show(LiveThinking? thinking, string? writingTool, DateTimeOffset at)
+    /// <summary>Something is still going on: the pill's spinner turns and its label shimmers.</summary>
+    public bool Waiting
     {
-        if (thinking is { } thought)
-        {
-            var seconds = Math.Max(0, (int)thought.Elapsed(at).TotalSeconds);
-            Label = thought.Running
-                ? Loc.T("chat.thinking_seconds", ("seconds", seconds))
-                : Loc.T("chat.thought_for_seconds", ("seconds", seconds));
-            Text = thought.Text;
-            // The answer began: the line becomes a collapsed header.
-            if (!thought.Running && Running) Expanded = false;
-            Running = thought.Running;
-        }
-        else
-        {
-            Label = "";
-            Text = "";
-            Running = false;
-        }
-        Preparing = writingTool is { Length: > 0 } tool ? Loc.T("chat.preparing_tool", ("tool", tool)) : "";
+        get => waiting;
+        set => SetProperty(ref waiting, value);
     }
 
-    /// <summary>The running counter, updated once a second without touching the rest of the chat.</summary>
-    public void Tick(int seconds)
+    /// <summary>The thinking stretch is over: the pill's spinner became a check.</summary>
+    public bool Done
     {
-        if (Running) Label = Loc.T("chat.thinking_seconds", ("seconds", seconds));
+        get => done;
+        set => SetProperty(ref done, value);
+    }
+
+    public void Toggle() => Expanded = !Expanded;
+
+    /// <summary>Folds one phase of the reply in (the same words are not raised again).</summary>
+    public void Show(ThinkingPhase phase, LiveThinking? thinking)
+    {
+        Label = phase.Text;
+        Waiting = phase.Waiting;
+        Done = phase.Done;
+        Text = thinking?.Text ?? "";
+        // The answer began: the line becomes a collapsed header.
+        if (thinking is not { Running: true } && Running) Expanded = false;
+        Running = thinking is { Running: true };
     }
 }
 
@@ -709,6 +695,7 @@ public sealed partial class ChatViewModel : ObservableObject
         {
             return $"{session.AgentName(main.Agent)} → {session.AgentName(sub)} {Loc.T("chat.is_working")}";
         }
+        // The thinking pill in the bubble says what the reply waits for; the header only says who answers.
         return timeline.Live is { Finished: false } live ? $"{session.AgentName(live.Agent)} {Loc.T("common.replying")}" : Loc.T("common.replying");
     }
     public bool HasStatus => Status.Length > 0;
@@ -1184,11 +1171,11 @@ public sealed partial class ChatViewModel : ObservableObject
         hint.Quiet = !waiting || quietSeconds < QuietAfterSeconds ? ""
             : timeline.Live?.Thinking is { Running: true } ? Loc.T("chat.no_reply_yet")
             : Loc.T("chat.no_sound_for_seconds", ("seconds", quietSeconds));
-        if (timeline.Live?.Thinking is { Running: true } thinking) hint.Tick(Math.Max(0, (int)thinking.Elapsed(Clock()).TotalSeconds));
+        UpdateHint();
     }
 
-    /// <summary>The thinking line mirrors the answer running now (it is drawn in place, never rebuilt).</summary>
-    private void UpdateHint() => hint.Show(timeline.Live?.Thinking, timeline.Live?.WritingTool, Clock());
+    /// <summary>The thinking line mirrors the reply running now (it is drawn in place, never rebuilt).</summary>
+    private void UpdateHint() => hint.Show(ThinkingPhase.Of(timeline, session.AgentName, Clock()), timeline.Live?.Thinking);
 
     /// <summary>The live rows on screen take the new words as they are; false when the list must be rebuilt instead.</summary>
     private bool ShowLiveInPlace()
@@ -1403,7 +1390,7 @@ public sealed partial class ChatViewModel : ObservableObject
     /// <summary>The whole turn ended: the stored answer replaces the streaming one, and the pending row goes.</summary>
     private string PendingStatus(PendingMessage pending) =>
         PendingStatusOf(timeline.Busy, timeline.Transcribing, timeline.Viewing, pending.AttachmentKinds, pending.Failed, pending.Queued,
-            retryNotes.GetValueOrDefault(pending.ClientId));
+            retryNotes.GetValueOrDefault(pending.ClientId), ThinkingPhase.AgentOf(timeline) is { Length: > 0 } agent ? session.AgentName(agent) : "");
 
     /// <summary>How much of the chat shows over the character (the web's data-bubbles): 0 = only questions,
     /// 1 = the two newest message blocks, 2 = everything. The rows are really filtered, not cropped.</summary>
@@ -1421,7 +1408,8 @@ public sealed partial class ChatViewModel : ObservableObject
     }
 
     /// <summary>The same rule without the timeline, so a test can hold it to every case.</summary>
-    internal static string PendingStatusOf(bool busy, bool transcribing, bool viewing, IReadOnlyList<string>? kinds, string? failed, bool queued = false, string? retrying = null)
+    /// <param name="agent">The chat's agent as shown, never the app's name; empty when the chat does not say.</param>
+    internal static string PendingStatusOf(bool busy, bool transcribing, bool viewing, IReadOnlyList<string>? kinds, string? failed, bool queued = false, string? retrying = null, string agent = "")
     {
         if (failed is not null) return failed;
         if (retrying is not null) return retrying;
@@ -1429,7 +1417,7 @@ public sealed partial class ChatViewModel : ObservableObject
         if (!busy) return Loc.T("chat.sending");
         var list = kinds ?? [];
         if (transcribing && list.Contains("audio")) return Loc.T("chat.transcribing");
-        if (viewing && list.Contains("image")) return Loc.T("chat.ai_is_looking_at_the_pictures");
+        if (viewing && list.Contains("image")) return ThinkingPhase.Looking(agent);
         return Loc.T("common.replying");
     }
 

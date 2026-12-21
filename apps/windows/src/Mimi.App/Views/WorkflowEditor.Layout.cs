@@ -519,6 +519,7 @@ internal sealed partial class WorkflowEditor
         AutomationProperties.SetAutomationId(group, $"lib-group-{key}");
         group.Expanding += (_, _) => openGroups.Add(key);
         group.Collapsed += (_, _) => openGroups.Remove(key);
+        Motion.Accordion(group);
         return group;
     }
 

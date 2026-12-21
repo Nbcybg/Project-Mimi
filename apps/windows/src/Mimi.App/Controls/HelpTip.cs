@@ -2,6 +2,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Mimi.App.Services;
 using Mimi.Core;
@@ -59,13 +60,25 @@ internal static class HelpTip
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
         });
-        return new ToolTip
+        var tip = new ToolTip
         {
             Content = stack,
             Tag = title.Length > 0 ? $"{title}\n\n{body}" : body,
             FlowDirection = Loc.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
         };
+        tip.Opened += (_, _) => Motion.TipIn(tip, SideOf(tip.Placement));
+        tip.Closed += (_, _) => Motion.TipOut(tip);
+        return tip;
     }
+
+    /// <summary>The side of the tooltip that faces the element it belongs to: the side it grows from.</summary>
+    private static Motion.PopupSide SideOf(PlacementMode placement) => placement switch
+    {
+        PlacementMode.Bottom => Motion.PopupSide.Top,
+        PlacementMode.Left => Motion.PopupSide.Right,
+        PlacementMode.Right => Motion.PopupSide.Left,
+        _ => Motion.PopupSide.Bottom,
+    };
 
     /// <summary>Puts the custom tooltip on an element (nothing when the body is empty).</summary>
     public static void Set(FrameworkElement element, string? body)

@@ -179,6 +179,7 @@ internal sealed class HelpView : UserControl
         };
         AutomationProperties.SetAutomationId(expander, $"help-{topic.Id}");
         AutomationProperties.SetName(expander, topic.Title);
+        Motion.Accordion(expander);
         return expander;
     }
 

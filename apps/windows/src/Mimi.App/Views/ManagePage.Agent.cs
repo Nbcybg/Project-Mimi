@@ -649,6 +649,7 @@ public sealed partial class ManagePage
             Content = body,
         };
         AutomationProperties.SetAutomationId(expander, "agent-permissions");
+        Motion.Accordion(expander);
         return expander;
     }
 

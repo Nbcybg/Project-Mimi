@@ -38,6 +38,12 @@ internal sealed partial class Workspace
     /// <summary>The parts the person unfolded, kept over a repaint (as <c>openBlocks</c> keeps the chat's); cleared for another session.</summary>
     private readonly HashSet<string> openUsageParts = new(StringComparer.Ordinal);
     private long usagePartsFor;
+    /// <summary>The context share the bar showed last time, for its fill and its percent text to move from.</summary>
+    private double usageMeterShown;
+    /// <summary>The zone shares of the last draw, by zone key, for the segments to widen or shrink from.</summary>
+    private Dictionary<string, double> usageZonesShown = [];
+    /// <summary>The percent each part showed last time, by slot ("zone:file", "part:tools"), for its text to count from.</summary>
+    private Dictionary<string, double> usagePercentShown = [];
 
     /// <summary>The Usage tab is the chosen one and its panel is really on screen.</summary>
     private bool UsageOnScreen => layout.DockTab == DockTabs.Usage && rightZoneShown;
@@ -87,6 +93,7 @@ internal sealed partial class Workspace
             Content = body,
         };
         AutomationProperties.SetAutomationId(card, id);
+        Motion.Accordion(card);
         return card;
     }
 
@@ -97,9 +104,12 @@ internal sealed partial class Workspace
         var session = OpenSessionView;
         if ((session?.Id ?? 0) != usagePartsFor)
         {
-            // Another session opened: what was unfolded in the last one means nothing here.
+            // Another session opened: what was unfolded (and what the meters showed) in the last one means nothing here.
             usagePartsFor = session?.Id ?? 0;
             openUsageParts.Clear();
+            usageMeterShown = 0;
+            usageZonesShown.Clear();
+            usagePercentShown.Clear();
         }
         foreach (var body in new[] { usageStats, zoneRows, breakdownRows, turnRows }) body.Children.Clear();
         zoneBar.Children.Clear();
@@ -129,12 +139,18 @@ internal sealed partial class Workspace
         var share = window > 0 ? Math.Round(100.0 * usageShown.ContextTokens / window) : (double?)null;
         var cache = usageShown.InputTokens > 0 ? Math.Round(100.0 * usageShown.CachedTokens / usageShown.InputTokens) : (double?)null;
         var compact = usageShown.CompactAtTokens > 0 ? Tokens(usageShown.CompactAtTokens) : Loc.T("workspace.usage_compact_auto");
+        var meterFrom = usageMeterShown;
+        Action<TextBlock>? countShare = null;
+        if (share is { } counted) countShare = text => Motion.CountText(text, meterFrom, counted, value => $"{Math.Round(value):0}%");
         usageStats.Children.Add(Ui.Row(32,
-            UsageStat(Loc.T("workspace.usage_pct"), share is { } p ? $"{p:0}%" : "–", "WorkspaceUsagePct"),
+            UsageStat(Loc.T("workspace.usage_pct"), share is { } p ? $"{p:0}%" : "–", "WorkspaceUsagePct", countShare),
             UsageStat(Loc.T("workspace.usage_tokens_label"), Tokens(usageShown.Tokens), "WorkspaceUsageTokens"),
             UsageStat(Loc.T("workspace.usage_cache"), cache is { } c ? $"{c:0}%" : "–", "WorkspaceUsageCache")));
         if (share is { } filled)
-            usageStats.Children.Add(new ProgressBar { Value = Math.Min(100, filled), Maximum = 100, Height = 4 });
+        {
+            usageStats.Children.Add(UsageMeter(filled, meterFrom));
+            usageMeterShown = filled;
+        }
         usageStats.Children.Add(new TextBlock
         {
             Text = Loc.T("workspace.usage_against", ("used", Tokens(usageShown.ContextTokens)), ("compact", compact)),
@@ -150,6 +166,25 @@ internal sealed partial class Workspace
                 : Loc.T("workspace.usage_tree_tokens", ("tokens", treeTokens)), "Faint"));
     }
 
+    /// <summary>
+    /// The context share as a bar: the track spans the width, the fill takes the share's column, and the
+    /// fill springs from the share drawn last time (from nothing the first time).
+    /// </summary>
+    private static FrameworkElement UsageMeter(double share, double from)
+    {
+        var to = Math.Min(100, share);
+        var track = new Grid { Height = 4 };
+        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(to, GridUnitType.Star) });
+        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100 - to, GridUnitType.Star) });
+        var ground = new Border { Background = Theme.Brush("Line"), CornerRadius = new CornerRadius(2) };
+        Grid.SetColumnSpan(ground, 2);
+        track.Children.Add(ground);
+        var fill = new Border { Background = Theme.Brush("Accent"), CornerRadius = new CornerRadius(2) };
+        track.Children.Add(fill);
+        Motion.Meter(fill, Math.Min(100, from), to);
+        return track;
+    }
+
     // ---------- the zones the context is made of ----------
 
     private void PaintZones()
@@ -163,19 +198,25 @@ internal sealed partial class Workspace
         }
         foreach (var zone in zones)
         {
-            zoneBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.02, (double)zone.Tokens / total), GridUnitType.Star) });
+            // The width is the share the bar draws (never a sliver): the segment springs there from what it drew last time.
+            var share = Math.Max(0.02, (double)zone.Tokens / total);
+            zoneBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(share, GridUnitType.Star) });
             var cell = new Border { Background = Theme.Brush(ZoneBrush(zone.Key)), Margin = new Thickness(1, 0, 1, 0), CornerRadius = new CornerRadius(3) };
             AutomationProperties.SetName(cell, $"{ZoneName(zone.Key)} {zone.Tokens}");
             Grid.SetColumn(cell, zoneBar.ColumnDefinitions.Count - 1);
             zoneBar.Children.Add(cell);
+            Motion.Meter(cell, usageZonesShown.GetValueOrDefault(zone.Key), share);
+            usageZonesShown[zone.Key] = share;
         }
         foreach (var zone in zones)
         {
+            var percent = 100.0 * zone.Tokens / total;
             zoneRows.Children.Add(TokenRow(
                 new FontIcon { Glyph = ZoneGlyph(zone.Key), FontSize = 13, Foreground = Theme.Brush(ZoneBrush(zone.Key)) },
                 ZoneName(zone.Key),
                 Percent(zone.Tokens, total),
-                Tokens(zone.Tokens)));
+                Tokens(zone.Tokens),
+                percentShown: text => CountPercent(text, $"zone:{zone.Key}", percent)));
         }
     }
 
@@ -230,13 +271,15 @@ internal sealed partial class Workspace
     {
         var tokens = context.Part(key);
         if (tokens <= 0) return;
+        var percent = 100.0 * tokens / total;
         var expander = new Expander
         {
             Header = TokenRow(
                 new FontIcon { Glyph = PartGlyph(key), FontSize = 13, Foreground = Theme.Brush("Muted") },
                 PartName(key),
                 Percent(tokens, total),
-                Tokens(tokens)),
+                Tokens(tokens),
+                percentShown: text => CountPercent(text, $"part:{key}", percent)),
             IsExpanded = openUsageParts.Contains(key),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -245,6 +288,7 @@ internal sealed partial class Workspace
         expander.Expanding += (_, _) => openUsageParts.Add(key);
         expander.Collapsed += (_, _) => openUsageParts.Remove(key);
         AutomationProperties.SetAutomationId(expander, $"WorkspaceUsagePart-{key}");
+        Motion.Accordion(expander);
         breakdownRows.Children.Add(expander);
     }
 
@@ -534,19 +578,20 @@ internal sealed partial class Workspace
     private static string Percent(double part, double whole) =>
         whole > 0 ? $"{Math.Round(100 * part / whole):0}%" : "–";
 
-    /// <summary>One big number with its small upper-case label.</summary>
-    private static FrameworkElement UsageStat(string label, string value, string id)
+    /// <summary>One big number with its small upper-case label; <paramref name="shown"/> gets the number's text to count.</summary>
+    private static FrameworkElement UsageStat(string label, string value, string id, Action<TextBlock>? shown = null)
     {
         var number = new TextBlock { Text = value, FontSize = 24, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink") };
         AutomationProperties.SetAutomationId(number, id);
+        shown?.Invoke(number);
         var stack = new StackPanel { Spacing = 2 };
         stack.Children.Add(new TextBlock { Text = label.ToUpperInvariant(), FontSize = 11, CharacterSpacing = 60, Foreground = Theme.Brush("Faint") });
         stack.Children.Add(number);
         return stack;
     }
 
-    /// <summary>Icon, name, share and tokens in one line; `indent` sets a detail row in from its parent.</summary>
-    private static FrameworkElement TokenRow(FrameworkElement icon, string name, string? percent, string tokens, double indent = 0)
+    /// <summary>Icon, name, share and tokens in one line; `indent` sets a detail row in from its parent, `percentShown` gets the share's text to count.</summary>
+    private static FrameworkElement TokenRow(FrameworkElement icon, string name, string? percent, string tokens, double indent = 0, Action<TextBlock>? percentShown = null)
     {
         var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(indent, 2, 2, 2) };
         foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
@@ -559,6 +604,7 @@ internal sealed partial class Workspace
         if (percent is not null)
         {
             var percentText = new TextBlock { Text = percent, FontSize = 12, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center };
+            percentShown?.Invoke(percentText);
             Grid.SetColumn(percentText, 2);
             grid.Children.Add(percentText);
         }
@@ -566,6 +612,18 @@ internal sealed partial class Workspace
         Grid.SetColumn(tokensText, 3);
         grid.Children.Add(tokensText);
         return grid;
+    }
+
+    /// <summary>
+    /// A percent text counting from what its slot showed last time (from 0 the first time); the slot
+    /// then remembers the value drawn now, so an unchanged share does not move again.
+    /// </summary>
+    private void CountPercent(TextBlock text, string slot, double percent)
+    {
+        var from = usagePercentShown.GetValueOrDefault(slot);
+        var to = Math.Round(percent);
+        usagePercentShown[slot] = to;
+        Motion.CountText(text, from, to, value => $"{Math.Round(value):0}%");
     }
 
     private static FrameworkElement LegendItem(string label, string brush, bool dashed = false)

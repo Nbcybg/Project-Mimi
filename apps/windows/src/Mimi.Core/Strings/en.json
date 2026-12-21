@@ -215,6 +215,11 @@
   "chat.pause": "Pause",
   "chat.paused": "paused",
   "chat.paused_2": "paused",
+  "chat.permission_allowed_always": "Always allowed",
+  "chat.permission_allowed_once": "Allowed once",
+  "chat.permission_allowed_session": "Allowed for this session",
+  "chat.permission_allowed_task": "Allowed for this task",
+  "chat.permission_denied": "Denied",
   "chat.picture": "Picture: {label}",
   "chat.pin": "Pin",
   "chat.pinned_messages": "Pinned messages",
@@ -2404,5 +2409,12 @@
   "manage.group_look": "Looks and packs",
   "manage.group_other": "Other",
   "tools.yes": "Yes",
-  "tools.no": "No"
+  "tools.no": "No",
+  "chat.agent_looking_at_the_pictures": "{agent} is looking at the pictures…",
+  "chat.agent_thinking": "{agent} is thinking…",
+  "chat.agent_thinking_seconds": "{agent} is thinking… {seconds} s",
+  "chat.thinking": "Thinking…",
+  "chat.searching_the_web": "Searching the web…",
+  "chat.reading_a_web_page": "Reading a web page…",
+  "chat.thought_steps": " · {steps} steps"
 }

@@ -847,6 +847,7 @@ internal sealed partial class WorkflowEditor : UserControl
             inner.Children.Add(Ui.Field(Loc.T("flow.when_this_node_fails"), onError));
             inner.Children.Add(Ui.Field(Loc.T("flow.how_many_retries"), retries));
             advanced.Content = inner;
+            Motion.Accordion(advanced);
             stack.Children.Add(advanced);
         }
 
@@ -875,6 +876,7 @@ internal sealed partial class WorkflowEditor : UserControl
         testBody.Children.Add(Ui.Button(Loc.T("flow.run_this_node"), () => _ = TestNode(node, input.Text, result), "pri", "RunNodeTest"));
         testBody.Children.Add(result);
         test.Content = testBody;
+        Motion.Accordion(test);
         stack.Children.Add(test);
         stack.Children.Add(Ui.Row(6,
             Ui.Button(Loc.T("flow.duplicate"), () =>

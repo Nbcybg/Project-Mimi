@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -5,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Mimi.Core.Chat;
+using Mimi.Core.Protocol;
 using Mimi.Core.ViewModels;
 using Mimi.Core.Hub;
 using Windows.ApplicationModel.DataTransfer;
@@ -25,6 +27,10 @@ public sealed partial class ChatView
     private StackPanel? mentionList;
     private Controls.SlashList? slashList;
     private Border? mentionBox;
+    /// <summary>A newer show or hide of the @ list cancels the one queued before it.</summary>
+    private int mentionGeneration;
+    /// <summary>The @ list is fading away: a new list takes it back, another hide lets it finish.</summary>
+    private bool mentionLeaving;
 
     /// <summary>Called once from the constructor, after InitializeComponent.</summary>
     private void SetUpComposer()
@@ -81,8 +87,61 @@ public sealed partial class ChatView
         });
         Composer.Paste += OnComposerPaste;
         Messages.ContainerContentChanging += OnPendingContainer;
+        // A chip that joins the staged files pops in (a removal is animated by UnstageChip itself).
+        ViewModel.Staged.CollectionChanged += OnStagedChanged;
         SyncStopButton();
         RefreshComposerHint();
+    }
+
+    // ---------- the staged attachment chips: popping in, and shrinking away with the gap closing ----------
+
+    /// <summary>The chips already shrinking away: a second press on one does nothing.</summary>
+    private readonly HashSet<AttachmentView> leavingChips = [];
+
+    private void OnStagedChanged(object? sender, NotifyCollectionChangedEventArgs args)
+    {
+        if (args.Action != NotifyCollectionChangedAction.Add || !Controls.Motion.Micro) return;
+        foreach (var added in args.NewItems?.OfType<AttachmentView>() ?? []) PopChipWhenMeasured(added);
+    }
+
+    /// <summary>Waits for the chip's container to be laid out, then pops it in (the container does not exist before).</summary>
+    private void PopChipWhenMeasured(AttachmentView file)
+    {
+        void TryPop(object? sender, object e)
+        {
+            if (!ViewModel.Staged.Contains(file))
+            {
+                StagedChips.LayoutUpdated -= TryPop;
+                return;
+            }
+            if (StagedChips.ContainerFromItem(file) is not FrameworkElement chip) return;
+            StagedChips.LayoutUpdated -= TryPop;
+            Controls.Motion.ChipIn(chip);
+        }
+        StagedChips.LayoutUpdated += TryPop;
+    }
+
+    /// <summary>
+    /// Takes a staged file away: its chip shrinks and fades, the chips after it slide into the gap, and the
+    /// list changes once it is gone. With motion off (or no chip on screen) it goes at once, as before.
+    /// </summary>
+    private void UnstageChip(AttachmentView file)
+    {
+        var chip = Controls.Motion.Micro ? StagedChips.ContainerFromItem(file) as FrameworkElement : null;
+        if (chip is null)
+        {
+            ViewModel.Unstage(file);
+            return;
+        }
+        if (!leavingChips.Add(file)) return; // already shrinking away
+        var after = StagedChips.Items.OfType<AttachmentView>()
+            .SkipWhile(item => !Equals(item, file)).Skip(1)
+            .Select(item => StagedChips.ContainerFromItem(item)).OfType<FrameworkElement>().ToList();
+        Controls.Motion.ChipOut(chip, after, () =>
+        {
+            leavingChips.Remove(file);
+            ViewModel.Unstage(file);
+        });
     }
 
     /// <summary>
@@ -175,7 +234,21 @@ public sealed partial class ChatView
 
     private void HideMention()
     {
-        if (mentionBox is not null) mentionBox.Visibility = Visibility.Collapsed;
+        if (mentionBox is null) return;
+        if (mentionBox.Visibility != Visibility.Visible || !Controls.Motion.Micro)
+        {
+            mentionBox.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (mentionLeaving) return;
+        mentionLeaving = true;
+        var token = ++mentionGeneration;
+        Controls.Motion.PopupOut(mentionBox, () =>
+        {
+            if (token != mentionGeneration) return;
+            mentionLeaving = false;
+            mentionBox.Visibility = Visibility.Collapsed;
+        });
     }
 
     private void RenderMention()
@@ -187,6 +260,15 @@ public sealed partial class ChatView
         if (slash is null) slashList?.Hide();
         else slashList?.Show(SlashMenu.Filter(SlashChoices(), slash));
         IReadOnlyList<(string Name, string Shown)> options = slash is not null ? [] : ViewModel.MentionOptions(Composer.Text, Composer.SelectionStart);
+        if (options.Count == 0)
+        {
+            HideMention();
+            return;
+        }
+        var wasShown = MentionShown && !mentionLeaving;
+        // A fade still on its way must not hide the list again once it is back.
+        mentionGeneration++;
+        mentionLeaving = false;
         mentionList.Children.Clear();
         foreach (var (name, shown) in options)
         {
@@ -194,7 +276,13 @@ public sealed partial class ChatView
             row.Click += (_, _) => PickMention(name);
             mentionList.Children.Add(row);
         }
-        mentionBox.Visibility = options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        mentionBox.Visibility = Visibility.Visible;
+        // Typing to filter rebuilds the rows: only a list that was not on screen arrives.
+        if (!wasShown)
+        {
+            Controls.Motion.PopupIn(mentionBox, Controls.Motion.PopupSide.Bottom);
+            Controls.Motion.PopupRows(mentionList.Children.OfType<FrameworkElement>().ToList(), Controls.Motion.PopupSide.Bottom);
+        }
     }
 
     /// <summary>แถวหนึ่งของรายการเหนือช่องพิมพ์: ชื่อที่เห็น และคำใบ้จาง ๆ (สกิลหรือ @ชื่อ)</summary>

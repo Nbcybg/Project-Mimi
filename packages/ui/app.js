@@ -400,6 +400,8 @@
   const ui = { agent: null, agentDirty: false, hubTab: 'models', railTab: 'status', settingsPage: null, agentScreen: 'list', agentSection: 'general', agentSeq: 0, quietSave: null, flushAgentSave: null, preset: null, presetDirty: false, skill: null, skillDirty: false, toolDirty: false, providerDirty: false, triggerDirty: false, workflowDirty: false, memory: null, overseerDirty: false };
 
   let socket = null;
+  /** True from the core's `welcome` until the socket closes; the "answering" chip must not claim more than the link shows. */
+  let linkUp = false;
   let retryMs = 1000;
   /** The Android app tells the page when it goes to the background; a WebView can keep reporting "visible". */
   let appVisible = true;
@@ -2258,8 +2260,12 @@
       sub.textContent = !chat ? '' : (direct && direct.description) || '';
     }
     const chip = typingChip();
-    chip.hidden = !chat || !active;
-    chip.textContent = active;
+    // The last thing heard before the link dropped is not the present: while the socket is down
+    // (and `welcome` has not yet said whether the turn is still running) the chip says so, instead
+    // of leaving "answering" on screen for a reply that may already be finished.
+    const shown = active && !linkUp ? 'กำลังเชื่อมต่อใหม่…' : active;
+    chip.hidden = !chat || !shown;
+    chip.textContent = shown;
 
     const bar = $('statusbar');
     const chips = [];
@@ -6664,8 +6670,13 @@
     $('pc').textContent = online ? `PC agent: ${name || 'online'}` : 'PC agent: ไม่ได้เชื่อมต่อ';
   }
   function setConn(online) {
+    // `linkUp` follows `welcome` (the core's own word on what is running), not the bare socket open.
+    const changed = !online && linkUp;
+    if (!online) linkUp = false;
     $('conn').className = `conn${online ? ' on' : ''}`;
     $('conn').textContent = online ? 'online' : 'offline';
+    // "กำลังตอบ…" is only known while the socket is up: redraw the chip when that changes.
+    if (changed && state.chat) renderHeader();
   }
   /** After the first lists arrive: lead a new user through setup, else reopen the last chat. */
   // The onboarding jumps only happen once per page load; reconnecting (e.g. the phone woke up)
@@ -6739,6 +6750,8 @@
         state.typingByChat.clear();
         state.handoffByChat.clear();
         state.subByChat.clear();
+        linkUp = true;
+        if (state.chat) renderHeader();
         state.pendingPerms = new Map(message.pendingPermissions.map((request) => [request.id, request]));
         state.pcConsents = new Map((message.pcConsents || []).map((view) => [view.id, view]));
         state.pcLogins = new Map((message.pcLogins || []).map((view) => [view.id, view]));
@@ -7399,6 +7412,24 @@
   };
 
   let reconnectTimer = null;
+  /** Gives up on a socket that has been CONNECTING too long (a weak link can hang there for minutes). */
+  let connectTimer = null;
+  /**
+   * Opens, closes and timeouts of the chat socket (the last 100), also written to the console
+   * (`[mimi-link]`, visible in `adb logcat`) so a stall on a real phone can be read afterwards.
+   */
+  const linkLog = [];
+  function noteLink(event, detail = '') {
+    const entry = { at: new Date().toISOString(), event, detail: String(detail) };
+    linkLog.push(entry);
+    if (linkLog.length > 100) linkLog.shift();
+    try {
+      console.info(`[mimi-link] ${entry.at} ${event} ${entry.detail}`.trim());
+    } catch {
+      // no console
+    }
+  }
+  window.__mimiLinkLog = () => linkLog.slice();
   let wakeProbe = null;
   let pingTimer = null;
   let lastTraffic = 0;
@@ -7460,6 +7491,7 @@
   }
   function dropSocket() {
     retryMs = 1000;
+    noteLink('drop-stale', `quiet ${Math.round((Date.now() - lastTraffic) / 1000)}s`);
     try {
       socket.close();
     } catch {
@@ -7500,6 +7532,30 @@
     check();
   }
 
+  /** How long one connection attempt may stay CONNECTING: longer on a link known to be slow. */
+  const connectLimit = () => (slowLink() ? 30000 : 15000);
+  /**
+   * A socket still CONNECTING after the limit is given up and a new one is tried. Nothing else
+   * looks at a socket in that state (`connect` returns while it exists, the ping watchdog only
+   * checks open sockets), so one stalled attempt on a weak link used to block every reconnect.
+   */
+  function abandonConnecting(attempt) {
+    if (socket !== attempt || attempt.readyState !== WebSocket.CONNECTING) return;
+    noteLink('connect-timeout', `${connectLimit()}ms`);
+    // The attempt dies on its own from here: none of its events count.
+    attempt.onopen = attempt.onmessage = attempt.onerror = attempt.onclose = null;
+    try {
+      attempt.close();
+    } catch {
+      // already closing
+    }
+    socket = null;
+    setConn(false);
+    countOfflineTries();
+    retryMs = 1000;
+    connect();
+  }
+
   function connect() {
     if (!token()) {
       $('gate').style.display = 'flex';
@@ -7514,6 +7570,10 @@
     link.stalled = 0;
     link.pingAt = 0;
     socket = new WebSocket(`${coreBase ? coreBase.replace(/^http/, 'ws') : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`}/ws`);
+    const attempt = socket;
+    noteLink('connect', slowLink() ? 'slow link' : '');
+    clearTimeout(connectTimer);
+    connectTimer = setTimeout(() => abandonConnecting(attempt), connectLimit());
     // Every frame this page sends marks the time, so the rate of the answer can be judged.
     const sendRaw = socket.send.bind(socket);
     socket.send = (data) => {
@@ -7521,6 +7581,8 @@
       sendRaw(data);
     };
     socket.onopen = () => {
+      clearTimeout(connectTimer);
+      noteLink('open', `after ${Date.now() - lastTraffic}ms`);
       retryMs = 1000;
       helloAt = lastTraffic = lastPong = Date.now();
       setConn(true);
@@ -7549,6 +7611,7 @@
           return;
         }
         lastData = now;
+        if (message.type === 'welcome') noteLink('welcome', `${now - helloAt}ms after hello`);
         if (message.type === 'welcome' && helloAt && link.rtt === 0) {
           // The first answer of the server seeds the limits: its own trip took this long.
           link.rtt = Math.min(QUIET_MAX_MS, Math.max(0, Date.now() - helloAt));
@@ -7595,6 +7658,8 @@
       }
     };
     socket.onclose = (event) => {
+      clearTimeout(connectTimer);
+      noteLink('close', `code ${event.code}${event.wasClean ? '' : ' (not clean)'}`);
       setConn(false);
       // A chat being opened stays marked: `welcome` asks for it again on the new socket.
       // Unconfirmed sends are not lost: they wait in the outbox and leave again with the same

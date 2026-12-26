@@ -57,6 +57,8 @@ public sealed record ThinkingPhase(ThinkingStage Stage, string Text, bool Waitin
         var steps = live?.Segments.OfType<LiveSegment.Tool>().Count() ?? 0;
         if (timeline.Viewing) return new(ThinkingStage.Looking, Looking(agent), true, agent, steps);
         if (timeline.Transcribing) return new(ThinkingStage.Transcribing, Loc.T("chat.transcribing"), true, agent, steps);
+        // A card waits for the person: the one thing to say, whatever the model was doing before it asked.
+        if (timeline.PermissionList.Count + timeline.QuestionList.Count > 0) return new(ThinkingStage.Tool, Loc.T("chat.waiting_for_you"), true, agent, steps);
         if (live?.WritingTool is { Length: > 0 } writing)
         {
             var text = writing switch
@@ -81,7 +83,8 @@ public sealed record ThinkingPhase(ThinkingStage Stage, string Text, bool Waitin
             return new(ThinkingStage.Thinking, Thinking(agent, null), true, agent, steps);
         }
         if (live is null && timeline.Busy) return new(ThinkingStage.Thinking, Thinking(agent, null), true, agent, steps);
-        if (timeline.RoomPending.Count > 0) return new(ThinkingStage.Sending, Loc.T("chat.sending"), true, agent, steps);
+        // Not over an answer whose words are coming in: the message waits in the queue and says so itself.
+        if (live is null && timeline.RoomPending.Count > 0) return new(ThinkingStage.Sending, Loc.T("chat.sending"), true, agent, steps);
         return None with { Agent = agent };
     }
 

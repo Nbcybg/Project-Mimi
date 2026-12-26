@@ -136,6 +136,9 @@ internal static partial class Win32
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int index);
 
+    [DllImport("user32.dll")]
+    private static extern short GetKeyState(int key);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int MessageBoxW(nint hWnd, string text, string caption, uint type);
 
@@ -164,7 +167,7 @@ internal static partial class Win32
         public uint RadioButtonCount;
         public nint RadioButtons;
         public int DefaultRadioButton;
-        public string VerificationText;
+        public string? VerificationText;
         public string? ExpandedInformation;
         public string? ExpandedControlText;
         public string? CollapsedControlText;
@@ -182,19 +185,25 @@ internal static partial class Win32
     private static extern bool BringToTop(nint window, nint after, int x, int y, int width, int height, uint flags);
 
     /// <summary>
-    /// <see cref="Ask"/> with one tick box, unticked, and "No" as the default button. Where the task dialog
-    /// cannot be shown it is the plain box, and nothing is ticked.
+    /// A question with "No" as the default button and, when given, one tick box, unticked. The box comes to the front
+    /// while the person may be typing somewhere else, so a letter alone (Windows takes "Y" for Yes) and a click in
+    /// its first half second do not count as Yes. Where the task dialog cannot be shown it is the plain box, and
+    /// nothing is ticked.
     /// </summary>
-    public static (bool Yes, bool Ticked) AskWithTick(string title, string text, string tick)
+    public static (bool Yes, bool Ticked) AskWithTick(string title, string text, string? tick)
     {
         const uint TDF_VERIFICATION_ONLY_YES_NO = 0x0002 | 0x0004; // TDCBF_YES_BUTTON | TDCBF_NO_BUTTON
         const uint TDF_SIZE_TO_CONTENT = 0x01000000, TDF_RTL_LAYOUT = 0x0200;
-        const uint TDN_CREATED = 0, SWP_NOSIZE = 1, SWP_NOMOVE = 2;
+        const uint TDN_CREATED = 0, TDN_BUTTON_CLICKED = 2, SWP_NOSIZE = 1, SWP_NOMOVE = 2;
+        const int S_FALSE = 1; // keep the box open
         const int IDNO = 7;
         const nint HWND_TOPMOST = -1, TD_WARNING_ICON = 0xFFFF;
-        TaskDialogCallback onTop = (window, notification, _, _, _) =>
+        var shownAt = long.MaxValue;
+        TaskDialogCallback onTop = (window, notification, button, _, _) =>
         {
+            if (notification == TDN_BUTTON_CLICKED) return button == IDYES && (Environment.TickCount64 - shownAt < 500 || LetterAlone()) ? S_FALSE : 0;
             if (notification != TDN_CREATED) return 0;
+            shownAt = Environment.TickCount64;
             BringToTop(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);
             SetForegroundWindow(window);
             return 0;
@@ -221,7 +230,19 @@ internal static partial class Win32
         {
             // an old comctl32: the plain box below
         }
-        return (Ask(title, text), false);
+        return (PlainAsk(title, text), false);
+    }
+
+    /// <summary>A letter key is down without Alt: typing meant for another window, not an answer.</summary>
+    private static bool LetterAlone()
+    {
+        const int VK_MENU = 0x12;
+        if (GetKeyState(VK_MENU) < 0) return false;
+        for (var key = (int)'A'; key <= 'Z'; key++)
+        {
+            if (GetKeyState(key) < 0) return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -269,8 +290,11 @@ internal static partial class Win32
         return GetLastInputInfo(ref info) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.dwTime)) : TimeSpan.Zero;
     }
 
-    /// <summary>A system message box (works with the window hidden), like Electron's dialog.showMessageBox.</summary>
+    /// <summary>A yes/no box of the system (works with the window hidden), like Electron's dialog.showMessageBox.</summary>
     public static bool Ask(string title, string text, bool defaultNo = true) =>
+        defaultNo ? AskWithTick(title, text, null).Yes : PlainAsk(title, text, defaultNo: false);
+
+    private static bool PlainAsk(string title, string text, bool defaultNo = true) =>
         MessageBoxW(0, text, title, MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND | Reading | (defaultNo ? MB_DEFBUTTON2 : 0)) == IDYES;
 
     public static void Tell(string title, string text, bool error = false) =>

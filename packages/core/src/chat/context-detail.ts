@@ -32,7 +32,7 @@ function toolTokens(tool: ToolDefinition): number {
 }
 
 /** The tools the agent is offered at the start of a turn; one that cannot be resolved now is left out. */
-function offeredTools(deps: AgentLoopDeps, agent: AgentDefinition): ToolDefinition[] {
+export function offeredTools(deps: AgentLoopDeps, agent: AgentDefinition): ToolDefinition[] {
   const tools: ToolDefinition[] = [];
   for (const name of agent.tools) {
     try {

@@ -19,7 +19,7 @@ public sealed partial class SignInChatMusicTests
             ById(window, "MoreButton").AsButton().Invoke();
             // The menu follows the app language (Thai on the usual test machine, English elsewhere).
             var workspaceItem = Retry(() =>
-                window.FindFirstDescendant(cf => cf.ByName("ไฟล์และเบราว์เซอร์").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.MenuItem)))
+                window.FindFirstDescendant(cf => cf.ByName("Workspace").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.MenuItem)))
                 ?? window.FindFirstDescendant(cf => cf.ByName("Files and browser").And(cf.ByControlType(FlaUI.Core.Definitions.ControlType.MenuItem))), "the Files and browser menu item", 30)!;
             workspaceItem.Patterns.Invoke.Pattern.Invoke();
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);

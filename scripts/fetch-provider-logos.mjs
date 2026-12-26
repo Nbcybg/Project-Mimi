@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Downloads the provider logos (devicons.io, MIT — see THIRD-PARTY-NOTICES.md) into the
+// Downloads the provider and search service logos (devicons.io and lobe-icons, both MIT — see THIRD-PARTY-NOTICES.md) into the
 // repo so the settings screens render offline: packages/ui/assets/providers/<id>.svg.
 // Run once (and again when the curated list in packages/core/src/providers/curated.ts
 // changes a slug):  node scripts/fetch-provider-logos.mjs
@@ -53,13 +53,27 @@ const SLUGS = {
   // wordmark (viewBox 600x135) is unreadable at 9-18px. devicons.io's CDN does not serve
   // `google-original` (verified 404), so this one comes from the devicons GitHub mirror.
   'google-g': 'google-original',
+  // Search services (Hub -> Search services).
+  brave: 'brave',
+  duckduckgo: 'duckduckgo',
+  bing: 'bing',
+  exa: 'exa-color',
+  tavily: 'tavily-color',
+  searchapi: 'searchapi',
 };
+
+/** Marks devicons has not: lobe-icons (https://github.com/lobehub/lobe-icons), MIT licensed. */
+const LOBE = 'https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons';
 
 /** Full URLs for slugs the devicons.io CDN does not serve (verified reachable before use). */
 const URL_OVERRIDES = {
   'google-g': 'https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/google/google-original.svg',
+  exa: `${LOBE}/exa-color.svg`,
+  tavily: `${LOBE}/tavily-color.svg`,
+  searchapi: `${LOBE}/searchapi.svg`,
 };
-// No devicons slug: chutes, orcarouter, siliconflow, xiaomi (monogram fallback).
+// No mark in either set: chutes, orcarouter, siliconflow, xiaomi, and the search services
+// serper, serpapi, dataforseo, brightdata (monogram fallback).
 
 fs.mkdirSync(OUT, { recursive: true });
 const only = process.argv[2];

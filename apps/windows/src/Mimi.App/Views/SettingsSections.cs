@@ -500,13 +500,21 @@ internal static class SettingsSections
             Padding = new Thickness(0),
             FontSize = 12,
         };
+        var maps = new HyperlinkButton
+        {
+            Content = "© OpenStreetMap contributors (ODbL)",
+            NavigateUri = new Uri("https://www.openstreetmap.org/copyright"),
+            Padding = new Thickness(0),
+            FontSize = 12,
+        };
         return Ui.Card(
             Ui.Section(Loc.T("common.credits")),
             Ui.Hint(Loc.T("settings.mimi_uses_other_peoples_models_pictures")),
             Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_coding"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "DeepSeek · Claude · MiMo", FontSize = 12, Foreground = Theme.Brush("Muted") }),
             Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_sound"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "ElevenLabs", FontSize = 12, Foreground = Theme.Brush("Muted") }),
             Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_image"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "Anima · Krea 2", FontSize = 12, Foreground = Theme.Brush("Muted") }),
-            Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_built_with"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "Node.js · TypeScript · .NET 10 · WinUI 3 / Windows App SDK · SQLite · Three.js + VRM · Vercel AI SDK · Zod", FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap, MaxWidth = 260 }),
+            Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_maps"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, maps),
+            Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_built_with"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, new TextBlock { Text = "Node.js · TypeScript · .NET 10 · WinUI 3 / Windows App SDK · SQLite · Three.js + VRM · Vercel AI SDK · Zod", FontSize = 12, Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap, MaxWidth = 190 }),
             Ui.Row(6, new TextBlock { Text = Loc.T("settings.credit_project"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12, Foreground = Theme.Brush("Ink2") }, link),
             license);
     }

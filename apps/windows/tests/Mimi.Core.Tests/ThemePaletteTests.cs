@@ -57,6 +57,29 @@ public sealed class ThemePaletteTests : IDisposable
         }
     }
 
+    /// <summary>The chat's buttons and small words float over any picture the person picks: read them over white and over black.</summary>
+    [Theory]
+    [InlineData("dark")]
+    [InlineData("light")]
+    public void Words_that_float_over_a_picture_can_be_read(string theme)
+    {
+        foreach (var (ink, on) in new[] { ("GlassInk", "GlassButton"), ("GlassInk", "SoloTx"), ("SoloTime", "Glass"), ("SoloUserTime", "Glass"), ("Muted", "Glass") })
+        {
+            foreach (var picture in new[] { 0xFFFFFFFFu, 0xFF000000u })
+            {
+                var ratio = Contrast(ThemePalette.BuiltInColor(ink, theme), Over(ThemePalette.BuiltInColor(on, theme), picture));
+                Assert.True(ratio >= 4.5, $"{theme}: {ink} on {on} over {picture:X8} is {ratio:0.00}:1");
+            }
+        }
+    }
+
+    private static uint Over(uint top, uint below)
+    {
+        var alpha = (top >> 24) / 255.0;
+        uint Part(int shift) => (uint)Math.Round((((top >> shift) & 0xFF) * alpha) + (((below >> shift) & 0xFF) * (1 - alpha)));
+        return 0xFF000000 | (Part(16) << 16) | (Part(8) << 8) | Part(0);
+    }
+
     private static double Contrast(uint first, uint second)
     {
         static double Light(uint argb)

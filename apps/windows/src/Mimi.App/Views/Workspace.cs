@@ -47,14 +47,14 @@ internal sealed partial class Workspace : Window
     private readonly TextBox editor = new() { FlowDirection = FlowDirection.LeftToRight, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsSpellCheckEnabled = false, Visibility = Visibility.Collapsed };
     private readonly TextBlock saved = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
     private FrameworkElement[] fileActions = [];
-    private readonly TextBox url = new() { FlowDirection = FlowDirection.LeftToRight, PlaceholderText = Loc.T("workspace.type_a_url_or_search_words"), IsSpellCheckEnabled = false };
+    private readonly AutoSuggestBox url = new() { FlowDirection = FlowDirection.LeftToRight, PlaceholderText = Loc.T("workspace.type_a_url_or_search_words"), VerticalAlignment = VerticalAlignment.Center, TextMemberPath = nameof(AddressSuggestion.Url) };
     private readonly Grid browserView = new();
     private readonly TextBlock externalStatus = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
     private readonly Func<string>? browserProfile;
     private readonly WebView2 terminal = new() { FlowDirection = FlowDirection.LeftToRight };
     private bool terminalStarted;
     private readonly TextBlock termStatus = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock changesStatus = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
+    private readonly TextBlock changesStatus = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 0, 12, 0), Foreground = Theme.Brush("Muted") };
     private readonly StackPanel changesList = new() { Spacing = 2 };
     private readonly TextBox diffText = new()
     {
@@ -104,9 +104,12 @@ internal sealed partial class Workspace : Window
 
     private readonly Func<byte[], string, Task<bool>>? sendToChat;
     private readonly Action? showSettings;
+    private readonly TurnUndoClient? turnUndo;
 
-    public Workspace(AppConfig config, Action save, Func<byte[], string, Task<bool>>? sendToChat = null, Func<string>? browserProfile = null, Lookups? lookups = null, Action<string>? showHub = null, CodeSessionBoard? board = null, CodeChat? code = null, Action? showSettings = null)
+    public Workspace(AppConfig config, Action save, Func<byte[], string, Task<bool>>? sendToChat = null, Func<string>? browserProfile = null, Lookups? lookups = null, Action<string>? showHub = null, CodeSessionBoard? board = null, CodeChat? code = null, Action? showSettings = null, TurnUndoClient? turnUndo = null)
     {
+        this.turnUndo = turnUndo;
+        WatchTurns();
         this.showSettings = showSettings;
         this.lookups = lookups;
         this.board = board;
@@ -131,10 +134,11 @@ internal sealed partial class Workspace : Window
         AppWindow.Resize(new SizeInt32(Math.Min(1380, area.Width - 40), Math.Min(860, area.Height - 40)));
 
         var top = new Grid { Padding = new Thickness(12, 8, 12, 8), ColumnSpacing = 10, Background = Theme.Brush("Panel"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 0, 1) };
-        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) top.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) top.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         // In a right-to-left window the sessions zone is on the right, so its button wears the other half-filled square.
         sessionsToggle = Ui.IconButton(Loc.IsRightToLeft ? Ui.GlyphDockRight : Ui.GlyphDockLeft, () => ToggleZone(WorkspaceSide.Left), Loc.T("workspace.toggle_sessions"), id: "WorkspaceToggleSessions", size: 34);
         dockToggle = Ui.IconButton(Loc.IsRightToLeft ? Ui.GlyphDockLeft : Ui.GlyphDockRight, () => ToggleZone(WorkspaceSide.Right), Loc.T("workspace.toggle_dock"), id: "WorkspaceToggleDock", size: 34);
+        var shortcuts = Ui.IconButton("\uE765", OpenShortcuts, Loc.T("shortcuts.title"), tip: Loc.T("shortcuts.title") + " (Ctrl+/)", id: "WorkspaceShortcuts", size: 34);
         var brand = Ui.Row(8, new Border
         {
             Width = 24,
@@ -147,7 +151,7 @@ internal sealed partial class Workspace : Window
         var changesToggle = Ui.Button(Loc.T("workspace.changes"), () => SelectTab(DockTabs.Changes), "ghost", "WorkspaceChanges");
         rootText.Foreground = Theme.Brush("Muted");
         var home = Ui.Button(Loc.T("workspace.home"), GoHome, "ghost", "WorkspaceHome");
-        UIElement[] bar = [sessionsToggle, brand, home, choose, changesToggle, rootText, dockToggle];
+        UIElement[] bar = [sessionsToggle, brand, home, choose, changesToggle, rootText, shortcuts, dockToggle];
         for (var i = 0; i < bar.Length; i++)
         {
             Grid.SetColumn((FrameworkElement)bar[i], i);
@@ -180,6 +184,9 @@ internal sealed partial class Workspace : Window
         page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.O, () => _ = ChooseRoot()));
         page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.B, () => ToggleZone(WorkspaceSide.Left)));
         page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.B, () => ToggleZone(WorkspaceSide.Right), Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift));
+        // This window is its own Window, so the main window's Ctrl+/ and F1 do not reach it: it adds its own.
+        page.KeyboardAccelerators.Add(Accelerator((Windows.System.VirtualKey)191, OpenShortcuts));
+        page.KeyboardAccelerators.Add(Accelerator(Windows.System.VirtualKey.F1, OpenShortcuts, Windows.System.VirtualKeyModifiers.None));
         for (var i = 0; i < DockTabs.All.Count; i++)
         {
             var id = DockTabs.All[i];
@@ -201,13 +208,13 @@ internal sealed partial class Workspace : Window
             shell?.Dispose();
             shell = null;
             CloseTerminal();
+            StopWatching();
         };
         root = Directory.Exists(config.WorkspaceRoot) ? config.WorkspaceRoot : config.PcAgent.Folders.FirstOrDefault(Directory.Exists) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         ShowRoot();
         PaintComposer();
         // The lists (models, skills, MCP servers) are asked when a connection comes up; this window may open long after.
         lookups?.Refresh();
-        _ = RefreshFirefox();
         // WP4: the terminal's WebView2 is created when its tab is opened (ShowTab), not with the
         // window — opening Workspace used to cost ~140 MB of WebView2 before anyone asked for it.
         ShowTab(layout.DockTab);
@@ -225,6 +232,9 @@ internal sealed partial class Workspace : Window
         };
         return accelerator;
     }
+
+    /// <summary>The shortcut list, from Ctrl+/, F1 or the top bar's keyboard button.</summary>
+    private void OpenShortcuts() => _ = ShortcutDialog.ShowAsync(Content.XamlRoot, Mimi.Core.ViewModels.ChatViewModel.SwapsKeys(App.Instance?.Session?.UiValue("mimi.ctrlEnterQueue")));
 
     private static Border Pane(string title, UIElement? actions, UIElement body, string id)
     {
@@ -261,10 +271,21 @@ internal sealed partial class Workspace : Window
         // A folder or file icon beside the name, drawn by the icon font (a glyph inside the text showed as an empty box).
         tree.ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
             "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>" +
-            "<TreeViewItem ItemsSource='{Binding Children}' AutomationProperties.Name='{Binding Content.Label}'>" +
+            "<TreeViewItem ItemsSource='{Binding Children}' Tag='{Binding Content}' AutomationProperties.Name='{Binding Content.Label}'>" +
             "<StackPanel Orientation='Horizontal' Spacing='8'>" +
             "<FontIcon FontSize='14' Glyph='{Binding Content.Glyph}'/><TextBlock Text='{Binding Content.Label}'/>" +
             "</StackPanel></TreeViewItem></DataTemplate>");
+        // Right-click (or the menu key) on a file or folder: the same actions as the "…" of an open file.
+        tree.ContextRequested += (_, args) =>
+        {
+            var at = args.OriginalSource as DependencyObject;
+            while (at is not null and not TreeViewItem) at = VisualTreeHelper.GetParent(at);
+            if (at is not TreeViewItem item || (tree.NodeFromContainer(item)?.Content ?? item.Tag) is not Entry entry) return;
+            args.Handled = true;
+            var menu = EntryMenu(entry);
+            if (args.TryGetPosition(item, out var point)) menu.ShowAt(item, point);
+            else menu.ShowAt(item);
+        };
         tree.Expanding += (_, args) => Fill(args.Node);
         tree.ItemInvoked += (sender, args) =>
         {
@@ -283,7 +304,10 @@ internal sealed partial class Workspace : Window
         // Saving and closing are offered once there is a file to save or close.
         fileActions = [Ui.Button(Loc.T("common.save"), () => _ = SaveFile(), "pri", "WorkspaceSave", Loc.T("workspace.save_ctrl_s")), Ui.IconButton(Ui.GlyphCancel, CloseFile, Loc.T("workspace.close_file"), size: 32)];
         foreach (var action in fileActions) action.Visibility = Visibility.Collapsed;
-        var actions = Ui.Row(4, saved, fileActions[0], fileActions[1], FileMenuButton());
+        viewButton = Ui.Button(Loc.T("workspace.view_page"), () => { if (openFile is not null) ViewPage(openFile); }, "", "WorkspaceViewPage", Loc.T("workspace.view_page_tip"));
+        showButton = Ui.IconButton("\uE838", () => Launch("explorer.exe", $"/select,\"{openFile}\""), Loc.T("workspace.show_in_explorer"), id: "WorkspaceShowFile", size: 32);
+        viewButton.Visibility = showButton.Visibility = Visibility.Collapsed;
+        var actions = Ui.Row(4, saved, viewButton, fileActions[0], showButton, fileActions[1], FileMenuButton());
         Grid.SetColumn(actions, 1);
         head.Children.Add(actions);
         var preview = new Grid();
@@ -295,6 +319,12 @@ internal sealed partial class Workspace : Window
         AutomationProperties.SetName(editor, Loc.T("workspace.file_content"));
         editor.TextChanged += (_, _) =>
         {
+            // Opening or closing a file changes the box too: only words that differ from the file are an edit.
+            if (openFile is null || Lines(editor.Text) == loaded)
+            {
+                if (saved.Text == Loc.T("workspace.edited")) saved.Text = "";
+                return;
+            }
             saved.Text = Loc.T("workspace.edited");
             saved.Foreground = Theme.Brush("Warn");
         };
@@ -303,9 +333,22 @@ internal sealed partial class Workspace : Window
         preview.Children.Add(editor);
         Grid.SetRow(preview, 1);
         body.Children.Add(preview);
-        var files = Pane("FILES", Ui.Row(4, filter, refresh, OpenInButton()), body, "WorkspaceFiles");
+        var files = Pane(TabLabel(DockTabs.Files).ToUpperInvariant(), Ui.Row(4, filter, refresh, OpenInButton()), body, "WorkspaceFiles");
         DragFiles(files);
         return files;
+    }
+
+    private MenuFlyout EntryMenu(Entry entry)
+    {
+        var menu = new MenuFlyout { MenuFlyoutPresenterStyle = PopupStyle(typeof(MenuFlyoutPresenter)) };
+        if (!entry.Dir)
+        {
+            menu.Items.Add(MenuEntry(Loc.T("common.open"), "WorkspaceTreeMenu-open", () => _ = OpenFile(entry.Path)));
+            if (IsPage(entry.Path)) menu.Items.Add(MenuEntry(Loc.T("workspace.view_page"), "WorkspaceTreeMenu-view", () => ViewPage(entry.Path)));
+        }
+        menu.Items.Add(MenuEntry(Loc.T("workspace.show_in_explorer"), "WorkspaceTreeMenu-show", () => Launch("explorer.exe", $"/select,\"{entry.Path}\"")));
+        menu.Items.Add(MenuEntry(Loc.T("workspace.copy_path"), "WorkspaceTreeMenu-path", () => CopyText(entry.Path)));
+        return menu;
     }
 
     private sealed record Entry(string Name, string Path, bool Dir, long Size)
@@ -337,6 +380,8 @@ internal sealed partial class Workspace : Window
         tree.RootNodes.Add(top);
         Fill(top);
         top.IsExpanded = true;
+        // A new root is a new folder to watch; the same root (a filter change redraws the tree) keeps its watcher.
+        WatchRoot();
     }
 
     private void Fill(TreeViewNode node)
@@ -346,20 +391,28 @@ internal sealed partial class Workspace : Window
         node.HasUnrealizedChildren = false;
         try
         {
-            var dir = new DirectoryInfo(Inside(entry.Path));
-            var word = filter.Text.Trim();
-            var items = dir.EnumerateFileSystemInfos()
-                .Where(info => info.Name != ".git" && (info.Attributes & FileAttributes.Hidden) == 0)
-                .Take(MaxEntries)
-                .Select(info => new Entry(info.Name, info.FullName, info is DirectoryInfo, info is FileInfo file ? file.Length : 0))
-                .Where(item => item.Dir || word.Length == 0 || item.Name.Contains(word, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(item => item.Dir ? 0 : 1).ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase);
-            foreach (var item in items) node.Children.Add(new TreeViewNode { Content = item, HasUnrealizedChildren = item.Dir });
+            foreach (var item in ReadEntries(entry.Path)) node.Children.Add(new TreeViewNode { Content = item, HasUnrealizedChildren = item.Dir });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             node.Children.Add(new TreeViewNode { Content = new Entry(Loc.T("workspace.cannot_read", ("message", error.Message)), entry.Path, false, 0) });
         }
+    }
+
+    /// <summary>
+    /// A folder's children as the tree shows them (Fill and the watcher both use this): hidden and .git entries
+    /// left out, the name filter applied, folders first and then by name.
+    /// </summary>
+    private List<Entry> ReadEntries(string path)
+    {
+        var word = filter.Text.Trim();
+        return new DirectoryInfo(Inside(path)).EnumerateFileSystemInfos()
+            .Where(info => info.Name != ".git" && (info.Attributes & FileAttributes.Hidden) == 0)
+            .Take(MaxEntries)
+            .Select(info => new Entry(info.Name, info.FullName, info is DirectoryInfo, info is FileInfo file ? file.Length : 0))
+            .Where(item => item.Dir || word.Length == 0 || item.Name.Contains(word, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(item => item.Dir ? 0 : 1).ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
     }
 
     private async Task ChooseRoot()
@@ -389,8 +442,11 @@ internal sealed partial class Workspace : Window
         // The terminal starts again in the new folder.
         shell?.Dispose();
         shell = null;
-        StartShell();
+        // Before the terminal's page is up there is nowhere to show a shell's first words: it starts one when it is ready.
+        if (terminalReady) StartShell();
     }
+
+    private bool terminalReady;
 
     private async Task OpenFile(string path)
     {
@@ -404,9 +460,12 @@ internal sealed partial class Workspace : Window
             fileName.Text = System.IO.Path.GetRelativePath(root, file.FullName);
             var content = System.Text.Encoding.UTF8.GetString(bytes);
             crlf = content.Contains("\r\n");
+            loaded = Lines(content);
+            viewButton!.Visibility = IsPage(file.FullName) ? Visibility.Visible : Visibility.Collapsed;
             editor.Text = content;
             editor.Visibility = Visibility.Visible;
             foreach (var action in fileActions) action.Visibility = Visibility.Visible;
+            showButton!.Visibility = Visibility.Visible;
             saved.Text = "";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -415,14 +474,32 @@ internal sealed partial class Workspace : Window
         }
     }
 
+    /// <summary>What the opened file holds, to tell an edit from a file that was only opened.</summary>
+    private string loaded = "";
+    private Button? viewButton, showButton;
+
+    private static string Lines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');
+
+    /// <summary>A file the Browser tab shows as a page (a game or a site the agent made).</summary>
+    private static bool IsPage(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() is ".html" or ".htm" or ".svg";
+
+    /// <summary>Shows a page from the disk in the Browser tab.</summary>
+    private void ViewPage(string path)
+    {
+        SelectTab(DockTabs.Browser);
+        url.Text = new Uri(path).AbsoluteUri;
+        Go();
+    }
+
     private async Task SaveFile()
     {
         if (openFile is null) return;
         try
         {
             // The editor ends lines with \r; the file keeps the line ends it had.
-            var text = editor.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+            var text = Lines(editor.Text);
             await File.WriteAllTextAsync(Inside(openFile), crlf ? text.Replace("\n", "\r\n") : text);
+            loaded = text;
             saved.Text = Loc.T("common.saved");
             saved.Foreground = Theme.Brush("Ok");
         }
@@ -436,6 +513,8 @@ internal sealed partial class Workspace : Window
     private void CloseFile()
     {
         openFile = null;
+        loaded = "";
+        viewButton!.Visibility = showButton!.Visibility = Visibility.Collapsed;
         editor.Text = "";
         editor.Visibility = Visibility.Collapsed;
         foreach (var action in fileActions) action.Visibility = Visibility.Collapsed;
@@ -656,6 +735,7 @@ internal sealed partial class Workspace : Window
         dockPanes[DockTabs.Plan] = PlanPane();
         dockPanes[DockTabs.Activity] = ActivityPane();
         dockPanes[DockTabs.Usage] = UsagePane();
+        dockPanes[DockTabs.History] = HistoryPane();
 
         // One line like a browser's: the tabs that are open (icon + name, the chosen one lifted and outlined), then a "+" that
         // opens the others. Closing a tab only takes it out of the strip: what it holds (the shell, the page, unsaved text) stays.
@@ -813,6 +893,7 @@ internal sealed partial class Workspace : Window
         DockTabs.Tasks => "\uE121",
         DockTabs.Plan => "\uE7C3",
         DockTabs.Usage => "\uE9D9",
+        DockTabs.History => "\uE8E5", // the branch mark under the message box
         _ => "\uE81C",
     };
 
@@ -924,8 +1005,10 @@ internal sealed partial class Workspace : Window
     {
         if (!layout.CloseTab(id)) return;
         // WP4: closing the terminal tab closes its WebView2 (and its shell goes with it; reopening
-        // the tab starts a fresh one). Other tabs keep what they hold, as before.
+        // the tab starts a fresh one). The Browser tab's page goes the
+        // same way. Other tabs keep what they hold, as before.
         if (id == DockTabs.Terminal) CloseTerminal();
+        if (id == DockTabs.Browser) CloseWeb();
         RebuildTabs();
         ShowTab(layout.DockTab);
         save();
@@ -940,6 +1023,7 @@ internal sealed partial class Workspace : Window
         DockTabs.Tasks => Loc.T("workspace.tab_tasks"),
         DockTabs.Plan => Loc.T("workspace.tab_plan"),
         DockTabs.Usage => Loc.T("workspace.tab_usage"),
+        DockTabs.History => Loc.T("workspace.tab_history"),
         _ => Loc.T("workspace.tab_activity"),
     };
 
@@ -1063,23 +1147,24 @@ internal sealed partial class Workspace : Window
             StopTurnClock();
         }
         if (id == DockTabs.Changes) _ = RefreshChanges();
-        if (id == DockTabs.Browser) _ = RefreshFirefox();
+        if (id == DockTabs.History) _ = RefreshHistory();
+        SetMemoryLow(web, id != DockTabs.Browser);
         if (id == DockTabs.Terminal)
         {
             _ = StartTerminal();
-            SetTerminalMemoryLow(false);
+            SetMemoryLow(terminal, false);
             PostTerminal(new JsonObject { ["type"] = "fit" });
             PostTerminal(new JsonObject { ["type"] = "focus" });
         }
-        else SetTerminalMemoryLow(true);
+        else SetMemoryLow(terminal, true);
     }
 
     /// <summary>WebView2 memory target (WP4): Low while the pane is not the one on screen.</summary>
-    private void SetTerminalMemoryLow(bool low)
+    private static void SetMemoryLow(WebView2? view, bool low)
     {
         try
         {
-            if (terminal.CoreWebView2 is { } core)
+            if (view?.CoreWebView2 is { } core)
             {
                 core.MemoryUsageTargetLevel = low ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal;
             }
@@ -1127,35 +1212,29 @@ internal sealed partial class Workspace : Window
         {
             Content = new StackPanel { Spacing = 4, Children = { ChangesHeader(), changesStatus, changesList, diffText } },
         };
-        return Pane("CHANGES", actions, body, "WorkspaceChangesPane");
+        return Pane(TabLabel(DockTabs.Changes).ToUpperInvariant(), actions, body, "WorkspaceChangesPane");
     }
 
     private string ChangesText() => string.Join("\n", changedFiles.Select(file => $"{file.State} {file.Path}"));
 
-    private string GitOutput(params string[] args)
-    {
-        var git = Programs.Resolve("git");
-        if (git is null || !Directory.Exists(root)) return "";
-        var start = new ProcessStartInfo(git)
-        {
-            WorkingDirectory = root,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var arg in args) start.ArgumentList.Add(arg);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("git did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit(5000);
-        return output;
-    }
+    /// <summary>Call it off the window's thread only: it waits for git.</summary>
+    private string GitOutput(params string[] args) => Git(args).GetAwaiter().GetResult().Output;
+
+    private Task<GitResult> Git(params string[] args) =>
+        Programs.Resolve("git") is { } git && Directory.Exists(root)
+            ? Task.Run(() => GitRunner.Look(git, root, args))
+            : Task.FromResult(new GitResult(false, "", ""));
 
     /// <summary>Reads git off the window's thread (a big folder takes a while) and lists at most this many files.</summary>
     private const int MaxChangeRows = 400;
 
     private async Task RefreshChanges()
     {
+        if (changesOfTurn)
+        {
+            FillTurnChanges();
+            return;
+        }
         var folder = root;
         changesList.Children.Clear();
         changedFiles.Clear();
@@ -1167,15 +1246,24 @@ internal sealed partial class Workspace : Window
                 changesStatus.Text = Loc.T("workspace.changes_no_git");
                 return;
             }
-            var (status, numstat) = await Task.Run(() => (GitOutput("status", "--porcelain", "-uall"), GitOutput("diff", "--numstat", "HEAD")));
+            var status = await Git("status", "--porcelain", "-uall");
+            var numstat = status.Ok ? (await Git("diff", "--numstat", "-z", "HEAD")).Output : "";
             if (folder != root) return;
-            var all = GitChanges.Parse(status);
+            if (!status.Ok)
+            {
+                // Not a repository: say so, instead of "no changes" or an empty tab.
+                changesAdded.Text = changesRemoved.Text = "";
+                changesBadge.Visibility = Visibility.Collapsed;
+                changesStatus.Text = Loc.T("workspace.changes_no_git");
+                return;
+            }
+            var all = GitChanges.Parse(status.Output);
             changedFiles.Clear();
             changedFiles.AddRange(all.Take(MaxChangeRows));
-            var (added, removed) = GitChanges.Totals(numstat);
+            var (added, removed) = CountFiles(numstat);
             changesAdded.Text = added > 0 ? $"+{added}" : "";
             changesRemoved.Text = removed > 0 ? $"-{removed}" : "";
-            changesStatus.Text = all.Count == 0 ? Loc.T("workspace.changes_empty") : $"{all.Count}";
+            changesStatus.Text = all.Count == 0 ? Loc.T("workspace.changes_empty") : Loc.T("turns.changed_files", ("n", all.Count));
             changesBadge.Text = all.Count.ToString();
             changesBadge.Visibility = all.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             FillChangedFiles();
@@ -1187,11 +1275,20 @@ internal sealed partial class Workspace : Window
     }
 
     /// <summary>The same working-tree diff opencode shows, capped so a huge repo cannot freeze the window.</summary>
-    private void ShowDiff()
+    private async void ShowDiff()
     {
+        var folder = root;
         try
         {
-            var diff = GitOutput("diff", "--stat") + "\n" + GitOutput("diff");
+            var stat = await Git("diff", "--stat");
+            var full = stat.Ok ? await Git("diff") : stat;
+            if (folder != root) return;
+            if (!full.Ok)
+            {
+                changesStatus.Text = Loc.T("workspace.changes_no_git");
+                return;
+            }
+            var diff = stat.Output + "\n" + full.Output;
             diffText.Text = diff.Length > 30000 ? diff[..30000] + "\n…" : diff.TrimEnd();
             diffText.Visibility = Visibility.Visible;
         }
@@ -1235,7 +1332,7 @@ internal sealed partial class Workspace : Window
                 PostTerminal(new JsonObject { ["type"] = "clear" });
                 StartShell();
             }, "ghost", "TerminalRestart"));
-        return Pane("TERMINAL", actions, terminal, "WorkspaceTerminalPane");
+        return Pane(TabLabel(DockTabs.Terminal).ToUpperInvariant(), actions, terminal, "WorkspaceTerminalPane");
     }
 
     private async Task StartTerminal()
@@ -1244,8 +1341,7 @@ internal sealed partial class Workspace : Window
         terminalStarted = true;
         try
         {
-            await terminal.EnsureCoreWebView2Async();
-            var core = terminal.CoreWebView2;
+            var core = await WebEngine.Start(terminal);
             WebContextMenu.TextOnly(core);
             core.SetVirtualHostNameToFolderMapping("app.mimi", System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "web"), CoreWebView2HostResourceAccessKind.Allow);
             core.WebMessageReceived += (_, args) =>
@@ -1255,6 +1351,7 @@ internal sealed partial class Workspace : Window
                 {
                     case "ready":
                         size = (message["cols"]?.GetValue<int>() ?? 100, message["rows"]?.GetValue<int>() ?? 30);
+                        terminalReady = true;
                         if (shell is null) StartShell();
                         break;
                     case "input":

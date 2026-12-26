@@ -16,6 +16,8 @@ export interface TurnPayload {
   sessionId?: number;
   /** The sending client can open side sessions: the agent is offered the side-session tools. */
   canSide?: boolean;
+  /** Runs before the messages already waiting (Ctrl+Enter). Kept in the row, so a resume keeps the order. */
+  first?: boolean;
 }
 
 export interface QueuedTurn {
@@ -40,6 +42,9 @@ const PREVIEW = 200;
 /** What `resume` may start again. */
 const STOPPED = "('paused', 'held', 'interrupted')";
 
+/** Messages sent to go first, then the rest; each group in the order it was sent. */
+const RUN_ORDER = "ORDER BY json_extract(payload, '$.first') IS NULL, id";
+
 const toTurn = (row: Row): QueuedTurn => ({
   id: row.id,
   chatId: row.chat_id,
@@ -63,8 +68,8 @@ export const queuedView = (turn: QueuedTurn): QueuedTurnView => ({
 });
 
 /**
- * The queue of chat turns, first in first out within a chat. The core's own promise chain
- * only decides when a chat may take its next row; which row that is, this table says.
+ * The queue of chat turns: first in first out within a chat, after those sent to go first. The core's
+ * own promise chain only decides when a chat may take its next row; which row that is, this table says.
  */
 export class TurnQueueStore {
   private readonly db: Db;
@@ -85,9 +90,12 @@ export class TurnQueueStore {
     return { held, interrupted };
   }
 
-  /** A message joins a queue the user paused, so it does not overtake what is waiting there. */
+  /**
+   * A message joins a queue the user paused, so it does not overtake what is waiting there;
+   * one sent to go first runs, and the paused ones stay paused.
+   */
   add(chatId: number, payload: TurnPayload): QueuedTurn {
-    const paused = this.db.prepare("SELECT 1 FROM turn_queue WHERE chat_id = ? AND status = 'paused' LIMIT 1").get(chatId) !== undefined;
+    const paused = !payload.first && this.db.prepare("SELECT 1 FROM turn_queue WHERE chat_id = ? AND status = 'paused' LIMIT 1").get(chatId) !== undefined;
     const result = this.db
       .prepare('INSERT INTO turn_queue (chat_id, status, payload, client_id, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(chatId, paused ? 'paused' : 'waiting', JSON.stringify(payload), payload.clientId ?? null, this.now().toISOString());
@@ -101,8 +109,8 @@ export class TurnQueueStore {
 
   list(chatId?: number): QueuedTurn[] {
     const rows = chatId === undefined
-      ? this.db.prepare('SELECT * FROM turn_queue ORDER BY id').all()
-      : this.db.prepare('SELECT * FROM turn_queue WHERE chat_id = ? ORDER BY id').all(chatId);
+      ? this.db.prepare(`SELECT * FROM turn_queue ${RUN_ORDER}`).all()
+      : this.db.prepare(`SELECT * FROM turn_queue WHERE chat_id = ? ${RUN_ORDER}`).all(chatId);
     return (rows as Row[]).map(toTurn);
   }
 
@@ -114,10 +122,10 @@ export class TurnQueueStore {
     return this.db.prepare("SELECT 1 FROM turn_queue WHERE chat_id = ? AND status = 'waiting' LIMIT 1").get(chatId) !== undefined;
   }
 
-  /** The oldest waiting row of the chat, now marked as running. */
+  /** The waiting row of the chat whose turn it is, now marked as running. */
   claimNext(chatId: number): QueuedTurn | undefined {
     return this.db.transaction(() => {
-      const row = this.db.prepare("SELECT * FROM turn_queue WHERE chat_id = ? AND status = 'waiting' ORDER BY id LIMIT 1").get(chatId) as Row | undefined;
+      const row = this.db.prepare(`SELECT * FROM turn_queue WHERE chat_id = ? AND status = 'waiting' ${RUN_ORDER} LIMIT 1`).get(chatId) as Row | undefined;
       if (!row) return undefined;
       this.db.prepare("UPDATE turn_queue SET status = 'running' WHERE id = ?").run(row.id);
       return toTurn({ ...row, status: 'running' });

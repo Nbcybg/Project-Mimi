@@ -369,7 +369,7 @@ key ที่เว็บใช้ (`app.js:30-37`): `mimi.setupDone`, `mimi.cha
 
 - อ่านเฉพาะเมื่อ `hello.client.api >= 3` · ไม่ส่ง `caps` = เหมือนเดิม · ชื่อที่ไม่รู้จักให้ข้าม
 - `welcome.caps` บอกความสามารถที่เซิร์ฟเวอร์เปิดให้จริงในเส้นนี้ (ไว้ debug) และ `welcome.api` คือ API ของ core
-- รายการปัจจุบัน: `chat-delta` · `chat-subscribe` · `welcome-lite` · `upload-resume` · `image-width` · `notify-only` · `thinking` (§9.9)
+- รายการปัจจุบัน: `chat-delta` · `chat-subscribe` · `welcome-lite` · `upload-resume` · `image-width` · `notify-only` · `thinking` (§9.9) · `send-first` (§9.8)
 
 ### 9.2 `chat-delta` — รวมก้อน text-delta
 
@@ -465,6 +465,10 @@ key ที่เว็บใช้ (`app.js:30-37`): `mimi.setupDone`, `mimi.cha
   - นับเฉพาะ **socket ที่ส่ง `chat-send` ของ turn นั้น** (ต้องมี `clientId`): PC agent, บริการ notify-only หรืออุปกรณ์อื่นหลุด ไม่ทำให้ turn ของคนอื่นหยุด
     (แก้ 2026-12-10 รอบตรวจซ้ำ — เดิมนับทุก socket) · ไม่มี device id จึงถือว่า **ไคลเอนต์ใดก็ได้ที่ `hello` สำเร็จ (ไม่ใช่ notify-only) ระหว่าง grace = เครื่องเดิมกลับมา**
     แล้วไม่หยุด turn · `chat-send` ที่ไม่มี `clientId` (ไคลเอนต์เก่ามาก) ไม่ถูกหยุดด้วยกลไกนี้
+
+**แทรกก่อนคิว (`send-first`)** — `chat-send` ใส่ `first: true` (ไปก่อนข้อความที่รออยู่ในแชตนั้น) และ `stops: "<clientId ของตัวที่กำลังตอบ>"`
+ได้ในเฟรมเดียว core เก็บข้อความเข้าคิวก่อนแล้วค่อยหยุดตัวที่ระบุ ข้อความอื่นในคิวจึงไม่แทรกเข้ามาระหว่างนั้น ตอบกลับเป็น `chat-cancelled`
+ของ id ใน `stops` (`aborted` หรือ `unknown`) และไม่ทิ้งข้อความที่ยังรอคิว · ถ้า `welcome.caps` ไม่มี `send-first` (core เก่า) ให้ส่ง `cancel-send` เองแบบเดิม
 
 ### 9.9 `thinking` — เห็นโมเดลกำลังคิดและกำลังเขียน tool
 

@@ -754,19 +754,19 @@ public class ChatViewModelTests
         socket.Push("""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[],"hasMore":false}""");
         await Until(() => chat.Timeline.Loaded);
 
-        // คำตอบกำลังมา: Enter ส่งแล้วสั่งหยุดทันที (chat-send ก่อน abort เพื่อให้ turn ใหม่รออยู่ในคิวแล้ว)
+        // คำตอบกำลังมา: Ctrl+Enter ส่งแล้วสั่งหยุดทันที (chat-send ก่อน abort เพื่อให้ turn ใหม่รออยู่ในคิวแล้ว)
         socket.Push("""{"type":"busy","chatId":1}""");
         socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-start","agent":"mimi","model":"m"}}""");
         await Until(() => chat.Busy);
         chat.Draft = "แทรกหน่อย";
-        chat.Send();
+        chat.Send(queued: false);
         // The stop goes out only once the message itself is on the wire (the outbox event lands on the UI queue).
         ui.Pump();
         var order = socket.SentTypes().ToList();
         Assert.True(order.IndexOf("chat-send") < order.LastIndexOf("abort"), "chat-send ต้องไปก่อน abort");
         Assert.Equal("กำลังตอบ…", chat.Items.OfType<PendingItem>().Single().Status);
 
-        // คำตอบที่ถูกหยุดจบลง แล้ว turn ของเราเริ่ม: Ctrl+Enter ตอน busy เป็นการเข้าคิว — ไม่มี abort เพิ่ม
+        // คำตอบที่ถูกหยุดจบลง แล้ว turn ของเราเริ่ม: Enter (และปุ่มส่ง) ตอน busy เป็นการเข้าคิว — ไม่มี abort เพิ่ม
         socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-finish","reason":"aborted","text":""}}""");
         socket.Push("""{"type":"chat-turn-messages","chatId":1,"sessionId":1,"messages":[]}""");
         socket.Push("""{"type":"busy","chatId":1,"done":true}""");
@@ -775,10 +775,29 @@ public class ChatViewModelTests
         await Until(() => chat.Busy);
         var aborts = socket.Sent.Count(text => text.Contains("abort"));
         chat.Draft = "ต่อคิวนะ";
-        chat.Send(queued: true);
+        chat.Send();
         Assert.Equal(aborts, socket.Sent.Count(text => text.Contains("abort")));
         var queued = chat.Items.OfType<PendingItem>().Single(item => item.Text == "ต่อคิวนะ");
         Assert.Equal("อยู่ในคิว รอคำตอบนี้จบ…", queued.Status);
+        session.End();
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("0", false)]
+    [InlineData("1", true)]
+    public void Enter_queues_unless_somebody_chose_the_other_way(string? stored, bool swapped) =>
+        Assert.Equal(swapped, ChatViewModel.SwapsKeys(stored));
+
+    [Fact]
+    public async Task A_message_of_line_breaks_before_a_tool_call_has_no_text()
+    {
+        var (session, socket) = await Online();
+        var chat = new ChatViewModel(session);
+        chat.Open(1);
+        socket.Push("""{"type":"chat-history","chat":{"id":1,"kind":"direct","agents":["mimi"]},"session":{"id":1,"chatId":1},"sessions":[],"messages":[{"id":7,"role":"assistant","agent":"mimi","text":"\n\n","tools":[{"name":"web_search","summary":"x"}],"createdAt":"2026-12-23T03:34:00Z"},{"id":8,"role":"assistant","agent":"mimi","text":"คำตอบ","createdAt":"2026-12-23T03:35:00Z"}],"hasMore":false}""");
+        await Until(() => chat.Items.OfType<MessageItem>().Count() == 2);
+        Assert.Equal([(7L, false), (8L, true)], chat.Items.OfType<MessageItem>().Select(item => (item.Id, item.HasText)));
         session.End();
     }
 
@@ -1084,7 +1103,7 @@ public class ChatViewModelTests
         socket.Push("""{"type":"busy","chatId":1}""");
         await Until(() => chat.Busy);
         chat.Draft = "แทรก";
-        chat.Send();
+        chat.Send(queued: false);
         var clientId = chat.Items.OfType<PendingItem>().Single().ClientId;
         // The running turn's message is not known: the stop waits for the insert to leave, but shows now.
         Assert.True(chat.Stopping);
@@ -1143,7 +1162,7 @@ public class ChatViewModelTests
         socket.Push("""{"type":"busy","chatId":1}""");
         await Until(() => chat.Busy);
         chat.Draft = "แทรก";
-        inline!.OnUi(() => chat.Send());
+        inline!.OnUi(() => chat.Send(queued: false));
         Assert.True(chat.Stopping);
         // No pump: on WinUI the "sent" is delivered inside Send itself, so the abort must follow the
         // chat-send out of that same call, not wait for an ack that may be a minute away on a slow link.
@@ -1173,7 +1192,7 @@ public class ChatViewModelTests
         socket.Push("""{"type":"busy","chatId":1}""");
         await Until(() => chat.Busy);
         chat.Draft = "แทรก";
-        chat.Send();
+        chat.Send(queued: false);
         Assert.True(chat.Stopping);
         // The run-start of the turn that was already running reaches us only now (a slow link): it is
         // that same turn starting on our screen, not a new turn — the stop and its line must survive it.
@@ -1202,7 +1221,7 @@ public class ChatViewModelTests
         socket.Close(1006);
         await Until(() => session.State is SocketState.Offline);
         chat.Draft = "แทรก";
-        inline!.OnUi(() => chat.Send());
+        inline!.OnUi(() => chat.Send(queued: false));
         Assert.True(chat.Stopping);
         await Wait.Until(() => sockets.Count == 2, 6000);
         var next = sockets[1];
@@ -1339,6 +1358,49 @@ public class ChatViewModelTests
         await Task.Delay(200);
         ui.Pump();
         Assert.DoesNotContain("abort", socket.SentTypes());
+        session.End();
+    }
+
+    [Fact]
+    public async Task An_insert_goes_first_and_carries_the_stop_when_the_core_can_do_both()
+    {
+        var (session, socket, chat) = await Answering();
+        session.Api.ServerCaps = new HashSet<string> { ClientHello.SendFirst };
+        chat.Draft = "ต่อคิว";
+        chat.Send(queued: true);
+        chat.Draft = "แทรก";
+        chat.Send(queued: false);
+        await Until(() => socket.SentTypes().Count(type => type == "chat-send") == 2);
+        string[] sends;
+        lock (socket.Sent) sends = socket.Sent.Where(text => text.Contains("\"chat-send\"")).ToArray();
+        Assert.DoesNotContain("\"first\"", sends[0]);
+        Assert.Contains("\"first\":true", sends[1]);
+        Assert.Contains("\"stops\":\"w-old\"", sends[1]);
+        Assert.True(chat.Stopping);
+        Assert.Empty(Cancels(socket));
+        Assert.DoesNotContain("abort", socket.SentTypes());
+
+        socket.Push("""{"type":"chat-cancelled","chatId":1,"clientId":"w-old","state":"aborted"}""");
+        socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-finish","reason":"aborted","text":""}}""");
+        await Until(() => !chat.Stopping);
+        Assert.DoesNotContain("abort", socket.SentTypes());
+        session.End();
+    }
+
+    [Fact]
+    public async Task A_queued_message_is_drawn_after_the_answer_it_waits_for()
+    {
+        var (session, socket, chat) = await Answering();
+        socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"run-start","agent":"mimi","model":"m"}}""");
+        socket.Push("""{"type":"chat-event","chatId":1,"sessionId":1,"agent":"mimi","event":{"type":"text-delta","text":"กำลังเล่า"}}""");
+        await Until(() => chat.Items.OfType<LiveItem>().Any());
+        chat.Draft = "ต่อคิว";
+        chat.Send(queued: true);
+        Assert.IsType<PendingItem>(chat.Items[^1]);
+        chat.Draft = "แทรก";
+        chat.Send(queued: false);
+        var rows = chat.Items.Where(row => row is LiveItem or PendingItem).Select(row => row is PendingItem sent ? sent.Text : "live").ToArray();
+        Assert.Equal(["แทรก", "live", "ต่อคิว"], rows);
         session.End();
     }
 

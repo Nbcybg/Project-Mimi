@@ -1,14 +1,126 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 - 2026-12-26
 
-## 0.12.0 - 2026-12-20
-
+- **"Do it in the Workspace" under an answer with code (Windows app).** An answer holding a whole page, a long JSON file
+  or a long block of code now has a button that opens a new coding session with your own request waiting in the message
+  box. Nothing is sent until you press send, and words already typed there are kept.
+- **Small repairs in the chat (Windows app).** A message of several lines now reaches the core with proper line breaks,
+  so code typed or pasted into it is drawn as code on every device. Turning the wheel over a code block moves the chat
+  and no longer slides the block sideways. An answer coming in no longer says "sending" while another message waits.
+- **Code blocks in colour (Windows app).** Comments, text, numbers and keywords have their own colours in the chat and
+  the Workspace, in the common languages, JSON and HTML (with the script and style inside it). A language it does not
+  know stays plain.
+- **See what a turn changed, and take it back (Windows app, coding sessions).** An answer that changed files now ends
+  with a box such as "Changed 3 files +120 -30". It opens to each file with its own numbers, and pressing one shows
+  its diff. Undo puts back only the files that turn changed; a file changed again since is named and left alone unless
+  you choose otherwise, what it replaces is backed up first, and Redo takes the undo back. It works in folders with
+  and without git, never moves your branch, index or stashes, and only a press of the button can start it. Files
+  ignored by git, files over 10 MB and changes a background command makes later are not covered; the box says so.
+  The Changes tab shows the numbers per file too. The saved copies stay on this computer (see PRIVACY.md) and can be deleted from the box.
+- **Mimi can make files in the chat.** Ask for a file and the assistant writes it: Word, PDF, plain text, Markdown, CSV
+  that Excel opens in Thai, JSON or a whole web page in one .html. It asks before it writes, never replaces a file that is
+  there, and makes nothing that Windows would run on a double click. The assistant you already have gets this without a
+  change to its settings; untick `export_document` to take it away.
+- **Enter while Mimi is answering now queues (Windows app).** The message waits for the answer to end, as in the Workspace
+  and on the web, and is shown under the answer it waits for; Ctrl+Enter stops the answer and goes first, also ahead of
+  messages already waiting (this needs the server of this version too). The send button does the same as Enter. The ⌃↵ button beside
+  the message box swaps the two, and a choice made there before is kept.
+- **The only allowed folder can be the project folder.** With one folder allowed on the computer, a Workspace session opened
+  in that folder was refused every tool. It works now. Agents limited to their own folders, and coding jobs that run
+  unattended, still need a folder inside it.
+- **The setup wizard waits for a main model.** On a fresh install it let a new user go on without choosing one, and the first
+  message failed with "Unknown provider". It now stays on that step until a model is chosen.
+- **A stray key cannot allow anything on this computer (Windows app).** The question of the PC agent comes to the front while you
+  may be typing, and Windows takes the letter Y for "Yes". A letter alone, or a click in the box's first half second, no longer counts.
+- **Readable over any picture (Windows app).** In the dark theme the round buttons, the times and the small notes of a chat had
+  almost no contrast over a bright background picture; they now have their own dark backing.
+- **Finishing a side room says what it does (Windows app).** "Finish and summarize" shows that it is summarizing, cannot be
+  pressed twice meanwhile, and says when the summary is in the main room.
+- **No more empty bubbles.** A step in which the model sent only a line break before using a tool showed a bubble with
+  nothing but the time in it.
+- **Maps: other services, and fewer requests.** The place search and the map pictures can come from another service, or be
+  switched off, with a setting on the server (`MIMI_MAP_SEARCH_URL`, `MIMI_MAP_TILE_URL`, `MIMI_MAP_ATTRIBUTION`). Map
+  pictures already stored are found again after a restart instead of being fetched anew.
+- **Credits.** OpenStreetMap and its license are named on the credits page, and the Windows app carries the licenses of the
+  packages inside it (`licenses/windows-packages.txt`).
+- **Pictures and maps in the chat (Windows, web and phone).** Asking for a place shows a real map with numbered pins, the
+  list of places and a directions button. Comparing products shows a picture of each, the price, the shop's link and
+  whether it fits your budget. Mimi looks for the pictures itself, keeps them with the chat, and in a narrow window the
+  products stand under each other. Agents that can search the web get both without a change to their settings. The map
+  comes from OpenStreetMap.
+- **Reading a shop's page keeps the price and picture** the page declares. Searching the web needs a key or a service of
+  your own (next item): with neither, searches go to DuckDuckGo, which often refuses.
+- **Choose your search service (Windows, web and phone).** Hub → Search services lists Serper, Brave, Exa, Tavily,
+  SerpApi, SearchApi, Bright Data, DataForSEO and DuckDuckGo with their logos and where each stands, a link to get a key and a "Try a search" button that shows real results or says what
+  is wrong. Pick the one to use first; the others stay in reserve. A service that is not listed can be added by its
+  address: a SearXNG of your own, or any service that answers with JSON. It is tried once before it is saved. Google and
+  Bing give no search keys to new customers any more; their cards lead to the services that hand on their results, and
+  those let you choose between the two. The search
+  keys moved here from Tool keys and keep their values.
+- **The Workspace can look things up (all apps).** A coding session asks a separate reader for the web (`ask_web`, now
+  with several searches at once) instead of saying it has no web tools.
+- **Git history in the Workspace (Windows app).** A new tab shows the tree of branches and commits, with the branch and
+  tag names and where the folder stands now. A commit opens to its message and files, a file to its changes. Open it
+  from the "+" of the side panel or by pressing the branch name under the message box. It only looks: nothing is checked
+  out, committed or downloaded.
+- **Changes tab: file names and safety (Windows app).** Files with Thai names are listed by their name instead of by
+  numbers. Looking at a folder's changes no longer starts a program that the folder's own git settings name (file
+  watcher, filters, external diff, text converter).
+- **Workspace: easier to read, and it no longer freezes (Windows app).** The conversation, the plan and the message box use
+  a Thai font with loops. Tables are drawn as tables and links can be pressed. "See diff" in a folder without git says so
+  instead of hanging the app. Question and permission cards stay still while an answer streams, so they can be pressed.
+- **See the exact text sent to the model (Windows app).** The Workspace's Usage tab has "See what was sent to the model":
+  the system text, the tools and every message as the last call sent them, with keys and passwords covered.
+- **Easier to start (Windows app).** "Use this computer" is the first button of the connect page. The setup wizard says
+  what a key is and where to get a free one, folds the monthly plans away, and "Next" prepares the assistant for you.
+  Buttons that need a sign-in say so instead of doing nothing. The menu entry of the Workspace is now called Workspace.
+- **Errors and permissions in plain words (Windows and web).** A failed answer says what to do about it and has a "Try
+  again" button; the code stays under it. A permission card asks in a sentence, with the raw input folded away. A turn
+  that failed in the Workspace stays in the conversation after a restart.
+- **Code in answers (Windows and web).** A code block names its language and has a "Copy" button in words; the Windows app
+  can save it as a file. `[name](address)` is a link, wide tables scroll sideways instead of breaking words, and the mouse
+  wheel over code or a comparison moves the chat.
+- **Workspace: pages and changes (Windows app).** An HTML file the agent wrote has a "View page" button that opens it in the
+  Browser tab. The Changes tab can show only what the latest turn wrote. Files have a right-click menu. The working
+  line counts the seconds, and Send and Stop are both there while an answer runs.
+- **An answer always ends in words.** When a turn reaches its limit of rounds, the model is asked once more to sum up what
+  it has. A slow summary of the last session no longer holds up the first message of a new one, and reading a web page
+  for a question gives up after 40 seconds and uses the page itself.
+- **Tools you untick stay off.** `map_search` and `show_comparison` came back after they were unticked for an agent.
+- **Kinds of places in your language.** Place cards say "ร้านสะดวกซื้อ" or "Convenience store", not the map's own tag.
+- **Fixed (Windows app):** the Workspace redrew its conversation without a pause; the terminal stayed black after the folder
+  was changed; opening a file marked it as edited; `localhost` without `http://` was refused as an address.
+- **A new chat follows its answers (Windows app).** The first messages of a new chat no longer arrive below the screen.
 - **Workspace: a Usage tab and a station rail (Windows app).** The Usage tab shows the context against the
   model's window, the cache share, tokens and cost of the session and of its whole fork tree, a graph of the
   context per model call with a forecast, what fills the context, and the newest turn with a running clock. A
   price nobody knows is written as "price unknown", never US$0.00. The rail beside the chat has one dot per
   message to jump to and shows where forks left the conversation.
+- **Motion and status lines (Windows app).** A thinking pill with a clock, short movement for lists, chips, cards and
+  sections that fold, and a soft top edge on the character screen's messages. Status lines name the agent that is
+  answering instead of the app. The web app names the agent too.
+- **Every shortcut in one list (Windows app).** Ctrl+/ shows all keys in groups, taken from one catalogue; F1 on the
+  guide opens it as well.
+- **Copy and paste (Windows app).** Copy a message as text or Markdown, paste files and pictures into the message box,
+  and press ↑ in an empty box to bring back the last message you sent.
+- **Tool rows open to their input and output (Windows app).** JSON is drawn as a tree that folds, in live and in stored
+  answers: the core now sends each call's id, input, result and output with the history.
+- **Triggers say when they ran or failed.** A finished or failed trigger is a real notification instead of a silent
+  inbox note, and the Windows app catches up on the ones it missed while it was offline.
+- **The Workspace's Browser tab is part of the window (Windows app).** Pages open inside the panel with the Chromium
+  engine of Windows (WebView2), with back, forward, reload, drawing on the page and "open in this computer's browser".
+  The separate Firefox window is gone; sign in to your sites once more, or import. The agent's own browser is unchanged.
+- **Import from another browser (Windows app).** Mimi lists the browsers found on this computer (Edge, Chrome, Brave,
+  Vivaldi, Opera, Firefox) and takes only what you tick: history from all of them, cookies from Firefox or from a
+  cookie file you exported, site by site. Edge, Chrome and the others lock their cookies, and Mimi leaves that lock
+  alone. Saved passwords are not imported. Everything stays on this computer.
+- **Workspace: shortcuts and live files (Windows app).** A keyboard button, Ctrl+/ and F1 open the list of shortcuts, and
+  the Files tab follows files that an agent or another program writes.
+- **Fixed (Windows app):** sections that fold (Help, agent form, workflows) opened blank; popup lists took too long to
+  settle.
+- **Fixed (Windows app):** the menu of skills and MCP servers closed or lost a click when the core's answer came while it
+  was open; an unfinished code block showed raw marks while streaming; the "show prompt" switch was not saved.
 - **Read answers aloud with ElevenLabs, Typecast or Seed TTS 3.0 (BytePlus).** The Windows app reads answers with
   the chosen engine, with a voice picker, "Try this voice" and "Stop reading"; the Windows voice is the fallback.
   The core has `POST /api/speech` and `GET /api/speech/voices`, a one-day audio cache and the daily spending

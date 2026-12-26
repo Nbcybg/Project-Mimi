@@ -52,8 +52,7 @@ internal sealed partial class VrmView : Grid
     private async Task StartCore()
     {
         Directory.CreateDirectory(folder);
-        await web.EnsureCoreWebView2Async();
-        var core = web.CoreWebView2;
+        var core = await WebEngine.Start(web);
         core.Settings.AreDevToolsEnabled = false;
         WebContextMenu.TextOnly(core);
         core.Settings.IsStatusBarEnabled = false;

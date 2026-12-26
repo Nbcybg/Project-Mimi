@@ -532,9 +532,42 @@
   }
   const chatTitle = (chat) =>
     chat.kind === 'direct' ? nameOf(chat.agents[0]) : chat.title || chat.agents.map(nameOf).join(', ');
+  /** Per chat: the agent that answered last, as far as this page has seen (its history or a live turn). */
+  const lastAgentByChat = new Map();
+  /** The chat with this id, when it is known: the one on screen, or one in the list. */
+  const chatById = (chatId) => (state.chat && state.chat.id === chatId ? state.chat : state.chats.find((chat) => chat.id === chatId)) || null;
+  /**
+   * The agent a chat's status speaks of, never the app's name: the one answering now, else the
+   * chat's only agent, else the one that answered last, else '' (a group chat before anyone
+   * answered: the status then names nobody rather than guess).
+   */
+  function speakingAgent(chat) {
+    if (!chat) return '';
+    return (
+      state.typingByChat.get(chat.id) ||
+      (chat.agents.length === 1 ? chat.agents[0] : '') ||
+      lastAgentByChat.get(chat.id) ||
+      ''
+    );
+  }
+  /** "{agent} กำลังดูรูป…", or the plain words when the chat does not say which agent. */
+  function withAgent(chat, text) {
+    const agent = speakingAgent(chat);
+    return agent ? `${nameOf(agent)} ${text}` : text;
+  }
+  /** Remembers the last agent that spoke in a chat, from a page of its messages (the newest wins). */
+  function rememberLastAgent(chatId, messages) {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index];
+      if (message.role !== 'user' && message.agent) {
+        lastAgentByChat.set(chatId, message.agent);
+        return;
+      }
+    }
+  }
 
   // ---------- text ----------
-  const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(https?:\/\/[^\s<>"')\]]+)|(@[\p{L}\p{M}\p{N}_-]+)|(==[^\s=](?:[^=\n]*[^\s=])?==)/gu;
+  const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(https?:\/\/[^\s<>"')\]]+)|(@[\p{L}\p{M}\p{N}_-]+)|(==[^\s=](?:[^=\n]*[^\s=])?==)|\[([^[\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/gu;
   /** The longest agent label `word` starts with (so "@มีมี่ว่าไง" still highlights "@มีมี่"). */
   function mentionLength(word) {
     const lower = word.toLowerCase();
@@ -565,6 +598,14 @@
         const length = mentionLength(part.slice(1));
         if (length > 0) node.append(el('span', 'at', part.slice(0, length + 1)), part.slice(length + 1));
         else node.append(part);
+      } else if (match[8]) {
+        // [words](address): the words can say anything, so where it goes shows under the pointer.
+        const link = el('a', '', match[7]);
+        link.href = match[8];
+        link.title = match[8];
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        node.append(link);
       } else node.append(el('mark', '', part.slice(2, -2)));
       last = match.index + part.length;
     }
@@ -702,13 +743,42 @@
     flush();
   }
 
+  /** A block of code with its language and a copy button over it. */
+  function codeBlock(code, language) {
+    const box = el('div', 'codebox');
+    const head = el('div', 'codehead');
+    const copy = button('codecopy', t('common.copy'), async (event) => {
+      event.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(code);
+      } catch {
+        return toast(t('copy.fail'), t('copy.failHint'), true);
+      }
+      copy.textContent = t('chat.copied');
+      setTimeout(() => (copy.textContent = t('common.copy')), 1500);
+    });
+    head.append(el('span', '', language.toLowerCase()), copy);
+    box.append(head, el('pre', '', code));
+    return box;
+  }
+
+  /** Why an answer failed: what to do about it, the code for whoever helps, and a way to try again. */
+  function failureNode(failure, retry) {
+    const node = el('div', 'failure');
+    node.append(el('div', '', failure.say), el('div', 'failure-code', failure.code));
+    const question = [...messageStore.values()].filter((message) => message.role === 'user' && typeof message.id === 'number').pop();
+    if (retry && question && state.latest) node.append(button('btn tryagain', t('failure.try_again'), () => rewind(question)));
+    return node;
+  }
+
   function renderText(node, text, speech) {
     node.replaceChildren();
     const badge = speechBadge(speech);
     if (badge) node.append(badge);
-    text.split(/```(?:[\w-]*\n)?([\s\S]*?)```/g).forEach((part, index) => {
+    text.split(/```(?:([\w+#.-]*)[ \t]*\n)?([\s\S]*?)```/g).forEach((part, index, parts) => {
       // Blank lines next to a code block would only add empty space around it.
-      if (index % 2) node.append(el('pre', '', part.replace(/\n$/, '')));
+      if (index % 3 === 1) return; // the language of the block that follows
+      if (index % 3 === 2) node.append(codeBlock(part.replace(/\n$/, ''), parts[index - 1] || ''));
       else textBlocks(node, index === 0 ? part : part.replace(/^\n+/, ''));
     });
   }
@@ -745,9 +815,9 @@
       middle.style.minWidth = '0';
       const fallback = chat.kind === 'group' ? `กลุ่ม ${chat.agents.length} คน` : 'ยังไม่มีข้อความ';
       const active = state.transcribing.has(chat.id)
-        ? 'กำลังถอดเสียง…'
+        ? withAgent(chat, 'กำลังถอดเสียง…')
         : viewing
-          ? 'กำลังดูรูป…'
+          ? withAgent(chat, 'กำลังดูรูป…')
           : handoff
         ? `${nameOf(handoff.from)} → ${nameOf(handoff.to)}`
         : sub
@@ -1316,6 +1386,8 @@
   /** Adds one stored message to `container`; consecutive steps of one agent share a block. */
   function appendStored(container, message, block) {
     ensureDay(container, message.createdAt);
+    // Only the newest failure can be tried again.
+    for (const old of container.querySelectorAll('.tryagain')) old.remove();
     messageStore.set(message.id, message);
     if (message.role === 'user') {
       container.append(userRow(message));
@@ -1326,13 +1398,15 @@
       target = assistantBlock(message.agent, message.createdAt, block ? block.agent : null);
       container.append(target.node);
     }
-    if (message.text) {
+    if (message.text?.trim()) {
       const bubble = el('div', 'tx');
       bubble.dataset.id = message.id;
       bubble.dataset.role = 'assistant';
       bubble.dataset.agent = message.agent;
-      renderText(bubble, message.text, message.speech);
-      const speakControl = speakButton(message.text, message.speech);
+      const failed = window.MimiWords.storedFailure(message.text);
+      if (failed) bubble.append(failureNode(failed, true));
+      else renderText(bubble, message.text, message.speech);
+      const speakControl = !failed && speakButton(message.text, message.speech);
       if (speakControl) bubble.append(speakControl);
       window.MimiHooks?.chat?.decorate?.(bubble, message);
       target.body.append(bubble, metaRow(message));
@@ -1345,13 +1419,13 @@
       const box = el('div', 'agentfiles');
       box.append(...attachmentNodes(files));
       target.body.append(box);
-      if (!message.text) target.body.append(metaRow(message));
+      if (!message.text?.trim()) target.body.append(metaRow(message));
     }
     // Cards (a product comparison) the agent showed with this step.
     const cards = window.MimiCards?.box(message.cards);
     if (cards) {
       target.body.append(cards);
-      if (!message.text && files.length === 0) target.body.append(metaRow(message));
+      if (!message.text?.trim() && files.length === 0) target.body.append(metaRow(message));
     }
     return target;
   }
@@ -1405,6 +1479,7 @@
     }
     let block = null;
     for (const message of history.messages) block = appendStored(logInner, message, block);
+    rememberLastAgent(state.chat.id, history.messages);
     pruneConfirmed(history.messages);
     for (const request of state.pendingPerms.values()) if (request.chatId === undefined || request.chatId === state.chat.id) permissionCard(request);
     const target = state.highlight && logInner.querySelector(`[data-id="${state.highlight}"]`);
@@ -1486,6 +1561,7 @@
     state.historyIds = [...state.historyIds, ...ids.slice(from)];
     let block = null;
     for (const entry of fresh) block = appendStored(logInner, entry, block);
+    rememberLastAgent(message.chat.id, fresh);
     pruneConfirmed(message.messages);
     renderLiveSnapshot(message.live, message.chat.id);
     renderPendingEchoes();
@@ -1691,7 +1767,7 @@
     if (known && known.node && known.node.isConnected) return;
     const card = el('div', 'perm');
     const title = el('div', 'ttl');
-    title.append(el('span', 'bang', '!'), `${nameOf(request.agent)} ขออนุญาตทำสิ่งนี้`);
+    title.append(el('span', 'bang', '!'), `${nameOf(request.agent)} ${window.MimiWords.asks(request.tool)}`);
     card.append(
       title,
       el('div', 'perm-summary', request.summary || `ใช้เครื่องมือ ${request.tool}`),
@@ -2090,6 +2166,7 @@
         }
         think(false);
         state.stoppingChats.delete(chatId);
+        if (event.agent) lastAgentByChat.set(chatId, event.agent);
         if (liveFrame) {
           cancelAnimationFrame(liveFrame);
           liveFrame = null;
@@ -2100,7 +2177,11 @@
           live.raw = final.text;
           window.MimiHooks?.stage?.onText(final.text);
         }
-        if (event.reason === 'error') add(el('div', 'note bad', `ผิดพลาด [${event.errorCode || 'E-INTERNAL'}]: ${event.error}`));
+        if (event.reason === 'error') {
+          const note = el('div', 'note bad');
+          note.append(failureNode(window.MimiWords.failure(event.errorCode, event.error), false));
+          add(note);
+        }
         else if (!['stop', 'handoff'].includes(event.reason)) {
           add(el('div', 'note bad', `หยุด: ${REASONS[event.reason] || event.reason}${event.error ? ` — [${event.errorCode || 'E-INTERNAL'}] ${event.error}` : ''}`));
         }
@@ -2236,7 +2317,10 @@
     const transcribingHere = chat ? state.transcribing.has(chat.id) : false;
     const viewingHere = chat ? state.viewing.has(chat.id) : false;
     const stoppingHere = chat ? state.stoppingChats.has(chat.id) : false;
-    const looks = [viewingHere ? 'กำลังดูรูป…' : '', transcribingHere ? 'กำลังถอดเสียง…' : ''].filter(Boolean);
+    const looks = [
+      viewingHere ? withAgent(chat, 'กำลังดูรูป…') : '',
+      transcribingHere ? withAgent(chat, 'กำลังถอดเสียง…') : '',
+    ].filter(Boolean);
     const active = stoppingHere
       ? t('stop.stopping')
       : looks.length > 0
@@ -5163,6 +5247,7 @@
     ['skills', 'Skill', 'คู่มือการทำงานเฉพาะเรื่อง (เช่น เขียนเพลง ตรวจสัญญา) ที่ agent หยิบไปใช้เมื่องานตรงเรื่อง · เขียนเองหรือนำเข้าไฟล์ .md'],
     ['nodes', 'Node & เครื่องมือ', 'ทุกอย่างที่วางใน workflow ได้ และที่ agent เรียกใช้ได้ · บันทึก node ที่ตั้งค่าแล้วเป็น preset เพื่อใช้ซ้ำ'],
     ['triggers', 'Trigger', 'สิ่งที่ทำให้งานเริ่มเอง: ถึงเวลา, มีคนยิง webhook, มีเมลใหม่, ปฏิทินเปลี่ยน…'],
+    ['search', t('search.title'), t('search.lead')],
     ['accounts', 'บัญชี', 'บัญชีที่ Mimi เข้าใช้แทนคุณ: Google, Microsoft, กล่องเมล IMAP/POP3 และ connection ของบริการอื่น'],
     ['secrets', 'คีย์ลับ', 'API key / token ที่เครื่องมืออ้างถึงด้วย {{secret.ชื่อ}} · เก็บในเครื่องนี้เท่านั้น'],
     ['knowledge', 'คลังความรู้', 'เอกสารที่ agent ค้นหาคำตอบได้'],
@@ -5203,6 +5288,7 @@
       models: hubModels,
       skills: hubSkills,
       nodes: hook('tools'),
+      search: hook('search'),
       accounts: hook('accounts'),
       secrets,
       triggers: hook('triggers'),
@@ -5995,6 +6081,11 @@
       group.append(el('b', '', title), el('span', '', names.join(' · ')));
       dialog.append(group);
     }
+    const maps = el('div', 'credit-group');
+    const mapLink = el('a', '', '© OpenStreetMap contributors (ODbL)');
+    Object.assign(mapLink, { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener noreferrer' });
+    maps.append(el('b', '', 'Maps'), mapLink);
+    dialog.append(maps);
     const links = el('div', 'credit-group');
     links.append(el('b', '', 'Project'), el('span', '', 'Mimi · github.com/Nbcybg/Project-Mimi'));
     dialog.append(links);
@@ -6419,10 +6510,14 @@
           ui.hubTab = 'accounts';
           setView('hub');
         }),
+        button('btn', t('search.open'), () => {
+          ui.hubTab = 'search';
+          setView('hub');
+        }),
       );
       general.append(
         el('h4', '', 'บัญชีและคีย์บริการภายนอก'),
-        el('p', 'hint', `${view.google.connected ? 'Google เชื่อมต่อแล้ว ✓' : 'Google ยังไม่เชื่อมต่อ'} · ${view.microsoft.connected ? 'Microsoft เชื่อมต่อแล้ว ✓' : 'Microsoft ยังไม่เชื่อมต่อ'} · ค้นเว็บ/แผนที่ ${view.toolKeys.serper ? '✓' : '—'} · พยากรณ์อากาศ ${view.toolKeys.openweather ? '✓' : '—'} — Gmail, Outlook, ปฏิทิน, คีย์ค้นหา และคีย์พยากรณ์อากาศ ตั้งที่เดียวที่ Hub → บัญชี (ใช้ได้หลายบัญชีพร้อมกัน)`),
+        el('p', 'hint', `${view.google.connected ? 'Google เชื่อมต่อแล้ว ✓' : 'Google ยังไม่เชื่อมต่อ'} · ${view.microsoft.connected ? 'Microsoft เชื่อมต่อแล้ว ✓' : 'Microsoft ยังไม่เชื่อมต่อ'} · ค้นเว็บ ${window.MimiHooks?.search?.ready() ? '✓' : '—'} · พยากรณ์อากาศ ${view.toolKeys.openweather ? '✓' : '—'} — Gmail, Outlook, ปฏิทิน, คีย์ค้นหา และคีย์พยากรณ์อากาศ ตั้งที่เดียวที่ Hub → บัญชี (ใช้ได้หลายบัญชีพร้อมกัน)`),
         accountsRow,
       );
 
@@ -6969,7 +7064,7 @@
         if (message.on) state.transcribing.add(message.chatId);
         else state.transcribing.delete(message.chatId);
         for (const pending of state.pendingEchoes.filter((entry) => entry.chatId === message.chatId)) {
-          if (pending.message.attachments.some((file) => file.kind === 'audio')) setPendingStatus(pending, message.on ? 'กำลังถอดเสียง…' : 'กำลังตอบ…');
+          if (pending.message.attachments.some((file) => file.kind === 'audio')) setPendingStatus(pending, message.on ? withAgent(chatById(message.chatId), 'กำลังถอดเสียง…') : 'กำลังตอบ…');
         }
         renderHeader();
         renderChatList();
@@ -6978,7 +7073,7 @@
         if (message.on) state.viewing.add(message.chatId);
         else state.viewing.delete(message.chatId);
         for (const pending of state.pendingEchoes.filter((entry) => entry.chatId === message.chatId)) {
-          if (pending.message.attachments.some((file) => file.kind === 'image')) setPendingStatus(pending, message.on ? 'AI กำลังดูรูป…' : 'กำลังตอบ…');
+          if (pending.message.attachments.some((file) => file.kind === 'image')) setPendingStatus(pending, message.on ? withAgent(chatById(message.chatId), 'กำลังดูรูป…') : 'กำลังตอบ…');
         }
         renderHeader();
         renderChatList();
@@ -7104,6 +7199,9 @@
         renderRail();
         break;
       }
+      case 'search-service-tested':
+        window.MimiHooks?.search?.onMessage(message);
+        break;
       case 'provider-auth-url':
         window.MimiHooks?.providers?.onMessage(message);
         break;
@@ -7116,6 +7214,7 @@
         const same = repeated('settings', message.settings);
         state.settings = message.settings;
         if (window.MimiHooks && window.MimiHooks.providers) window.MimiHooks.providers.onMessage(message);
+        window.MimiHooks?.search?.onMessage(message);
         if (window.MimiHooks?.overseer) window.MimiHooks.overseer.onMessage?.(message);
         window.MimiHooks?.setup?.refresh?.();
         if (state.view === 'overseer' && !same && ((!ui.providerDirty && !ui.overseerDirty) || message.saved)) {
@@ -7305,6 +7404,7 @@
         break;
       }
       case 'error': {
+        if (window.MimiHooks?.search?.onError(message)) break;
         // A finish that failed (nothing new to report, a failed summary) frees its button again.
         if (message.requestType === 'session-finish') {
           finishingSessionId = null;
@@ -7334,8 +7434,11 @@
           'chatgpt-plan-connect',
           'copilot-plan-connect',
         ].includes(message.requestType);
+        // A message that got no answer says what to do about it, in words, with the detail under it.
+        const failure = message.requestType === 'chat-send' && message.code ? window.MimiWords.failure(code, message.message) : null;
         const errorLabel = connecting ? 'เชื่อมต่อไม่สำเร็จ' : 'ผิดพลาด';
-        toast(`${errorLabel} [${code}]`, message.message, true);
+        if (failure) toast(failure.say, failure.code, true);
+        else toast(`${errorLabel} [${code}]`, message.message, true);
         // Only the send that failed goes back into the composer; other chats keep their bubbles.
         const failed = message.clientId
           ? state.pendingEchoes.filter((pending) => pending.clientId === message.clientId)
@@ -7347,7 +7450,9 @@
           if (state.view === 'chat' && state.chat && message.chatId === state.chat.id) restoreEntries(entries, text);
         }
         if (state.view === 'chat' && state.chat && (message.chatId === undefined || message.chatId === state.chat.id)) {
-          add(el('div', 'note bad', `${errorLabel} [${code}]: ${message.message}`));
+          const note = el('div', 'note bad', failure ? undefined : `${errorLabel} [${code}]: ${message.message}`);
+          if (failure) note.append(failureNode(failure, false));
+          add(note);
         }
         break;
       }

@@ -6,6 +6,9 @@ import test from 'node:test';
 import Database from 'better-sqlite3';
 import { CodeSessionError, CodeSessionStore } from '../chat/code-session-store.ts';
 import { openDb } from '../db/db.ts';
+import { type CodeTurnDeps, runCodeTurn } from '../chat/code-turn.ts';
+import type { RunInput } from '../loop/agent-loop.ts';
+import { TraceBudget } from '../mesh/budget.ts';
 import { MessagesRepo } from '../db/messages-repo.ts';
 
 function setup() {
@@ -173,4 +176,38 @@ test('a section is a name on the session: nested sessions go and stay with their
   store.organize(parent.id, { section: 'x'.repeat(100) });
   assert.equal(store.get(parent.id)!.section.length, 60);
   db.close();
+});
+
+test('a turn that breaks in the middle leaves its failure in the log; one whose words never got there does not', async () => {
+  const db = openDb(':memory:');
+  const sessions = new CodeSessionStore(db);
+  const messages = new MessagesRepo(db);
+  const session = sessions.create({ folder: 'P:/work' });
+  const turn = async (stored: boolean) => {
+    const items = runCodeTurn(
+      {
+        sessions,
+        messages,
+        run: async function* (input: RunInput) {
+          if (stored) {
+            const id = messages.append({ thread: session.thread, traceId: input.traceId!, agent: 'code', role: 'user', content: input.userText, text: input.userText! });
+            yield { type: 'run-start', userMessageId: Number(id) } as never;
+          }
+          throw new Error('the provider went away');
+        } as CodeTurnDeps['run'],
+        compact: async () => {},
+        budgetFor: () => new TraceBudget({ maxTokens: 1000, maxRounds: 10, maxMs: 1000 }),
+        endTrace: () => {},
+        hasTool: () => true,
+      },
+      { session, text: 'build it' },
+    );
+    await assert.rejects(async () => { for await (const _ of items) { /* the caller only listens */ } }, /went away/);
+    return messages.timelineAfter(session.thread, 0, 50).map((row) => row.text);
+  };
+  assert.deepEqual(await turn(false), []);
+  const log = await turn(true);
+  assert.equal(log[0], 'build it');
+  assert.match(log[1]!, /^ผิดพลาด \[E-[A-Z0-9-]+\]: .*went away/);
+  assert.equal(log.length, 2);
 });

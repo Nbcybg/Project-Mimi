@@ -170,11 +170,24 @@ export function workspacesProblem(folder: string, base: string): string | undefi
   return overlapping(folder, path.join(root, WORKSPACES_DIR)) ? `it would reach agents' own folders (${WORKSPACES_DIR}); choose a project folder` : undefined;
 }
 
+/** The folder is above the agents' own folders, not one of them or inside one. */
+function holdsWorkspaces(folder: string, base: string): boolean {
+  let root = path.resolve(base);
+  try {
+    root = fs.realpathSync.native(root);
+  } catch {
+    // Not made yet: the written path is what there is to compare.
+  }
+  return !isInside(folder, path.join(root, WORKSPACES_DIR));
+}
+
 /**
  * Narrow only: whoever asks, a granted folder must exist inside this machine's own allowed
- * folders, and must not reach any agent's private folder.
+ * folders, and must not reach any agent's private folder. `mayHoldWorkspaces` is for an agent that is
+ * not confined: it may use every allowed folder anyway, so its working folder may be the top one (often
+ * the only one allowed), just not a folder inside the agents' own.
  */
-export function checkGrant(base: string, grant: FolderGrant, allowedDirs: string[]): { folder: string } | { problem: string } {
+export function checkGrant(base: string, grant: FolderGrant, allowedDirs: string[], mayHoldWorkspaces = false): { folder: string } | { problem: string } {
   const named = String(grant?.path ?? '');
   const refuse = (why: string) => ({ problem: `"${named}": ${why}` });
   if (!path.isAbsolute(named)) return refuse('give the full path');
@@ -190,7 +203,7 @@ export function checkGrant(base: string, grant: FolderGrant, allowedDirs: string
     return refuse('it does not exist on this computer');
   }
   const problem = workspacesProblem(folder, base);
-  if (problem) return refuse(problem);
+  if (problem && !(mayHoldWorkspaces && holdsWorkspaces(folder, base))) return refuse(problem);
   return { folder };
 }
 

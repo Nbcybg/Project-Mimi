@@ -454,8 +454,9 @@ public sealed record ChatTimeline(
     {
         // A turn that failed is stored as a message with its code, so the same text must not
         // also stay on screen as the live event's transient note.
-        var texts = turn.Messages.Select(message => message.Text).Where(text => text.Length > 0).ToHashSet(StringComparer.Ordinal);
-        var notes = NoteList.Where(note => !note.Bad || !texts.Contains(note.Text)).ToList();
+        var said = turn.Messages.Select(message => message.Text).Where(text => text.Length > 0)
+            .SelectMany(text => Failures.Stored(text) is { } failure ? [text, failure] : new[] { text }).ToHashSet(StringComparer.Ordinal);
+        var notes = NoteList.Where(note => !note.Bad || !said.Contains(note.Text)).ToList();
         return this with { Messages = MergeById(MessageList, turn.Messages), Live = null, Earlier = [], Notes = notes };
     }
 
@@ -612,7 +613,7 @@ public sealed record ChatTimeline(
                 }
                 Note? note = finish.Reason switch
                 {
-                    "error" => new Note($"{Loc.T("common.failed")} [{finish.ErrorCode ?? "E-INTERNAL"}]: {finish.Error ?? ""}", true),
+                    "error" => new Note(Failures.Said(finish.ErrorCode, finish.Error), true),
                     "handoff" when finish.HandoffTo is not null => new Note($"↪ {Loc.T("chat.handed_to")} {finish.HandoffTo}", false),
                     "handoff" or "stop" => null,
                     // เหตุผลที่ผู้ใช้ตั้งใจให้หยุดหรืองบที่ตั้งไว้ บอกเฉย ๆ เหมือนบรรทัด "ถูกสั่งหยุด" ของเว็บ (app.js REASONS)

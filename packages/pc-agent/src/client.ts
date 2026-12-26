@@ -10,6 +10,7 @@ import { type Remembered, RememberStore } from './remembered.ts';
 import { checkGrant, confine, type Confinement, CONFINED_GIT_TOOLS, CONFINED_PC_TOOLS, foldersForTool, gitWriteRefusal, PRIVATE_SHELL_TOOLS, workspacesProblem } from './tools/isolation.ts';
 import { resolveAllowedPath } from './tools/path-guard.ts';
 import { isOrganizerReadOnly } from './tools/organize.ts';
+import { TurnUndo } from './undo/turn-undo.ts';
 
 export interface PcAgentOptions {
   /** WebSocket URL of the core, e.g. wss://my-core.example/ws */
@@ -40,8 +41,29 @@ export interface PcAgentOptions {
   rememberFile?: string;
   /** What is remembered changed (the desktop app lists it and can take it back). */
   onRemembered?: (entries: Remembered[]) => void;
+  /**
+   * Where the undo of coding sessions keeps file contents. Only for a machine where a person can press
+   * undo (the desktop app); left out, or when an allowed folder could reach it, nothing is kept.
+   */
+  undoDir?: string;
+  /** A turn's record changed. */
+  onTurnChanged?: (turn: string) => void;
   log?: (line: string) => void;
 }
+
+/** What the desktop app asks about a turn. It arrives on this process's stdin only, never from the core. */
+export interface TurnRequest {
+  id: string;
+  action: 'list' | 'diff' | 'undo' | 'redo' | 'clear';
+  turn?: string;
+  turns?: string[];
+  thread?: string;
+  path?: string;
+  force?: string[];
+}
+
+/** The agent of a coding session is named after it (core: code-session-agent.ts). */
+const CODE_AGENT = /^code-\d+$/;
 
 const MAX_BACKOFF_MS = 30_000;
 /** Handled by the agent itself: they make and end the permission of an unattended job. */
@@ -58,6 +80,7 @@ export class PcAgent {
   private readonly consent: LocalConsent | null;
   private readonly jobs: JobGrants;
   private readonly remembered: RememberStore | undefined;
+  private readonly turns: TurnUndo | undefined;
   /** A job needs commands to build what it writes, so a machine without them offers none. */
   private readonly jobsOffered: boolean;
   private socket: WebSocket | null = null;
@@ -85,6 +108,11 @@ export class PcAgent {
       options.onRemembered?.(this.remembered.list());
     } else if (options.rememberFile) {
       this.log('"do not ask again" is off: an allowed folder holds the file it would be kept in');
+    }
+    if (options.undoDir && TurnUndo.usable(options.undoDir, options.allowedDirs)) {
+      this.turns = new TurnUndo({ dir: options.undoDir, changed: (turn) => options.onTurnChanged?.(turn), log: (line) => this.log(line) });
+    } else if (options.undoDir) {
+      this.log('undo is off: an allowed folder reaches the folder it would keep copies in');
     }
     this.consent =
       options.consent === false ? null : options.consent instanceof LocalConsent ? options.consent : new LocalConsent();
@@ -119,6 +147,36 @@ export class PcAgent {
   /** The tray's "forget": one remembered answer, or all of them. */
   forgetRemembered(id?: string): void {
     this.remembered?.forget(id);
+  }
+
+  /** A question of the desktop app about what a turn changed. The person at this computer is the one asking. */
+  async turnRequest(request: TurnRequest): Promise<Record<string, unknown>> {
+    const reply = { id: request.id, ok: false };
+    const turns = this.turns;
+    if (!turns) return { ...reply, error: 'off' };
+    const texts = (value: unknown) => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : undefined);
+    const turn = typeof request.turn === 'string' ? request.turn : '';
+    try {
+      if (request.action === 'clear') return (await turns.clear()) ? { ...reply, ok: true, turns: [] } : { ...reply, error: 'busy' };
+      if (request.action === 'list') {
+        const asked = texts(request.turns);
+        const found = await turns.list({ ...(asked ? { turns: asked } : {}), ...(typeof request.thread === 'string' ? { thread: request.thread } : {}) });
+        return { ...reply, ok: true, turns: found };
+      }
+      if (request.action === 'diff') {
+        const path = typeof request.path === 'string' ? request.path : '';
+        const found = await turns.diff(turn, path);
+        return found ? { ...reply, ok: true, path, ...found } : { ...reply, path, error: 'gone' };
+      }
+      if (request.action !== 'undo' && request.action !== 'redo') return { ...reply, error: 'failed' };
+      const result = await turns[request.action](turn, { allowedDirs: this.options.allowedDirs, force: texts(request.force) ?? [] });
+      this.log(`${request.action} of a turn: ${result.ok ? `${result.done.length} file(s)` : result.error}`);
+      const view = await turns.view1(turn);
+      return { ...result, id: request.id, turns: view ? [view] : [] };
+    } catch (error) {
+      this.log(`undo: ${(error as Error).message}`);
+      return { ...reply, error: 'failed' };
+    }
   }
 
   private log(line: string): void {
@@ -174,6 +232,8 @@ export class PcAgent {
         return;
       }
       if (request?.type === 'tool-exec') void this.execute(request);
+      // Only a call still being read for undo can be dropped; a tool that runs is not touched here.
+      else if ((request as { type?: string } | null)?.type === 'tool-cancel') this.preparing.delete((request as unknown as { id: string }).id);
     });
 
     socket.addEventListener('close', (event) => {
@@ -191,6 +251,8 @@ export class PcAgent {
     // A failed connection also emits "close", which schedules the retry.
     socket.addEventListener('error', () => {});
   }
+
+  private readonly preparing = new Set<string>();
 
   private async execute(request: PcRequest): Promise<void> {
     const respond = (ok: boolean, output: string) =>
@@ -237,7 +299,7 @@ export class PcAgent {
     let working: string | undefined;
     if (request.workspace === undefined && request.workingFolder !== undefined) {
       const base = this.options.allowedDirs[0];
-      const checked = base ? checkGrant(base, { path: String(request.workingFolder), access: 'write' }, this.options.allowedDirs) : { problem: 'no folders are allowed' };
+      const checked = base ? checkGrant(base, { path: String(request.workingFolder), access: 'write' }, this.options.allowedDirs, true) : { problem: 'no folders are allowed' };
       if ('problem' in checked) {
         return respond(false, `This computer cannot use the working folder of "${request.agent}": ${checked.problem}. Change it on the agent's page, or allow it on this computer.`);
       }
@@ -313,6 +375,18 @@ export class PcAgent {
     const ticked = Boolean(offer && allowed && !before && this.consent?.takeRemember(request.id));
     if (ticked) this.remembered!.add(offer!);
 
+    // Kept ahead of a coding session's change (only once it is allowed). It never stops the tool.
+    this.preparing.add(request.id);
+    const step =
+      this.turns && localRisk !== 'read' && !confinement && CODE_AGENT.test(String(request.agent)) && reach[0]
+        ? await this.turns.before({ turn: String(request.traceId), thread: String(request.thread), tool: tool.name, input: parsed.data, root: working ?? reach[0], allowedDirs: reach, stopped: () => !this.preparing.has(request.id) })
+        : undefined;
+    // Stopped while the folder was being read: the tool does not start.
+    if (!this.preparing.delete(request.id)) {
+      await step?.after();
+      return;
+    }
+
     try {
       const output = await tool.execute(parsed.data, {
         traceId: request.traceId,
@@ -337,9 +411,12 @@ export class PcAgent {
             }),
       });
       if (offer && (before || ticked)) this.remembered!.settle(offer);
+      // Before the answer: the turn may end on it, and the app then asks what changed.
+      await step?.after();
       respond(true, output);
     } catch (error) {
       if (offer && (before || ticked)) this.remembered!.settle(offer);
+      await step?.after();
       respond(false, (error as Error).message);
     }
   }

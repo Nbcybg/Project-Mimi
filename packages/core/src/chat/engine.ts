@@ -77,6 +77,8 @@ export interface ChatEngineDeps {
   modelFor?: (chatId: number) => string | undefined;
   /** A new session starts by itself after this much silence. */
   idleMs: number;
+  /** How long the first message of a session waits for the summary of the one before (default 3 s). */
+  carryOverWaitMs?: number;
   /** ... or once a session's conversation is this long (0 = no limit). */
   maxSessionTokens: number;
   /** Most agent turns one user message may set off in a group. */
@@ -102,6 +104,7 @@ export interface ChatEngineDeps {
 }
 
 const SUMMARY_MESSAGES = 60;
+const CARRY_OVER_WAIT_MS = 3000;
 const SUMMARY_TEXT_LIMIT = 600;
 const TITLE_LIMIT = 48;
 
@@ -401,16 +404,32 @@ export class ChatEngine {
   ): Promise<string> {
     const previous = this.deps.chats.previousSession(session);
     if (!previous) return '';
+    const intro = `This is a new session. The previous one (session ${previous.id}, last message ${previous.lastMessageAt.slice(0, 16)}Z)`;
     let summary = previous.summary;
     if (!summary) {
-      try {
-        summary = (await this.summarize(previous, agent, traceId, signal)).summary;
-      } catch {
-        // No summary is not a reason to refuse the message; the agent can still read_session.
+      // Someone is waiting for an answer: a slow summary goes on by itself (it is stored for later) and this
+      // message starts with the last words of that session instead. No summary at all is no reason to refuse either.
+      const writing = this.summarize(previous, agent, traceId, signal).then(
+        (made) => made.summary,
+        () => '',
+      );
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), this.deps.carryOverWaitMs ?? CARRY_OVER_WAIT_MS);
+      });
+      const made = await Promise.race([writing, late]);
+      clearTimeout(timer);
+      if (made === undefined) {
+        const last = this.deps.messages
+          .page(previous.thread, undefined, 6)
+          .map((message) => `${message.role === 'user' ? 'user' : message.agent}: ${stripAttachments(message.text).replace(/\s+/g, ' ').slice(0, 300)}`)
+          .join('\n');
+        return last ? `${intro} ended with the lines below (read_session has the rest):\n${last}` : '';
       }
+      summary = made;
     }
     if (!summary) return '';
-    return `This is a new session. The previous one (session ${previous.id}, last message ${previous.lastMessageAt.slice(0, 16)}Z) was about:\n${summary}`;
+    return `${intro} was about:\n${summary}`;
   }
 
   /** Gives a finished session its title and summary, using the small model. */

@@ -63,6 +63,8 @@ export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_CHAT_ATTACHMENTS = 100;
 /** Media older than this is removed from the disk; its chat row and caption stay. */
 export const MEDIA_RETENTION_DAYS = 7;
+/** Pictures shown by cards (products, map tiles) stay longer than that, up to this many bytes. */
+export const CARD_MEDIA_BYTES = 200 * 1024 * 1024;
 const TEXT_FILE_LIMIT = 60_000;
 /** Total text one user message may carry from its files; the full text stays on each attachment. */
 export const TOTAL_ATTACHMENT_CHARS = 120_000;
@@ -107,12 +109,14 @@ export class AttachmentStore {
   private readonly db: Db;
   private readonly dir: string;
   private readonly quotaBytes?: () => number;
+  private readonly cardBytes: number;
 
-  /** `quotaBytes` bounds chat media only; the user's own pictures and models have their own quota. */
-  constructor(db: Db, dir: string, options: { quotaBytes?: () => number } = {}) {
+  /** `quotaBytes` bounds chat media only; the user's own pictures and models have their own quota. `cardBytes`: see `CARD_MEDIA_BYTES`. */
+  constructor(db: Db, dir: string, options: { quotaBytes?: () => number; cardBytes?: number } = {}) {
     this.db = db;
     this.dir = dir;
     this.quotaBytes = options.quotaBytes;
+    this.cardBytes = options.cardBytes ?? CARD_MEDIA_BYTES;
   }
 
   /** Bytes and files still on disk (expired media is not counted). */
@@ -126,16 +130,20 @@ export class AttachmentStore {
   /**
    * Removes media older than `days` from the disk. The database row is kept (with
    * `deleted_at`) so the chat still shows that a file was there and the CSV can list it.
+   * A picture that a card of an existing chat shows is kept: a comparison without its
+   * pictures, or a map without its tiles, is broken, and nobody can send them again.
    */
   expireOlderThan(days: number = MEDIA_RETENTION_DAYS, now: Date = new Date()): { files: number; bytes: number } {
     const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
     const rows = this.db
       .prepare(`SELECT id, size FROM attachments WHERE deleted_at IS NULL AND created_at <= ?`)
       .all(cutoff) as Array<{ id: string; size: number }>;
+    const kept = rows.length > 0 ? this.shownByCards() : new Set<string>();
     let files = 0;
     let bytes = 0;
     const mark = this.db.prepare(`UPDATE attachments SET deleted_at = ? WHERE id = ?`);
     for (const row of rows) {
+      if (kept.has(row.id)) continue;
       try {
         fs.unlinkSync(path.join(this.dir, row.id));
       } catch {
@@ -146,6 +154,33 @@ export class AttachmentStore {
       bytes += Number(row.size);
     }
     return { files, bytes };
+  }
+
+  /**
+   * Files the stored cards show, newest message first, until `CARD_MEDIA_BYTES`; older ones expire
+   * like any other media. Read from the cards themselves instead of a mark on each file, so a tile
+   * shared by two maps stays while either is there, and the pictures of a deleted chat (its session
+   * is gone) expire as before.
+   */
+  private shownByCards(): Set<string> {
+    const cards = this.db
+      .prepare(`SELECT m.cards FROM messages m JOIN sessions s ON s.thread = m.thread WHERE m.cards IS NOT NULL ORDER BY m.id DESC`)
+      .all() as Array<{ cards: string }>;
+    const sizeOf = this.db.prepare(`SELECT size FROM attachments WHERE id = ? AND deleted_at IS NULL`);
+    const kept = new Set<string>();
+    let bytes = 0;
+    for (const row of cards) {
+      // A quote inside a text value is escaped in the JSON, so only a real `image` field matches.
+      for (const [, id] of row.cards.matchAll(/"image":"([0-9a-f-]{36})"/g)) {
+        if (kept.has(id!)) continue;
+        const file = sizeOf.get(id!) as { size: number } | undefined;
+        if (!file) continue;
+        bytes += Number(file.size);
+        if (bytes > this.cardBytes) return kept;
+        kept.add(id!);
+      }
+    }
+    return kept;
   }
 
   save(file: { name: string; mime: string; data: Buffer; caption?: string }): Attachment {
@@ -190,6 +225,14 @@ export class AttachmentStore {
     if (!/^[0-9a-f-]{36}$/.test(id)) return undefined;
     const file = path.join(this.dir, id);
     return fs.existsSync(file) ? file : undefined;
+  }
+
+  /** The newest file with this name and text saved since `since` that is still on the disk. */
+  newestNamed(name: string, text: string, since: Date): { id: string; createdAt: string } | undefined {
+    const row = this.db
+      .prepare(`SELECT id, created_at FROM attachments WHERE name = ? AND text = ? AND deleted_at IS NULL AND created_at > ? ORDER BY created_at DESC LIMIT 1`)
+      .get(name, text, since.toISOString()) as { id: string; created_at: string } | undefined;
+    return row && this.filePath(row.id) ? { id: row.id, createdAt: row.created_at } : undefined;
   }
 
   setText(id: string, text: string): void {

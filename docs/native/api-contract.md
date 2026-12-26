@@ -275,6 +275,7 @@ Content-Type: application/json
 | `code-plan-read {id, file}` | R `code-plan {id, file, markdown}` | อ่านได้เฉพาะไฟล์ที่ session นี้เขียน ไม่งั้น `error` ("No such plan") |
 | `code-plan-delete {id, file}` | B `code-plans` | ลบไฟล์แผนของ session นี้ (การลบ session ไม่ลบแผน) |
 | `code-activity {id}` | R `code-activity {id, items: {at,tool,risk,ok,durationMs,error?}[], events: {at,kind,summary,detail?}[], usage: {tokens,costUsd,inputTokens?,outputTokens?,cachedTokens?,contextTokens?,windowTokens?,compactAtTokens?,treeTokens?,treeCostUsd?,treeUnknownCalls?,unknownCalls?,steps?:{at,contextTokens,outputTokens,costUsd}[],turn?:{startedAt,tokens,edits,errors,costUsd,unknownCalls}}` (items มี `input?` = บรรทัดสรุปว่าเรียกให้ทำอะไร; events = คำถามสิทธิ์ที่ถาม+คำตอบ และการเปลี่ยนโหมด) | การเรียก tool ของ agent `code-<id>` จากตาราง `tool_calls` (ใหม่สุดก่อน ≤200); `usage` = โทเคน (เข้า+ออก) และค่าใช้จ่ายประมาณของทุกการเรียกโมเดลของ session พร้อมส่วนของแท็บ Usage: `unknownCalls` = จำนวนการเรียกที่ไม่รู้ราคา (ไม่ใช่ $0), `contextTokens` = prompt ของการเรียกแบบ chat ครั้งล่าสุด, `windowTokens` = หน้าต่าง context ของโมเดล, `compactAtTokens` = ขนาดที่ผู้ใช้เลือกย่อ (0 = อัตโนมัติ), `treeTokens`/`treeCostUsd`/`treeUnknownCalls` = โทเคน/ค่าใช้จ่าย/จำนวนที่ไม่รู้ราคาของทั้ง session tree (session นี้ + ที่ fork ต่อมา), `steps` = การเรียกแบบ chat เรียงเก่า→ใหม่สำหรับกราฟ (ไม่รวมการเรียกช่วยอื่นหรือที่ถูกปฏิเสธ), `turn` = เทิร์นล่าสุดเท่านั้น: ทุกอย่างตั้งแต่ข้อความผู้ใช้ล่าสุด (`startedAt`) พร้อม `edits` = การเรียก write_file/edit_file/apply_patch ที่สำเร็จ และ `errors` = tool ที่ล้มเหลว; ส่ง B ทุกครั้งที่ turn จบ |
+| `code-context {id}` | R `code-context {id, context: RawContextView}` | ข้อความจริงที่โมเดลได้รับ เป็นชิ้น `{kind,name?,text,tokens,cutChars?}`; `source: sent` = การเรียกล่าสุดตามที่ส่งจริง, `rebuilt` = ประกอบจากที่เก็บไว้ (ยังไม่มีการเรียกตั้งแต่ core เปิด). ความลับถูกแทนด้วย `[redacted]`; ชิ้นยาวเกิน 60,000 ตัวอักษรถูกตัดและบอกใน `cutChars` |
 | `code-tasks {id}` | R `code-tasks {id, items: {pid,running,exitCode?,startedAt,cwd,command}[]}` | คำสั่งที่ agent เปิดเบื้องหลัง (`run_shell` background:true) และ cwd อยู่ในโฟลเดอร์ของ session; อ่านผ่าน `shell_output {json:true}` ของ PC agent (ใช้ได้ทั้งโหมด local/remote; PC agent เก่าที่ไม่รู้จัก json → รายการว่าง) |
 | `code-task-output {id, pid}` | R `code-task-output {id, pid, text}` | ท้ายผลลัพธ์ (≤20,000 ตัวอักษร) ของคำสั่งนั้น; pid ที่ไม่ใช่ของโฟลเดอร์ session → `error` |
 | `code-task-stop {id, pid}` | R `code-tasks {id, items}` | หยุดคำสั่งนั้นพร้อมลูก (ผู้ใช้กดเองจึงไม่ถามสิทธิ์) แล้วส่งรายการใหม่หลังรอ ~0.4 วินาที |
@@ -325,12 +326,15 @@ Content-Type: application/json
 **การ์ด (`cards`)** — คอมโพเนนต์ที่ agent แสดงใต้ข้อความ (เพิ่มเมื่อ 2026-12-06; **optional ทั้งหมด ไม่ดัน `MIN_CLIENT_API`**)
 - `ChatMessageView.cards?: CardView[]` และ `LiveTurnView.cards?` (ระหว่างสตรีม) และ event `{"type":"card","card":CardView}` ใน `chat-event`
   (`packages/shared/src/cards.ts`) · เก็บลงคอลัมน์ `messages.cards` (migration 032) ติดกับข้อความ assistant ที่เรียก tool — ประวัติแชตจึงส่งการ์ดกลับมาให้
-- `CardView = {type, fallback, data}` — `type` คือชื่อคอมโพเนนต์ในแคตตาล็อกของ Mimi (`comparison_products`, `code_report`, `side_session` — ตัวหลังดู B.2.2), `data` เป็นข้อมูลล้วน (ไม่มี HTML/โค้ด),
+- `CardView = {type, fallback, data}` — `type` คือชื่อคอมโพเนนต์ในแคตตาล็อกของ Mimi (`comparison_products`, `places`, `code_report`, `side_session` — ตัวหลังดู B.2.2), `data` เป็นข้อมูลล้วน (ไม่มี HTML/โค้ด),
   `fallback` คือเนื้อหาเดียวกันเป็น markdown
 - **client ต้อง:** รู้จัก `type` และ `data` มีรูปทรงถูก → วาดคอมโพเนนต์ ; ไม่รู้จัก/รูปทรงเสีย → วาด `fallback` ด้วยตัววาดข้อความตามปกติ (ห้ามทิ้งเงียบ ๆ)
 - `comparison_products.data = {items:[{name, image?, price?, rating?, reviews?}] (2-4 ชิ้น), rows:[{label, values:[string…]}]}` — `values` เรียงตาม `items`;
   **`image` คือ attachment id เท่านั้น ไม่ใช่ลิงก์** (core ดึงรูปผ่าน `safeFetch` แล้วเก็บเอง; client โหลดจาก `GET /api/files/<id>` และห้ามโหลดที่อยู่อื่นจากข้อมูลการ์ด)
-  รูปไม่ผูกกับข้อความ (ไม่โผล่ซ้ำเป็นไฟล์แนบ) และหมดอายุตามนโยบายสื่อของแชต (7 วัน) — เมื่อไฟล์หาย การ์ดยังแสดงชื่อ/ราคา/สเปกตามเดิม
+  รูปไม่ผูกกับข้อความ (ไม่โผล่ซ้ำเป็นไฟล์แนบ) และอยู่กับแชตต่อหลัง 7 วันตราบที่แชตยังอยู่ (รวมรูปของทุกการ์ดไม่เกิน 200 MB ใหม่สุดก่อน) — เมื่อไฟล์หาย การ์ดยังแสดงชื่อ/ราคา/สเปกตามเดิม
+  ฟิลด์เสริมของแต่ละชิ้น: `imageSource?` (ชื่อเว็บที่มาของรูป), `url?` (http/https เท่านั้น), `shop?`, `budget?: 'within'|'over'`, `overBy?` (ข้อความพร้อมสกุลเงิน); ของการ์ด: `checkedAt?` (ISO)
+- `places.data = {query, items:[{n, name, address?, lat, lon, category?, hours?, phone?, rating?, reviews?, distance?(เมตร)}], map?}` — `map = {width, height, tileSize, tiles:[{image, x, y}], pins:[{n, x, y}], attribution}` พิกเซลของกรอบทั้งหมด;
+  `image` คือ id ของ attachment (core โหลดแผนที่ให้ ไคลเอนต์ไม่ต่อเน็ตเอง); ต้องแสดง `attribution` ทุกครั้งที่วาดแผนที่; ไม่มี `map` = แสดงเฉพาะรายชื่อ
 - `code_report.data = {codeId, title, folder, status: finished|failed|stopped|waiting|paused}` — ข่าวของ code session หรืองานอัตโนมัติ ตัวข้อความคือรายงาน การ์ดมีปุ่มเปิด session `codeId` ในหน้า Workspace (core เขียนเอง ไม่ใช่ tool) · Windows วาดแล้ว; client อื่นเห็น `fallback`
 - สร้างโดย tool `show_comparison` (`packages/core/src/tools/card-tools.ts`) ที่ตรวจ schema แล้วคืน error ให้โมเดลแก้ถ้าไม่ครบ
 - Windows: `Mimi.Core/Chat/Cards.cs` (แยกข้อมูล) + `Mimi.App/Controls/CardControl.cs` · Web: `packages/ui/feature-cards.js` · **macOS/Android ยังไม่ทำ** — แอปรุ่นเก่ามองไม่เห็น `cards` (เห็นแต่แถว tool และข้อความที่โมเดลเขียนตามหลัง)
@@ -374,6 +378,7 @@ chat ไม่รอ turn: ผลกลับมาเป็นข้อคว�
 - **shell จำกัดให้อยู่ในโฟลเดอร์ไม่ได้** — ระหว่างงาน คำสั่งมีสิทธิ์เท่าบัญชี Windows (กล่องถามบอกไว้)
 - `PcRequest.granted` ถูกถอดแล้ว (2026-12-07): PC เชื่อเฉพาะคำตอบบนจอของตัวเอง; `folder_prepare` จากแชตจึงถามบนจอ PC ด้วย
 - "ไม่ต้องถามอีก" เป็นเรื่องระหว่าง PC agent กับแอปบนเครื่องเดียวกัน (stdin/stdout) ไม่ผ่าน core: คำถามมี `remember: {kind: command|file, target}` · คำตอบ `{type: "consent-response", id, allow, remember}` · agent ส่ง `@@mimi-remembered@@[{id, kind, target}]` · แอปส่ง `{type: "forget-remembered", id, all}` · ที่เก็บคือ `MIMI_PC_ALLOWED_FILE`
+- ไฟล์ที่ turn แก้และการย้อนกลับ (Code session) ก็เป็นเรื่องระหว่าง PC agent กับแอปบนเครื่องเดียวกันเท่านั้น core และ agent สั่งไม่ได้: แอปส่ง `{type: "turn-undo", id, action: list|diff|undo|redo|clear, turn?, turns?, thread?, path?, force?}` ทาง stdin · agent ตอบ `@@mimi-turns@@{id, ok, error?, turns?, path?, diff?, truncated?, done?, skipped?, locked?, backupDir?}` และส่ง `@@mimi-turns@@{ok, changed: <turn>}` เมื่อบันทึกของ turn เปลี่ยน · `turn` คือ `traceId` ของข้อความ (มีเฉพาะข้อความของ Code session ใน `code-history` และ `code-turn-messages`) · `force` = ไฟล์ที่ผู้ใช้ยืนยันให้เขียนทับแม้เปลี่ยนหลัง turn จบ · ที่เก็บคือ `MIMI_PC_UNDO_DIR` (ไม่ตั้ง = ไม่เก็บ) · `turns[]`: `{turn, thread, root, startedAt, files: [{path, name, kind, from, added, removed, binary, state: ready|changed|done|blocked, why}], notes: [background|outside-folder|commit|nested|unfinished|not-covered], noteDetail?, undone?, canUndo, canRedo}` · `clear` ลบสำเนาที่เก็บไว้ทั้งหมด (ตอบ `busy` ถ้ามีคำสั่งกำลังรัน) · `tool-cancel` ที่มาระหว่างอ่านโฟลเดอร์ทำให้เครื่องมือนั้นไม่เริ่ม
 - PC ส่ง `{type: "job-ended", jobId, reason: stopped|expired|closed}`
 - ข้อผิดพลาด: `E-JOB-DENIED`, `E-JOB-TIMEOUT`, `E-JOB-FOLDER` (โฟลเดอร์โปรแกรม Mimi เอง หรือโฟลเดอร์บนสุดที่ PC อนุญาตซึ่งมี `mimi-workspaces` — ต้องใช้โฟลเดอร์ย่อย), `E-JOB-GRANT`
 
@@ -397,6 +402,8 @@ chat ไม่รอ turn: ผลกลับมาเป็นข้อคว�
 | `settings-get` | R `settings {settings: SettingsView}` (`protocol.ts:570-640`) |
 | `settings-save {keys?, defaults?, allowedDirs?, projectRoots?, storage?, session?, timezone?, coding?}` | R `settings (saved)` |
 | `preferences-save {preferences: PreferencesView}` | B `settings` |
+| `search-service-test {id?, service?, key?, keys?, query?}` | R `search-service-tested {id, ok, results?, reason?, detail?}` — ค้นจริงหนึ่งครั้ง ไม่เก็บอะไร (`id` = ตัวที่เก็บไว้, `service` = ตัวที่กำลังพิมพ์ คู่กับ `key`, `keys` = ค่าที่เพิ่งพิมพ์ของตัวสำเร็จรูป ชื่อ env → ค่า) |
+| `search-service-save {service: SearchServiceDef, key?, untested?}` / `search-service-remove {id}` | B `settings (saved)` หรือ `error {requestType, reason}` — ลองค้นก่อนเก็บเสมอ เว้นแต่ `untested` |
 | `provider-connect {id, name?, baseURL?, apiKey?, models?}` | B `settings` (หรือ `error` ถ้าเรียกรายชื่อโมเดลไม่ได้) |
 | `provider-update {id, name?, baseURL?, models?}` / `provider-remove {id}` | B `settings` |
 | `chatgpt-plan-connect` | R `provider-auth-url {id, url}` → เปิดเบราว์เซอร์ → B `settings` |
@@ -414,8 +421,15 @@ chat ไม่รอ turn: ผลกลับมาเป็นข้อคว�
 | `backups-list` / `backup-create {includeSecrets}` | R `backups {backups[], dir, created?}` → ดาวน์โหลด `GET /api/backups/<name>` |
 
 **ความลับเดินทางทางเดียว:** API key, รหัสผ่านเมล, secret ส่งจาก client ไป server เท่านั้น (`settings-save.keys`,
-`provider-connect.apiKey`, `secrets-save`, `mail-watch-save.password`) เซิร์ฟเวอร์ไม่ส่งค่ากลับ (`protocol.ts:569`)
+`provider-connect.apiKey`, `search-service-save.key`, `search-service-test.key`/`keys`, `secrets-save`, `mail-watch-save.password`) เซิร์ฟเวอร์ไม่ส่งค่ากลับ (`protocol.ts:569`)
 แอปห้ามเก็บค่าเหล่านี้ในเครื่องหลังส่งแล้ว
+
+**บริการค้นเว็บ:** `SettingsView.search = {first, services: SearchServiceView[]}` (core รุ่นเก่าไม่มีช่องนี้ ให้ใช้ `toolKeys` แทน)
+- `services` เรียงตามที่หน้าแสดง: ตัวสำเร็จรูปที่ต้องมีคีย์, ตัวที่ผู้ใช้เพิ่มเอง (`own: true`, id ขึ้นต้น `own-`), แล้ว `duckduckgo` · `place` = ลำดับที่จะถูกลอง (ไม่มี = ไม่ถูกใช้) · คีย์มีแค่ `keySet` (ครบทุกช่องแล้ว)
+- ตัวสำเร็จรูปบอก `fields: [{env, kind: key|login|password|zone, set}]` ว่าต้องกรอกอะไร · ตัวที่ส่งผลของคนอื่นมี `engines` (`google`, `bing`), `engine` ที่ใช้อยู่ และ `engineEnv` ถ้าเลือกได้
+- คีย์ของตัวสำเร็จรูปและตัวที่ใช้ก่อนบันทึกด้วย `settings-save.keys` (ชื่อใน `fields[].env`, `engineEnv` และ `MIMI_SEARCH_BACKEND`; ค่าว่าง = ลบ / อัตโนมัติ)
+- `reason`: `key|quota|refused|blocked|timeout|network|redirect|shape|empty|service` ให้แอปแปลเป็นคำที่บอกว่าต้องทำอะไร · `detail`/`message` คือคำจากบริการ (ปิดคีย์แล้ว)
+- เปลี่ยนที่อยู่ไปเซิร์ฟเวอร์อื่นต้องพิมพ์คีย์ใหม่ คีย์เดิมไม่ถูกส่งไปที่ใหม่
 
 ### B.5 แจ้งเตือน
 

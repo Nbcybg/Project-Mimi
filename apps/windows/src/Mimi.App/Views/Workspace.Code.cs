@@ -11,6 +11,7 @@ using Mimi.Core;
 using Mimi.Core.Chat;
 using Mimi.Core.Desktop;
 using Mimi.Core.Protocol;
+using Mimi.Core.ViewModels;
 
 namespace Mimi.App.Views;
 
@@ -44,6 +45,7 @@ internal sealed partial class Workspace
     private readonly TextBlock codeProblem = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 6, 14, 0), Visibility = Visibility.Collapsed };
     private TextBlock timelineHint = new();
     private Button? sendButton;
+    private Button? stopButton;
     private CodeSessionFilter sessionFilter = new();
     private DispatcherQueueTimer? repaint;
     private string? firstMessage;
@@ -173,7 +175,13 @@ internal sealed partial class Workspace
         if (!repaint.IsRunning) repaint.Start();
     }
 
-    private void RepaintTick(DispatcherQueueTimer sender, object args) => PaintChat();
+    private void RepaintTick(DispatcherQueueTimer sender, object args)
+    {
+        // Stopped by hand, as in App.PostAfter: with IsRepeating off this timer still went on ticking, and an idle
+        // session was drawn 13 times a second for as long as it stayed open.
+        sender.Stop();
+        PaintChat();
+    }
 
     private void OnCreated(CodeSessionView made)
     {
@@ -267,6 +275,41 @@ internal sealed partial class Workspace
         composer.Focus(FocusState.Programmatic);
     }
 
+    /// <summary>Words from a chat: a new session like the "+" button's, with the words waiting in the box (never sent).</summary>
+    internal void StartFromChat(string words)
+    {
+        // The window may have just been made: the folder question is a dialog, and a dialog needs its XamlRoot,
+        // which only exists once the window's content is loaded.
+        if (Content is not FrameworkElement windowContent) return;
+        if (windowContent.XamlRoot is null)
+        {
+            void Loaded(object sender, RoutedEventArgs e)
+            {
+                windowContent.Loaded -= Loaded;
+                StartFromChat(words);
+            }
+            windowContent.Loaded += Loaded;
+            return;
+        }
+        _ = Fill();
+        async Task Fill()
+        {
+            // The home page stands in for the chat while no session is open: the box must be on screen for the words.
+            LeaveHome();
+            await NewSessionAsync();
+            if (words.Length > 0)
+            {
+                var typed = composer.Text;
+                if (string.IsNullOrWhiteSpace(typed)) composer.Text = words;
+                // What the person already typed is kept: the words go after it, on a line of their own (as a drop does).
+                else if (!typed.Contains(words, StringComparison.Ordinal)) composer.Text = typed.TrimEnd() + "\n" + words;
+            }
+            composer.Focus(FocusState.Programmatic);
+            composer.SelectionLength = 0;
+            composer.SelectionStart = composer.Text.Length;
+        }
+    }
+
     private void Remember(CodeSessionView session)
     {
         layout.Remember(session);
@@ -290,6 +333,7 @@ internal sealed partial class Workspace
         timelineHint.TextAlignment = TextAlignment.Center;
         timelineHint.Margin = new Thickness(24);
         timelineScroll.Content = timelineStack;
+        timelineScroll.FontFamily = ReadingFont;
         AutomationProperties.SetAutomationId(timelineStack, "WorkspaceTimeline");
         AutomationProperties.SetAutomationId(timelineScroll, "WorkspaceTimelineScroll");
         timelineScroll.ViewChanged += (_, e) =>
@@ -362,8 +406,9 @@ internal sealed partial class Workspace
             railTops.Clear();
         }
         var follow = stickToBottom;
+        if (timeline is not { Busy: true }) workingSince = null;
         PaintTodos(timeline);
-        timelineStack.Children.Clear();
+        if (timeline is null || fresh) ClearTimeline();
         if (timeline is null)
         {
             BuildRail([]);
@@ -371,23 +416,102 @@ internal sealed partial class Workspace
             return;
         }
         // Transcript view: what was said, not the commands run to say it (the rail follows the same list).
-        var lines = timeline.Lines()
+        LoadTurns();
+        var lines = timeline.Lines(HasTurnBox)
             .Where(line => !(layout.TranscriptOnly && line is CodeLine.Command) && !CodeTodos.Hides(line))
+            .Select(WithTurnVersion)
             .ToList();
-        foreach (var line in lines) timelineStack.Children.Add(LineView(line));
+        PaintLines(lines);
         BuildRail(ChatStations.Of(lines));
         MeasureRailSoon();
-        foreach (var request in timeline.PermissionList) timelineStack.Children.Add(PermissionCard(request));
-        foreach (var request in timeline.QuestionList) timelineStack.Children.Add(QuestionCardFor(request));
+        var below = new List<(string Key, Func<FrameworkElement> Make)>();
+        foreach (var request in timeline.PermissionList) below.Add(($"permission:{request.Id}", () => PermissionCard(request)));
+        foreach (var request in timeline.QuestionList) below.Add(($"question:{request.Id}", () => QuestionCardFor(request)));
         foreach (var gone in questionCards.Keys.Where(id => timeline.QuestionList.All(request => request.Id != id)).ToList()) questionCards.Remove(gone);
         // With a step turning in the task list, a second "working" line says nothing more.
         if (timeline.Busy && timeline.PermissionList.Count == 0 && timeline.QuestionList.Count == 0 && !CodeTodos.Of(timeline.Lines()).Any(todo => todo.State == TodoState.Running))
         {
-            var working = Ui.Hint(Loc.T("workspace.code_working"), "Faint");
-            AutomationProperties.SetAutomationId(working, "WorkspaceWorking");
-            timelineStack.Children.Add(working);
+            below.Add(("working", () =>
+            {
+                var working = Ui.Hint(WorkingWords(), "Faint");
+                AutomationProperties.SetAutomationId(working, "WorkspaceWorking");
+                // The clock lives as long as the line does.
+                var tick = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                tick.Tick += (_, _) => working.Text = WorkingWords();
+                working.Loaded += (_, _) => tick.Start();
+                working.Unloaded += (_, _) => tick.Stop();
+                return working;
+            }));
         }
+        // The last word is a failure: one press asks the same thing again.
+        if (!timeline.Busy && lines.Count > 0 && lines[^1] is CodeLine.Notice { Bad: true } && lines.OfType<CodeLine.User>().LastOrDefault(line => line.Failed is null) is { } asked)
+            below.Add(($"again:{lines.Count}", () =>
+            {
+                var again = Ui.Button(Loc.T("failure.try_again"), () => code?.Send(asked.Text), id: "WorkspaceTryAgain");
+                again.HorizontalAlignment = HorizontalAlignment.Left;
+                return again;
+            }));
+        PaintBelow(below);
         if (follow) DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => timelineScroll.ChangeView(null, timelineScroll.ScrollableHeight, null, true));
+    }
+
+    /// <summary>"Working…" and how long this turn has taken.</summary>
+    private string WorkingWords()
+    {
+        if (code?.Timeline is not { Busy: true } timeline) return "";
+        if (workingFor != timeline.SessionId || workingSince is null) (workingFor, workingSince) = (timeline.SessionId, DateTimeOffset.UtcNow);
+        return Loc.T("workspace.working_for", ("time", TurnClock.Format(DateTimeOffset.UtcNow - workingSince.Value)));
+    }
+
+    private long workingFor;
+    private DateTimeOffset? workingSince;
+
+    /// <summary>What is typed. A WinUI text box ends its lines with a bare \r, which no model or Markdown reads as a new line.</summary>
+    private string ComposerWords() => composer.Text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+
+    /// <summary>The lines on screen, one child of the stack each, and the keys of what stands below them (cards, "working").</summary>
+    private readonly List<CodeLine> drawnLines = [];
+    private List<string> drawnBelow = [];
+
+    private void ClearTimeline()
+    {
+        timelineStack.Children.Clear();
+        drawnLines.Clear();
+        drawnBelow = [];
+    }
+
+    /// <summary>
+    /// Draws only what changed. A turn repaints many times a second; taking every line off and putting it back lost
+    /// the words being selected and a press on a card that was under way. An answer that only grew keeps its control.
+    /// </summary>
+    private void PaintLines(IReadOnlyList<CodeLine> lines)
+    {
+        var at = 0;
+        for (; at < drawnLines.Count && at < lines.Count; at++)
+        {
+            if (CodeLine.Same(drawnLines[at], lines[at])) continue;
+            if (drawnLines[at] is not CodeLine.Reply || lines[at] is not CodeLine.Reply reply || timelineStack.Children[at] is not StackPanel { Children: [MessageText words] } holder) break;
+            words.Text = reply.Text;
+            AutomationProperties.SetName(holder, reply.Text);
+            drawnLines[at] = reply;
+        }
+        for (var i = drawnLines.Count - 1; i >= at; i--) timelineStack.Children.RemoveAt(i);
+        drawnLines.RemoveRange(at, drawnLines.Count - at);
+        for (; at < lines.Count; at++)
+        {
+            timelineStack.Children.Insert(at, LineView(lines[at]));
+            drawnLines.Add(lines[at]);
+        }
+    }
+
+    /// <summary>The cards that wait for the person, under the lines: left alone while the same ones wait.</summary>
+    private void PaintBelow(List<(string Key, Func<FrameworkElement> Make)> below)
+    {
+        var keys = below.ConvertAll(entry => entry.Key);
+        if (keys.SequenceEqual(drawnBelow)) return;
+        while (timelineStack.Children.Count > drawnLines.Count) timelineStack.Children.RemoveAt(timelineStack.Children.Count - 1);
+        foreach (var entry in below) timelineStack.Children.Add(entry.Make());
+        drawnBelow = keys;
     }
 
     /// <summary>
@@ -693,14 +817,31 @@ internal sealed partial class Workspace
         };
     }
 
+    /// <summary>The page a command just wrote (a game, a site), when it is there on this computer.</summary>
+    private string? PageOf(CodeLine.Command command)
+    {
+        if (command.Diff?.LastOrDefault(line => line.Kind == DiffKind.File && IsPage(line.Text))?.Text is not { } written) return null;
+        try
+        {
+            var path = System.IO.Path.GetFullPath(written, OpenSessionView?.Folder is { Length: > 0 } folder && Directory.Exists(folder) ? folder : root);
+            return File.Exists(path) ? path : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private FrameworkElement LineView(CodeLine line)
     {
         switch (line)
         {
+            case CodeLine.TurnEnd end:
+                return TurnBox(end);
             case CodeLine.User user:
             {
-                var words = new TextBlock { Text = user.Text, FontSize = 14, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Theme.Brush(user.Failed is not null ? "Bad" : user.Mine ? "Muted" : "Ink"), FontWeight = FontWeights.SemiBold };
-                var mark = new TextBlock { Text = "›", FontSize = 14, Foreground = Theme.Brush("Accent"), FontWeight = FontWeights.Bold };
+                var words = new TextBlock { Text = user.Text, FontSize = ReadingSize, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Theme.Brush(user.Failed is not null ? "Bad" : user.Mine ? "Muted" : "Ink"), FontWeight = FontWeights.SemiBold };
+                var mark = new TextBlock { Text = "›", FontSize = ReadingSize, Foreground = Theme.Brush("Accent"), FontWeight = FontWeights.Bold };
                 var row = new Grid { ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -715,7 +856,8 @@ internal sealed partial class Workspace
             }
             case CodeLine.Reply reply:
             {
-                var text = MarkdownView(reply.Text, 14);
+                // The chat page's own message control: tables, links that open and a copy button on code come with it.
+                var text = new StackPanel { Children = { new MessageText { Text = reply.Text, TextSize = ReadingSize, FontFamily = ReadingFont } } };
                 AutomationProperties.SetAutomationId(text, "WorkspaceLine-reply");
                 // UI Automation reads the words of the reply as one piece (the blocks are only how it is drawn).
                 AutomationProperties.SetName(text, reply.Text);
@@ -734,6 +876,12 @@ internal sealed partial class Workspace
                 // A change that failed did not happen: drawing it green and red would say it did.
                 if (command.Ok != false && command.Diff is { Count: > 0 } diff) stack.Children.Add(DiffBlock(command, diff));
                 if (command.Output.Trim().Length > 0) stack.Children.Add(OutputBlock(command));
+                if (command.Ok == true && PageOf(command) is { } page)
+                {
+                    var view = Ui.Button(Loc.T("workspace.view_page"), () => ViewPage(page), id: "WorkspaceViewWritten", tip: Loc.T("workspace.view_page_tip"));
+                    view.HorizontalAlignment = HorizontalAlignment.Left;
+                    stack.Children.Add(view);
+                }
                 return stack;
             }
             case CodeLine.Notice notice:
@@ -761,17 +909,24 @@ internal sealed partial class Workspace
 
     private FrameworkElement PermissionCard(PermissionRequest request)
     {
-        var what = request.Summary.Length > 0 ? request.Summary : request.Tool;
-        var title = Ui.Mono($"{request.Tool}  ·  {what}", 13);
-        title.FontWeight = FontWeights.SemiBold;
-        title.Foreground = Theme.Brush("Ink");
+        // The same words as the chat's card.
+        var words = new PermissionItem("", request, "", PermissionItem.DetailOf(request));
+        var title = new TextBlock { Text = words.Title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), TextWrapping = TextWrapping.Wrap };
+        // What exactly (the file, the command) always shows; the tool's name and raw input unfold.
+        var what = Ui.Mono(words.Detail, 13);
+        what.Visibility = words.HasDetail ? Visibility.Visible : Visibility.Collapsed;
+        var raw = Ui.Mono(words.Raw);
+        raw.Visibility = Visibility.Collapsed;
+        var more = new HyperlinkButton { Content = Loc.T("common.raw_details"), FontSize = 12, Padding = new Thickness(0, 2, 0, 2), Visibility = words.HasRaw ? Visibility.Visible : Visibility.Collapsed };
+        more.Click += (_, _) => raw.Visibility = raw.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetAutomationId(more, "WorkspacePermDetails");
         var buttons = Ui.Row(8,
             Ui.Button(Loc.T("workspace.perm_allow_once"), () => code?.Answer(request.Id, true), "pri", $"WorkspacePermAllow-{request.Id}"),
             request.NoGrant ? new Border() : Ui.Button(Loc.T("workspace.perm_allow_session"), () => code?.Answer(request.Id, true, "session"), "", $"WorkspacePermSession-{request.Id}"),
             Ui.Button(Loc.T("workspace.perm_deny"), () => code?.Answer(request.Id, false), "ghost", $"WorkspacePermDeny-{request.Id}"));
         var card = new Border
         {
-            Child = new StackPanel { Spacing = 8, Children = { Ui.Hint(Loc.T("workspace.perm_title"), "Warn"), title, buttons } },
+            Child = new StackPanel { Spacing = 8, Children = { Ui.Hint(Loc.T("workspace.perm_title"), "Warn"), title, what, more, raw, buttons } },
             Background = Theme.Brush("Bg"),
             BorderBrush = Theme.Brush("Warn"),
             BorderThickness = new Thickness(1),
@@ -788,7 +943,7 @@ internal sealed partial class Workspace
     private void SendCurrent()
     {
         if (board is null || code is null) return;
-        var text = composer.Text.Trim();
+        var text = ComposerWords();
         if (text.Length == 0) return;
         codeProblem.Visibility = Visibility.Collapsed;
         if (code.Timeline is not null)
@@ -816,8 +971,11 @@ internal sealed partial class Workspace
     {
         if (sendButton is null) return;
         var busy = code?.Timeline is { Busy: true };
-        sendButton.Content = new FontIcon { Glyph = busy ? "" : "", FontSize = 13 };
-        var label = Loc.T(busy ? "workspace.composer_stop" : "workspace.composer_send");
+        // While the agent works the button stops it, until something is typed: then it sends (to the queue) and stop stands beside it.
+        var stops = busy && ComposerWords().Length == 0;
+        if (stopButton is not null) stopButton.Visibility = busy && !stops ? Visibility.Visible : Visibility.Collapsed;
+        sendButton.Content = new FontIcon { Glyph = stops ? "" : "", FontSize = 13 };
+        var label = Loc.T(stops ? "workspace.composer_stop" : "workspace.composer_send");
         composer.PlaceholderText = Loc.T(busy ? "workspace.composer_busy" : "workspace.composer_placeholder");
         AutomationProperties.SetName(sendButton, label);
         ToolTipService.SetToolTip(sendButton, label);
@@ -825,7 +983,7 @@ internal sealed partial class Workspace
 
     private void SendOrStop()
     {
-        if (code?.Timeline is { Busy: true }) code.Abort();
+        if (code?.Timeline is { Busy: true } && ComposerWords().Length == 0) code.Abort();
         else SendCurrent();
     }
 

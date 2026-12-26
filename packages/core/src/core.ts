@@ -31,6 +31,8 @@ import { codeAgentName } from './chat/code-session-agent.ts';
 import { resolveModelName } from './providers/routing.ts';
 import { PlanFiles } from './chat/plan-files.ts';
 import { ChatEngine } from './chat/engine.ts';
+import { SentPrompts } from './chat/raw-context.ts';
+import { redactText } from './workflows/redact.ts';
 import { createSideTools } from './chat/side-tools.ts';
 import { SideSessions } from './chat/side-sessions.ts';
 import { ConnectorRegistry } from './connectors/registry.ts';
@@ -107,7 +109,7 @@ import type { ToolDefinition } from './tools/registry.ts';
 import { McpSkillStore, remoteSkill } from './skills/mcp-skills.ts';
 import { HookEngine } from './hooks/hooks.ts';
 import { BrowserProfileExecutor, makePcRunner, type PcLink, RoutingExecutor } from './tools/executor.ts';
-import { createToolRegistry } from './tools/index.ts';
+import { CARD_TOOL_NAMES, createToolRegistry } from './tools/index.ts';
 import { createExportTools } from './tools/export-tools.ts';
 import { createBrowserSecretTools } from './tools/browser-secret-tools.ts';
 import { MailWatch } from './notify/mail-watch.ts';
@@ -267,6 +269,10 @@ export interface Core {
   syncTelegram(): void;
   /** Deletes an agent's own browser profile (logins, cookies) from the computer that has it. */
   forgetBrowserProfile(profile: string): Promise<void>;
+  /** Text without the vault's values and without what looks like a key or a token. */
+  redact(text: string): string;
+  /** The card tools this agent gets at run time without having them in its list (none once the person chose). */
+  addedCardTools(agent: AgentDefinition): string[];
   /** The tool pool: built-in tools, custom tools and their presets. */
   tools: ToolPool;
   /** Native connector specs and calls (Slack in Phase 0). */
@@ -561,11 +567,9 @@ export async function createCore(
     return normal[0] ?? (names.includes(OVERSEER_NAME) ? OVERSEER_NAME : null);
   };
   const secrets = new SecretStore(config.secretsPath);
-  /** Vault values, so a run history or debug line never stores one in clear text. */
+  /** Vault values and the keys of the tools, so a run history or debug line never stores one in clear text. */
   const secretValues = (): string[] =>
-    secrets
-      .names()
-      .map((name) => secrets.get(name))
+    [...secrets.names().map((name) => secrets.get(name)), ...(options.app?.toolKeyValues() ?? [])]
       .filter((value): value is string => typeof value === 'string' && value.length >= 4);
   // Every OAuth account keeps its own client and refresh token; the old single-account
   // credentials in the environment become an account once, on first start.
@@ -784,6 +788,7 @@ export async function createCore(
   const tools = createToolRegistry({
     planWrite: { files: planFiles, sessions: codeSessions },
     pcOnline: () => options.pc?.online === true,
+    searchServices: () => options.app?.searchServices ?? [],
     mail: () => mailWatch,
     notifyUser,
     gallery,
@@ -1072,6 +1077,30 @@ export async function createCore(
     workspaces,
   );
   /** Deletes an agent's own browser profile where the browser runs; says so when it cannot. */
+  /**
+   * Places and product comparisons as cards. An agent file written before these tools existed does not list
+   * them; with neither in its list, an agent that searches the web gets both. One of the two in the list means
+   * somebody chose, so nothing is added; one the person unticked (`tools_off`) or denied stays away. Never next
+   * to a shell: map_search brings third-party text. The default agent also gets `export_document`, by the same rules.
+   */
+  function addedCardTools(agent: AgentDefinition): string[] {
+    if (agent.name === OVERSEER_NAME || agent.extensions || !agent.tools.includes('web_search')) return [];
+    // Overseer powers include a shell (a private folder switches the powers off).
+    if (agent.overseerPowers === true && agent.workspace !== 'private' && !workspaces.isPrivate(agent.name)) return [];
+    const cards = CARD_TOOL_NAMES.some((name) => agent.tools.includes(name)) ? [] : CARD_TOOL_NAMES;
+    // The assistant everybody starts with could not hand over a file at all. Writing one still asks first.
+    const files = agent.name === defaultAgentName() && !agent.tools.some((name) => name === 'export_document' || name === 'write_file') ? ['export_document'] : [];
+    const known = [...cards, ...files].filter((name) => toolPool.get(name) !== undefined);
+    if (known.length === 0) return [];
+    try {
+      // The registry's own rule, which also looks inside a connector ("mcp_<server>").
+      toolPool.select([...agent.tools, ...known]);
+    } catch {
+      return [];
+    }
+    return known.filter((name) => agent.permissions?.[name] !== 'deny' && !agent.toolsOff?.includes(name));
+  }
+
   async function forgetBrowserProfile(profile: string): Promise<void> {
     const context = { traceId: randomUUID(), thread: 'agents', agent: 'mimi', allowedDirs: config.allowedDirs };
     try {
@@ -1172,6 +1201,7 @@ export async function createCore(
       }),
   });
   const deps: AgentLoopDeps = {
+    sentPrompts: new SentPrompts(),
     budgetCheck: () => budgetCheck(),
     messages,
     threads,
@@ -1458,6 +1488,9 @@ export async function createCore(
         .filter((name) => !agent.tools.includes(name))
         .map((name) => toolPool.get(name))
         .filter((tool): tool is NonNullable<typeof tool> => tool !== undefined);
+      const cardTools = addedCardTools(agent)
+        .map((name) => toolPool.get(name))
+        .filter((tool): tool is NonNullable<typeof tool> => tool !== undefined);
       // A private agent needs these to hand files over, and so do the agents that can message one.
       const shares =
         confined || agent.canMessage.some((peer) => workspaces.isPrivate(peer))
@@ -1498,6 +1531,7 @@ export async function createCore(
         ...overseer,
         ...overseerCapabilities,
         ...workTools,
+        ...cardTools,
         ...(own.length > 0 ? ownSkillTools(agent, own, powers) : []),
         // A coding session (the only agent with this list): the user's extensions, and search and install when they typed the message.
         ...(agent.extensions ? codeExtensionTools({ tools: toolPool, nodes: customNodes }, agent.extensions) : []),
@@ -2236,14 +2270,33 @@ export async function createCore(
     return { chatId, messageId };
   }
 
+  /**
+   * True when this event is a notify_user that went through: a call that failed told the user nothing,
+   * so the trigger's own result still has to.
+   */
+  function notifiedUser(event: AgentEvent): boolean {
+    if (event.type === 'tool-result') return event.result.name === 'notify_user' && event.result.ok;
+    if (event.type === 'agent-activity') return notifiedUser(event.event);
+    return false;
+  }
+
   /** What the scheduler does when a trigger comes due; `payload` is the body of a webhook call. */
   async function fireTrigger(trigger: Trigger, payload?: string): Promise<string> {
     // A schedule that belongs to a workflow runs the workflow instead of an agent turn.
     if (trigger.workflow) {
       const [agent, name] = trigger.workflow.split('/');
       const workflow = agent && name ? workflows.get(agent, name) : undefined;
-      if (!workflow || !workflow.enabled) return `workflow "${trigger.workflow}" is missing or disabled`;
+      if (!workflow || !workflow.enabled) {
+        const reason = `workflow "${trigger.workflow}" is missing or disabled`;
+        notify({ kind: 'task-result', title: trigger.title, body: reason, triggerId: trigger.id });
+        return reason;
+      }
       const outcome = await fireWorkflow(workflow);
+      // A poll that found nothing new (or a run waiting for the person's approval) is not news;
+      // a run that did something, or failed, is.
+      if (outcome !== 'already running' && !outcome.startsWith('no new ') && !outcome.startsWith('⏸')) {
+        notify({ kind: 'task-result', title: trigger.title, body: outcome, triggerId: trigger.id });
+      }
       return outcome;
     }
     const speaker = trigger.agent ?? defaultAgentName() ?? 'system';
@@ -2267,7 +2320,7 @@ export async function createCore(
       'This task was scheduled earlier and runs unattended: nobody is reading along. Do it and finish with a short report for the user.',
     ].join('\n');
     let finish: RunFinish | undefined;
-    /** The agent already told the user itself (notify_user); a second notice would be noise. */
+    /** The agent already told the user itself (a notify_user that went through); a second notice would be noise. */
     let notifiedItself = false;
     try {
       for await (const event of runAgent(deps, {
@@ -2278,7 +2331,7 @@ export async function createCore(
         budget: mesh.budgetFor(traceId),
       })) {
         if (event.type === 'run-finish') finish = event;
-        if (event.type === 'tool-call' && event.call.name === 'notify_user') notifiedItself = true;
+        if (notifiedUser(event)) notifiedItself = true;
         listeners.backgroundEvent?.({ type: 'agent-activity', agent: agent.name, messageId: 0, event });
       }
     } finally {
@@ -2460,7 +2513,8 @@ export async function createCore(
     fire: fireTrigger,
     onError: (trigger, error) =>
       notify({
-        kind: 'info',
+        // Not "info": the native clients keep info notes in the inbox, so a failed trigger was silent.
+        kind: 'task-result',
         title: `Trigger "${trigger.title}" failed`,
         body: error.message,
         triggerId: trigger.id,
@@ -2511,6 +2565,8 @@ export async function createCore(
     mcpSkills: mcpSkills!,
     hooks,
     forgetBrowserProfile,
+    redact: (text) => redactText(text, secretValues()),
+    addedCardTools,
     syncTelegram: () => telegram.sync(),
     tools: toolPool,
     connectors,

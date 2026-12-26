@@ -55,6 +55,7 @@ import { APP_VERSION, servePublicAssets } from './public-assets.ts';
 import { sourceInfo } from './source-info.ts';
 import { createBackup, listBackups } from '../backup/backup.ts';
 import { pendingBrowserLogins, resolveBrowserLogin, wireBrowserLogin } from '../tools/browser-login-tools.ts';
+import { cleanSearchService, type OwnSearchService, SEARCH_TEST_QUERY, SEARCH_TEST_TIMEOUT_MS, SearchError, sameServer, searchView, searchWith } from '../tools/search-services.ts';
 import { AppSettings, MODEL_KEYS } from '../app/app-settings.ts';
 import { presetSecretKey } from '../app/secrets.ts';
 import { normalizeMailAccount } from '../notify/mail-watch.ts';
@@ -78,7 +79,7 @@ import { adapterByProvider } from '../providers/runtimes/adapters.ts';
 import { checkSpeechKey, isSpeechModelInfo, speechKindOf } from '../providers/speech/providers.ts';
 import { SpeechRequestError, SpeechSlots } from '../speech/speak.ts';
 import { queuedView, TurnQueueStore } from '../chat/turn-queue.ts';
-import type { ProviderDef } from '../providers/settings.ts';
+import { PLACEHOLDER_MODEL, type ProviderDef } from '../providers/settings.ts';
 import {
   CUSTOM_PROVIDER_NPM,
   formatModelRef,
@@ -327,6 +328,11 @@ export async function startServer(
     speech_voice: appSettings.defaults.speech_voice ?? core.settings.speech_voice,
     video_model: appSettings.defaults.video_model ?? core.settings.video_model,
   });
+  /** What the screens get: the placeholder is "none chosen", or the setup wizard lets a new user past its model step. */
+  const shownDefaults = (): ModelChoice => {
+    const defaults = effectiveDefaults();
+    return defaults.model === PLACEHOLDER_MODEL ? { ...defaults, model: '' } : defaults;
+  };
   /** A model string is `provider/model` or the name of a preset from the model pool. */
   const modelRef = (name: string) => resolveModelName(name, appSettings.presets);
   /** Rejects a model choice that is unknown, or that the catalog says cannot do the job. */
@@ -369,7 +375,8 @@ export async function startServer(
         intro,
         systemPrompt,
         models,
-        tools,
+        // With the cards an older file gets at run time: the editor shows them ticked, so they can be unticked.
+        tools: [...tools, ...core.addedCardTools(core.agents.get(name))],
         ...(lazyTools ? { lazyTools: true } : {}),
         permissions,
         permissionMode: permissionMode ?? 'ask',
@@ -538,7 +545,8 @@ export async function startServer(
   };
 
   /** Creates or replaces an agent file from the editor. Everything is validated before it is written. */
-  const saveAgentView = (view: AgentView, renameFrom?: string) => {
+  /** `chosen`: the person saved it from the editor, so a card tool that is not in the list was left out on purpose. */
+  const saveAgentView = (view: AgentView, renameFrom?: string, chosen = false) => {
     const name = String(view.name ?? '').trim().toLowerCase();
     if (name === OVERSEER_NAME || renameFrom === OVERSEER_NAME) {
       throw new Error('"overseer" is reserved for AI Overseer; change its model on the Overseer screen.');
@@ -659,7 +667,8 @@ export async function startServer(
     // (its logins are there) until it is switched here.
     const wanted = view.browserProfile ?? (current ? (current.browserProfile ? 'own' : 'shared') : 'own');
     const browserProfile = wanted === 'own' ? (current?.browserProfile ?? newBrowserProfileId()) : undefined;
-    saveAgent(config.agentsDir, { ...definition, ...(privateWorkspace ? { workspace: 'private' as const } : {}), ...(browserProfile ? { browserProfile } : {}) });
+    const toolsOff = [...new Set([...(current?.toolsOff ?? []), ...(chosen ? core.addedCardTools({ ...definition, ...(privateWorkspace ? { workspace: 'private' as const } : {}) }) : [])])].filter((tool) => !tools.includes(tool));
+    saveAgent(config.agentsDir, { ...definition, ...(toolsOff.length > 0 ? { toolsOff } : {}), ...(privateWorkspace ? { workspace: 'private' as const } : {}), ...(browserProfile ? { browserProfile } : {}) });
     if (current?.browserProfile && current.browserProfile !== browserProfile) void core.forgetBrowserProfile(current.browserProfile);
     if (renameFrom && renameFrom !== name && known.includes(renameFrom)) {
       // Peers that could message the old name keep that right under the new one.
@@ -925,7 +934,7 @@ export async function startServer(
           };
         }),
       ),
-      defaults: effectiveDefaults(),
+      defaults: shownDefaults(),
       presets: chatApi.presetViews(),
       agents: core.agents.names().filter((name) => name !== OVERSEER_NAME).length,
       allowedDirs: [...config.allowedDirs],
@@ -958,9 +967,11 @@ export async function startServer(
       toolKeys: {
         serper: Boolean(process.env.SERPER_API_KEY),
         brave: Boolean(process.env.BRAVE_API_KEY),
+        exa: Boolean(process.env.EXA_API_KEY),
         openweather: Boolean(process.env.OPENWEATHER_API_KEY),
         searchBackend: process.env.MIMI_SEARCH_BACKEND || 'auto',
       },
+      search: searchView(process.env.MIMI_SEARCH_BACKEND, (name) => process.env[name], appSettings.searchServices),
       timezone: config.timezone,
       sessionIdleMinutes: appSettings.session.idleMinutes ?? core.settings.session.idle_minutes,
       sessionMaxTokens: appSettings.session.maxTokens ?? core.settings.session.max_tokens,
@@ -1345,6 +1356,38 @@ export async function startServer(
     core.providers.remove(id);
     appSettings.removeProvider(id);
     core.registry.reset();
+  };
+
+  // ---------- web search services ----------
+
+  /** The service on the page as it would be stored: checked, with the key it would use. */
+  const searchDraft = (value: unknown, typed: unknown): OwnSearchService => {
+    const saved = appSettings.searchServices;
+    const def = cleanSearchService(value, saved.map((service) => service.def.id));
+    if (def.keyIn === 'none') return { def };
+    const before = saved.find((service) => service.def.id === def.id);
+    const key = String(typed ?? '').trim() || (before?.key && sameServer(before.def.url, def.url) ? before.key : '');
+    if (!key) throw new SearchError('key', before?.key ? 'The address is on another server now: type the key again.' : `${def.name} needs its key.`);
+    return { def, key };
+  };
+
+  /** One real search, as a reply for the page: never throws. */
+  const testSearch = async (service: string | OwnSearchService, query?: unknown, typedKeys?: unknown): Promise<Extract<ServerMessage, { type: 'search-service-tested' }>> => {
+    const id = typeof service === 'string' ? service : service.def.id;
+    const typed = (typedKeys && typeof typedKeys === 'object' ? typedKeys : {}) as Record<string, unknown>;
+    const words = String(query ?? '').trim().slice(0, 200) || SEARCH_TEST_QUERY;
+    try {
+      const answer = await searchWith(service, words, 3, {
+        key: (name) => (Object.hasOwn(typed, name) ? String(typed[name] ?? '').trim() : '') || process.env[name],
+        region: { country: 'th', language: 'th' },
+        fetchFn: fetch,
+        timeoutMs: SEARCH_TEST_TIMEOUT_MS,
+      });
+      if (answer.results.length === 0) return { type: 'search-service-tested', id, ok: false, reason: 'empty' };
+      return { type: 'search-service-tested', id, ok: true, results: answer.results.map(({ title, link, snippet }) => ({ title, link, snippet: snippet.slice(0, 200) })) };
+    } catch (error) {
+      return { type: 'search-service-tested', id, ok: false, reason: error instanceof SearchError ? error.reason : 'service', detail: (error as Error).message };
+    }
   };
 
   const saveSettings = (change: SettingsChange) => {
@@ -1844,7 +1887,7 @@ export async function startServer(
   const leftOver = turnQueue.recover();
   const queueMessage = (): ServerMessage => ({ type: 'queue', items: turnQueue.list().map(queuedView) });
   const announceQueue = () => broadcast(queueMessage());
-  /** One job takes the chat's oldest waiting message, whichever that is by the time it starts. */
+  /** One job takes the chat's next waiting message, whichever that is by the time it starts. */
   const drainChat = (chatId: number) =>
     queueTurn(
       chatId,
@@ -1911,6 +1954,13 @@ export async function startServer(
       const had = turnQueue.removeChat(chatId);
       activeByChat.get(chatId)?.controller.abort();
       if (had > 0) announceQueue();
+    },
+    // Only a turn that runs: a message still waiting is never dropped by the one that goes before it.
+    stopTurn: (chatId, clientId) => {
+      const active = activeByChat.get(chatId);
+      const running = active?.clientId === clientId || turnQueue.list(chatId).some((item) => item.status === 'running' && item.payload.clientId === clientId);
+      if (running) active?.controller.abort();
+      return running;
     },
     cancelTurn: (chatId, clientId) => {
       const active = activeByChat.get(chatId);
@@ -2367,6 +2417,34 @@ export async function startServer(
           },
           (error: Error) => reply({ type: 'error', message: error.message }),
         );
+        break;
+      case 'search-service-test': {
+        const saved = appSettings.searchServices.find((service) => service.def.id === message.id);
+        const service = message.service ? searchDraft(message.service, message.key) : (saved ?? String(message.id ?? ''));
+        void testSearch(service, message.query, message.keys).then(reply);
+        break;
+      }
+      case 'search-service-save': {
+        const service = searchDraft(message.service, message.key);
+        const store = () => {
+          appSettings.saveSearchService(service);
+          broadcast({ type: 'settings', settings: settingsView(), saved: true });
+        };
+        if (message.untested === true) {
+          store();
+          break;
+        }
+        void testSearch(service)
+          .then((tested) => {
+            if (tested.ok) store();
+            else reply({ type: 'error', message: tested.detail ?? 'The search service answered with no results.', requestType: message.type, reason: tested.reason ?? 'service' });
+          })
+          .catch((error: Error) => reply({ type: 'error', message: error.message, requestType: message.type }));
+        break;
+      }
+      case 'search-service-remove':
+        appSettings.removeSearchService(String(message.id), process.env);
+        broadcast({ type: 'settings', settings: settingsView(), saved: true });
         break;
       case 'provider-connect':
         connectProvider(message).then(
@@ -3272,7 +3350,7 @@ export async function startServer(
         break;
       case 'agent-save': {
         const save = () => {
-          const saved = saveAgentView(message.agent, message.renameFrom);
+          const saved = saveAgentView(message.agent, message.renameFrom, true);
           broadcast(agentsMessage(saved));
           broadcast({ type: 'settings', settings: settingsView() });
         };
@@ -3897,6 +3975,7 @@ export async function startServer(
           code: classified.code,
           ...(clientId ? { clientId } : {}),
           ...(typeof message.type === 'string' ? { requestType: message.type } : {}),
+          ...(error instanceof SearchError ? { reason: error.reason } : {}),
         });
       }
     });

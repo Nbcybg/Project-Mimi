@@ -27,6 +27,7 @@ import { classifyError, formatError, httpStatusOf } from '../errors.ts';
 import type { HookEngine } from '../hooks/hooks.ts';
 import type { ThreadRepo } from '../db/thread-repo.ts';
 import type { MemoryStore } from '../memory/store.ts';
+import type { SentPrompts } from '../chat/raw-context.ts';
 import type { TraceBudget } from '../mesh/budget.ts';
 import type { PermissionGate } from '../permissions/gate.ts';
 import {
@@ -43,6 +44,7 @@ import type { AcpToolCall } from '../providers/runtimes/acp-client.ts';
 import { adapterByProvider, isAcpRuntime } from '../providers/runtimes/adapters.ts';
 import type { RuntimeService } from '../providers/runtimes/service.ts';
 import type { ModelService } from '../providers/routing.ts';
+import { isCodeAgentName } from '../chat/code-session-agent.ts';
 import { createToolSearchTool, TOOL_ACTIVATE_MARK, type SearchableTool } from '../tools/tool-search.ts';
 import type { ToolExecutor } from '../tools/executor.ts';
 import type { ToolContext, ToolDefinition, ToolSource } from '../tools/registry.ts';
@@ -84,6 +86,8 @@ export interface MeshToolProvider {
 }
 
 export interface AgentLoopDeps {
+  /** Keeps what each model call was given, for the raw context page. */
+  sentPrompts?: SentPrompts;
   /** A message when today's spending limit is reached; model calls stop until tomorrow. */
   budgetCheck?: () => string | null;
   messages: MessagesRepo;
@@ -205,15 +209,22 @@ const offToolsNote = (off: string[]) =>
 
 /**
  * An agent without web tools must say so, not send the user to a PC agent (WP5 5a): searching and
- * reading the web runs on the server and never needs one.
+ * reading the web runs on the server and never needs one. `ask_web` counts as a web tool (its
+ * summary is filtered, so it can sit next to a shell); a coding session has no agent page to
+ * send the user to, so its note only says plainly that it cannot look things up live.
  */
-const webToolsNote = (hasWebTools: boolean) =>
-  hasWebTools
+const webToolsNote = (hasWebTools: boolean, hasAskWeb: boolean, isCode: boolean) =>
+  hasWebTools || hasAskWeb
     ? ''
-    : '## Web tools\n'
-      + 'web_search and web_fetch run on the server; they never need the PC agent. You have neither on your list: '
-      + 'when the user asks you to look something up or read a web page, say this agent has not had its web tools '
-      + 'enabled yet and the user can turn them on on your agent page. Never say a PC agent is needed just to search or read the web.';
+    : isCode
+      ? '## Web tools\n'
+        + 'web_search and web_fetch run on the server; they never need the PC agent. You have no web lookup tool in this coding session: '
+        + 'when the user asks you to look something up or read a web page, say plainly that this session cannot look it up live, '
+        + 'and do not present anything as checked against the current web. Never say a PC agent is needed just to search or read the web.'
+      : '## Web tools\n'
+        + 'web_search and web_fetch run on the server; they never need the PC agent. You have neither on your list: '
+        + 'when the user asks you to look something up or read a web page, say this agent has not had its web tools '
+        + 'enabled yet and the user can turn them on on your agent page. Never say a PC agent is needed just to search or read the web.';
 
 /** What a private agent is told, so it does not try what is off for it, or take an empty folder for "no such file". */
 const ownFolderNote = (settings: WorkspaceSettings, places: { own: string; shared: string }, off: string[], problems: string[]) =>
@@ -516,6 +527,9 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   const hasWebTools = declaredNames.some(
     (name) => (name === 'web_search' || name === 'web_fetch') && !turnedOff.includes(name) && deps.tools.get(name) !== undefined,
   );
+  const hasAskWeb = declaredNames.some(
+    (name) => name === 'ask_web' && !turnedOff.includes(name) && deps.tools.get(name) !== undefined,
+  );
   const loadSearchedTools = (output: string): void => {
     if (!lazy || !output.includes(TOOL_ACTIVATE_MARK)) return;
     const raw = output.slice(output.lastIndexOf(TOOL_ACTIVATE_MARK) + TOOL_ACTIVATE_MARK.length).trim();
@@ -668,7 +682,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   const system = buildSystem({
     agent,
     workingDir: agent.workingFolder ?? (places ? places.own : deps.workingDir ? deps.workingDir() : deps.allowedDirs[0]),
-    extras: [places ? ownFolderNote(settings, places, turnedOff, folders!.problems) : offToolsNote(turnedOff), webToolsNote(hasWebTools), deps.promptExtras?.(agent), input.instructions].filter(Boolean).join('\n\n'),
+    extras: [places ? ownFolderNote(settings, places, turnedOff, folders!.problems) : offToolsNote(turnedOff), webToolsNote(hasWebTools, hasAskWeb, isCodeAgentName(agent.name)), deps.promptExtras?.(agent), input.instructions].filter(Boolean).join('\n\n'),
     memorySnapshot: state.memorySnapshot,
     summaries: deps.threads.activeSummaries(thread),
     vars: deps.promptVars?.(agent),
@@ -730,6 +744,8 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
   let errorCode: string | undefined;
   /** Some models end a turn with no text at all (everything went into reasoning); they get one more go. */
   let nudged = false;
+  /** The rounds are used up: one last call without tools, so the turn ends with an answer and not in silence. */
+  let closing = false;
 
   yield { type: 'run-start', traceId, agent: agent.name, model: formatModelRef(activeRef), userMessageId };
   if (startSwitch) yield { type: 'model-switch', ...startSwitch };
@@ -759,6 +775,7 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         yield { type: 'model-switch', from: recovered.from, to: recovered.to, reason: recovered.reason, code: recovered.code };
       }
       const prompt = withCacheBreakpoints(activeInfo.npm, system, messages);
+      deps.sentPrompts?.keep(thread, { at: new Date().toISOString(), model: formatModelRef(activeRef), system, messages, tools });
       // A provider that accepts the request and then goes silent would hold the turn (and, in a
       // group, every agent queued behind it) until someone presses stop: cut the call instead.
       const roundAbort = new AbortController();
@@ -790,6 +807,8 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         messages: prompt.messages,
         // Rebuilt every round so tools loaded by tool_search are offered at once.
         tools: bridged ? undefined : toSdkTools(tools),
+        // The tools stay listed (the prompt cache and earlier calls need them); they are only not to be used.
+        ...(closing ? { toolChoice: 'none' as const } : {}),
         providerOptions,
         ...activeRef.params,
         abortSignal: roundAbort.signal,
@@ -995,6 +1014,10 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         break;
       }
       if (calls.length === 0) {
+        if (closing) {
+          reason = 'max_rounds';
+          break;
+        }
         if (parseSpeech(text).text.trim() || nudged || rounds >= agent.budgets.maxRounds) break;
         nudged = true;
         // Not stored: it only steers this run.
@@ -1005,6 +1028,11 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
       const results: ToolResult[] = [];
       for (const call of calls) {
         const rejection = rejected.get(call.id);
+        if (closing && rejection === undefined) {
+          // Asked for no more tools and called one all the same: answered, so the stored history stays valid, but not run.
+          results.push({ callId: call.id, name: call.name, ok: false, output: 'Not run: this turn has used all its steps.' });
+          continue;
+        }
         if (rejection === undefined) {
           const definition = tools.find((candidate) => candidate.name === call.name);
           const toolStartedAt = Date.now();
@@ -1063,8 +1091,17 @@ export async function* runAgent(deps: AgentLoopDeps, input: RunInput): AsyncGene
         break;
       }
       if (rounds >= agent.budgets.maxRounds) {
-        reason = 'max_rounds';
-        break;
+        if (closing || bridged || budget?.exhausted()) {
+          reason = 'max_rounds';
+          break;
+        }
+        closing = true;
+        // Not stored: it only steers this run.
+        messages.push({
+          role: 'user',
+          content:
+            '(You have used every step of this turn and cannot call tools any more. Answer the message above now, in its language, from what you found so far. Say plainly what is still missing or not done.)',
+        });
       }
     }
   } catch (caught) {

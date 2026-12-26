@@ -58,7 +58,7 @@ export function createSideTools(sessions: SideSessions, thread: string): ToolDef
       context.emit?.({ type: 'card', card });
       return [
         `Opened side session #${side.id} "${side.title}" under this session.`,
-        'Do not do that activity here in this main room. Invite the user to tap the card under your message to go into the side room' +
+        'Do not do that activity here in this main room. Invite the user to tap the card shown in this chat to go into the side room' +
           (stored ? '' : ' (the card is shown live but could not be kept under your message)') +
           ', and wait for them there.',
         'Say no more than that here: the room has its own context and cannot see this conversation.',

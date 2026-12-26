@@ -13,12 +13,15 @@ public static class ClientHello
     /// <summary>The API a core needs to see before it reads <c>caps</c> (realtime.md §9.1).</summary>
     public const int CapsApi = 3;
 
+    /// <summary>The core puts a <c>chat-send</c> marked <c>first</c> ahead of its queue and stops the turn named in <c>stops</c>.</summary>
+    public const string SendFirst = "send-first";
+
     /// <summary>
     /// What this app can take. Left out on purpose: <c>chat-subscribe</c> — the attention board and the
     /// tray need <c>chat-event</c>s (permission questions, answers) of chats that are not on screen —
     /// and <c>notify-only</c>, which is for a background service, not the app.
     /// </summary>
-    public static readonly IReadOnlyList<string> Caps = ["chat-delta", "welcome-lite", "upload-resume", "image-width", "thinking"];
+    public static readonly IReadOnlyList<string> Caps = ["chat-delta", "welcome-lite", "upload-resume", "image-width", "thinking", SendFirst];
 
     public static string Frame(string token, string appVersion)
     {

@@ -2,13 +2,16 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Mimi.Core;
 using Mimi.Core.ViewModels;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace Mimi.App.Controls;
 
 /// <summary>
-/// A tool row of a streaming answer: name, what it was given, ✓ / ✗, and — on a click — what it gave back.
-/// A to-do list or a failure starts open; the others start closed.
+/// A tool row of a streaming answer: name, what it was given, ✓ / ✗, and — on a click — its input and
+/// output, each as text or as a foldable JSON tree. A to-do list or a failure starts open; the others
+/// start closed. It opens as soon as there is an input, also while the tool still runs.
 /// </summary>
 public sealed class ToolRowView : ContentControl
 {
@@ -18,9 +21,7 @@ public sealed class ToolRowView : ContentControl
     /// <summary>Rows are built again on every word of an answer: what the person opened or closed is kept here.</summary>
     private static readonly HashSet<string> Flipped = [];
 
-    private const int Shown = 8000;
-
-    /// <summary>The next build is the one that opens the row: its output fades and slides in.</summary>
+    /// <summary>The next build is the one that opens the row: what it shows fades and slides in.</summary>
     private bool reveal;
 
     public ToolRowView()
@@ -47,6 +48,7 @@ public sealed class ToolRowView : ContentControl
         }
         var key = row.Id.Length > 0 ? row.Id : $"{row.Name} {row.Arg}";
         var open = (row.IsChecklist || row.Ok == false) != Flipped.Contains(key);
+        var canOpen = row.HasInput || row.Output.Length > 0;
 
         var title = new TextBlock { FontSize = 12, Foreground = Brush("MimiInk2Brush"), TextTrimming = TextTrimming.CharacterEllipsis };
         title.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = row.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
@@ -54,9 +56,10 @@ public sealed class ToolRowView : ContentControl
 
         var words = new StackPanel();
         words.Children.Add(title);
-        words.Children.Add(new TextBlock { Text = row.Arg, FontSize = 11, Foreground = Brush("MimiMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2, TextWrapping = TextWrapping.Wrap });
+        // A call with no arguments says nothing under its name (not a bare "{}").
+        if (row.Arg.Trim() is not ("" or "{}" or "[]")) words.Children.Add(new TextBlock { Text = row.Arg, FontSize = 11, Foreground = Brush("MimiMutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2, TextWrapping = TextWrapping.Wrap });
 
-        var chevron = new FontIcon { Glyph = open ? "\uE70E" : "\uE70D", FontSize = 11, Foreground = Brush("MimiMutedBrush"), Visibility = row.Output.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
+        var chevron = new FontIcon { Glyph = open ? "\uE70E" : "\uE70D", FontSize = 11, Foreground = Brush("MimiMutedBrush"), Visibility = canOpen ? Visibility.Visible : Visibility.Collapsed };
 
         var line = new Grid { ColumnSpacing = 6 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -80,6 +83,7 @@ public sealed class ToolRowView : ContentControl
         AutomationProperties.SetName(head, $"{row.Name} {row.Mark}");
         head.Click += (_, _) =>
         {
+            if (!canOpen) return;
             if (!Flipped.Remove(key)) Flipped.Add(key);
             reveal = !open;
             Build();
@@ -89,28 +93,67 @@ public sealed class ToolRowView : ContentControl
         body.Children.Add(head);
         var justOpened = reveal;
         reveal = false;
-        ScrollViewer? opened = null;
-        if (open && row.Output.Length > 0)
+        StackPanel? opened = null;
+        if (open && canOpen)
         {
-            var output = new ScrollViewer
-            {
-                MaxHeight = 220,
-                Padding = new Thickness(28, 0, 10, 8),
-                Content = new TextBlock
-                {
-                    Text = row.Output.Length > Shown ? row.Output[..Shown] + "…" : row.Output,
-                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                    FontSize = 12,
-                    Foreground = Brush("MimiInk2Brush"),
-                    TextWrapping = TextWrapping.Wrap,
-                    IsTextSelectionEnabled = true,
-                },
-            };
-            body.Children.Add(output);
-            if (justOpened) opened = output;
+            var parts = new StackPanel { Spacing = 8, Padding = new Thickness(28, 0, 10, 8) };
+            if (row.HasInput) parts.Children.Add(Part(Loc.T("chat.tool_input"), row.WholeInput, Loc.T("chat.copy_input")));
+            if (row.Output.Length > 0) parts.Children.Add(Part(Loc.T("chat.tool_output"), row.Output, Loc.T("chat.copy_output")));
+            else if (row.Running) parts.Children.Add(Part(Loc.T("chat.tool_output"), Loc.T("chat.tool_still_running"), null));
+            body.Children.Add(parts);
+            if (justOpened) opened = parts;
         }
         Content = new Border { Child = body, Background = Brush("MimiCodeBrush"), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 2, 0, 2) };
         // After the content is in place: the element has a visual only once it is part of this row.
         if (opened is not null) Motion.Reveal(opened);
+    }
+
+    /// <summary>One half of the opened row: its name, a Copy button, and the text (JSON drawn as a tree).</summary>
+    private static FrameworkElement Part(string name, string text, string? copyName)
+    {
+        var stack = new StackPanel { Spacing = 3 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        head.Children.Add(new TextBlock { Text = name, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("MimiMutedBrush"), VerticalAlignment = VerticalAlignment.Center });
+        if (copyName is not null)
+        {
+            var copy = new Button
+            {
+                Content = Loc.T("common.copy"),
+                FontSize = 11,
+                Padding = new Thickness(8, 1, 8, 2),
+                MinHeight = 0,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Foreground = Brush("MimiMutedBrush"),
+            };
+            AutomationProperties.SetName(copy, copyName);
+            copy.Click += (_, _) => Copy(text);
+            head.Children.Add(copy);
+        }
+        stack.Children.Add(head);
+        stack.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 220,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new JsonView { Text = text },
+        });
+        return stack;
+    }
+
+    /// <summary>The part's raw text goes to the clipboard, not what the tree shows.</summary>
+    private static void Copy(string text)
+    {
+        var package = new DataPackage();
+        package.SetText(text);
+        try
+        {
+            Clipboard.SetContent(package);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // another program holds the clipboard: say so instead of closing the app
+            App.Instance?.Toast(Loc.T("chat.could_not_copy"));
+        }
     }
 }

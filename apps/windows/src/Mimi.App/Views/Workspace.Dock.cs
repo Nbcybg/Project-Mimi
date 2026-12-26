@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using Mimi.App.Controls;
 using Mimi.App.Services;
 using Mimi.Core;
+using Mimi.Core.Chat;
 using Mimi.Core.Desktop;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
@@ -129,7 +130,7 @@ internal sealed partial class Workspace
         if (openFile is null || !File.Exists(openFile)) return;
         var picker = new FileSavePicker { SuggestedFileName = System.IO.Path.GetFileNameWithoutExtension(openFile) };
         var extension = System.IO.Path.GetExtension(openFile);
-        picker.FileTypeChoices.Add(extension.Length > 0 ? extension.TrimStart('.').ToUpperInvariant() : "File", [extension.Length > 0 ? extension : "."]);
+        picker.FileTypeChoices.Add(extension.Length > 0 ? extension.TrimStart('.').ToUpperInvariant() : Loc.T("common.file"), [extension.Length > 0 ? extension : "."]);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         var target = await picker.PickSaveFileAsync();
         if (target is not null) File.Copy(openFile, target.Path, overwrite: true);
@@ -145,12 +146,17 @@ internal sealed partial class Workspace
         var label = new TextBlock { Text = Loc.T("workspace.changes_source_git"), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush("Ink"), VerticalAlignment = VerticalAlignment.Center };
         var source = Picker(label, "WorkspaceChangesSource", Loc.T("workspace.changes_source_git"));
         var menu = new MenuFlyout { MenuFlyoutPresenterStyle = PopupStyle(typeof(MenuFlyoutPresenter)), Placement = FlyoutPlacementMode.Bottom };
-        var git = MenuEntry(Loc.T("workspace.changes_source_git"), "WorkspaceChangesSource-git", () => { }, "");
-        var turn = MenuEntry(Loc.T("workspace.changes_source_turn"), "WorkspaceChangesSource-turn", () => _ = NeedsSession(Loc.T("workspace.changes_source_turn")));
+        var git = MenuEntry(Loc.T("workspace.changes_source_git"), "WorkspaceChangesSource-git", () => ShowChangesOf(turn: false), "");
+        var turn = MenuEntry(Loc.T("workspace.changes_source_turn"), "WorkspaceChangesSource-turn", () =>
+        {
+            if (code?.Timeline is null) _ = NeedsSession(Loc.T("workspace.changes_source_turn"));
+            else ShowChangesOf(turn: true);
+        });
         turn.Icon = new FontIcon { Glyph = "" };
         menu.Items.Add(git);
         menu.Items.Add(turn);
         source.Flyout = menu;
+        changesSource = label;
         changesAdded.Foreground = Theme.Brush("Ok");
         changesRemoved.Foreground = Theme.Brush("Bad");
         var sums = Ui.Row(8, changesAdded, changesRemoved);
@@ -164,6 +170,49 @@ internal sealed partial class Workspace
         return grid;
     }
 
+    /// <summary>The Changes tab lists what the open session's latest turn wrote, instead of git.</summary>
+    private bool changesOfTurn;
+    private TextBlock? changesSource;
+
+    private void ShowChangesOf(bool turn)
+    {
+        changesOfTurn = turn;
+        if (changesSource is not null) changesSource.Text = Loc.T(turn ? "workspace.changes_source_turn" : "workspace.changes_source_git");
+        _ = RefreshChanges();
+    }
+
+    private void FillTurnChanges()
+    {
+        changesList.Children.Clear();
+        changedFiles.Clear();
+        diffText.Visibility = Visibility.Collapsed;
+        var files = TurnChanges.Of(code?.Timeline?.Lines() ?? []);
+        var added = files.Sum(file => file.Added);
+        var removed = files.Sum(file => file.Removed);
+        changesAdded.Text = added > 0 ? $"+{added}" : "";
+        changesRemoved.Text = removed > 0 ? $"-{removed}" : "";
+        changesStatus.Text = files.Count == 0 ? Loc.T("workspace.changes_turn_empty") : Loc.T("turns.changed_files", ("n", files.Count));
+        foreach (var file in files)
+        {
+            var name = new TextBlock { Text = file.Path, FontSize = 13, Foreground = Theme.Brush("Ink"), TextTrimming = TextTrimming.CharacterEllipsis };
+            var line = new Grid { Padding = new Thickness(10, 4, 12, 4), ColumnSpacing = 8, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var counts = CountsView(new FileCounts(file.Added, file.Removed));
+            Grid.SetColumn(counts, 1);
+            line.Children.Add(name);
+            line.Children.Add(counts);
+            AutomationProperties.SetAutomationId(line, $"WorkspaceTurnChanged-{file.Path}");
+            AutomationProperties.SetName(line, file.Path);
+            line.Tapped += (_, _) =>
+            {
+                diffText.Text = file.Text;
+                diffText.Visibility = Visibility.Visible;
+            };
+            changesList.Children.Add(line);
+        }
+    }
+
     private void FillChangedFiles()
     {
         changesList.Children.Clear();
@@ -173,6 +222,7 @@ internal sealed partial class Workspace
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var icon = new FontIcon { Glyph = row.File is null ? "" : "", FontSize = 12, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center };
             var name = new TextBlock { Text = row.Name, FontSize = 13, Foreground = Theme.Brush(row.File is null ? "Muted" : "Ink"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(name, 1);
@@ -181,8 +231,14 @@ internal sealed partial class Workspace
             if (row.File is { } file)
             {
                 var state = new TextBlock { Text = file.State, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = StateBrush(file.State), VerticalAlignment = VerticalAlignment.Center };
-                Grid.SetColumn(state, 2);
+                Grid.SetColumn(state, 3);
                 line.Children.Add(state);
+                if (fileCounts.TryGetValue(file.Path, out var counted))
+                {
+                    var counts = CountsView(counted);
+                    Grid.SetColumn(counts, 2);
+                    line.Children.Add(counts);
+                }
                 AutomationProperties.SetAutomationId(line, $"WorkspaceChanged-{file.Path}");
                 AutomationProperties.SetName(line, $"{file.State} {file.Path}");
                 line.Tapped += (_, _) => ShowFileDiff(file);
@@ -191,19 +247,48 @@ internal sealed partial class Workspace
         }
     }
 
-    /// <summary>The diff of one changed file (a file git does not track yet shows its first lines instead).</summary>
-    private void ShowFileDiff(ChangedFile file)
+    private Dictionary<string, FileCounts> fileCounts = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Fills the per-file numbers of the git list and returns their sum. New files are not in git's diff, so their lines are counted here.</summary>
+    private (int Added, int Removed) CountFiles(string numstatZ)
     {
+        fileCounts = new(GitChanges.PerFile(numstatZ), StringComparer.OrdinalIgnoreCase);
+        foreach (var file in changedFiles.Where(file => file.State == "U" && !fileCounts.ContainsKey(file.Path)))
+        {
+            if (GitChanges.NewFile(System.IO.Path.Combine(root, file.Path)) is { } counted) fileCounts[file.Path] = counted;
+        }
+        return (fileCounts.Values.Sum(counts => counts.Added ?? 0), fileCounts.Values.Sum(counts => counts.Removed ?? 0));
+    }
+
+    /// <summary>"+3 -1" as git counts, or the word for a binary file.</summary>
+    private static StackPanel CountsView(FileCounts counts)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        if (counts.Added is null) panel.Children.Add(new TextBlock { Text = Loc.T("turns.binary"), FontSize = 12, Foreground = Theme.Brush("Muted") });
+        else
+        {
+            panel.Children.Add(new TextBlock { Text = $"+{counts.Added}", FontSize = 12, Foreground = StateBrush("A") });
+            panel.Children.Add(new TextBlock { Text = $"-{counts.Removed}", FontSize = 12, Foreground = StateBrush("D") });
+        }
+        return panel;
+    }
+
+    /// <summary>The diff of one changed file (a file git does not track yet shows its first lines instead).</summary>
+    private async void ShowFileDiff(ChangedFile file)
+    {
+        var folder = root;
         try
         {
             var text = file.State == "U"
                 ? string.Join("\n", File.ReadLines(System.IO.Path.Combine(root, file.Path)).Take(200))
-                : GitOutput("diff", "HEAD", "--", file.Path);
+                : (await Git("diff", "HEAD", "--", file.Path)).Output;
+            if (folder != root) return;
             diffText.Text = text.Length > 30000 ? text[..30000] + "\n…" : text.TrimEnd();
             diffText.Visibility = Visibility.Visible;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error)
         {
+            // Nobody waits for this method: an error that got out would end the app.
             changesStatus.Text = error.Message;
         }
     }

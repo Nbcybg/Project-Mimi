@@ -37,7 +37,7 @@ function fakeFetch(routes: Record<string, Route>) {
 const byName = (tools: ToolDefinition<any>[]) =>
   Object.fromEntries(tools.map((tool) => [tool.name, tool])) as Record<string, ToolDefinition<any>>;
 
-test('web tools: search, places and weather, each behind its own key', async () => {
+test('web tools: search and weather, each behind its own key', async () => {
   const keys: Record<string, string> = { SERPER_API_KEY: 'serper-key' };
   const web = fakeFetch({
     'serper.dev/search': {
@@ -47,9 +47,6 @@ test('web tools: search, places and weather, each behind its own key', async () 
         { title: 'อัตราแลกเปลี่ยนวันนี้', link: 'https://example.com/fx', snippet: 'ดอลลาร์อยู่ที่ 35 บาท', date: '13 ต.ค.' },
         { title: 'ข่าวค่าเงิน', link: 'https://example.com/news', snippet: 'บาทแข็งค่า' },
       ],
-    },
-    'serper.dev/maps': {
-      places: [{ title: 'ร้านกาแฟ A', address: 'ซอยอารีย์ 1', rating: 4.6, ratingCount: 120, latitude: 13.78, longitude: 100.54 }],
     },
     'data/2.5/weather': { name: 'Bangkok', sys: { country: 'TH' }, main: { temp: 31.4, feels_like: 36, humidity: 70 }, weather: [{ description: 'ฝนฟ้าคะนอง' }], wind: { speed: 2.1 } },
     'data/2.5/forecast': {
@@ -66,8 +63,6 @@ test('web tools: search, places and weather, each behind its own key', async () 
   assert.equal(web.calls[0]!.headers.get('x-api-key'), 'serper-key');
   assert.deepEqual(JSON.parse(web.calls[0]!.body!), { q: 'ค่าเงินบาทวันนี้', gl: 'th', hl: 'th', num: 5 });
 
-  const places = await tools.map_search!.execute({ query: 'ร้านกาแฟ อารีย์', max_results: 3 }, context);
-  assert.equal(places, '1. ร้านกาแฟ A · 4.6★ (120)\n   ซอยอารีย์ 1\n   https://www.google.com/maps?q=13.78,100.54');
 
   // Each service has its own key; a missing one says where to put it.
   await assert.rejects(tools.weather!.execute({ city: 'Bangkok' }, context), /Weather is not set up: add the OpenWeatherMap API key/);
@@ -80,21 +75,18 @@ test('web tools: search, places and weather, each behind its own key', async () 
   assert.match(web.calls.at(-1)!.url, /forecast\?q=Bangkok&units=metric&lang=th&appid=owm-key&cnt=8$/);
   assert.equal((await tools.weather!.execute({ city: 'Bangkok', days: 0 }, context)).split('\n').length, 1);
 
-  // Without a Serper key, search falls back to DuckDuckGo and places to OpenStreetMap.
-  const seen: string[] = [];
+  // Without a Serper key, search falls back to DuckDuckGo.
   const keyless = byName(
     createWebTools({
       key: () => undefined,
       fetchFn: (async (url: string) => {
-        seen.push(String(url));
         if (String(url).includes('duckduckgo')) {
           return new Response(
             '<div class="result results_links results_links_deep web-result "><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fcurry&amp;rut=x">แกง<b>อินเดีย</b> &amp; โรตี</a>' +
               '<a class="result__snippet" href="x">เมนู &quot;ยอดฮิต&quot;</a></div>',
           );
         }
-        const thai = String(url).includes(encodeURIComponent('ร้านอาหาร'));
-        return Response.json(thai ? [] : [{ name: 'ร้าน A', type: 'restaurant', lat: '13.8', lon: '100.57', display_name: 'ร้าน A, ลาดพร้าว', extratags: { cuisine: 'thai' } }]);
+        return new Response('not found', { status: 404 });
       }) as typeof fetch,
     }),
   );
@@ -103,12 +95,8 @@ test('web tools: search, places and weather, each behind its own key', async () 
     await keyless.web_search!.execute({ query: 'อาหารอินเดีย' }, context),
     '1. แกงอินเดีย & โรตี\n   https://example.com/curry\n   เมนู "ยอดฮิต"\n' +
       '(DuckDuckGo fallback, no key needed — it can be blocked or change without notice. ' +
-      'Add a Serper or Brave API key under "Tool keys" in the app settings for steadier results.)',
+      'Set up a search service on Hub → Search services ("บริการค้นเว็บ") for steadier results.)',
   );
-  const nearby = await keyless.map_search!.execute({ query: 'ร้านอาหาร แถวลาดพร้าว' }, context);
-  assert.match(nearby, /^1\. ร้าน A · restaurant · cuisine: thai\n {3}ร้าน A, ลาดพร้าว\n {3}https:\/\/www\.google\.com\/maps\?q=13\.8,100\.57/);
-  assert.match(seen.at(-1)!, /q=restaurant%20%E0%B8%A5/, 'Thai place words are retried in English');
-
   // What the web says is untrusted: it may not sit next to a shell in one agent.
   for (const tool of Object.values(tools)) assert.deepEqual([tool.risk, tool.untrustedInput], ['read', true], tool.name);
 });

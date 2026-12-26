@@ -8,15 +8,17 @@ public static class ServerAddress
     public static bool IsLocal(Uri url) => LocalHosts.Contains(url.Host) || url.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Only an origin; https, except a server on this computer. A bare host gets https://.
+    /// Only an origin; https, except a server on this computer. A bare host gets https:// (this computer: http://).
     /// Throws <see cref="FormatException"/> with a message for the person.
     /// </summary>
     public static string Normalize(string raw)
     {
         var text = (raw ?? "").Trim();
         if (text.Length == 0) throw new FormatException(Loc.T("connect.enter_the_server_address_e_g"));
-        if (!text.Contains("://", StringComparison.Ordinal)) text = "https://" + text;
+        var bare = !text.Contains("://", StringComparison.Ordinal);
+        if (bare) text = "https://" + text;
         if (!Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Host.Length == 0) throw new FormatException(Loc.T("connect.invalid_address_enter_it_like_https"));
+        if (bare && IsLocal(url)) url = new Uri("http" + url.AbsoluteUri[5..]);
         if (url.Scheme != Uri.UriSchemeHttps && !(url.Scheme == Uri.UriSchemeHttp && IsLocal(url)))
         {
             throw new FormatException(Loc.T("connect.must_be_https_http_works_only"));

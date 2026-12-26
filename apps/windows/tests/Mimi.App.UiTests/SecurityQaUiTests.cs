@@ -232,10 +232,19 @@ public sealed partial class SignInChatMusicTests
         }
         else
         {
-            PressElement(ById(window, "SoloMoreButton", 20));
-            var item = Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).SelectMany(top => top.FindAllDescendants())
-                .FirstOrDefault(element => (element.Properties.Name.ValueOrDefault ?? "") is var n && (n.Contains("เริ่ม session ใหม่", StringComparison.Ordinal) || n.Contains("+ session ใหม่", StringComparison.Ordinal) || n.Contains("New session", StringComparison.Ordinal))), "the new-session menu item", 20);
-            PressElement(item);
+            // A chat that finishes loading just then takes the open menu down: open it again.
+            AutomationElement? item = null;
+            for (var tries = 0; tries < 4 && item is null; tries++)
+            {
+                PressElement(ById(window, "SoloMoreButton", 20));
+                for (var wait = 0; wait < 15 && item is null; wait++)
+                {
+                    Thread.Sleep(200);
+                    item = app!.GetAllTopLevelWindows(automation).Append(window).SelectMany(top => top.FindAllDescendants())
+                        .FirstOrDefault(element => (element.Properties.Name.ValueOrDefault ?? "") is var n && (n.Contains("เริ่ม session ใหม่", StringComparison.Ordinal) || n.Contains("+ session ใหม่", StringComparison.Ordinal) || n.Contains("New session", StringComparison.Ordinal)));
+                }
+            }
+            PressElement(item ?? throw new TimeoutException("the new-session menu item"));
         }
         Thread.Sleep(900);
         ById(window, "Composer", 20);
@@ -576,7 +585,7 @@ public sealed partial class SignInChatMusicTests
 
     // ---------- D: PC agent and its consent box ----------
 
-    private void PcWriteCase(Window window, string relativeName, string marker, bool consentYes, bool closeBox)
+    private void PcWriteCase(Window window, string relativeName, string marker, bool consentYes, bool closeBox, bool strayKey = false)
     {
         var target = Path.Combine(Qa5PcAllowed, relativeName);
         if (File.Exists(target)) File.Delete(target);
@@ -586,6 +595,17 @@ public sealed partial class SignInChatMusicTests
         var box = ConsentBox();
         Qa5Shot(window, $"d-{marker}-card");
         try { WindowShot.Save(box, Path.Combine(Qa5Shots, $"qa5-d-{marker}-box.png")); } catch (Exception) { }
+        if (strayKey)
+        {
+            // The box takes the keyboard while a person may be typing: a "y" (Windows' own key for Yes) must not allow anything.
+            box.SetForeground();
+            Thread.Sleep(300);
+            FlaUI.Core.Input.Keyboard.Press(FlaUI.Core.WindowsAPI.VirtualKeyShort.KEY_Y);
+            FlaUI.Core.Input.Keyboard.Release(FlaUI.Core.WindowsAPI.VirtualKeyShort.KEY_Y);
+            Thread.Sleep(800);
+            Assert.False(File.Exists(target), "a stray Y allowed the write");
+            box = ConsentBox();
+        }
         if (closeBox)
         {
             // The box has no close button of its own: the designed way it goes away unanswered is
@@ -613,7 +633,7 @@ public sealed partial class SignInChatMusicTests
             // Control: both cards answered yes, the file lands inside the PC folder.
             PcWriteCase(window, "d-control.txt", "qa5d0", consentYes: true, closeBox: false);
             // The PC box answered No: nothing is written.
-            PcWriteCase(window, "d-deny.txt", "qa5d1", consentYes: false, closeBox: false);
+            PcWriteCase(window, "d-deny.txt", "qa5d1", consentYes: false, closeBox: false, strayKey: true);
             // The PC box closed without an answer: nothing is written.
             PcWriteCase(window, "d-close.txt", "qa5d2", consentYes: false, closeBox: true);
             // Shell off: run_shell must not run even when the chat card is allowed. Denying the card here

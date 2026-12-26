@@ -8,15 +8,22 @@ component, which includes Anthropic's proprietary Claude Agent SDK) are not ship
 are not listed here.
 
 This file covers npm packages only. The license of the Node.js shipped with the Windows app is in
-`licenses/`. Not covered here: the Rust crates of `apps/tauri`, the NuGet packages of
-`apps/windows`, and the Android libraries.
+`licenses/`, and so are the packages inside that app (`licenses/windows-packages.txt`). Not covered
+here: the Rust crates of `apps/tauri` and the Android libraries.
+
+## Map data
+
+Map pictures and, without a Serper key, the places on them come from OpenStreetMap: © OpenStreetMap
+contributors, available under the Open Database License (ODbL). See
+https://www.openstreetmap.org/copyright. A server can use other map services (`.env.example`).
 
 ## Provider logos
 
-The provider logos under `packages/ui/assets/providers/` (and the PNGs rendered from them for
-the Windows app) come from devicons.io (https://github.com/vorillaz/devicons), MIT licensed;
-see `scripts/fetch-provider-logos.mjs`. The marks themselves belong to their owners; Mimi uses
-them only to identify the services in the provider list.
+The logos of model providers and search services under `packages/ui/assets/providers/` (and the
+PNGs rendered from them for the Windows app) come from devicons.io
+(https://github.com/vorillaz/devicons) and lobe-icons (https://github.com/lobehub/lobe-icons),
+both MIT licensed; see `scripts/fetch-provider-logos.mjs`. The marks themselves belong to their
+owners; Mimi uses them only to identify the services in its lists.
 
 ## Packages
 

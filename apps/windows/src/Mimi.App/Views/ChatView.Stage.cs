@@ -46,6 +46,7 @@ public sealed partial class ChatView
         stage = data;
         stageView = new StageView(owner.Images, () => owner.Session.Api, cache);
         StageHost.Children.Add(stageView);
+        stageView.Changed += PaintChatBrushes;
         // The web's .solo .stage .fade: a gradient over the lower 62% of the stage, so the chat
         // does not fight the character's face — transparent at its top, 60% of the stage colour at the bottom.
         stageFade = new Border
@@ -393,6 +394,10 @@ public sealed partial class ChatView
         Set("MimiChatUserInkBrush", solo ? "SoloUserInk" : "Ink");
         Set("MimiChatTimeBrush", solo ? "SoloTime" : "Faint");
         Set("MimiChatUserTimeBrush", solo ? "SoloUserTime" : "Faint");
+        if (Application.Current.Resources["MimiChatMetaBrush"] is SolidColorBrush meta)
+        {
+            meta.Color = solo && stageView is { HasSomething: true } ? Theme.ColorOf("Glass") : Microsoft.UI.Colors.Transparent;
+        }
     }
 
     private static void Set(string key, string color)
@@ -490,11 +495,11 @@ public sealed partial class ChatView
         {
             // The panel fits the window: two tiles of 140px plus their spacing never overflow the frame.
             var panel = new StackPanel { Spacing = 14, Width = 346, Padding = new Thickness(0, 0, 16, 0) };
-            panel.Children.Add(Ui.Seg<string>([("status", Loc.T("chat.status_and_context")), ("look", Loc.T("chat.look")), ("tools", Loc.T("tools.tab")), ("info", Loc.T("chat.info_settings"))], tab, next =>
+            panel.Children.Add(Ui.Seg<string>([("status", Loc.T("chat.rail_status")), ("look", Loc.T("chat.look")), ("tools", Loc.T("tools.tab")), ("info", Loc.T("chat.rail_info"))], tab, next =>
             {
                 tab = next;
                 Paint();
-            }, "rail"));
+            }, "rail", tipFor: SectionTitle));
             ViewModel.WantsContextDetail = false;
             if (tab == "status") StatusAndContext(panel, Paint, StatusPanel);
             else if (tab == "look") LookPanel(panel, Paint, lookTab, next => { lookTab = next; Paint(); });

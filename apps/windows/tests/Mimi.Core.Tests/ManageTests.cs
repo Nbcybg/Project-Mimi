@@ -118,7 +118,7 @@ public class ManageTests
              "timezone":"Asia/Bangkok","sessionIdleMinutes":180,"sessionMaxTokens":0,"allowedDirs":["C:\\work"],"projectRoots":[],
              "storage":{"media":{"usedBytes":1048576,"quotaBytes":524288000,"files":1},"userMedia":{"usedBytes":0,"quotaBytes":0},"chat":{"usedBytes":0,"quotaBytes":0,"messages":0},"retentionDays":7},
              "spentTodayUsd":0.5,"preferences":{"dailyBudgetUsd":2},"permissionAgentGrants":{"*":["run_shell"],"mimi":["write_file"]},
-             "toolKeys":{"serper":true,"brave":true,"openweather":false,"searchBackend":"brave"},"tunnel":{"state":"off"}}}
+             "toolKeys":{"serper":true,"brave":true,"exa":false,"openweather":false,"searchBackend":"brave"},"tunnel":{"state":"off"}}}
             """);
         Assert.Equal("fast", Catalog.Presets.Items(reply).Single().S("name"));
         Assert.Equal("OpenAI", Catalog.Providers.Title(Catalog.Providers.Items(reply).Single()));
@@ -132,12 +132,8 @@ public class ManageTests
         Assert.Equal(2, grants.Count);
         Assert.Equal("""{"type":"permission-revoke","tool":"run_shell"}""", Catalog.Grants.Delete!(grants[0]));
         Assert.Equal("""{"type":"permission-revoke","tool":"write_file","agent":"mimi"}""", Catalog.Grants.Delete!(grants[1]));
-        Assert.Equal("Serper ✓ · Brave ✓ · OpenWeather —", Catalog.ToolKeys.Subtitle!(Catalog.ToolKeys.Items(reply).Single()));
-        // The Tool keys form saves the Brave key and the backend choice as settings keys.
-        var toolKeySave = Parse(Catalog.ToolKeys.Save!(J.O(("SERPER_API_KEY", "-"), ("BRAVE_API_KEY", "brave-key"), ("searchBackend", "brave")), "keys"));
-        Assert.Equal("", toolKeySave.GetProperty("keys").GetProperty("SERPER_API_KEY").GetString());
-        Assert.Equal("brave-key", toolKeySave.GetProperty("keys").GetProperty("BRAVE_API_KEY").GetString());
-        Assert.Equal("brave", toolKeySave.GetProperty("keys").GetProperty("MIMI_SEARCH_BACKEND").GetString());
+        Assert.Equal("OpenWeather —", Catalog.ToolKeys.Subtitle!(Catalog.ToolKeys.Items(reply).Single()));
+        Assert.Equal("""{"type":"settings-save","keys":{"OPENWEATHER_API_KEY":""}}""", Catalog.ToolKeys.Save!(J.O(("OPENWEATHER_API_KEY", "-")), "keys"));
         Assert.Equal("""{"type":"preferences-save","preferences":{"dailyBudgetUsd":3}}""", Catalog.Preferences.Save!(J.O(("dailyBudgetUsd", 3)), "preferences"));
     }
 

@@ -77,6 +77,9 @@ export const ProviderDefSchema = z.object({
 });
 export type ProviderDef = z.infer<typeof ProviderDefSchema>;
 
+/** The main model of an install that has not chosen one. It cannot be called, and no screen may show it as a choice. */
+export const PLACEHOLDER_MODEL = 'example/example';
+
 export const SettingsSchema = z.strictObject({
   $schema: z.string().optional(),
   /**
@@ -84,7 +87,7 @@ export const SettingsSchema = z.strictObject({
    * (`mimi.example.json`, which names no provider, model or price) and choose in the
    * setup wizard; the placeholder below is replaced by that choice and cannot be called.
    */
-  model: modelRefString.default('example/example'),
+  model: modelRefString.default(PLACEHOLDER_MODEL),
   /** Cheap model for summaries and the memory writer; falls back to `model`. */
   small_model: modelRefString.optional(),
   /** Model used to describe images when the chat model cannot see them. */

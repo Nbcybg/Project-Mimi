@@ -33,7 +33,7 @@ internal sealed partial class Workspace
         planFolderButton = Ui.Button(Loc.T("workspace.plan_folder"), OpenPlanFolder, "ghost", "WorkspacePlanFolder", Loc.T("workspace.plan_folder_tip"));
         planDeleteButton = Ui.Button(Loc.T("common.delete"), () => _ = DeletePlan(), "ghost", "WorkspacePlanDelete");
         var actions = Ui.Row(4, approveButton, planFolderButton, planDeleteButton);
-        var scroll = new ScrollViewer { Content = planBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var scroll = new ScrollViewer { Content = planBody, FontFamily = ReadingFont, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Grid.SetRow(scroll, 1);
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -134,6 +134,7 @@ internal sealed partial class Workspace
         PaintTasks();
         PaintUsage();
         PaintUsagePane();
+        if (changesOfTurn) FillTurnChanges();
     }
 
     private void PaintPlan()
@@ -192,15 +193,12 @@ internal sealed partial class Workspace
         return block;
     }
 
-    /// <summary>A reply or a plan as the blocks of its Markdown, one under the other.</summary>
-    private static FrameworkElement MarkdownView(string markdown, double size)
-    {
-        var stack = new StackPanel { Spacing = 6 };
-        foreach (var block in MarkdownBlocks.Parse(markdown)) stack.Children.Add(PlanBlock(block, size));
-        return stack;
-    }
+    /// <summary>The font and size of text that is read, not pressed: Thai with loops (App.xaml, MimiReadingFont).</summary>
+    private static FontFamily ReadingFont => (FontFamily)Application.Current.Resources["MimiReadingFont"];
 
-    private static FrameworkElement PlanBlock(MarkdownBlock block, double size = 13)
+    private const double ReadingSize = 15;
+
+    private static FrameworkElement PlanBlock(MarkdownBlock block, double size = 14)
     {
         switch (block)
         {

@@ -27,10 +27,13 @@ internal sealed partial class Workspace
         var button = Picker(Ui.Row(5, new FontIcon { Glyph = "\uEA86", FontSize = 14, Foreground = Theme.Brush("Muted") }, extensionsCount), "WorkspaceExtensions", Loc.T("workspace.ext_tip"), chevron: false);
         var menu = new MenuFlyout { MenuFlyoutPresenterStyle = PopupStyle(typeof(MenuFlyoutPresenter)), Placement = FlyoutPlacementMode.Top };
         var open = false;
-        // The lists are read when the menu opens, and asked again then; answers that come while it is open fill it again.
+        var shown = "";
+        // The lists are read when the menu opens, and asked again then; answers that come while it is open fill it again,
+        // but only when they say something new: filling closes the submenu under the pointer and loses the click.
         menu.Opening += (_, _) =>
         {
             open = true;
+            shown = ExtensionLists();
             FillExtensions(menu);
             lookups?.Refresh();
         };
@@ -39,7 +42,10 @@ internal sealed partial class Workspace
         {
             void Changed() => DispatcherQueue.TryEnqueue(() =>
             {
-                if (open) FillExtensions(menu);
+                var now = ExtensionLists();
+                if (!open || now == shown) return;
+                shown = now;
+                FillExtensions(menu);
             });
             lookups.Changed += Changed;
             Closed += (_, _) => lookups.Changed -= Changed;
@@ -49,6 +55,10 @@ internal sealed partial class Workspace
         if (lookups is not null) lookups.Changed += () => DispatcherQueue.TryEnqueue(PaintExtensionsCount);
         return button;
     }
+
+    /// <summary>What the core's two lists say now, to tell an answer with news from one without.</summary>
+    private string ExtensionLists() =>
+        string.Join('\n', (lookups?.Items("skills") ?? []).Concat(lookups?.Items("mcp") ?? []).Select(item => item.GetRawText()));
 
     private readonly TextBlock extensionsCount = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
 

@@ -16,6 +16,8 @@ public static class ProviderLogos
         "groq", "huggingface", "mistral", "ollama-cloud", "openrouter", "vultr", "venice", "vercel",
         "opencode", "togetherai", "github-copilot", "chatgpt", "claude-agent", "opencode-go",
         "ollama", "lmstudio", "vllm", "google-ultra",
+        // Search services.
+        "brave", "duckduckgo", "bing", "exa", "tavily", "searchapi",
     ];
 
     private static readonly Dictionary<string, string> Aliases = new()

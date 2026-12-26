@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createWebTools, pageText, WEB_CACHE_TTL_MS, type SearchBackend } from '../tools/web-tools.ts';
+import { createWebTools, pageText, WEB_CACHE_TTL_MS } from '../tools/web-tools.ts';
 
 const fetchFn = (async (url: URL | Request) => {
   const target = String(url);
@@ -17,6 +17,36 @@ const fetchFn = (async (url: URL | Request) => {
       status: 200,
       headers: { 'content-type': 'text/html; charset=utf-8' },
     });
+  }
+  if (target.includes('/product-meta')) {
+    return new Response(
+      '<html><head><meta property="og:title" content="Widget Pro">' +
+        '<meta content="499" property="product:price:amount"><meta name="product:price:currency" content="THB">' +
+        '<meta property="og:image" content="https://example.com/widget.jpg"></head>' +
+        '<body><h1>Widget Pro</h1><p>A very fine widget for sale.</p></body></html>',
+      { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+    );
+  }
+  if (target.includes('/product-jsonld')) {
+    return new Response(
+      '<html><head><script type="application/ld+json">' +
+        JSON.stringify({
+          '@context': 'https://schema.org',
+          '@type': 'Product',
+          name: 'Gadget',
+          image: 'https://example.com/gadget.jpg',
+          offers: { '@type': 'Offer', price: 1290, priceCurrency: 'THB', availability: 'https://schema.org/InStock' },
+        }) +
+        '</script></head><body><h1>Gadget</h1><p>Shiny gadget in stock.</p></body></html>',
+      { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+    );
+  }
+  if (target.includes('/article')) {
+    return new Response(
+      '<html><head><script type="application/ld+json">{broken json</script></head>' +
+        '<body><h1>News</h1><p>Nothing for sale here.</p></body></html>',
+      { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+    );
   }
   if (target.includes('/api.json')) return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } });
   if (target.includes('/gone')) return new Response('nope', { status: 404, headers: { 'content-type': 'text/plain' } });
@@ -48,6 +78,20 @@ test('web_fetch: a page becomes its text — scripts, styles and comments gone, 
   assert.doesNotMatch(text, /alert|evil|note|\.x\{\}/);
 });
 
+test('web_fetch: product meta tags become one declared line at the top of the page text', async () => {
+  const text = await fetchTool.execute({ url: 'https://example.com/product-meta' }, { traceId: 't', thread: 'th', agent: 'mimi', allowedDirs: [] });
+  assert.equal(text.split('\n')[0], 'Product data declared by the page: Widget Pro; price 499 THB; https://example.com/widget.jpg');
+  assert.match(text, /A very fine widget for sale/);
+});
+
+test('web_fetch: a JSON-LD Product offer becomes the declared line (broken JSON-LD declares nothing)', async () => {
+  const text = await fetchTool.execute({ url: 'https://example.com/product-jsonld' }, { traceId: 't', thread: 'th', agent: 'mimi', allowedDirs: [] });
+  assert.equal(text.split('\n')[0], 'Product data declared by the page: Gadget; price 1290 THB; InStock; https://example.com/gadget.jpg');
+  const article = await fetchTool.execute({ url: 'https://example.com/article' }, { traceId: 't', thread: 'th', agent: 'mimi', allowedDirs: [] });
+  assert.doesNotMatch(article, /Product data declared/);
+  assert.match(article, /Nothing for sale here/);
+});
+
 test('web_fetch: JSON passes through, errors and binaries say what to use instead', async () => {
   assert.equal(await fetchTool.execute({ url: 'https://example.com/api.json' }, { traceId: 't', thread: 'th', agent: 'mimi', allowedDirs: [] }), '{"ok":true}');
   await assert.rejects(fetchTool.execute({ url: 'https://example.com/gone' }, { traceId: 't', thread: 'th', agent: 'mimi', allowedDirs: [] }), /HTTP 404/);
@@ -70,35 +114,48 @@ test('web_fetch: with no PC agent the errors never point at the browser tools (W
   await assert.rejects(fetchTool.execute({ url: 'https://example.com/empty' }, context), /use the browser tools to see it rendered/);
 });
 
-// ---------- WP5 5b: search backends (Serper → Brave → DuckDuckGo) and the short caches ----------
+// ---------- WP5 5b: search backends (Serper → Brave → Exa → DuckDuckGo) and the short caches ----------
 
 const CTX = { traceId: 't', thread: 'th', agent: 'mimi', allowedDirs: [] };
-type BackendMood = 'ok' | 'fail-http' | 'throw' | 'captcha' | 'empty';
+type BackendMood = 'ok' | 'fail-http' | 'throw' | 'captcha' | 'empty' | 'rate-limit' | 'no-credits';
+
+const DEFAULT_EXA_RESULTS = [
+  { title: 'Exa result', url: 'https://example.com/exa', publishedDate: '2026-01-01T00:00:00.000Z', highlights: ['The widget costs 499 THB\nat Example Shop.', 'In stock.'] },
+  { title: 'Second exa', url: 'https://example.com/exa2', publishedDate: null, highlights: [] },
+];
 
 function searchHarness(options: {
   keys?: Record<string, string>;
-  moods?: Partial<Record<'serper' | 'brave' | 'duckduckgo', BackendMood>>;
-  searchBackend?: SearchBackend;
+  moods?: Partial<Record<'serper' | 'brave' | 'exa' | 'duckduckgo', BackendMood>>;
+  searchBackend?: string;
   now?: () => number;
+  exaResults?: Array<{ title: string; url: string; publishedDate?: string | null; highlights?: string[] }>;
 }) {
-  const calls: Array<{ backend: string; url: string; headers: Headers }> = [];
+  const calls: Array<{ backend: string; url: string; headers: Headers; method: string; body: string }> = [];
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String((input as { url?: unknown } | undefined)?.url ?? input);
     const backend = url.includes('serper.dev')
       ? 'serper'
       : url.includes('api.search.brave.com')
         ? 'brave'
-        : url.includes('duckduckgo')
-          ? 'duckduckgo'
-          : 'other';
-    calls.push({ backend, url, headers: new Headers(init?.headers) });
-    const mood = options.moods?.[backend as 'serper' | 'brave' | 'duckduckgo'] ?? 'ok';
+        : url.includes('exa.ai')
+          ? 'exa'
+          : url.includes('duckduckgo')
+            ? 'duckduckgo'
+            : 'other';
+    calls.push({ backend, url, headers: new Headers(init?.headers), method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? init.body : '' });
+    const mood = options.moods?.[backend as 'serper' | 'brave' | 'exa' | 'duckduckgo'] ?? 'ok';
     if (mood === 'throw') {
       const error = new Error('timed out');
       error.name = 'TimeoutError';
       throw error;
     }
     if (mood === 'fail-http') return new Response('bad key', { status: backend === 'brave' ? 422 : 401 });
+    if (backend === 'exa') {
+      if (mood === 'rate-limit') return new Response('rate limited', { status: 429 });
+      if (mood === 'no-credits') return Response.json({ error: 'out of credits' }, { status: 402 });
+      return Response.json({ results: options.exaResults ?? DEFAULT_EXA_RESULTS });
+    }
     if (backend === 'serper') {
       return Response.json({ organic: [{ title: 'Serper result', link: 'https://example.com/serper', snippet: 'from serper' }] });
     }
@@ -131,12 +188,13 @@ function searchHarness(options: {
 }
 
 const BOTH_KEYS = { SERPER_API_KEY: 'serper-key', BRAVE_API_KEY: 'brave-key' };
+const ALL_KEYS = { ...BOTH_KEYS, EXA_API_KEY: 'exa-key' };
 
 test('web_search backends: auto uses Serper first when its key is set, and Brave is not called', async () => {
   const harness = searchHarness({ keys: BOTH_KEYS });
   const out = await harness.webSearch.execute({ query: 'ข่าววันนี้' }, CTX);
   assert.match(out, /1\. Serper result\n {3}https:\/\/example\.com\/serper\n {3}from serper/);
-  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('duckduckgo')], [1, 0, 0]);
+  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('exa'), harness.count('duckduckgo')], [1, 0, 0, 0]);
   assert.equal(harness.calls[0]!.headers.get('x-api-key'), 'serper-key');
 });
 
@@ -144,7 +202,7 @@ test('web_search backends: auto with only a Brave key uses Brave (documented req
   const harness = searchHarness({ keys: { BRAVE_API_KEY: 'brave-key' } });
   const out = await harness.webSearch.execute({ query: 'ข่าววันนี้', max_results: 3 }, CTX);
   assert.match(out, /1\. Brave result\n {3}https:\/\/example\.com\/brave\n {3}from brave/);
-  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('duckduckgo')], [0, 1, 0]);
+  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('exa'), harness.count('duckduckgo')], [0, 1, 0, 0]);
   const call = harness.calls.find((entry) => entry.backend === 'brave')!;
   assert.equal(call.headers.get('x-subscription-token'), 'brave-key');
   assert.equal(call.headers.get('accept'), 'application/json');
@@ -159,12 +217,12 @@ test('web_search backends: auto with only a Brave key uses Brave (documented req
 test('web_search backends: an explicit backend is tried first even when the other key exists', async () => {
   const brave = searchHarness({ keys: BOTH_KEYS, searchBackend: 'brave' });
   assert.match(await brave.webSearch.execute({ query: 'q' }, CTX), /Brave result/);
-  assert.deepEqual([brave.count('serper'), brave.count('brave'), brave.count('duckduckgo')], [0, 1, 0]);
+  assert.deepEqual([brave.count('serper'), brave.count('brave'), brave.count('exa'), brave.count('duckduckgo')], [0, 1, 0, 0]);
 
   // The same choice arriving through the MIMI_SEARCH_BACKEND app setting.
   const serper = searchHarness({ keys: { ...BOTH_KEYS, MIMI_SEARCH_BACKEND: 'serper' } });
   assert.match(await serper.webSearch.execute({ query: 'q' }, CTX), /Serper result/);
-  assert.deepEqual([serper.count('serper'), serper.count('brave'), serper.count('duckduckgo')], [1, 0, 0]);
+  assert.deepEqual([serper.count('serper'), serper.count('brave'), serper.count('exa'), serper.count('duckduckgo')], [1, 0, 0, 0]);
 
   // An unknown setting value reads as auto (keyed backends in order).
   const bogus = searchHarness({ keys: { ...BOTH_KEYS, MIMI_SEARCH_BACKEND: 'bogus' } });
@@ -176,20 +234,20 @@ test('web_search backends: a rejected Serper key falls through to Brave without 
   const harness = searchHarness({ keys: BOTH_KEYS, moods: { serper: 'fail-http' } });
   const out = await harness.webSearch.execute({ query: 'q' }, CTX);
   assert.match(out, /Brave result/);
-  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('duckduckgo')], [1, 1, 0]);
+  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('exa'), harness.count('duckduckgo')], [1, 1, 0, 0]);
 });
 
-test('web_search backends: timeout then HTTP failure falls through to DuckDuckGo, with the key note', async () => {
-  const harness = searchHarness({ keys: BOTH_KEYS, moods: { serper: 'throw', brave: 'fail-http' } });
+test('web_search backends: timeout then HTTP failures fall through to DuckDuckGo, with the key note', async () => {
+  const harness = searchHarness({ keys: ALL_KEYS, moods: { serper: 'throw', brave: 'fail-http', exa: 'throw' } });
   const out = await harness.webSearch.execute({ query: 'q' }, CTX);
   assert.match(out, /1\. DDG result/);
-  assert.match(out, /Add a Serper or Brave API key under "Tool keys" in the app settings for steadier results/);
-  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('duckduckgo')], [1, 1, 1]);
+  assert.match(out, /Set up a search service on Hub → Search services .* for steadier results/);
+  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('exa'), harness.count('duckduckgo')], [1, 1, 1, 1]);
 
-  // No keys at all: DuckDuckGo straight away (and the same note).
+  // No keys at all: only DuckDuckGo is asked, nothing goes to Exa.
   const keyless = searchHarness({});
   assert.match(await keyless.webSearch.execute({ query: 'q' }, CTX), /DDG result/);
-  assert.deepEqual([keyless.count('serper'), keyless.count('brave'), keyless.count('duckduckgo')], [0, 0, 1]);
+  assert.deepEqual([keyless.count('serper'), keyless.count('brave'), keyless.count('exa'), keyless.count('duckduckgo')], [0, 0, 0, 1]);
 });
 
 test('web_search backends: explicit DuckDuckGo uses no keyed backend and carries no fallback note', async () => {
@@ -197,26 +255,71 @@ test('web_search backends: explicit DuckDuckGo uses no keyed backend and carries
   const out = await harness.webSearch.execute({ query: 'q' }, CTX);
   assert.match(out, /DDG result/);
   assert.doesNotMatch(out, /DuckDuckGo fallback/);
-  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('duckduckgo')], [0, 0, 1]);
+  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('exa'), harness.count('duckduckgo')], [0, 0, 0, 1]);
 });
 
 test('web_search backends: every backend failing throws an error naming the keys to add', async () => {
-  const harness = searchHarness({ keys: BOTH_KEYS, moods: { serper: 'throw', brave: 'throw', duckduckgo: 'fail-http' } });
+  const harness = searchHarness({ keys: ALL_KEYS, moods: { serper: 'throw', brave: 'throw', exa: 'rate-limit', duckduckgo: 'fail-http' } });
   await assert.rejects(
     harness.webSearch.execute({ query: 'q' }, CTX),
-    /Serper:.*Brave:.*DuckDuckGo:.*add a Serper \(SERPER_API_KEY\) or Brave \(BRAVE_API_KEY\) API key under "Tool keys"/s,
+    /serper: .*brave: .*exa: Exa error 429.*duckduckgo: .*Hub → Search services/s,
   );
-  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('duckduckgo')], [1, 1, 1]);
+  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('exa'), harness.count('duckduckgo')], [1, 1, 1, 1]);
 });
 
 test('web_search backends: a DuckDuckGo robot check is an error that says so, never "No results"', async () => {
   const blocked = searchHarness({ moods: { duckduckgo: 'captcha' } });
-  await assert.rejects(blocked.webSearch.execute({ query: 'q' }, CTX), /blocked.*robot check.*Serper \(SERPER_API_KEY\)/s);
+  await assert.rejects(blocked.webSearch.execute({ query: 'q' }, CTX), /blocked.*robot check.*Hub → Search services/s);
   // A search that really found nothing still says so, and a blocked one is not cached.
   const empty = searchHarness({ moods: { duckduckgo: 'empty' } });
   assert.match(await empty.webSearch.execute({ query: 'q' }, CTX), /^No results\./);
   await assert.rejects(blocked.webSearch.execute({ query: 'q' }, CTX), /robot check/);
   assert.equal(blocked.count('duckduckgo'), 2);
+});
+
+test('web_search backends: Exa is used only with the person\'s own key, over its search API', async () => {
+  const harness = searchHarness({ keys: { EXA_API_KEY: 'exa-key' } });
+  const out = await harness.webSearch.execute({ query: 'widget price', max_results: 2 }, CTX);
+  assert.match(out, /1\. Exa result \(2026-01-01\)\n {3}https:\/\/example\.com\/exa\n {3}The widget costs 499 THB at Example Shop\. … In stock\./);
+  assert.match(out, /2\. Second exa\n {3}https:\/\/example\.com\/exa2/);
+  assert.deepEqual([harness.count('serper'), harness.count('brave'), harness.count('exa'), harness.count('duckduckgo')], [0, 0, 1, 0]);
+  const call = harness.calls.find((entry) => entry.backend === 'exa')!;
+  assert.equal(call.url, 'https://api.exa.ai/search');
+  assert.equal(call.method, 'POST');
+  assert.equal(call.headers.get('x-api-key'), 'exa-key');
+  assert.deepEqual(JSON.parse(call.body), { query: 'widget price', numResults: 2, userLocation: 'TH', contents: { highlights: { maxCharacters: 900 } } });
+});
+
+test('web_search backends: Exa comes after the other keyed backends, or first when chosen', async () => {
+  const auto = searchHarness({ keys: ALL_KEYS, moods: { serper: 'fail-http', brave: 'fail-http' } });
+  assert.match(await auto.webSearch.execute({ query: 'q' }, CTX), /Exa result/);
+  assert.deepEqual([auto.count('serper'), auto.count('brave'), auto.count('exa'), auto.count('duckduckgo')], [1, 1, 1, 0]);
+  const chosen = searchHarness({ keys: ALL_KEYS, searchBackend: 'exa' });
+  assert.match(await chosen.webSearch.execute({ query: 'q' }, CTX), /Exa result/);
+  assert.deepEqual([chosen.count('serper'), chosen.count('brave'), chosen.count('exa'), chosen.count('duckduckgo')], [0, 0, 1, 0]);
+});
+
+test('web_search backends: Exa chosen without a key is skipped, never called', async () => {
+  const harness = searchHarness({ searchBackend: 'exa' });
+  assert.match(await harness.webSearch.execute({ query: 'q' }, CTX), /DDG result/);
+  assert.deepEqual([harness.count('exa'), harness.count('duckduckgo')], [0, 1]);
+});
+
+test('web_search backends: Exa limits and errors fall through to DuckDuckGo instead of failing', async () => {
+  for (const mood of ['rate-limit', 'no-credits', 'fail-http', 'throw'] as const) {
+    const harness = searchHarness({ keys: { EXA_API_KEY: 'exa-key' }, moods: { exa: mood } });
+    assert.match(await harness.webSearch.execute({ query: 'q' }, CTX), /DDG result/, mood);
+    assert.deepEqual([harness.count('exa'), harness.count('duckduckgo')], [1, 1], mood);
+  }
+});
+
+test('web_search backends: Exa highlights are kept up to 900 characters per result', async () => {
+  const harness = searchHarness({
+    keys: { EXA_API_KEY: 'exa-key' },
+    exaResults: [{ title: 'Long', url: 'https://example.com/long', highlights: ['a'.repeat(950) + 'PRICE_TAIL_SHOULD_BE_CUT'] }],
+  });
+  const out = await harness.webSearch.execute({ query: 'q' }, CTX);
+  assert.equal(out.split('\n').find((line) => line.includes('aaa'))!.trim().length, 900);
 });
 
 test('web_search cache: a repeated query hits the cache (no second HTTP call) until the TTL passes', async () => {

@@ -17,4 +17,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Mimi.Core.Tests\SqliteFixture.cs" Link="SqliteFixture.cs" />
+  </ItemGroup>
 </Project>

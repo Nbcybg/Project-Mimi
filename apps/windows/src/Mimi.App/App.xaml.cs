@@ -91,6 +91,7 @@ public sealed partial class App : Application
     /// <summary>This computer's WNS channel as the signed-in server knows it.</summary>
     private string? pushChannel;
     private PcAgentHost pc = null!;
+    private TurnUndoClient turnUndo = null!;
     private static readonly TextKey ConsentTitle = Loc.Key("app.mimi_asks_permission_on_this_computer");
     private ConsentQueue consents = null!;
     private ConnectViewModel connect = null!;
@@ -124,7 +125,10 @@ public sealed partial class App : Application
     private bool signingOut;
     private bool quitting;
     private bool updating;
-    private bool notificationsSynced;
+    /// <summary>A catch-up fetch is running (a socket reconnect and a push may ask at the same time).</summary>
+    private bool notificationsSyncing;
+    /// <summary>The first catch-up after sign-in only remembers where things stand; it shows nothing.</summary>
+    private bool notificationsBaselined;
 
     internal AppConfig Config { get; private set; } = null!;
     /// <summary>The window, for the file pickers of the pages.</summary>
@@ -233,6 +237,8 @@ public sealed partial class App : Application
         push.Received += payload => ui.Post(() => _ = NotificationsFromPush());
         push.Start();
         pc = new PcAgentHost(PcLaunch);
+        turnUndo = new TurnUndoClient(pc.TurnSend);
+        pc.TurnReplied += turnUndo.Received;
         pc.StatusChanged += _ => ui.Post(RefreshTray);
         consents = new ConsentQueue(AskConsent, () => Win32.DismissAsk(Loc.T(ConsentTitle)), (id, said) => pc.Answer(id, said));
         pc.Consent += request => ui.Post(() => consents.Add(request));
@@ -511,11 +517,21 @@ public sealed partial class App : Application
         return item;
     }
 
-    private static void PutOnClipboard(string text)
+    /// <summary>False (and a short notice) when another program holds the clipboard.</summary>
+    internal static bool PutOnClipboard(string text)
     {
         var package = new DataPackage();
         package.SetText(text);
-        Clipboard.SetContent(package);
+        try
+        {
+            Clipboard.SetContent(package);
+            return true;
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            Instance?.Toast(Loc.T("chat.could_not_copy"));
+            return false;
+        }
     }
 
     // ---------- signing in and out ----------
@@ -576,7 +592,7 @@ public sealed partial class App : Application
     private void Begin(SavedSession session, bool gateway)
     {
         current = session;
-        notificationsSynced = false;
+        notificationsBaselined = false;
         Session.Begin(session.Server, session.Token, session.Username, gateway, coreApi: 0);
         ShowChats();
         StartPcAgent();
@@ -701,16 +717,16 @@ public sealed partial class App : Application
     {
         switch (frame)
         {
-            case ServerFrame.Notification note when note.Kind != "info":
+            case ServerFrame.Notification note:
                 if (note.Id is { } id && id > Config.LastNotificationId)
                 {
                     Config.LastNotificationId = id;
                     SaveConfig(later: true);
                 }
                 // Not for the chat the person is looking at.
-                if (!(windowActive && window.CurrentPage == Page.Chat && chat.ChatId == note.ChatId)) toasts.Show(note.Title, MessageFormat.Preview(note.Body, 300), note.ChatId);
+                if (NotificationRules.ShouldToast(note.Kind, note.ChatId, OpenChatId, windowActive)) toasts.Show(note.Title, MessageFormat.Preview(note.Body, 300), note.ChatId);
                 break;
-            case ServerFrame.Error error when error.ChatId is { } chatId && !(windowActive && window.CurrentPage == Page.Chat && chat.ChatId == chatId):
+            case ServerFrame.Error error when error.ChatId is { } chatId && !NotificationRules.SeenOnScreen(chatId, OpenChatId, windowActive):
                 // A turn that failed in a chat that is not on screen still has to be heard,
                 // with the code that says why (the open chat shows it in the log instead).
                 toasts.Show(Loc.T("app.failed", ("code", error.Code ?? "E-INTERNAL")), MessageFormat.Preview(error.Message, 300), chatId);
@@ -761,29 +777,36 @@ public sealed partial class App : Application
     {
         if (current is null || Session.Socket.IsOnline) return;
         Session.Socket.Wake();
-        notificationsSynced = false;
         await CatchUpNotifications();
     }
 
-    /// <summary>What came while the socket was gone; the very first time only remembers where things stand.</summary>
+    /// <summary>
+    /// What came while the socket was gone; the very first time (nothing was ever fetched) only remembers
+    /// where things stand. Runs again after every reconnect, so a notification that came while the socket
+    /// was down is not lost.
+    /// </summary>
     private async Task CatchUpNotifications()
     {
-        if (notificationsSynced) return;
-        notificationsSynced = true;
+        if (notificationsSyncing) return;
+        notificationsSyncing = true;
         try
         {
-            var first = Config.LastNotificationId == 0;
+            var first = Config.LastNotificationId == 0 && !notificationsBaselined;
             var items = await Session.Api.NotificationsAfter(Config.LastNotificationId);
             foreach (var item in items)
             {
-                if (!first && !item.Read && item.Kind != "info") toasts.Show(item.Title, MessageFormat.Preview(item.Body, 300), item.ChatId);
+                if (!first && NotificationRules.ShouldToast(item.Kind, item.ChatId, OpenChatId, windowActive, item.Read)) toasts.Show(item.Title, MessageFormat.Preview(item.Body, 300), item.ChatId);
             }
             if (items.Count > 0) Config.LastNotificationId = Math.Max(Config.LastNotificationId, items.Max(item => item.Id));
             SaveConfig(later: true);
+            notificationsBaselined = true;
         }
         catch (Exception error) when (error is MimiHttpException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
-            notificationsSynced = false;
+        }
+        finally
+        {
+            notificationsSyncing = false;
         }
     }
 
@@ -960,11 +983,19 @@ public sealed partial class App : Application
         }
     }
 
+    /// <summary>True (and a notice that says so) when nobody is signed in: a button that needs a server never just does nothing.</summary>
+    private bool NeedsSignIn()
+    {
+        if (current is not null) return false;
+        toasts.Show(Loc.T("app.not_signed_in"), Loc.T("app.sign_in_first_to_use_this"), null);
+        return true;
+    }
+
     internal void ShowSetup() => ShowSetupAt(0, null);
 
     private void ShowSetupAt(int step, string? job)
     {
-        if (current is null || HoldForUnsaved(() => ShowSetupAt(step, job))) return;
+        if (NeedsSignIn() || HoldForUnsaved(() => ShowSetupAt(step, job))) return;
         if (window.CurrentPage == Page.Chat) chat.Close();
         window.Show(Page.Setup);
         setup.Open(step, job);
@@ -1104,7 +1135,7 @@ public sealed partial class App : Application
                 {
                     ShowSettings();
                     window.Activate();
-                });
+                }, turnUndo);
             workspace.Closed += (_, _) => workspace = null;
         }
         workspace.Activate();
@@ -1115,6 +1146,13 @@ public sealed partial class App : Application
     {
         ShowWorkspace();
         workspace?.OpenCode(id);
+    }
+
+    /// <summary>Opens the Workspace with words from a chat waiting in its message box (not sent).</summary>
+    internal void StartInWorkspace(string words)
+    {
+        ShowWorkspace();
+        workspace?.StartFromChat(words);
     }
 
     /// <summary>
@@ -1193,6 +1231,9 @@ public sealed partial class App : Application
 
     internal void OpenChat(long chatId) => OpenChat(chatId, null, null);
 
+    /// <summary>A short note in the corner (for a control that has no status line of its own).</summary>
+    internal void Toast(string title) => toasts.Show(title, "", null);
+
     /// <summary>Opens a chat with text ready to send. What the person had already typed there stays.</summary>
     internal void OpenChatWithDraft(long chatId, string text)
     {
@@ -1233,7 +1274,7 @@ public sealed partial class App : Application
     {
         if (current is null || !managed.TryGetValue(page, out var view))
         {
-            if (current is null) toasts.Show(Loc.T("app.not_signed_in"), Loc.T("app.sign_in_first_to_use_this"), null);
+            NeedsSignIn();
             return;
         }
         if (HoldForUnsaved(() => ShowManage(page))) return;
@@ -1246,7 +1287,7 @@ public sealed partial class App : Application
     /// <summary>Opens (or starts) the chat with the AI Overseer, once it has a model.</summary>
     internal async Task ChatWithOverseer()
     {
-        if (current is null) return;
+        if (NeedsSignIn()) return;
         try
         {
             var answer = await Session.Ask(ClientFrames.Simple("overseer-get"), "overseer", "overseer-get");
@@ -1282,7 +1323,7 @@ public sealed partial class App : Application
     /// <summary>The Hub at one of its tabs (models, skills, nodes, triggers, accounts…).</summary>
     internal void ShowHub(string tab)
     {
-        if (HoldForUnsaved(() => ShowHub(tab))) return;
+        if (NeedsSignIn() || HoldForUnsaved(() => ShowHub(tab))) return;
         ShowManage(Page.Hub);
         managed[Page.Hub].SelectKey(tab);
     }
@@ -1569,7 +1610,8 @@ public sealed partial class App : Application
             Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>().ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value, StringComparer.OrdinalIgnoreCase),
             File.Exists(gecko) ? gecko : null,
             AgentBrowser.Engine(Environment.GetEnvironmentVariable("MIMI_BROWSER_ENGINE"), File.Exists(gecko), Environment.GetEnvironmentVariable, File.Exists),
-            Path.Combine(folders.Root, "pc-allowed.json"));
+            Path.Combine(folders.Root, "pc-allowed.json"),
+            Path.Combine(folders.Root, "undo"));
         return new PcAgentHost.Launch(node, entry, current.Token, env);
     }
 

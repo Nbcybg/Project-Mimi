@@ -128,32 +128,6 @@ public sealed class ElectronParityTests
     }
 
     [Fact]
-    public void The_workspace_browser_pane_opens_a_real_firefox_window_and_only_firefox()
-    {
-        var env = new Dictionary<string, string?> { ["ProgramFiles(x86)"] = @"C:\PF86", ["ProgramFiles"] = @"C:\PF", ["LOCALAPPDATA"] = @"C:\Users\x\AppData\Local" };
-        string? Env(string name) => env.GetValueOrDefault(name);
-        // Firefox is looked for where Mozilla installs it (Program Files, then x86, then per-user).
-        var firefox = Path.Combine(@"C:\PF", "Mozilla Firefox", "firefox.exe");
-        Assert.Equal(firefox, HumanBrowser.Find("firefox", Env, file => file == firefox));
-        Assert.Null(HumanBrowser.Find("firefox", Env, _ => false));
-        // No other engine has an executable: the pane no longer offers WebView2, Edge or Chrome.
-        Assert.Null(HumanBrowser.Find("webview2", Env, _ => true));
-        Assert.Null(HumanBrowser.Find("edge", Env, _ => true));
-        env["MIMI_BROWSER_PATH"] = @"D:\custom.exe";
-        Assert.Equal(@"D:\custom.exe", HumanBrowser.Find("firefox", Env, _ => true));
-        Assert.Null(HumanBrowser.Find("chrome", Env, _ => true));
-
-        // The first start has a profile of its own and -no-remote; a later address goes to the open window as a new tab.
-        Assert.Equal(["-profile", @"C:\prof", "-no-remote", "https://mimi.app"], HumanBrowser.Arguments(@"C:\prof", "https://mimi.app", running: false));
-        Assert.Equal(["-profile", @"C:\prof", "-new-tab", "https://mimi.app"], HumanBrowser.Arguments(@"C:\prof", "https://mimi.app", running: true));
-
-        // Only Firefox loads from config.
-        Assert.True(HumanBrowser.Known("firefox"));
-        Assert.False(HumanBrowser.Known("edge"));
-        Assert.False(HumanBrowser.Known("netscape"));
-    }
-
-    [Fact]
     public async Task Push_info_says_whether_windows_push_works_and_an_old_server_has_none()
     {
         var reply = "";

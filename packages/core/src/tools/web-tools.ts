@@ -5,20 +5,22 @@ import { providerOptionsFor } from '../providers/registry.ts';
 import type { ModelSelection, ModelService } from '../providers/routing.ts';
 import type { UsageLogger } from '../usage/logger.ts';
 import { safeFetch } from '../workflows/net-guard.ts';
+import { PUBLIC_AGENT } from '../version.ts';
+import { firstService, htmlText, type OwnSearchService, searchOrder, searchText, searchWith } from './search-services.ts';
 import { defineTool, type ToolContext, type ToolDefinition } from './registry.ts';
 
-/** Which backend `web_search` tries first. `auto` = the keyed backends in order, then DuckDuckGo. */
-export type SearchBackend = 'auto' | 'serper' | 'brave' | 'duckduckgo';
+export { parseDuckDuckGo } from './search-services.ts';
+
+/** Where a person sets the search services up, in the words the apps use. */
+export const SEARCH_PAGE = 'Hub → Search services ("บริการค้นเว็บ")';
 
 export interface WebToolOptions {
   /** Looks up an API key by environment variable name, at call time. */
   key: (name: string) => string | undefined;
-  /**
-   * The configured `search_backend` (WP5 5b): a value, or a function read on every call.
-   * Left out, the `MIMI_SEARCH_BACKEND` setting is read through `key` (an app setting in
-   * production, where keys live in the environment); unset or unknown means `auto`.
-   */
-  searchBackend?: SearchBackend | (() => SearchBackend | string | undefined);
+  /** Id of the service `web_search` tries first (or a function read on every call); unset or unknown means `auto`. */
+  searchBackend?: string | (() => string | undefined);
+  /** The search services the user added, with their keys; read on every call. */
+  searchServices?: () => OwnSearchService[];
   /** Clock for the short result/page caches; tests advance it. */
   now?: () => number;
   /** Country and language sent to the search provider. */
@@ -36,6 +38,8 @@ export interface WebToolOptions {
    * as the `web` capability). Without it, `web_fetch` with a question returns the raw markdown.
    */
   webModel?: WebModelDeps;
+  /** How long the web model may take over one page, all its parts together (DIGEST_TIMEOUT_MS). */
+  digestTimeoutMs?: number;
 }
 
 /** What the page digest needs: the model service, a usage log, and the budget gates. */
@@ -53,29 +57,6 @@ export interface WebModelDeps {
   chargeTrace?: (traceId: string, tokens: number) => void;
 }
 
-interface SerperSearch {
-  answerBox?: { title?: string; answer?: string; snippet?: string };
-  knowledgeGraph?: { title?: string; type?: string; description?: string };
-  organic?: Array<{ title?: string; link?: string; snippet?: string; date?: string }>;
-}
-/** Brave Web Search: `web.results[]` (docs checked 2026-12-12, see HANDOFF round 37). */
-interface BraveSearch {
-  web?: {
-    results?: Array<{ title?: string; url?: string; description?: string; age?: string; page_age?: string }>;
-  };
-}
-interface SerperMaps {
-  places?: Array<{
-    title?: string;
-    address?: string;
-    rating?: number;
-    ratingCount?: number;
-    category?: string;
-    phoneNumber?: string;
-    latitude?: number;
-    longitude?: number;
-  }>;
-}
 interface SerperVideos {
   videos?: Array<{
     title?: string;
@@ -97,72 +78,14 @@ interface WeatherPoint {
   pop?: number;
 }
 
-const KEYLESS_AGENT = 'Mimi/0.4 (personal assistant; https://github.com/Nbcybg/Project-Mimi)';
+const KEYLESS_AGENT = PUBLIC_AGENT;
 
 /** Search results and fetched pages are kept briefly in memory (WP5 5b): an agent that
  *  repeats a query or re-reads a page should not pay (in quota or seconds) twice. */
 export const WEB_CACHE_TTL_MS = 10 * 60 * 1000;
 const WEB_CACHE_MAX_ENTRIES = 100;
-/** One backend gets this long before the next one in the chain is tried. */
-const SEARCH_TIMEOUT_MS = 15_000;
-const SEARCH_BACKEND_VALUES: readonly string[] = ['auto', 'serper', 'brave', 'duckduckgo'];
-const BACKEND_LABEL: Record<'serper' | 'brave' | 'duckduckgo', string> = {
-  serper: 'Serper',
-  brave: 'Brave',
-  duckduckgo: 'DuckDuckGo',
-};
-/** Country codes the Brave Web Search API accepts for `country` (its API reference, checked
- *  2026-12-12). Thailand is not among them, so a Thai region sends `search_lang` only. */
-const BRAVE_COUNTRIES = new Set([
-  'AR', 'AU', 'AT', 'BE', 'BR', 'CA', 'CL', 'DK', 'FI', 'FR', 'DE', 'GR', 'HK', 'IN', 'ID', 'IT', 'JP', 'KR',
-  'MY', 'MX', 'NL', 'NZ', 'NO', 'CN', 'PL', 'PT', 'PH', 'RU', 'SA', 'ZA', 'ES', 'SE', 'CH', 'TW', 'TR', 'GB', 'US',
-]);
-
-/** Text of an HTML fragment: tags dropped, the common entities decoded, spaces folded. */
-function htmlText(fragment: string): string {
-  return fragment
-    .replace(/<[^>]+>/g, '')
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;|&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/** Results of DuckDuckGo's HTML page (no key needed): title, real link, snippet. */
-export function parseDuckDuckGo(html: string): Array<{ title: string; link: string; snippet: string }> {
-  const results: Array<{ title: string; link: string; snippet: string }> = [];
-  const blocks = html.split(/<div class="result results_links/).slice(1);
-  for (const block of blocks) {
-    const anchor = /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
-    if (!anchor) continue;
-    let link = anchor[1]!.replace(/&amp;/g, '&');
-    const target = /[?&]uddg=([^&]+)/.exec(link);
-    if (target) link = decodeURIComponent(target[1]!);
-    else if (link.startsWith('//')) link = `https:${link}`;
-    if (/duckduckgo\.com\/y\.js/.test(link)) continue; // ads
-    const snippet = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/.exec(block);
-    results.push({ title: htmlText(anchor[2]!), link, snippet: snippet ? htmlText(snippet[1]!) : '' });
-  }
-  return results;
-}
-
-/** Thai place words OpenStreetMap's search understands better in English. */
-const PLACE_WORDS: Array<[RegExp, string]> = [
-  [/ร้านอาหาร|ที่กิน|ร้านข้าว/g, 'restaurant'],
-  [/ร้านกาแฟ|คาเฟ่/g, 'cafe'],
-  [/โรงพยาบาล/g, 'hospital'],
-  [/ร้านขายยา/g, 'pharmacy'],
-  [/ปั๊มน้ำมัน/g, 'fuel'],
-  [/โรงแรม/g, 'hotel'],
-  [/ธนาคาร/g, 'bank'],
-  [/ห้าง|ห้างสรรพสินค้า/g, 'mall'],
-  [/แถว|ใกล้|ย่าน/g, ' '],
-];
-
+/** A web model slower than this is not waited for: the raw page answers instead. */
+const DIGEST_TIMEOUT_MS = 40_000;
 function weatherLine(point: WeatherPoint): string {
   const parts = [
     `${Math.round(point.main?.temp ?? NaN)}°C`,
@@ -212,6 +135,112 @@ function decodeEntities(text: string): string {
     }
     return NAMED_ENTITIES[entity] ?? whole;
   });
+}
+
+/** A field of the product line: one line of text, capped so a page cannot flood the result with it. */
+const fieldText = (value: unknown, maxChars: number): string =>
+  typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\s+/g, ' ').trim().slice(0, maxChars) : '';
+
+/** The first usable picture a JSON-LD `image` value names, whether it is a string, a list or an object with a `url`. */
+function ldImageUrl(image: unknown): string {
+  if (Array.isArray(image)) {
+    for (const entry of image) {
+      const url = ldImageUrl(entry);
+      if (url) return url;
+    }
+    return '';
+  }
+  if (typeof image === 'string') return image.trim();
+  if (image && typeof image === 'object') return ldImageUrl((image as { url?: unknown }).url);
+  return '';
+}
+
+/** The first JSON-LD `Product` in a parsed value (`@graph` included); anything else is not a product page. */
+function ldProduct(node: unknown, depth: number): Record<string, unknown> | undefined {
+  if (depth > 10 || !node || typeof node !== 'object') return undefined;
+  if (Array.isArray(node)) {
+    for (const entry of node) {
+      const found = ldProduct(entry, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  const record = node as Record<string, unknown>;
+  const type = record['@type'];
+  if (type === 'Product' || (Array.isArray(type) && type.includes('Product'))) return record;
+  for (const value of Object.values(record)) {
+    const found = ldProduct(value, depth + 1);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The product facts a page declares about itself, as one line for the top of the page text:
+ * the og/product meta tags shops set for social cards, or a JSON-LD Product's offers when
+ * the meta is missing. Only a price or an og:image makes the line: ordinary pages stay
+ * untouched. Everything here is untrusted page text, capped and only read, never run.
+ */
+export function productDataLine(html: string): string {
+  const meta = new Map<string, string>();
+  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+    const attrs: Record<string, string> = {};
+    for (const attr of tag.matchAll(/([\w:-]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g)) {
+      const raw = attr[2] ?? '';
+      attrs[attr[1]!.toLowerCase()] = decodeEntities(raw.startsWith('"') || raw.startsWith("'") ? raw.slice(1, -1) : raw);
+    }
+    const key = (attrs.property ?? attrs.name ?? '').toLowerCase();
+    if (key && attrs.content !== undefined && !meta.has(key)) meta.set(key, attrs.content);
+  }
+  const fromMeta = (...keys: string[]): string => {
+    for (const key of keys) {
+      const value = fieldText(meta.get(key), 500);
+      if (value) return value;
+    }
+    return '';
+  };
+
+  let name = fromMeta('og:title');
+  let image = fromMeta('og:image');
+  const ogImage = image;
+  let amount = fromMeta('product:price:amount', 'og:price:amount');
+  let currency = fromMeta('product:price:currency', 'og:price:currency');
+  let availability = '';
+
+  // JSON-LD blocks are capped before parsing: a page that declares a product declares it small.
+  for (const block of html.matchAll(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi)) {
+    if (!/application\/ld\+json/i.test(block[1]!)) continue;
+    let product: Record<string, unknown> | undefined;
+    try {
+      product = ldProduct(JSON.parse(block[2]!.slice(0, 200_000)), 0);
+    } catch {
+      continue; // a broken block declares nothing
+    }
+    if (!product) continue;
+    if (!name) name = fieldText(product.name, 200);
+    if (!image) image = fieldText(ldImageUrl(product.image), 500);
+    const offers = Array.isArray(product.offers) ? product.offers : product.offers ? [product.offers] : [];
+    for (const offer of offers) {
+      if (!offer || typeof offer !== 'object') continue;
+      const record = offer as Record<string, unknown>;
+      const spec = Array.isArray(record.priceSpecification) ? record.priceSpecification[0] : record.priceSpecification;
+      const specRecord = spec && typeof spec === 'object' ? (spec as Record<string, unknown>) : undefined;
+      if (!amount) amount = fieldText(record.price ?? specRecord?.price, 50);
+      if (!currency) currency = fieldText(record.priceCurrency ?? specRecord?.priceCurrency, 50);
+      if (!availability && typeof record.availability === 'string') availability = fieldText(record.availability.split('/').at(-1), 50);
+      if (amount || availability) break;
+    }
+    if (amount || ogImage) break;
+  }
+
+  if (!amount && !ogImage) return '';
+  const parts = [
+    name,
+    amount ? `price ${amount}${currency ? ` ${currency}` : ''}` : '',
+    availability,
+    image,
+  ].filter(Boolean);
+  return parts.length > 0 ? `Product data declared by the page: ${parts.join('; ')}` : '';
 }
 
 interface HtmlNode {
@@ -503,9 +532,9 @@ function infoOf(models: ModelService, ref: ModelRef): ModelInfo {
 export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
   const fetchFn = options.fetchFn ?? fetch;
   const region = options.region ?? { country: 'th', language: 'th' };
-  const need = (name: string, what: string, where: string): string => {
+  const need = (name: string, what: string, where: string, page = '"Tool keys" in the app\'s settings'): string => {
     const key = options.key(name);
-    if (!key) throw new Error(`${what} is not set up: add the ${where} API key under "Tool keys" in the app's settings.`);
+    if (!key) throw new Error(`${what} is not set up: add the ${where} API key under ${page}.`);
     return key;
   };
   const json = async <T>(response: Response, service: string): Promise<T> => {
@@ -513,10 +542,10 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
     if (!response.ok) throw new Error(`${service} error ${response.status}: ${text.slice(0, 200)}`);
     return JSON.parse(text) as T;
   };
-  const serper = async <T>(endpoint: 'search' | 'maps' | 'videos', query: string, count: number, signal?: AbortSignal): Promise<T> => {
+  const serper = async <T>(endpoint: 'videos', query: string, count: number, signal?: AbortSignal): Promise<T> => {
     const response = await fetchFn(`https://google.serper.dev/${endpoint}`, {
       method: 'POST',
-      headers: { 'X-API-KEY': need('SERPER_API_KEY', 'Web search', 'Serper'), 'content-type': 'application/json' },
+      headers: { 'X-API-KEY': need('SERPER_API_KEY', 'YouTube search', 'Serper', SEARCH_PAGE), 'content-type': 'application/json' },
       body: JSON.stringify({ q: query, gl: region.country, hl: region.language, num: count }),
       ...(signal ? { signal } : {}),
     });
@@ -554,97 +583,6 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
   const searchCache = makeCache();
   const pageCache = makeCache();
 
-  /** The `search_backend` setting for this call; anything unknown reads as `auto`. */
-  const configuredBackend = (): SearchBackend => {
-    const raw =
-      typeof options.searchBackend === 'function' ? options.searchBackend() : (options.searchBackend ?? options.key('MIMI_SEARCH_BACKEND'));
-    const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-    return SEARCH_BACKEND_VALUES.includes(value) ? (value as SearchBackend) : 'auto';
-  };
-
-  const serperSearch = async (query: string, count: number): Promise<string> => {
-    const found = await serper<SerperSearch>('search', query, count, AbortSignal.timeout(SEARCH_TIMEOUT_MS));
-    const lines: string[] = [];
-    const answer = found.answerBox?.answer ?? found.answerBox?.snippet;
-    if (answer) lines.push(`Answer: ${answer}`);
-    if (found.knowledgeGraph?.title) {
-      const graph = found.knowledgeGraph;
-      lines.push(`${graph.title}${graph.type ? ` (${graph.type})` : ''}${graph.description ? `: ${graph.description}` : ''}`);
-    }
-    for (const [index, result] of (found.organic ?? []).slice(0, count).entries()) {
-      lines.push(`${index + 1}. ${result.title ?? ''}${result.date ? ` (${result.date})` : ''}\n   ${result.link ?? ''}\n   ${result.snippet ?? ''}`);
-    }
-    return lines.length > 0 ? lines.join('\n') : 'No results.';
-  };
-
-  /** Brave Web Search API: GET /res/v1/web/search, key in `X-Subscription-Token`, plain
-   *  snippets with `text_decorations=false` (else they arrive wrapped in <strong> tags). */
-  const braveSearch = async (query: string, count: number): Promise<string> => {
-    const params = new URLSearchParams({ q: query, count: String(count), search_lang: region.language, text_decorations: 'false' });
-    const country = region.country.toUpperCase();
-    if (BRAVE_COUNTRIES.has(country)) params.set('country', country);
-    const response = await fetchFn(`https://api.search.brave.com/res/v1/web/search?${params.toString()}`, {
-      headers: { 'X-Subscription-Token': need('BRAVE_API_KEY', 'Brave Search', 'Brave'), Accept: 'application/json' },
-      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
-    });
-    const found = await json<BraveSearch>(response, 'Brave Search');
-    const results = (found.web?.results ?? []).slice(0, count);
-    if (results.length === 0) return 'No results.';
-    return results
-      .map((result, index) => {
-        const age = result.age ?? result.page_age;
-        return `${index + 1}. ${htmlText(result.title ?? '')}${age ? ` (${age})` : ''}\n   ${result.url ?? ''}\n   ${htmlText(result.description ?? '')}`;
-      })
-      .join('\n');
-  };
-
-  /** DuckDuckGo's HTML results (no key needed): the last backend in the `web_search` chain. */
-  const keylessSearch = async (query: string, count: number): Promise<string> => {
-    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=${region.country}-${region.language}`;
-    const response = await fetchFn(url, {
-      headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' },
-      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
-    });
-    if (!response.ok) throw new Error(`Search error ${response.status} (DuckDuckGo). Add a Serper key in the app's settings for steadier results.`);
-    const page = await response.text();
-    const results = parseDuckDuckGo(page).slice(0, count);
-    if (results.length === 0) {
-      // A caller it takes for a robot gets a CAPTCHA page with a "successful" status. Reported
-      // as "No results" the agent would tell the user there is nothing to find.
-      if (response.status === 202 || page.includes('anomaly-modal')) {
-        throw new Error('DuckDuckGo blocked this search with a robot check. Searching without a key is not reliable: add a Serper (SERPER_API_KEY) or Brave (BRAVE_API_KEY) key under "Tool keys" in the app\'s settings.');
-      }
-      return 'No results.';
-    }
-    return results.map((result, index) => `${index + 1}. ${result.title}\n   ${result.link}\n   ${result.snippet}`).join('\n');
-  };
-
-  /** Without a Serper key: OpenStreetMap's place search (Nominatim). */
-  const keylessPlaces = async (query: string, count: number): Promise<string> => {
-    const ask = async (q: string) => {
-      const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&limit=${count}&countrycodes=${region.country}&extratags=1&accept-language=${region.language}`;
-      const response = await fetchFn(url, { headers: { 'user-agent': KEYLESS_AGENT } });
-      return json<Array<{ name?: string; display_name?: string; type?: string; lat?: string; lon?: string; extratags?: Record<string, string> }>>(response, 'Map search');
-    };
-    let places = await ask(query);
-    if (places.length === 0) {
-      let english = query;
-      for (const [pattern, word] of PLACE_WORDS) english = english.replace(pattern, ` ${word} `);
-      english = english.replace(/\s+/g, ' ').trim();
-      if (english !== query) places = await ask(english);
-    }
-    if (places.length === 0) return 'No places found. Try a category word plus the area, e.g. "restaurant Lat Phrao".';
-    return places
-      .slice(0, count)
-      .map((place, index) => {
-        const extra = place.extratags ?? {};
-        const details = [place.type, extra.cuisine && `cuisine: ${extra.cuisine}`, extra.opening_hours && `hours: ${extra.opening_hours}`, extra.phone ?? extra['contact:phone']].filter(Boolean).join(' · ');
-        const link = place.lat && place.lon ? `\n   https://www.google.com/maps?q=${place.lat},${place.lon}` : '';
-        return `${index + 1}. ${place.name || place.display_name?.split(',')[0] || '?'}${details ? ` · ${details}` : ''}\n   ${place.display_name ?? ''}${link}`;
-      })
-      .join('\n') + '\n(Source: OpenStreetMap; ratings need a Serper key.)';
-  };
-
   const webSearch = defineTool({
     name: 'web_search',
     description:
@@ -659,71 +597,34 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
     summarize: (input) => `Search the web: ${input.query}`,
     async execute(input) {
       const count = input.max_results ?? 5;
-      const configured = configuredBackend();
-      const cacheKey = `${configured}|${region.country}-${region.language}|${count}|${input.query}`;
+      const services = options.searchServices?.() ?? [];
+      const first = firstService(
+        typeof options.searchBackend === 'function' ? options.searchBackend() : (options.searchBackend ?? options.key('MIMI_SEARCH_BACKEND')),
+        services,
+      );
+      // The chosen service first, then the others that can be used, DuckDuckGo last. One that is
+      // blocked, times out or rejects its key falls through to the next instead of failing the tool.
+      const order = searchOrder(first, options.key, services);
+      const nameOf = (service: (typeof order)[number]) => (typeof service === 'string' ? service : service.def.id);
+      const cacheKey = `${order.map(nameOf).join(',')}|${region.country}-${region.language}|${count}|${input.query}`;
       const cached = searchCache.get(cacheKey);
       if (cached !== undefined) return cached;
-      // The chosen backend first (in `auto`, the keyed ones in order), then the rest of the
-      // chain; keyed backends without a key are skipped, DuckDuckGo needs none. A backend
-      // that is blocked, times out or rejects its key falls through to the next instead of
-      // failing the whole tool.
-      const canonical: Array<'serper' | 'brave' | 'duckduckgo'> = ['serper', 'brave', 'duckduckgo'];
-      const order =
-        configured === 'auto'
-          ? canonical
-          : configured === 'duckduckgo'
-            ? (['duckduckgo'] as const)
-            : [configured, ...canonical.filter((backend) => backend !== configured)];
-      const hasKey = (backend: 'serper' | 'brave') => Boolean(options.key(backend === 'serper' ? 'SERPER_API_KEY' : 'BRAVE_API_KEY'));
-      const attempts = order.filter((backend) => backend === 'duckduckgo' || hasKey(backend));
-      const searchVia = (backend: 'serper' | 'brave' | 'duckduckgo') =>
-        backend === 'serper' ? serperSearch(input.query, count) : backend === 'brave' ? braveSearch(input.query, count) : keylessSearch(input.query, count);
       const failures: string[] = [];
-      for (const backend of attempts) {
+      for (const service of order) {
         try {
-          let result = await searchVia(backend);
-          if (backend === 'duckduckgo' && configured !== 'duckduckgo') {
+          let result = searchText(await searchWith(service, input.query, count, { key: options.key, region, fetchFn }));
+          if (service === 'duckduckgo' && first !== 'duckduckgo') {
             result +=
               '\n(DuckDuckGo fallback, no key needed — it can be blocked or change without notice. ' +
-              'Add a Serper or Brave API key under "Tool keys" in the app settings for steadier results.)';
+              `Set up a search service on ${SEARCH_PAGE} for steadier results.)`;
           }
           searchCache.set(cacheKey, result);
           return result;
         } catch (error) {
-          failures.push(`${BACKEND_LABEL[backend]}: ${(error as Error).message}`);
+          failures.push(`${nameOf(service)}: ${(error as Error).message}`);
         }
       }
-      throw new Error(
-        `Web search failed on every backend (${failures.join('; ') || 'no backend available'}). ` +
-          'For steadier results add a Serper (SERPER_API_KEY) or Brave (BRAVE_API_KEY) API key under "Tool keys" in the app\'s settings.',
-      );
-    },
-  });
-
-  const mapSearch = defineTool({
-    name: 'map_search',
-    description:
-      'Find places (restaurants, shops, services, addresses) on the map. Returns name, address, rating and a map link for the top matches. Put the area in the query, e.g. "ร้านกาแฟ อารีย์".',
-    risk: 'read',
-    target: 'core',
-    untrustedInput: true,
-    inputSchema: z.object({
-      query: z.string().min(1),
-      max_results: z.number().int().positive().max(10).optional(),
-    }),
-    summarize: (input) => `Search places: ${input.query}`,
-    async execute(input) {
-      if (!options.key('SERPER_API_KEY')) return keylessPlaces(input.query, input.max_results ?? 5);
-      const found = await serper<SerperMaps>('maps', input.query, input.max_results ?? 5);
-      const places = (found.places ?? []).slice(0, input.max_results ?? 5);
-      if (places.length === 0) return 'No places found.';
-      return places
-        .map((place, index) => {
-          const rating = place.rating !== undefined ? ` · ${place.rating}★${place.ratingCount ? ` (${place.ratingCount})` : ''}` : '';
-          const link = place.latitude !== undefined && place.longitude !== undefined ? `\n   https://www.google.com/maps?q=${place.latitude},${place.longitude}` : '';
-          return `${index + 1}. ${place.title ?? ''}${place.category ? ` · ${place.category}` : ''}${rating}\n   ${place.address ?? ''}${place.phoneNumber ? ` · ${place.phoneNumber}` : ''}${link}`;
-        })
-        .join('\n');
+      throw new Error(`Web search failed on every search service (${failures.join('; ')}). Tell the user to set up a search service on ${SEARCH_PAGE}.`);
     },
   });
 
@@ -813,13 +714,16 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
     const chunks = chunkMarkdown(page, chunkChars);
     const shown = chunks.slice(0, MAX_DIGEST_CHUNKS);
     const truncated = chunks.length > shown.length;
+    const limit = options.digestTimeoutMs ?? DIGEST_TIMEOUT_MS;
+    const late = AbortSignal.timeout(limit);
+    const abortSignal = context.signal ? AbortSignal.any([context.signal, late]) : late;
     const ask = async (prompt: string): Promise<string> => {
       const startedAt = Date.now();
       const result = await generateText({
         model,
         instructions: DIGEST_INSTRUCTIONS,
         prompt,
-        ...(context.signal ? { abortSignal: context.signal } : {}),
+        abortSignal,
         providerOptions: providerOptionsFor(info),
         ...ref.params,
       });
@@ -861,7 +765,8 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
         (truncated ? `\n(The page was longer than the web model could read at once; only the first ${shown.length} of ${chunks.length} chunks were digested. Fetch again with raw: true for the full text.)` : '')
       );
     } catch (error) {
-      return `[Web digest unavailable (${(error as Error).message}); showing the raw page instead.]\n${page.slice(0, maxChars)}`;
+      const why = late.aborted ? `the web model took longer than ${Math.round(limit / 1000)} s` : (error as Error).message;
+      return `[Web digest unavailable (${why}); showing the raw page instead.]\n${page.slice(0, maxChars)}`;
     }
   };
 
@@ -912,6 +817,10 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
         const text = await response.text();
         if (/\bhtml\b/i.test(type)) {
           page = htmlToMarkdown(text, input.url);
+          // A shop page declares its product in meta tags / JSON-LD that the reader drops: keep
+          // that one line at the top, before the page text (and before any digest reads it).
+          const declared = productDataLine(text);
+          if (declared) page = page ? `${declared}\n${page}` : declared;
           if (!page) throw new Error(renderedOnly('The page has no readable text (it may run in JavaScript);'));
         } else if (/^(text\/|application\/(json|xml|\+json))/i.test(type) || type === '') {
           page = text.trim();
@@ -929,5 +838,5 @@ export function createWebTools(options: WebToolOptions): ToolDefinition<any>[] {
     },
   });
 
-  return [webSearch, webFetch, mapSearch, youtubeSearch, weather];
+  return [webSearch, webFetch, youtubeSearch, weather];
 }

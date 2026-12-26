@@ -13,7 +13,7 @@
          box name it again below, because their default styles would bring Kanit back. -->
     <UserControl.Resources>
         <DataTemplate x:Key="TextPartTemplate" x:DataType="vm:LiveText">
-            <controls:MessageText Text="{x:Bind Text, Mode=OneWay}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" />
+            <controls:MessageText Text="{x:Bind Text, Mode=OneWay}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" Streaming="True" />
         </DataTemplate>
 
         <DataTemplate x:Key="ToolPartTemplate" x:DataType="vm:ToolRow">
@@ -80,9 +80,12 @@
                                 <TextBlock Text="{x:Bind Quote}" FontSize="12" Foreground="{StaticResource MimiInk2Brush}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" ContextFlyout="{x:Null}" />
                             </Border>
                             <controls:MessageText Text="{x:Bind Text}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" TextBrush="{x:Bind local:ChatView.InkFor(IsUser)}" Visibility="{x:Bind HasText}" Loaded="OnMessageTextLoaded" />
+                            <Button AutomationProperties.AutomationId="TryAgainButton" tr:Tr.Content="failure.try_again" Click="OnTryAgain" Visibility="{x:Bind CanTryAgain}" />
+                            <Button AutomationProperties.AutomationId="DoInWorkspace" tr:Tr.Content="chat.do_in_workspace" Tag="{x:Bind}" Click="OnDoInWorkspace" Visibility="{x:Bind local:ChatView.WorkspaceOfferVisibility(IsUser, Text)}" />
                             <ItemsControl ItemsSource="{x:Bind Files}" ItemTemplate="{StaticResource FileTemplate}" />
                             <ItemsControl ItemsSource="{x:Bind CardList}" ItemTemplate="{StaticResource CardTemplate}" Visibility="{x:Bind HasCards}" />
-                            <TextBlock Text="{x:Bind Tools}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind local:ChatView.ToolsVisibility(HasTools)}" ContextFlyout="{x:Null}" />
+                            <ItemsControl ItemsSource="{x:Bind ToolRowList}" ItemTemplate="{StaticResource ToolPartTemplate}" Visibility="{x:Bind local:ChatView.ToolsVisibility(HasToolRows)}" />
+                            <TextBlock Text="{x:Bind Tools}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind local:ChatView.ToolsVisibility(HasToolsCaption)}" ContextFlyout="{x:Null}" />
                             <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind WaitsForApproval}">
                                 <Button Content="{x:Bind local:ChatView.WordApprove()}" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Click="OnApprove" />
                                 <Button Content="{x:Bind local:ChatView.WordReject()}" Tag="{x:Bind}" Click="OnReject" />
@@ -90,7 +93,7 @@
                         </StackPanel>
                     </Border>
                     <!-- Under the bubble, as the web's .mrow: left for the agent, right for the user. -->
-                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="{x:Bind local:ChatView.Side(IsUser)}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="{x:Bind local:ChatView.Side(IsUser)}" Background="{StaticResource MimiChatMetaBrush}" CornerRadius="12" Padding="4,0">
                         <ItemsControl ItemsSource="{x:Bind ReactionList}" Tag="{x:Bind}">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -126,7 +129,7 @@
                     <StackPanel Spacing="4">
                         <controls:MessageText Text="{x:Bind Text}" TextSize="{x:Bind local:ChatView.ChatTextSize()}" TextBrush="{x:Bind local:ChatView.UserInk()}" />
                         <TextBlock Text="{x:Bind Files}" Style="{StaticResource MimiCaption}" />
-                        <controls:ThinkingPill Text="{x:Bind Status}" Waiting="True" FontSize="11" Foreground="{x:Bind local:ChatView.UserTime()}" Visibility="{x:Bind local:ChatView.Not(HasFailed)}" />
+                        <controls:ThinkingPill Text="{x:Bind Status}" Waiting="True" FontSize="11" Foreground="{x:Bind local:ChatView.UserInk()}" Visibility="{x:Bind local:ChatView.Not(HasFailed)}" />
                         <TextBlock Text="{x:Bind Status}" FontSize="12" Foreground="{StaticResource MimiBadBrush}" TextWrapping="Wrap" Visibility="{x:Bind HasFailed}" />
                         <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind HasFailed}">
                             <Button Content="{x:Bind local:ChatView.WordSendAgain()}" FontSize="12" Padding="10,3" Tag="{x:Bind}" Click="OnSendAgain" AutomationProperties.AutomationId="SendAgain" />
@@ -154,8 +157,9 @@
         </DataTemplate>
 
         <DataTemplate x:Key="NoteTemplate" x:DataType="vm:NoteItem">
-            <TextBlock Text="{x:Bind Text}" Margin="0,4" HorizontalAlignment="Center" TextWrapping="Wrap" FontSize="12"
-                       Foreground="{x:Bind local:ChatView.NoteBrush(Bad)}" Visibility="{x:Bind local:ChatView.NoteVisibility(Detail)}" />
+            <Border Margin="0,2" Padding="10,2" CornerRadius="10" HorizontalAlignment="Center" Background="{StaticResource MimiChatMetaBrush}" Visibility="{x:Bind local:ChatView.NoteVisibility(Detail)}">
+                <TextBlock Text="{x:Bind Text}" TextWrapping="Wrap" FontSize="12" Foreground="{x:Bind local:ChatView.NoteBrush(Bad)}" />
+            </Border>
         </DataTemplate>
 
         <!-- A tool asks before it runs (realtime.md 5). -->
@@ -165,7 +169,11 @@
                 <StackPanel Spacing="8">
                     <TextBlock Text="{x:Bind Who}" FontSize="12" Foreground="{StaticResource MimiWarnBrush}" FontWeight="SemiBold" />
                     <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
-                    <TextBlock Text="{x:Bind Detail}" Style="{StaticResource MimiCaption}" MaxLines="4" IsTextSelectionEnabled="True" />
+                    <TextBlock Text="{x:Bind Detail}" TextWrapping="Wrap" MaxLines="12" IsTextSelectionEnabled="True" Foreground="{StaticResource MimiInkBrush}" Visibility="{x:Bind HasDetail}" />
+                    <StackPanel Spacing="4" Visibility="{x:Bind HasRaw}">
+                        <HyperlinkButton tr:Tr.Content="common.raw_details" FontSize="12" Padding="0,2" Click="OnRawDetails" AutomationProperties.AutomationId="PermissionDetails" />
+                        <TextBlock Text="{x:Bind Raw}" Style="{StaticResource MimiCaption}" TextWrapping="Wrap" MaxLines="12" IsTextSelectionEnabled="True" Visibility="Collapsed" />
+                    </StackPanel>
                     <!-- Sending mail: show the draft itself. "Always allow" is hidden by CanGrant. -->
                     <StackPanel Spacing="4" Visibility="{x:Bind local:ChatView.Show(IsEmail)}">
                         <TextBlock Text="{x:Bind MailTo}" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{StaticResource MimiInkBrush}" />
@@ -299,7 +307,7 @@
             <!-- A side room: finish it (the summary reports back to the main room) or go back there. -->
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Padding="12,2" Background="{StaticResource MimiPanelBrush}" Visibility="{x:Bind ViewModel.SideSession, Mode=OneWay}">
                 <TextBlock tr:Tr.Text="chat.in_side_room" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
-                <Button Grid.Column="1" AutomationProperties.AutomationId="SideFinish" tr:Tr.Content="chat.side_finish" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.FinishSideCommand}" />
+                <Button Grid.Column="1" AutomationProperties.AutomationId="SideFinish" Content="{x:Bind ViewModel.FinishSideLabel, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanFinishSide, Mode=OneWay}" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.FinishSideCommand}" />
                 <Button Grid.Column="2" AutomationProperties.AutomationId="SideBack" tr:Tr.Content="chat.back_to_main_room" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.BackToMainCommand}" />
             </Grid>
         </StackPanel>
@@ -354,7 +362,9 @@
                 </StackPanel>
             </Border>
             <TextBlock AutomationProperties.AutomationId="ChatError" Text="{x:Bind ViewModel.Error, Mode=OneWay}" Foreground="{StaticResource MimiBadBrush}" FontSize="12" TextWrapping="Wrap" />
-            <TextBlock AutomationProperties.AutomationId="ChatInfo" Text="{x:Bind ViewModel.Info, Mode=OneWay}" Style="{StaticResource MimiCaption}" Visibility="{x:Bind ViewModel.HasInfo, Mode=OneWay}" />
+            <Border Padding="8,1" CornerRadius="10" HorizontalAlignment="Left" Background="{StaticResource MimiChatMetaBrush}" Visibility="{x:Bind ViewModel.HasInfo, Mode=OneWay}">
+                <TextBlock AutomationProperties.AutomationId="ChatInfo" Text="{x:Bind ViewModel.Info, Mode=OneWay}" Style="{StaticResource MimiCaption}" />
+            </Border>
             <!-- The message the next one answers (feature-chat.js reply bar). -->
             <Grid ColumnDefinitions="*,Auto" Padding="8,4" Background="{StaticResource MimiRaisedBrush}" CornerRadius="6" BorderBrush="{StaticResource MimiAccentBrush}"
                   BorderThickness="3,0,0,0" Visibility="{x:Bind ViewModel.HasReply, Mode=OneWay}">
@@ -407,7 +417,7 @@
                              PreviewKeyDown="OnComposerKey" IsSpellCheckEnabled="False" FontFamily="XamlAutoFontFamily" />
                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Bottom">
                     <ToggleButton x:Name="QueueToggle" Content="&#xE751;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" tr:Tr.Name="chat.ctrl_enter_toggle" Width="34" Height="32" CornerRadius="16" Padding="0"
-                                  FontSize="13" tr:Tr.Tip="chat.ctrl_enter_toggle" Click="OnQueueToggle" VerticalAlignment="Bottom" />
+                                  FontSize="13" Click="OnQueueToggle" VerticalAlignment="Bottom" />
                     <Button x:Name="EmojiButton" Content="&#xE76E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Background="Transparent" BorderThickness="0" Padding="6,4" FontSize="16" Width="38" Height="38" VerticalAlignment="Bottom"
                             tr:Tr.Name="common.emoji" tr:Tr.Tip="chat.emoji_or_press_win">
                         <Button.Flyout>
@@ -417,10 +427,10 @@
                         </Button.Flyout>
                     </Button>
                     </StackPanel>
-                    <Grid x:Name="SendHost" Grid.Column="4" VerticalAlignment="Bottom">
+                    <Grid x:Name="SendHost" Grid.Column="4" VerticalAlignment="Bottom" ColumnDefinitions="Auto,Auto" ColumnSpacing="4">
                         <!-- Always present (dimmed while there is nothing to send): vanishing left the emoji
                              stranded at the box's edge, looking pasted on. -->
-                        <Button x:Name="SendButton" AutomationProperties.AutomationId="SendButton" Style="{StaticResource AccentButtonStyle}" Content="&#xE724;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        <Button x:Name="SendButton" Grid.Column="1" AutomationProperties.AutomationId="SendButton" Style="{StaticResource AccentButtonStyle}" Content="&#xE724;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                 Width="40" Height="40" CornerRadius="20" Padding="0" tr:Tr.Name="chat.send" tr:Tr.Tip="chat.send" Command="{x:Bind ViewModel.SendCommand}" IsEnabled="{x:Bind ViewModel.CanSend, Mode=OneWay}"
                                 Visibility="{x:Bind local:ChatView.SendVisibility(ViewModel.CanSend, ViewModel.Busy), Mode=OneWay}" />
                         <Button x:Name="StopButton" AutomationProperties.AutomationId="StopButton" Content="&#xE71A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" tr:Tr.Name="chat.stop"
@@ -495,7 +505,7 @@
                     CornerRadius="16" Padding="12,2,6,2" Visibility="{x:Bind ViewModel.SideSession, Mode=OneWay}">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                     <TextBlock tr:Tr.Text="chat.in_side_room" Style="{StaticResource MimiCaption}" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" AutomationProperties.AutomationId="SideFinish" tr:Tr.Content="chat.side_finish" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.FinishSideCommand}" />
+                    <Button Grid.Column="1" AutomationProperties.AutomationId="SideFinish" Content="{x:Bind ViewModel.FinishSideLabel, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanFinishSide, Mode=OneWay}" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.FinishSideCommand}" />
                     <Button Grid.Column="2" AutomationProperties.AutomationId="SideBack" tr:Tr.Content="chat.back_to_main_room" FontSize="12" Padding="10,3" Command="{x:Bind ViewModel.BackToMainCommand}" />
                 </Grid>
             </Border>

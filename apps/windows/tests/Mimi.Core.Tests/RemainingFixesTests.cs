@@ -214,7 +214,7 @@ public class RemainingFixesTests
         try
         {
             var config = AppConfig.Read(file, Path.GetTempPath());
-            Assert.Equal(("", "light", "", "firefox"), (config.Server, config.Theme, config.WorkspaceRoot, config.WorkspaceBrowser));
+            Assert.Equal(("", "light", ""), (config.Server, config.Theme, config.WorkspaceRoot));
         }
         finally
         {

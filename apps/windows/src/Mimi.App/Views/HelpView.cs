@@ -19,6 +19,7 @@ internal sealed class HelpView : UserControl
 {
     private readonly Action<string> goToPage;
     private readonly TextBox search = new() { IsSpellCheckEnabled = false };
+    private readonly Button shortcuts;
     private readonly StackPanel list = new() { Spacing = 8 };
     private readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly Dictionary<string, Expander> topics = [];
@@ -28,7 +29,7 @@ internal sealed class HelpView : UserControl
     public HelpView(Action<string> goToPage)
     {
         this.goToPage = goToPage;
-        var root = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } } };
+        var root = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } } };
         AutomationProperties.SetAutomationId(search, "HelpSearch");
         AutomationProperties.SetName(search, Loc.T("help.title"));
         search.PlaceholderText = Loc.T("help.search_placeholder");
@@ -41,12 +42,18 @@ internal sealed class HelpView : UserControl
             Margin = new Thickness(12, 0, 12, 8),
         };
         AutomationProperties.SetAutomationId(lead, "HelpLead");
+        // Every key the app answers to is one click from the guide (Ctrl+/ opens it too).
+        shortcuts = Ui.Button(Loc.T("shortcuts.title"), () => _ = ShortcutDialog.ShowAsync(XamlRoot, Mimi.Core.ViewModels.ChatViewModel.SwapsKeys(App.Instance?.Session?.UiValue("mimi.ctrlEnterQueue"))), "ghost", "help-shortcuts");
+        shortcuts.HorizontalAlignment = HorizontalAlignment.Left;
+        shortcuts.Margin = new Thickness(12, 0, 12, 8);
         scroll.Content = list;
         Grid.SetRow(lead, 1);
-        Grid.SetRow(scroll, 2);
+        Grid.SetRow(shortcuts, 2);
+        Grid.SetRow(scroll, 3);
         list.Margin = new Thickness(12, 2, 12, 16);
         root.Children.Add(search);
         root.Children.Add(lead);
+        root.Children.Add(shortcuts);
         root.Children.Add(scroll);
         Content = root;
 
@@ -56,6 +63,7 @@ internal sealed class HelpView : UserControl
             search.PlaceholderText = Loc.T("help.search_placeholder");
             AutomationProperties.SetName(search, Loc.T("help.title"));
             lead.Text = Loc.T("help.lead");
+            shortcuts.Content = Loc.T("shortcuts.title");
             Rebuild(pendingTopic);
         });
         Rebuild();

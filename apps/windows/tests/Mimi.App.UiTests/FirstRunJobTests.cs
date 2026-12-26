@@ -190,6 +190,16 @@ public sealed partial class FirstRunJobTests : IDisposable
             // เชื่อมต่อแล้ว: pill สถานะ + โมเดลหลัก แล้วไปขั้น "งานแรก" ได้
             ById(window, "SetupModel", 30);
             Retry(() => TextContaining(window, "เชื่อมต่อแล้ว"), "the connected pill", 30);
+            // A fresh install has no main model yet: "next" stays here and says so, instead of a first message that fails.
+            Assert.Null(TextContaining(window, "example/example"));
+            ById(window, "SetupNext").AsButton().Invoke();
+            Thread.Sleep(600);
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("SetupJobReply")));
+            Shot(window, "firstrun-model-missing");
+            ById(window, "SetupModel").AsButton().Invoke();
+            Retry(() => app!.GetAllTopLevelWindows(automation).Append(window).Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("SetupModel-mock/mock-chat"))).FirstOrDefault(row => row is not null), "the model in the list", 30).AsButton().Invoke();
+            Thread.Sleep(1500);
+            Shot(window, "firstrun-model-chosen");
             ById(window, "SetupNext").AsButton().Invoke();
             ById(window, "SetupJobReply", 30);
             ById(window, "SetupJobEmail");

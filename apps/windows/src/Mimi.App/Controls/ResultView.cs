@@ -45,6 +45,9 @@ internal static class ResultView
                 case "pack-report" or "pack-remove-report":
                     PackReport(panel, reply);
                     break;
+                case "search-service-tested":
+                    SearchTest(panel, reply);
+                    break;
                 case "channel-pairing":
                     ChannelPairing(panel, reply);
                     break;
@@ -111,6 +114,28 @@ internal static class ResultView
         command.IsTextSelectionEnabled = true;
         panel.Children.Add(command);
         panel.Children.Add(Ui.Hint(Loc.T("result.valid_until_do_not_send_it", ("time", Time(reply.S("expiresAt")))), "Warn"));
+    }
+
+    // ---------- a search service's test ----------
+
+    /// <summary>One real search: its first results, or why it failed and what to do, with the service's own words under it.</summary>
+    private static void SearchTest(StackPanel panel, JsonElement reply)
+    {
+        if (!reply.B("ok"))
+        {
+            panel.Children.Add(Ui.Hint(Catalog.SearchWhy(reply.S("reason")), "Bad"));
+            if (reply.S("detail") is { Length: > 0 } detail) panel.Children.Add(Ui.Hint(detail, "Faint"));
+            return;
+        }
+        panel.Children.Add(Ui.Pill(Loc.T("search.test_ok"), "Ok"));
+        foreach (var result in reply.A("results"))
+        {
+            var row = new StackPanel { Spacing = 2 };
+            row.Children.Add(new TextBlock { Text = result.S("title", result.S("link")), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            row.Children.Add(new TextBlock { Text = result.S("link"), FontSize = 11.5, Foreground = Theme.Brush("Muted"), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
+            if (result.S("snippet") is { Length: > 0 } snippet) row.Children.Add(Ui.Hint(snippet));
+            panel.Children.Add(row);
+        }
     }
 
     // ---------- skills ----------

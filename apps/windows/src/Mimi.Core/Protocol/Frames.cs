@@ -87,6 +87,7 @@ public abstract record ServerFrame
     public sealed record CodeQueue(long Id, IReadOnlyList<CodeQueuedView> Items) : ServerFrame;
     public sealed record CodePlan(long Id, string File, string Markdown) : ServerFrame;
     public sealed record CodeActivity(long Id, IReadOnlyList<CodeActivityView> Items, CodeUsageView Usage, IReadOnlyList<CodeEventView> Events) : ServerFrame;
+    public sealed record CodeContext(long Id, RawContextView Context) : ServerFrame;
     public sealed record CodeTasks(long Id, IReadOnlyList<CodeTaskView> Items) : ServerFrame;
     public sealed record CodeTaskOutput(long Id, long Pid, string Text) : ServerFrame;
     public sealed record ChatMessage(long ChatId, long SessionId, ChatMessageView Message) : ServerFrame;
@@ -305,6 +306,7 @@ public static class FrameParser
         "code-queue" => new ServerFrame.CodeQueue(Required(Long(json, "id"), "id"), List<CodeQueuedView>(json, "items")),
         "code-plans" => new ServerFrame.CodePlans(Required(Long(json, "id"), "id"), Str(json, "folder") ?? "", List<CodePlanView>(json, "plans")),
         "code-plan" => new ServerFrame.CodePlan(Required(Long(json, "id"), "id"), Str(json, "file") ?? "", Str(json, "markdown") ?? ""),
+        "code-context" => new ServerFrame.CodeContext(Required(Long(json, "id"), "id"), Required(Decode<RawContextView>(json, "context"), "context")),
         "code-tasks" => new ServerFrame.CodeTasks(Required(Long(json, "id"), "id"), List<CodeTaskView>(json, "items")),
         "code-task-output" => new ServerFrame.CodeTaskOutput(Required(Long(json, "id"), "id"), Long(json, "pid") ?? 0, Str(json, "text") ?? ""),
         "code-activity" => new ServerFrame.CodeActivity(Required(Long(json, "id"), "id"), List<CodeActivityView>(json, "items"), Decode<CodeUsageView>(json, "usage") ?? new CodeUsageView(), List<CodeEventView>(json, "events")),
@@ -440,7 +442,7 @@ public static class ClientFrames
     /// core sent <c>defaultSessionId</c> — an older core would ignore it and the words would land in
     /// the wrong room. A forward passes none. This app can open side rooms, so <c>canSide</c> is set.
     /// </summary>
-    public static string ChatSend(long chatId, string text, IReadOnlyList<string> attachments, string? clientId, long? replyTo = null, ForwardedFrom? forward = null, long? sessionId = null) => Build("chat-send", json =>
+    public static string ChatSend(long chatId, string text, IReadOnlyList<string> attachments, string? clientId, long? replyTo = null, ForwardedFrom? forward = null, long? sessionId = null, bool first = false, string? stops = null) => Build("chat-send", json =>
     {
         json["chatId"] = chatId;
         json["text"] = text;
@@ -453,6 +455,9 @@ public static class ClientFrames
         json["canAsk"] = true;
         // This app draws the side-session card, so the agent may offer a side room (open_side_session).
         json["canSide"] = true;
+        // Ahead of what waits in the queue, and the running message it replaces (send-first).
+        if (first) json["first"] = true;
+        if (stops is not null) json["stops"] = stops;
     });
 
     /// <summary>Finishes a side session now: summarise it since the last finish and report back to the main room.</summary>
@@ -526,6 +531,9 @@ public static class ClientFrames
     });
 
     public static string CodeActivity(long id) => Build("code-activity", json => json["id"] = id);
+
+    /// <summary>Asks for the text the session's model was given.</summary>
+    public static string CodeContext(long id) => Build("code-context", json => json["id"] = id);
 
     /// <summary>With <paramref name="text"/>, the copy is sent that message at once.</summary>
     public static string CodeSessionFork(long id, string? text = null, string? clientId = null, string? style = null, IReadOnlyList<string>? off = null) => Build("code-session-fork", json =>

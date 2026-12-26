@@ -507,12 +507,14 @@ test('wizard path on the example config: connect a provider and choose a model w
     await client.send({ type: 'settings-get' });
     const before = (await client.waitFor('settings', from)).settings;
     assert.deepEqual(before.providers, [], 'a fresh install has no provider chosen');
+    assert.equal(before.defaults.model, '', 'nor a model: the placeholder must not look like a choice');
 
     from = client.inbox.length;
     await client.send({ type: 'provider-connect', id: 'lab', name: 'Lab', baseURL: provider.url, apiKey: 'sk-test' });
     const connected = (await client.waitFor('settings', from)).settings;
     const deepseek = connected.models.find((model) => model.ref === 'lab/deepseek-v4.1-flash')!;
     assert.ok(deepseek, 'the provider listing became the model choices');
+    assert.equal(connected.defaults.model, '', 'connecting chooses no model: the wizard still asks for one');
     assert.equal(deepseek.costSource, 'provider');
     assert.equal(deepseek.cost?.input, 0.15);
     assert.equal(deepseek.contextLimit, 1_000_000);

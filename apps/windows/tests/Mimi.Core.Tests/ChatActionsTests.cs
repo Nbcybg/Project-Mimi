@@ -120,9 +120,11 @@ public class ChatActionsTests
         // Reply: the next message answers this one, and the bar goes away.
         chat.ReplyTo(11);
         Assert.Equal("ตอบกลับ มิมิ: หวัดดีค่ะ", chat.ReplyLabel);
-        chat.Draft = "ตอบนะ";
+        // As the text box of Windows gives it: lines parted by a bare CR.
+        chat.Draft = "ตอบนะ\r```\rโค้ด\r```";
         chat.Send();
         var sent = Last(socket, "chat-send");
+        Assert.Equal("ตอบนะ\n```\nโค้ด\n```", sent.GetProperty("text").GetString());
         Assert.Equal(11, sent.GetProperty("replyTo").GetInt64());
         Assert.False(chat.HasReply);
 

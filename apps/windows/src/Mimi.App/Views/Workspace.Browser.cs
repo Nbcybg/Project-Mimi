@@ -9,10 +9,10 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Mimi.App.Controls;
-using Mimi.App.Native;
 using Mimi.App.Services;
 using Mimi.Core;
 using Mimi.Core.Desktop;
+using Microsoft.Web.WebView2.Core;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Storage.Pickers;
@@ -21,9 +21,10 @@ using Windows.Storage.Streams;
 namespace Mimi.App.Views;
 
 /// <summary>
-/// The Browser tab. The browser is Firefox, one real window with Mimi's own profile (Chromium is not offered: it keeps too much memory).
-/// Firefox cannot be embedded, so the tab holds an address bar, a card about it and the way to draw on it: a picture of the Firefox
-/// window is taken and marked up here (select, pen, rectangle, text), then sent to the chat, copied or saved.
+/// The Browser tab: a web page inside the panel (WebView2, the Chromium that Windows has), with back, forward, reload, an address box
+/// and a "…" menu. It starts with the first address, not with the window, and closing the tab closes it, since it is what costs memory
+/// here. Firefox was tried first; it has no way to be embedded, and a window laid over the panel never became a part of the app.
+/// The pencil takes a picture of the page and marks it up here (select, pen, rectangle, text), to be sent to the chat, copied or saved.
 /// </summary>
 internal sealed partial class Workspace
 {
@@ -38,6 +39,20 @@ internal sealed partial class Workspace
     private Point dragFrom;
     private (double X, double Y) dragOrigin;
 
+    /// <summary>A picture of the page: its pixels, four bytes each.</summary>
+    private sealed record PagePicture(byte[] Bgra, int Width, int Height);
+
+    private WebView2? web;
+    private Button? webBack, webForward, webReload;
+    private bool webLoading, typingAddress;
+
+    /// <summary>A row of the address box's list: what it says is the title and the address.</summary>
+    private sealed record AddressSuggestion(string Url, string Title)
+    {
+        public override string ToString() => Title.Length > 0 ? $"{Title} — {Url}" : Url;
+    }
+
+    /// <summary>One folder per account. Its name is the name of the WebView2 profile too; the folder itself is what the Firefox of older versions kept.</summary>
     private string Profile() => browserProfile?.Invoke() ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mimi-workspace-browser");
 
     // ---------- the pane ----------
@@ -45,12 +60,25 @@ internal sealed partial class Workspace
     private Border BrowserPane()
     {
         var bar = new Grid { Padding = new Thickness(6), ColumnSpacing = 4 };
-        foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) bar.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto }) bar.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        webBack = IconButton("\uE72B", "WorkspaceBack", Loc.T("common.back"));
+        webBack.Click += (_, _) => web?.GoBack();
+        webForward = IconButton("\uE72A", "WorkspaceForward", Loc.T("workspace.browser_forward"));
+        webForward.Click += (_, _) => web?.GoForward();
+        webReload = IconButton("\uE72C", "WorkspaceReload", Loc.T("workspace.browser_reload"));
+        webReload.Click += (_, _) =>
+        {
+            if (webLoading) web?.CoreWebView2?.Stop();
+            else web?.Reload();
+        };
         var items = new UIElement[]
         {
-            Ui.Button("✎", () => _ = Annotate(), "ghost", "WorkspaceAnnotate", Loc.T("workspace.draw_mark_up_the_web_page")),
+            webBack,
+            webForward,
+            webReload,
             url,
             Ui.Button(Loc.T("workspace.go"), Go, "pri", "WorkspaceGo"),
+            Ui.Button("✎", () => _ = Annotate(), "ghost", "WorkspaceAnnotate", Loc.T("workspace.draw_mark_up_the_web_page")),
             BrowserMenuButton(),
         };
         for (var i = 0; i < items.Length; i++)
@@ -59,10 +87,17 @@ internal sealed partial class Workspace
             bar.Children.Add(items[i]);
         }
         AutomationProperties.SetAutomationId(url, "WorkspaceUrl");
-        url.KeyDown += (_, e) =>
+        url.GotFocus += (_, _) => typingAddress = true;
+        url.LostFocus += (_, _) => typingAddress = false;
+        // Pages opened here or imported are offered while typing; one that is picked opens at once.
+        url.TextChanged += (_, args) =>
         {
-            if (e.Key != Windows.System.VirtualKey.Enter) return;
-            e.Handled = true;
+            if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+            url.ItemsSource = History.Suggest(url.Text).Select(page => new AddressSuggestion(page.Url, page.Title)).ToList();
+        };
+        url.QuerySubmitted += (_, args) =>
+        {
+            if (args.ChosenSuggestion is AddressSuggestion chosen) url.Text = chosen.Url;
             Go();
         };
         var body = new Grid();
@@ -73,7 +108,9 @@ internal sealed partial class Workspace
         Grid.SetRow(browserView, 1);
         body.Children.Add(bar);
         body.Children.Add(browserView);
-        return Pane("BROWSER", null, body, "WorkspaceBrowserPane");
+        PaintWebButtons();
+        Closed += (_, _) => CloseWeb();
+        return Pane(TabLabel(DockTabs.Browser).ToUpperInvariant(), null, body, "WorkspaceBrowserPane");
     }
 
     /// <summary>A typed address: a URL as is, a host gets https://, anything else is a search.</summary>
@@ -86,73 +123,157 @@ internal sealed partial class Workspace
         return $"https://www.bing.com/search?q={Uri.EscapeDataString(typed)}";
     }
 
-    private void Go() => _ = OpenFirefox(url.Text.Trim().Length > 0 ? Address(url.Text) : "about:blank");
-
-    /// <summary>Opens the address in Firefox: a new window the first time, a new tab of the open window after that.</summary>
-    private async Task OpenFirefox(string address)
+    private void Go()
     {
-        var path = HumanBrowser.Find(HumanBrowser.Engine, Environment.GetEnvironmentVariable, File.Exists);
-        if (path is null)
-        {
-            externalStatus.Text = Loc.T("workspace.was_not_found_on_this_computer", ("label", HumanBrowser.Label));
-            return;
-        }
-        var profile = Profile();
-        Directory.CreateDirectory(profile);
-        var running = await Task.Run(() => FirefoxWindow.Find(profile)) != 0;
-        var start = new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false };
-        foreach (var argument in HumanBrowser.Arguments(profile, address, running)) start.ArgumentList.Add(argument);
-        try
-        {
-            // The process that is started hands over to the real one and ends at once: nothing here waits for it.
-            System.Diagnostics.Process.Start(start)?.Dispose();
-        }
-        catch (System.ComponentModel.Win32Exception error)
-        {
-            externalStatus.Text = Loc.T("workspace.could_not_open", ("message", error.Message));
-            return;
-        }
-        externalStatus.Text = Loc.T("workspace.firefox_starting");
-        for (var tries = 0; tries < 40; tries++)
-        {
-            await Task.Delay(250);
-            var window = await Task.Run(() => FirefoxWindow.Find(profile));
-            if (window == 0) continue;
-            FirefoxWindow.Raise(window);
-            break;
-        }
-        await RefreshFirefox();
+        if (url.Text.Trim().Length == 0) url.Focus(FocusState.Programmatic);
+        else _ = OpenPage(Address(url.Text));
     }
 
-    /// <summary>Says whether Mimi's Firefox window is open.</summary>
-    private async Task RefreshFirefox()
+    // ---------- the page ----------
+
+    private async Task OpenPage(string address)
     {
-        var profile = Profile();
-        var open = await Task.Run(() => FirefoxWindow.Find(profile)) != 0;
-        externalStatus.Text = open ? Loc.T("workspace.the_window_is_open_use_it", ("label", HumanBrowser.Label)) : Loc.T("workspace.firefox_not_open");
+        if (await StartWeb() is not { } core) return;
+        try
+        {
+            web!.Visibility = Visibility.Visible;
+            core.Navigate(address);
+            web.Focus(FocusState.Programmatic);
+        }
+        catch (ArgumentException error)
+        {
+            externalStatus.Text = Loc.T("workspace.could_not_open", ("message", error.Message));
+        }
+    }
+
+    private Task<CoreWebView2?>? webStarting;
+
+    /// <summary>The page's engine, started when it is not there yet. Null = it could not be; the card says why.</summary>
+    private Task<CoreWebView2?> StartWeb()
+    {
+        if (web?.CoreWebView2 is { } core) return Task.FromResult<CoreWebView2?>(core);
+        return webStarting is { IsCompleted: false } ? webStarting : webStarting = Start();
+    }
+
+    private async Task<CoreWebView2?> Start()
+    {
+        var view = new WebView2 { FlowDirection = FlowDirection.LeftToRight };
+        AutomationProperties.SetAutomationId(view, "WorkspaceWeb");
+        externalStatus.Text = "";
+        web = view;
+        browserView.Children.Insert(1, view); // over the card, under the drawing
+        CoreWebView2 core;
+        try
+        {
+            // The profile keeps this page's cookies apart from the app's own pages, and one account's from another's.
+            core = await WebEngine.Start(view, System.IO.Path.GetFileName(Profile()));
+        }
+        catch (Exception error)
+        {
+            if (web == view) CloseWeb();
+            externalStatus.Text = Loc.T("workspace.could_not_open", ("message", error.Message));
+            return null;
+        }
+        if (web != view) return null; // the tab was closed meanwhile
+        PaintWebButtons();
+        // A page of the web gets nothing of the app: no messages to it, no objects of it.
+        core.Settings.IsWebMessageEnabled = false;
+        core.Settings.AreHostObjectsAllowed = false;
+        WebContextMenu.Browser(core);
+        core.SourceChanged += (_, _) =>
+        {
+            if (!typingAddress && core.Source != "about:blank") url.Text = core.Source;
+        };
+        core.HistoryChanged += (_, _) => PaintWebButtons();
+        core.NavigationStarting += (_, _) => Loading(true);
+        core.NavigationCompleted += (_, args) =>
+        {
+            Loading(false);
+            if (args.IsSuccess) History.Visit(core.Source, core.DocumentTitle, DateTimeOffset.UtcNow);
+        };
+        core.NewWindowRequested += (_, args) =>
+        {
+            // A link for a new tab opens here. A sized popup stays a window: a sign-in needs the page that opened it.
+            if (args.WindowFeatures.HasSize) return;
+            args.Handled = true;
+            core.Navigate(args.Uri);
+        };
+        core.ProcessFailed += (_, args) =>
+        {
+            if (args.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited) return; // the page says so itself, and Reload brings it back
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (web != view) return;
+                CloseWeb();
+                externalStatus.Text = Loc.T("workspace.browser_stopped");
+            });
+        };
+        return core;
+    }
+
+    /// <summary>Shows the open page with what its store has now. An engine started only for the store has no page: the card stays until there is one.</summary>
+    private void ReloadOrHide(CoreWebView2 core)
+    {
+        if (core.Source is "" or "about:blank") web!.Visibility = Visibility.Collapsed;
+        else core.Reload();
+    }
+
+    private void Loading(bool loading)
+    {
+        webLoading = loading;
+        PaintWebButtons();
+    }
+
+    private void PaintWebButtons()
+    {
+        if (webBack is null || webForward is null || webReload is null) return;
+        webBack.IsEnabled = web?.CanGoBack == true;
+        webForward.IsEnabled = web?.CanGoForward == true;
+        webReload.IsEnabled = web is not null;
+        foreach (var button in new[] { webBack, webForward, webReload }) button.Opacity = button.IsEnabled ? 1 : 0.35;
+        if (webReload.Content is FontIcon icon) icon.Glyph = webLoading ? "\uE711" : "\uE72C";
+        ToolTipService.SetToolTip(webReload, webLoading ? Loc.T("workspace.browser_stop") : Loc.T("workspace.browser_reload"));
+    }
+
+    /// <summary>Closes the page and gives its memory back; what it stored stays for the next time.</summary>
+    private void CloseWeb()
+    {
+        if (web is not { } view) return;
+        web = null;
+        webLoading = false;
+        history?.Save();
+        browserView.Children.Remove(view);
+        try { view.Close(); }
+        catch (System.Runtime.InteropServices.COMException) { }
+        PaintWebButtons();
     }
 
     // ---------- the "…" menu ----------
 
-    /// <summary>The browser bar's "…": link, a picture of the window, an HTML file of this computer, and clearing what Firefox keeps.</summary>
+    /// <summary>The browser bar's "…": link, a picture of the page, an HTML file of this computer, the computer's own browser, and clearing what the page kept.</summary>
     private Button BrowserMenuButton()
     {
-        var button = IconButton("", "WorkspaceBrowserMenu", Loc.T("workspace.browser_menu"));
+        var button = IconButton("\uE712", "WorkspaceBrowserMenu", Loc.T("workspace.browser_menu"));
         var menu = new MenuFlyout { MenuFlyoutPresenterStyle = PopupStyle(typeof(MenuFlyoutPresenter)), Placement = FlyoutPlacementMode.Bottom };
         menu.Opening += (_, _) =>
         {
             menu.Items.Clear();
-            var open = FirefoxWindow.Find(Profile()) != 0;
             var copy = MenuEntry(Loc.T("workspace.copy_link"), "WorkspaceBrowserMenu-link", () => CopyText(url.Text.Trim()));
             copy.IsEnabled = url.Text.Trim().Length > 0;
             var shot = MenuEntry(Loc.T("workspace.save_screenshot"), "WorkspaceBrowserMenu-shot", () => _ = SaveScreenshot());
-            shot.IsEnabled = open;
+            shot.IsEnabled = web?.CoreWebView2 is not null;
             var html = MenuEntry(Loc.T("workspace.open_html"), "WorkspaceBrowserMenu-html", () => _ = OpenHtml());
             var clear = MenuEntry(Loc.T("workspace.clear_browsing"), "WorkspaceBrowserMenu-clear", () => _ = ClearBrowsing());
             clear.Foreground = Theme.Brush("Bad");
             menu.Items.Add(copy);
             menu.Items.Add(shot);
             menu.Items.Add(html);
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var outside = Uri.TryCreate(Address(url.Text), UriKind.Absolute, out var there) && there.Scheme is "http" or "https" ? there : null;
+            var external = MenuEntry(Loc.T("workspace.browser_external"), "WorkspaceBrowserMenu-external", () => _ = Windows.System.Launcher.LaunchUriAsync(outside));
+            external.IsEnabled = copy.IsEnabled && outside is not null;
+            menu.Items.Add(external);
+            menu.Items.Add(MenuEntry(Loc.T("workspace.import_menu"), "WorkspaceBrowserMenu-import", () => _ = ImportFromBrowsers()));
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(clear);
         };
@@ -183,15 +304,9 @@ internal sealed partial class Workspace
         Go();
     }
 
-    /// <summary>Deletes Mimi's Firefox profile (cookies, history, cache). Firefox has it locked while it runs, so it has to be closed first.</summary>
+    /// <summary>Clears what this account's pages kept (cookies, history, cache), and the Firefox profile of an older version.</summary>
     private async Task ClearBrowsing()
     {
-        var profile = Profile();
-        if (await Task.Run(() => FirefoxWindow.Find(profile)) != 0)
-        {
-            externalStatus.Text = Loc.T("workspace.firefox_close_first");
-            return;
-        }
         var ask = new ContentDialog
         {
             FlowDirection = LayoutDirection.Flow,
@@ -206,9 +321,17 @@ internal sealed partial class Workspace
         if (await ask.ShowAsync() != ContentDialogResult.Primary) return;
         try
         {
-            if (Directory.Exists(profile)) Directory.Delete(profile, true);
+            if (await StartWeb() is not { } core) return;
+            await core.Profile.ClearBrowsingDataAsync();
+            History.Clear();
+            ReloadOrHide(core);
+            var old = Profile();
+            await Task.Run(() =>
+            {
+                if (Directory.Exists(old)) Directory.Delete(old, true);
+            });
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
         {
             externalStatus.Text = Loc.T("workspace.could_not_open", ("message", error.Message));
         }
@@ -217,7 +340,7 @@ internal sealed partial class Workspace
     // ---------- the card ----------
 
     /// <summary>
-    /// What the tab shows: what it is for, whether Firefox is open, and a way to preview the folder's own app — the dev scripts of its
+    /// What the tab shows before the first page: what it is for, what went wrong, and a way to preview the folder's own app — the dev scripts of its
     /// package.json, each with a Run button that types the command into the terminal.
     /// </summary>
     private Grid BrowserHint()
@@ -226,14 +349,14 @@ internal sealed partial class Workspace
         var text = Ui.Hint(Loc.T("workspace.browse_text"), "Muted");
         text.TextAlignment = TextAlignment.Center;
         externalStatus.TextAlignment = TextAlignment.Center;
-        var open = Ui.Button(Loc.T("workspace.open_window", ("label", HumanBrowser.Label)), Go, "pri", "WorkspaceOpenExternal");
-        open.HorizontalAlignment = HorizontalAlignment.Center;
         var question = Ui.Hint(Loc.T("workspace.browse_dev"), "Muted");
         var detect = Ui.Button(Loc.T("workspace.browse_detect"), DetectDevServers, "ghost", "WorkspaceDetectDev");
+        var import = Ui.Button(Loc.T("workspace.import_menu"), () => _ = ImportFromBrowsers(), "ghost", "WorkspaceImportOpen");
+        import.HorizontalAlignment = HorizontalAlignment.Center;
         var globe = new FontIcon { Glyph = "\uE774", FontSize = 26, Foreground = Theme.Brush("Faint"), HorizontalAlignment = HorizontalAlignment.Center };
         var ask = Ui.Row(6, question, detect);
         ask.HorizontalAlignment = HorizontalAlignment.Center;
-        var stack = new StackPanel { Spacing = 12, MaxWidth = 380, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Children = { globe, title, text, externalStatus, open, ask, devServers } };
+        var stack = new StackPanel { Spacing = 12, MaxWidth = 380, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Children = { globe, title, text, externalStatus, import, ask, devServers } };
         var hint = new Grid { Background = Theme.Brush("Bg"), Children = { stack } };
         AutomationProperties.SetAutomationId(hint, "WorkspaceBrowserHint");
         return hint;
@@ -268,7 +391,7 @@ internal sealed partial class Workspace
         }
     }
 
-    /// <summary>Types the command into the terminal (starting it if need be) and puts the address of the port in the bar; "Go" opens it in Firefox.</summary>
+    /// <summary>Types the command into the terminal (starting it if need be) and puts the address of the port in the bar; "Go" opens it.</summary>
     private void RunDevServer(DevServer server)
     {
         SelectTab(DockTabs.Terminal);
@@ -282,26 +405,25 @@ internal sealed partial class Workspace
         shell?.Write(command + "\r");
     }
 
-    // ---------- drawing on a picture of the Firefox window ----------
+    // ---------- drawing on a picture of the page ----------
 
-    private async Task<WindowPicture?> TakePicture()
+    private async Task<PagePicture?> TakePicture()
     {
-        var profile = Profile();
-        var window = await Task.Run(() => FirefoxWindow.Find(profile));
-        if (window == 0)
+        if (web?.CoreWebView2 is not { } core) return null;
+        try
         {
-            externalStatus.Text = Loc.T("workspace.firefox_not_open");
-            return null;
+            using var stream = new InMemoryRandomAccessStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+            stream.Seek(0);
+            var image = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            var pixels = await image.GetPixelDataAsync(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                new Windows.Graphics.Imaging.BitmapTransform(), Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation, Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage);
+            return new PagePicture(pixels.DetachPixelData(), (int)image.PixelWidth, (int)image.PixelHeight);
         }
-        // A minimized window has nothing to draw: bring it back and give it a moment.
-        if (FirefoxWindow.IsMinimized(window))
+        catch (System.Runtime.InteropServices.COMException)
         {
-            FirefoxWindow.Raise(window);
-            await Task.Delay(500);
+            return null; // the page is going away
         }
-        var snapshot = await Task.Run(() => FirefoxWindow.Capture(window));
-        if (snapshot is null) externalStatus.Text = Loc.T("workspace.firefox_no_picture");
-        return snapshot;
     }
 
     private async Task Annotate()

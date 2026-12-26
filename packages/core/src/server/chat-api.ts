@@ -1,4 +1,5 @@
 import { contextDetail } from '../chat/context-detail.ts';
+import { rawContext } from '../chat/raw-context.ts';
 import type {
   AgentEvent,
   ChatMessageView,
@@ -69,6 +70,8 @@ export interface ChatApiContext {
    * (`aborted`), and nothing found is `unknown`.
    */
   cancelTurn?(chatId: number, clientId: string): 'dropped' | 'aborted' | 'unknown';
+  /** Stops the running turn of this chat when it belongs to that message; false when it does not. */
+  stopTurn?(chatId: number, clientId: string): boolean;
   /** Drops a deleted chat's queue and stops its running turn. */
   dropQueue(chatId: number): void;
   /** A turn of a chat channel stopped at a permission question. */
@@ -384,7 +387,8 @@ export function createChatApi(context: ChatApiContext) {
     });
   };
 
-  const messageViews = (rows: StoredMessage[]): ChatMessageView[] => {
+  /** `toolRows` are the page's `tool` rows (a timeline leaves them out): they give each command its result. */
+  const messageViews = (rows: StoredMessage[], toolRows: StoredMessage[] = []): ChatMessageView[] => {
     // The user's files, and the files agents sent (under the message whose tool sent them).
     const files = core.attachments.forMessages(rows.filter((row) => row.role !== 'tool').map((row) => row.id));
     const quoted = new Map<number, { id: number; role: MessageRole; agent: string; text: string }>();
@@ -412,7 +416,8 @@ export function createChatApi(context: ChatApiContext) {
       const approval = approvals.get(row.id) ?? null;
       views.push({ id: row.id, role: row.role, agent: row.agent, text, speech: row.speech, createdAt: row.createdAt, attachments, tools, replyTo, forwardedFrom, approval, pinned: row.pinnedAt !== undefined, reactions: row.reactions ?? [], ...(row.cards ? { cards: row.cards } : {}) });
     }
-    return views;
+    // Each command keeps its id and input, and its ok / output when the matching tool row is on the page.
+    return withToolDetail(views, rows, toolRows);
   };
 
   const pinsOf = (chat: Chat): PinView[] => {
@@ -445,6 +450,10 @@ export function createChatApi(context: ChatApiContext) {
     // Older pages count from the end; a catch-up page counts from its start.
     const hasMore = rows.length > pageSize;
     const page = !hasMore ? rows : afterId !== undefined ? rows.slice(0, pageSize) : rows.slice(1);
+    // Tool results are not part of a page: read only the ones inside it (the same bound the page used).
+    const toolRows = page.length > 0
+      ? messages.toolResults(page[0]!.thread, page[0]!.id, beforeId ?? (hasMore && afterId !== undefined ? rows[pageSize]!.id : undefined))
+      : [];
     // Opening (not just fetching older pages) means the user is reading this session now.
     if (beforeId === undefined && session) {
       chats.markRead(session.id);
@@ -460,7 +469,7 @@ export function createChatApi(context: ChatApiContext) {
       session: session ? sessionView(session) : null,
       sessions: sessions.map(sessionView),
       ...(main ? { defaultSessionId: main.id } : {}),
-      messages: messageViews(page),
+      messages: messageViews(page, toolRows),
       hasMore,
       beforeId,
       ...(afterId !== undefined ? { afterId } : {}),
@@ -469,9 +478,15 @@ export function createChatApi(context: ChatApiContext) {
     };
   };
 
-  /** Like `messageViews`, and each command also says how it went: a Code session shows that, a chat does not. */
-  const codeViews = (thread: string, rows: StoredMessage[], beforeId?: number): ChatMessageView[] =>
-    withToolDetail(messageViews(rows), rows, rows.length > 0 ? messages.toolResults(thread, rows[0]!.id, beforeId) : []);
+  /** A Code session's page, with the result of each command (its tool rows are read beside the page). */
+  // Each carries its turn's id: the app asks the PC agent what that turn changed.
+  const codeViews = (thread: string, rows: StoredMessage[], beforeId?: number): ChatMessageView[] => {
+    const turns = new Map(rows.map((row) => [row.id, row.traceId]));
+    return messageViews(rows, rows.length > 0 ? messages.toolResults(thread, rows[0]!.id, beforeId) : []).map((view) => {
+      const traceId = turns.get(view.id);
+      return traceId ? { ...view, traceId } : view;
+    });
+  };
 
   const checkMembers = (names: string[]): string[] => {
     const known = core.agents.names();
@@ -558,7 +573,8 @@ export function createChatApi(context: ChatApiContext) {
     // What the turn stored, with ids: a client replaces its streamed bubbles without reopening the chat.
     if (session && userMessageId > 0) {
       const replies = messages.timelineAfter(session.thread, userMessageId, NEWER_PAGE).filter((row) => row.role === 'assistant');
-      broadcast({ type: 'chat-turn-messages', chatId, sessionId, afterId: userMessageId, messages: messageViews(replies) });
+      // With the turn's tool results, or its finished tool rows would still look running until the chat is reopened.
+      broadcast({ type: 'chat-turn-messages', chatId, sessionId, afterId: userMessageId, messages: messageViews(replies, messages.toolResults(session.thread, userMessageId)) });
     }
     if (turn.channel !== undefined) {
       const said = session && userMessageId > 0 ? messageViews(messages.timelineAfter(session.thread, userMessageId, NEWER_PAGE).filter((row) => row.role === 'assistant')) : [];
@@ -875,6 +891,12 @@ export function createChatApi(context: ChatApiContext) {
           seenSends.set(clientId, { until: now + SEEN_SEND_TTL_MS });
           reply({ type: 'chat-ack', chatId, clientId });
         }
+        // "Stop that answer and take this one": done here, after this message is in the queue, so the
+        // next waiting message cannot start between the two (as it could with a separate cancel-send).
+        const stops = typeof message.stops === 'string' && CLIENT_ID.test(message.stops) && message.stops !== clientId ? message.stops : undefined;
+        const stopReplaced = () => {
+          if (stops) reply({ type: 'chat-cancelled', chatId, clientId: stops, state: context.stopTurn?.(chatId, stops) ? 'aborted' : 'unknown' });
+        };
         // A workflow with a chat trigger may take the message; then the agent stays quiet.
         // Chat triggers never take a message sent into a side room.
         const triggered = !forward && target?.side !== true ? core.chatTriggers(chatId, text, attachments) : null;
@@ -894,10 +916,12 @@ export function createChatApi(context: ChatApiContext) {
           });
           broadcast(chatsMessage());
           triggered.run();
+          stopReplaced();
           return true;
         }
         // Workflows that let the agent answer too start after the message is stored, so their replies come after it.
-        context.submitTurn(chatId, { text, attachments, ...(replyTo === undefined ? {} : { replyTo }), ...(clientId ? { clientId } : {}), ...(forward ? { forward } : {}), ...(message.canAsk === true ? { canAsk: true } : {}), ...(sessionId === undefined ? {} : { sessionId }), ...(message.canSide === true ? { canSide: true } : {}) });
+        context.submitTurn(chatId, { text, attachments, ...(replyTo === undefined ? {} : { replyTo }), ...(clientId ? { clientId } : {}), ...(forward ? { forward } : {}), ...(message.canAsk === true ? { canAsk: true } : {}), ...(sessionId === undefined ? {} : { sessionId }), ...(message.canSide === true ? { canSide: true } : {}), ...(message.first === true ? { first: true } : {}) });
+        stopReplaced();
         return true;
       }
       case 'cancel-send': {
@@ -1109,6 +1133,12 @@ export function createChatApi(context: ChatApiContext) {
         const session = core.codeSessions.get(Number(message.id));
         if (!session) throw new Error(`Code session ${message.id} does not exist.`);
         reply(codeActivityMessage(session));
+        return true;
+      }
+      case 'code-context': {
+        const session = core.codeSessions.get(Number(message.id));
+        if (!session) throw new Error(`Code session ${message.id} does not exist.`);
+        reply({ type: 'code-context', id: session.id, context: rawContext(core.deps, session.thread, buildCodeSessionAgent(session, (name) => core.tools.get(name) !== undefined), core.redact) });
         return true;
       }
       case 'code-tasks': {

@@ -31,7 +31,7 @@ internal sealed partial class Workspace
     private readonly TextBlock branchLabel = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly Microsoft.UI.Xaml.Shapes.Ellipse branchDot = new() { Width = 6, Height = 6, Fill = Theme.Brush("Ok"), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     private readonly TextBlock pathLabel = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
-    private StackPanel? branchRow;
+    private Button? branchRow;
     private ModelList? modelList;
     private Flyout? projectFlyout;
     private StackPanel projectList = new() { Spacing = 0 };
@@ -63,6 +63,7 @@ internal sealed partial class Workspace
     {
         composer.PlaceholderText = Loc.T("workspace.composer_placeholder");
         composer.Foreground = Theme.Brush("Ink");
+        composer.FontFamily = ReadingFont;
         AutomationProperties.SetAutomationId(composer, "WorkspaceComposer");
         AutomationProperties.SetName(composer, Loc.T("workspace.composer_placeholder"));
         modeLabel.Foreground = Theme.Brush("Ink2");
@@ -100,13 +101,31 @@ internal sealed partial class Workspace
         ToolTipService.SetToolTip(send, Loc.T("workspace.composer_send"));
         send.Click += (_, _) => SendOrStop();
         sendButton = send;
+        var stop = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE71A", FontSize = 13 },
+            Width = 30,
+            Height = 30,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 4, 0),
+            CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(stop, "WorkspaceStop");
+        AutomationProperties.SetName(stop, Loc.T("workspace.composer_stop"));
+        ToolTipService.SetToolTip(stop, Loc.T("workspace.composer_stop"));
+        stop.Click += (_, _) => code?.Abort();
+        stopButton = stop;
+        composer.TextChanged += (_, _) => PaintSend();
         // Preview, or the box (which takes line breaks) would eat Enter first. Only the Stop button stops a turn.
         composer.PreviewKeyDown += ComposerKey;
         SetUpSlash();
 
         var tools = new Grid { ColumnSpacing = 2 };
         foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) tools.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-        FrameworkElement[] items = [attach, mode, model, effort, new Border(), extensionsButton, send];
+        FrameworkElement[] items = [attach, mode, model, effort, new Border(), extensionsButton, Ui.Row(0, stop, send)];
         for (var i = 0; i < items.Length; i++)
         {
             Grid.SetColumn(items[i], i);
@@ -125,11 +144,9 @@ internal sealed partial class Workspace
 
         var project = Picker(Ui.Row(8, new FontIcon { Glyph = "", FontSize = 13, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center }, projectLabel), "WorkspaceProject", Loc.T("workspace.project_tip"));
         project.Flyout = ProjectPicker();
-        branchRow = Ui.Row(6, new FontIcon { Glyph = "", FontSize = 12, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center }, branchLabel, branchDot);
-        branchRow.Margin = new Thickness(8, 0, 0, 0);
+        branchRow = Picker(Ui.Row(6, new FontIcon { Glyph = "", FontSize = 12, Foreground = Theme.Brush("Muted"), VerticalAlignment = VerticalAlignment.Center }, branchLabel, branchDot), "WorkspaceBranch", Loc.T("workspace.branch_tip"), chevron: false);
         branchRow.Visibility = Visibility.Collapsed;
-        ToolTipService.SetToolTip(branchRow, Loc.T("workspace.branch_tip"));
-        AutomationProperties.SetAutomationId(branchLabel, "WorkspaceBranch");
+        branchRow.Click += (_, _) => SelectTab(DockTabs.History);
         var place = new Grid { ColumnSpacing = 4, Margin = new Thickness(0, 6, 0, 0) };
         foreach (var width in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star) }) place.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         var extra = ExtraFoldersButton();
@@ -563,7 +580,10 @@ internal sealed partial class Workspace
             }
         });
         if (folder != root || branchRow is null) return;
+        // The history tab on screen follows the folder.
+        if (HistoryOnScreen && historyFolder != folder) _ = RefreshHistory();
         branchLabel.Text = branch;
+        AutomationProperties.SetName(branchRow, $"{branch} · {Loc.T("workspace.branch_tip")}");
         branchDot.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
         branchRow.Visibility = branch.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }

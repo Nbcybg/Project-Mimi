@@ -53,7 +53,7 @@ internal sealed partial class Workspace
 
     private Border UsagePane()
     {
-        var refresh = Ui.IconButton(Ui.GlyphRefresh, () => code?.RefreshActivity(), Loc.T("workspace.usage_refresh"), id: "WorkspaceUsageRefresh", size: 32);
+        var refresh = Ui.IconButton(Ui.GlyphRefresh, () => { code?.RefreshActivity(); if (rawShown) code?.AskRawContext(); }, Loc.T("workspace.usage_refresh"), id: "WorkspaceUsageRefresh", size: 32);
         usageCard = UsageCard(Loc.T("workspace.usage_session"), usageStats, "WorkspaceUsageCard");
 
         usagePlotHost.Children.Add(usagePlot);
@@ -73,9 +73,13 @@ internal sealed partial class Workspace
         breakdownCard = UsageCard(Loc.T("workspace.usage_breakdown"), breakdownRows, "WorkspaceUsageBreakdownCard");
         turnCard = UsageCard(Loc.T("workspace.usage_turn"), turnRows, "WorkspaceUsageTurnCard");
         foreach (var card in new[] { usageCard, chartCard, zoneCard, breakdownCard, turnCard }) usageRows.Children.Add(card);
+        rawOpen = Ui.Button(Loc.T("workspace.raw_open"), OpenRawContext, id: "WorkspaceRawOpen", tip: Loc.T("workspace.raw_open_tip"));
+        rawOpen.HorizontalAlignment = HorizontalAlignment.Stretch;
+        usageRows.Children.Insert(1, rawOpen);
 
         var scroll = new ScrollViewer { Content = usageRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         AutomationProperties.SetAutomationId(scroll, "WorkspaceUsageScroll");
+        usageScroll = scroll;
         var pane = Pane(TabLabel(DockTabs.Usage).ToUpperInvariant(), Ui.Row(4, refresh), scroll, "WorkspaceUsagePane");
         PaintUsagePane();
         return pane;
@@ -106,10 +110,17 @@ internal sealed partial class Workspace
         {
             // Another session opened: what was unfolded (and what the meters showed) in the last one means nothing here.
             usagePartsFor = session?.Id ?? 0;
+            CloseRawContext();
             openUsageParts.Clear();
             usageMeterShown = 0;
             usageZonesShown.Clear();
             usagePercentShown.Clear();
+        }
+        if (rawOpen is not null) rawOpen.Visibility = session is null || code is null ? Visibility.Collapsed : Visibility.Visible;
+        if (rawShown)
+        {
+            PaintRawContext();
+            return;
         }
         foreach (var body in new[] { usageStats, zoneRows, breakdownRows, turnRows }) body.Children.Clear();
         zoneBar.Children.Clear();

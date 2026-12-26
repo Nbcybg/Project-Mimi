@@ -17,6 +17,7 @@ import { deleteSkill, readSkillBody, saveSkill, type Skill } from '../skills/ski
 import type { SecretStore } from '../app/secrets.ts';
 import type { TriggerStore } from '../scheduler/triggers.ts';
 import { localStamp } from '../scheduler/trigger-tools.ts';
+import { CARD_TOOL_NAMES } from '../tools/index.ts';
 import type { ToolPool } from '../tools/pool.ts';
 import { defineTool, type ToolDefinition } from '../tools/registry.ts';
 import type { TriggerPool } from '../workflows/trigger-pool.ts';
@@ -203,6 +204,13 @@ function checkModels(deps: OverseerToolDeps, choice: Partial<Record<(typeof MODE
     const value = choice[key];
     if (value) modelInfo(deps, key, value);
   }
+}
+
+/** The card tools that stay off after a new tool list: the ones off before, and the ones this list drops. */
+function toolsOffAfter(current: AgentDefinition | undefined, tools: string[]): { toolsOff?: string[] } {
+  const dropped = CARD_TOOL_NAMES.filter((name) => current?.tools.includes(name));
+  const toolsOff = [...new Set([...(current?.toolsOff ?? []), ...dropped])].filter((name) => !tools.includes(name));
+  return toolsOff.length > 0 ? { toolsOff } : {};
 }
 
 /** Saves every normal agent the callback changed, and tells the UI. */
@@ -584,6 +592,8 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
         intro: input.intro ?? current?.intro,
         models,
         tools,
+        // A card tool taken out of the list here stays out, like one unticked in the editor.
+        ...toolsOffAfter(current, tools),
         lazyTools: input.lazyTools ?? current?.lazyTools,
         permissions: { ...(current?.permissions ?? {}), ...(input.permissions ?? {}) },
         ...(current?.permissionMode ? { permissionMode: current.permissionMode } : {}),
@@ -1424,7 +1434,7 @@ export function createOverseerTools(deps: OverseerToolDeps): ToolDefinition<any>
     risk: 'write',
     target: 'core',
     inputSchema: z.object({
-      name: z.string().min(1).describe('Secret name, e.g. SERPER_API_KEY'),
+      name: z.string().min(1).describe('Secret name, e.g. SLACK_TOKEN'),
       value: z.string().min(1).describe('The value to store; it is hidden from permission cards and chat history'),
     }),
     summarize: (input) => `Store vault secret "${input.name}" (value hidden)`,

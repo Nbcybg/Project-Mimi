@@ -40,7 +40,12 @@ import { createNotifyTools, type NotifyUser } from '../notify/notify-tools.ts';
 import { createAskWebTool, type AskWebDeps } from './ask-web.ts';
 import { createBrowserLoginTool } from './browser-login-tools.ts';
 import type { ModelSelection } from '../providers/routing.ts';
+import { createMapTools } from './map-tools.ts';
+import type { OwnSearchService } from './search-services.ts';
 import { createWebTools, type WebModelDeps } from './web-tools.ts';
+
+/** Tools that show a card about things on the web; `core.ts` offers them to agents written before they existed. */
+export const CARD_TOOL_NAMES: readonly string[] = ['map_search', 'show_comparison'];
 
 export interface ToolServices {
   memory: MemoryStore;
@@ -56,6 +61,8 @@ export interface ToolServices {
   mail?: () => MailWatch;
   /** API keys of the web tools, by environment variable name; read at call time. */
   key?: (name: string) => string | undefined;
+  /** The search services the user added, with their keys; read at call time. */
+  searchServices?: () => OwnSearchService[];
   /** A function is asked on every call, so skills added in the app are found without a restart. */
   skills: Skill[] | (() => Skill[]);
   /** Lets any agent write a skill file (skill_create); without it the tool is not offered. */
@@ -103,6 +110,7 @@ export function createToolRegistry(services: ToolServices): ToolRegistry {
       : undefined);
   const webToolOptions: Parameters<typeof createWebTools>[0] = {
     key: services.key ?? ((name) => process.env[name]),
+    ...(services.searchServices ? { searchServices: services.searchServices } : {}),
     ...(services.pcOnline ? { pcOnline: services.pcOnline } : {}),
     ...(webModel ? { webModel } : {}),
   };
@@ -148,6 +156,12 @@ export function createToolRegistry(services: ToolServices): ToolRegistry {
     ...createWakeTools(),
     ...(services.notifyUser ? createNotifyTools(services.notifyUser) : []),
     ...createWebTools(webToolOptions),
+    ...createMapTools({
+      key: webToolOptions.key,
+      ...(services.media
+        ? { attachments: services.media.attachments, messages: services.messages, ...(services.media.fetchFn ? { fetchFn: services.media.fetchFn } : {}) }
+        : {}),
+    }),
     ...(services.askWeb
       ? [
           createAskWebTool({

@@ -7,14 +7,7 @@ import { renderIconPng } from '../app/icon.ts';
 // and the icon that native apps load. The server never serves a page or a script: the UI is
 // bundled in each app (packages/ui) and talks to the core only through the API and /ws.
 
-/** The app's release number, from the root package.json (shown in Settings and by /health). */
-export const APP_VERSION: string = (() => {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../../../package.json'), 'utf8')).version ?? '0.0.0';
-  } catch {
-    return '0.0.0';
-  }
-})();
+export { APP_VERSION } from '../version.ts';
 
 /** The built-in backdrop art, served with a long cache (the native apps ask for it by name). */
 const BACKGROUND_DIR = path.join(import.meta.dirname, 'assets', 'backgrounds');

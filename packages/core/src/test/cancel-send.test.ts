@@ -194,6 +194,40 @@ test('cancel-send aborts only the running turn that belongs to that clientId', a
   }
 });
 
+test('a message sent first with stops replaces the running answer and goes before the queue', async () => {
+  const app = await boot(); // every turn hangs until it is aborted
+  try {
+    const client = await app.connect({ platform: 'windows', api: 3, caps: ['send-first'] });
+    const welcome = await app.waitFor(client.inbox, 'welcome');
+    assert.ok(welcome.caps?.includes('send-first'));
+    const chatId = await app.openChat(client);
+    const started = client.inbox.length;
+    client.send({ type: 'chat-send', chatId, text: 'running', clientId: 'run-1' });
+    await app.waitFor(client.inbox, 'chat-event', 4000, (message) => (message.event as AgentEvent).type === 'run-start', started);
+    const running = (id: string) => (message: Extract<ServerMessage, { type: 'queue' }>) => message.items.some((item) => item.status === 'running' && item.clientId === id);
+    for (const id of ['wait-1', 'wait-2']) client.send({ type: 'chat-send', chatId, text: id, clientId: id });
+
+    const from = client.inbox.length;
+    client.send({ type: 'chat-send', chatId, text: 'me now', clientId: 'now-1', first: true, stops: 'run-1' });
+    assert.equal((await app.waitFor(client.inbox, 'chat-cancelled', 4000, (message) => message.clientId === 'run-1', from)).state, 'aborted');
+    const queue = await app.waitFor(client.inbox, 'queue', 4000, running('now-1'), from);
+    assert.deepEqual(queue.items.map((item) => item.clientId), ['now-1', 'wait-1', 'wait-2']);
+    assert.ok(!client.inbox.some((message) => message.type === 'queue' && running('wait-1')(message)), 'nothing waiting started in between');
+
+    // A late stop names a turn that is over, or one still waiting: neither is stopped or dropped.
+    const late = client.inbox.length;
+    client.send({ type: 'chat-send', chatId, text: 'late', clientId: 'late-1', stops: 'run-1' });
+    client.send({ type: 'chat-send', chatId, text: 'late', clientId: 'late-2', stops: 'wait-2' });
+    for (const id of ['run-1', 'wait-2']) assert.equal((await app.waitFor(client.inbox, 'chat-cancelled', 4000, (message) => message.clientId === id, late)).state, 'unknown');
+    const after = await app.ask(client, { type: 'queue-list' }, 'queue');
+    assert.deepEqual(after.items.map((item) => [item.clientId, item.status]), [['now-1', 'running'], ['wait-1', 'waiting'], ['wait-2', 'waiting'], ['late-1', 'waiting'], ['late-2', 'waiting']]);
+    client.send({ type: 'cancel-send', chatId, clientId: 'now-1' });
+    await app.waitFor(client.inbox, 'queue', 4000, running('wait-1'), late);
+  } finally {
+    await app.stop();
+  }
+});
+
 test('abort with nothing running drops the chat waiting rows instead of starting them', async () => {
   const app = await boot();
   try {

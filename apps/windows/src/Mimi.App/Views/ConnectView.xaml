@@ -10,11 +10,18 @@
 
             <!-- 1. Which server -->
             <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.OnServer, Mode=OneWay}">
-                <TextBlock Style="{StaticResource MimiCaption}" tr:Tr.Text="connect.enter_the_mimi_server_address_your" />
+                <!-- The app starts the core here and signs in to it: the way in for somebody with no server. -->
+                <StackPanel Spacing="8" Margin="0,0,0,10" Visibility="{x:Bind ViewModel.CanUseLocal, Mode=OneWay}">
+                    <Button AutomationProperties.AutomationId="LocalServerButton" tr:Tr.Content="connect.use_the_server_on_this_computer" Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Stretch" Height="46" CornerRadius="23" Click="OnUseLocal" IsEnabled="{x:Bind ViewModel.Idle, Mode=OneWay}" />
+                    <TextBlock Style="{StaticResource MimiCaption}" tr:Tr.Text="connect.the_app_starts_the_mimi_core" TextWrapping="Wrap" />
+                    <TextBlock tr:Tr.Text="connect.have_a_server" FontWeight="SemiBold" Margin="0,14,0,0" Foreground="{StaticResource MimiInkBrush}" />
+                </StackPanel>
+                <TextBlock Style="{StaticResource MimiCaption}" tr:Tr.Text="connect.enter_the_mimi_server_address_your" TextWrapping="Wrap" />
                 <TextBox x:Name="ServerBox" FlowDirection="LeftToRight" AutomationProperties.AutomationId="ServerBox" tr:Tr.Name="connect.server_address"
                          PlaceholderText="https://mimi.example.com" Text="{x:Bind ViewModel.ServerText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          IsSpellCheckEnabled="False" KeyDown="OnServerKey" />
-                <Button AutomationProperties.AutomationId="CheckButton" tr:Tr.Content="common.next" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Height="46" CornerRadius="23"
+                <Button x:Name="CheckButton" AutomationProperties.AutomationId="CheckButton" tr:Tr.Content="common.next" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Height="46" CornerRadius="23"
                         Command="{x:Bind ViewModel.CheckCommand}" IsEnabled="{x:Bind ViewModel.Idle, Mode=OneWay}" />
             </StackPanel>
 

@@ -101,6 +101,8 @@ public class AddressAndConfigTests
     [InlineData("https://mimi.example.com/some/page?x=1", "https://mimi.example.com")]
     [InlineData("http://localhost:8787", "http://localhost:8787")]
     [InlineData("http://127.0.0.1:8787/", "http://127.0.0.1:8787")]
+    [InlineData("localhost:8787", "http://localhost:8787")]
+    [InlineData("127.0.0.1", "http://127.0.0.1")]
     public void Server_addresses_become_an_origin(string input, string expected) => Assert.Equal(expected, ServerAddress.Normalize(input));
 
     [Theory]
@@ -683,7 +685,7 @@ public class WorkspaceLayoutTests
         Assert.Equal(DockTabs.Files, DockTabs.Normalize(null));
         Assert.Equal(DockTabs.Files, DockTabs.Normalize("sessions"));
         Assert.All(DockTabs.All, id => Assert.Equal(id, DockTabs.Normalize(id)));
-        Assert.Equal(8, DockTabs.All.Count);
+        Assert.Equal(9, DockTabs.All.Count);
     }
 
     [Fact]

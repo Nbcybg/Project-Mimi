@@ -35,12 +35,21 @@ public static class AgentBrowser
         if (!string.IsNullOrEmpty(chosen)) return chosen;
         // A browser the person named by path is theirs to keep (it is a Chromium one: the launcher takes MIMI_BROWSER_PATH for CDP).
         if (env("MIMI_BROWSER_PATH") is { Length: > 0 }) return "";
-        return geckodriverPresent && HumanBrowser.Find("firefox", env, exists) is not null ? "firefox" : "";
+        return geckodriverPresent && FindFirefox(env, exists) is not null ? "firefox" : "";
     }
 
     /// <summary>With MIMI_BROWSER_ENGINE=firefox the hand-opened window is Firefox, started by geckodriver.</summary>
     public static string? Find(string engine, Func<string, string?> env, Func<string, bool> exists) =>
-        engine == "firefox" ? HumanBrowser.Find("firefox", env, exists) : Find(env, exists);
+        engine == "firefox" ? FindFirefox(env, exists) : Find(env, exists);
+
+    /// <summary>MIMI_BROWSER_PATH when it exists, else Firefox where Mozilla installs it (Program Files, x86, per user); null when there is none.</summary>
+    private static string? FindFirefox(Func<string, string?> env, Func<string, bool> exists)
+    {
+        if (env("MIMI_BROWSER_PATH") is { Length: > 0 } forced && exists(forced)) return forced;
+        return new[] { "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA" }
+            .Select(name => Path.Combine(env(name) ?? "", "Mozilla Firefox", "firefox.exe"))
+            .FirstOrDefault(exists);
+    }
 
     /// <summary>Firefox flags, or the launcher's CDP flags (browserArguments, not headless) for this profile.</summary>
     public static IReadOnlyList<string> Arguments(string engine, string profile) =>

@@ -65,7 +65,7 @@
             <SolidColorBrush x:Key="MimiGlassBrush" Color="#D6141115" />
             <SolidColorBrush x:Key="MimiGlassUserBrush" Color="#F03B2733" />
             <!-- The character chat (web .solo): brushes recoloured in place by ChatView when it opens/closes. -->
-            <SolidColorBrush x:Key="MimiGlassButtonBrush" Color="#29FFFFFF" />
+            <SolidColorBrush x:Key="MimiGlassButtonBrush" Color="#C01E2648" />
             <SolidColorBrush x:Key="MimiGlassButtonLineBrush" Color="#4DFFFFFF" />
             <SolidColorBrush x:Key="MimiGlassInkBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="MimiGlassPanelBrush" Color="#7314161C" />
@@ -78,6 +78,8 @@
             <SolidColorBrush x:Key="MimiChatUserInkBrush" Color="{StaticResource MimiInk}" />
             <SolidColorBrush x:Key="MimiChatTimeBrush" Color="{StaticResource MimiFaint}" />
             <SolidColorBrush x:Key="MimiChatUserTimeBrush" Color="{StaticResource MimiFaint}" />
+            <!-- Behind the small words outside the bubbles; clear until there is a picture or a character to read them over. -->
+            <SolidColorBrush x:Key="MimiChatMetaBrush" Color="#00000000" />
 
             <!-- The same small right-click menu on every text control: Cut / Copy / Paste / Select all.
                  Its items are built when it opens, from the control it opened on (see App.OnTextMenuOpening). -->
@@ -116,6 +118,9 @@
                  from the second key; plain text inherits it from the ContentControl around each window's content.
                  No implicit TextBlock style: it would also reach the text inside icon buttons. -->
             <FontFamily x:Key="MimiFont">ms-appx:///Assets/Fonts/Kanit.ttc#Kanit</FontFamily>
+            <!-- For long text (the Workspace's conversation, plan and message box). Kanit has no loops, which is hard to
+                 read in a wall of Thai; Windows' Leelawadee UI has them, with Segoe UI for the Latin letters. -->
+            <FontFamily x:Key="MimiReadingFont">Segoe UI Variable Text, Segoe UI, Leelawadee UI</FontFamily>
             <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/Fonts/Kanit.ttc#Kanit</FontFamily>
 
             <!-- One shape for every control, also the ones no code gives a style: push buttons are capsules,

@@ -381,18 +381,6 @@
   // ---------- keys of the lookup tools ----------
   // A key is kept on this machine only and is never sent back to the screen.
   const TOOL_KEYS = {
-    SERPER_API_KEY: {
-      label: 'Serper (serper.dev)',
-      tools: 'web_search, map_search, youtube_search',
-      hint: 'ค้นเว็บและแผนที่ได้แบบพื้นฐานอยู่แล้วโดยไม่ต้องมีคีย์ · ใส่คีย์เพื่อผลที่นิ่งกว่า มีคะแนนร้าน และ youtube_search · ค้นเว็บใช้ตามลำดับ Serper → Brave → DuckDuckGo',
-      isSet: (settings) => Boolean(settings.toolKeys && settings.toolKeys.serper),
-    },
-    BRAVE_API_KEY: {
-      label: 'Brave Search (api.search.brave.com)',
-      tools: 'web_search (ตัวสำรอง)',
-      hint: 'ตัวสำรองของ web_search เมื่อ Serper ไม่มีคีย์หรือใช้ไม่ได้/ล้มเหลว · ไม่มีคีย์ก็ค้นต่อด้วย DuckDuckGo ได้อยู่แล้ว ใส่คีย์นี้ไว้เพื่อให้ผลนิ่งกว่า',
-      isSet: (settings) => Boolean(settings.toolKeys && settings.toolKeys.brave),
-    },
     OPENWEATHER_API_KEY: {
       label: 'OpenWeatherMap (openweathermap.org)',
       tools: 'weather',
@@ -423,7 +411,7 @@
 
   function toolKeysBlock() {
     const block = el('div', 'mk-block');
-    block.append(Kit().section('คีย์ของเครื่องมือค้นหาและข้อมูล', 'เก็บในเครื่องนี้เท่านั้น · API key อื่น ๆ ที่เครื่องมือของคุณอ้างถึงอยู่ที่แท็บ คีย์ลับ', []));
+    block.append(Kit().section('คีย์ของเครื่องมือ', 'เก็บในเครื่องนี้เท่านั้น · API key อื่น ๆ ที่เครื่องมือของคุณอ้างถึงอยู่ที่แท็บ คีย์ลับ', []));
     const settings = M().state.settings;
     if (!settings) return block;
     block.append(Kit().grid(Object.entries(TOOL_KEYS).map(([key, spec]) => {
@@ -436,18 +424,10 @@
         actions: [{ label: set ? 'เปลี่ยนคีย์' : 'ใส่คีย์', pri: !set, onClick: () => editToolKey(key) }, set ? { label: 'ลบ', danger: true, onClick: () => removeToolKey(key) } : null],
       });
     })));
-    // Which backend web_search tries first; stored as the MIMI_SEARCH_BACKEND app setting.
-    const backendSelect = Kit().select(
-      [
-        ['auto', 'อัตโนมัติ (Serper → Brave → DuckDuckGo)'],
-        ['serper', 'Serper ก่อน แล้วตกไป Brave/DuckDuckGo เมื่อล้ม'],
-        ['brave', 'Brave ก่อน แล้วตกไป Serper/DuckDuckGo เมื่อล้ม'],
-        ['duckduckgo', 'DuckDuckGo อย่างเดียว (ไม่มีคีย์)'],
-      ],
-      (settings.toolKeys && settings.toolKeys.searchBackend) || 'auto',
-      (value) => M().send({ type: 'settings-save', keys: { MIMI_SEARCH_BACKEND: value === 'auto' ? '' : value } }),
-    );
-    block.append(Kit().field('ตัวค้นเว็บ (web_search)', backendSelect, 'auto = ใช้ตัวที่มีคีย์ตามลำดับ Serper → Brave → DuckDuckGo · ตัวแรกล้ม (โดนบล็อก/หมดเวลา/คีย์ผิด) จะตกไปตัวถัดไปเอง'));
+    block.append(el('p', 'hint', t('search.moved')), button('btn', t('search.open'), () => {
+      M().ui.hubTab = 'search';
+      M().renderHub();
+    }));
     return block;
   }
 

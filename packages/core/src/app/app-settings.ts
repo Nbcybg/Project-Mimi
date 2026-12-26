@@ -1,10 +1,11 @@
-import { type CodingSettings, type PreferencesView, REASONING_EFFORTS, toolFamily } from '@mimi/shared';
+import { type CodingSettings, type PreferencesView, REASONING_EFFORTS, type SearchServiceDef, toolFamily } from '@mimi/shared';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ModelPreset } from '../providers/routing.ts';
 import { modelRefString, type ProviderDef } from '../providers/settings.ts';
 import { cleanTimeZone } from '../timezone.ts';
+import { cleanSearchService, type OwnSearchService } from '../tools/search-services.ts';
 
 /** Environment variables the settings screen may write. Nothing else is accepted from a client. */
 export const SETTABLE_KEYS = [
@@ -14,9 +15,21 @@ export const SETTABLE_KEYS = [
   'MICROSOFT_CLIENT_SECRET',
   'MICROSOFT_TENANT',
   'SERPER_API_KEY',
-  // Brave is the web_search backup (WP5 5b); the backend choice is stored the same way and
-  // read back through the environment by the web tools (`search_backend`).
+  // Search services with a key (tools/search-services.ts); the one tried first is stored the same
+  // way and read back through the environment by the web tools.
   'BRAVE_API_KEY',
+  'EXA_API_KEY',
+  'TAVILY_API_KEY',
+  'SERPAPI_API_KEY',
+  'SERPAPI_ENGINE',
+  'SEARCHAPI_API_KEY',
+  'SEARCHAPI_ENGINE',
+  'BRIGHTDATA_API_KEY',
+  'BRIGHTDATA_ZONE',
+  'BRIGHTDATA_ENGINE',
+  'DATAFORSEO_LOGIN',
+  'DATAFORSEO_PASSWORD',
+  'DATAFORSEO_ENGINE',
   'MIMI_SEARCH_BACKEND',
   'OPENWEATHER_API_KEY',
 ] as const;
@@ -68,6 +81,8 @@ interface StoredSettings {
    */
   permissionGrants: Record<string, string[]>;
   coding: CodingSettings;
+  /** Search services the user added, and their keys (by service id; never sent to a client). */
+  search: { services: SearchServiceDef[]; keys: Record<string, string> };
 }
 
 const CHAT_MODES = ['plan', 'manual', 'auto', 'build'] as const;
@@ -109,6 +124,24 @@ function readPermissionGrants(value: unknown): Record<string, string[]> {
   if (Array.isArray(value)) add('*', value);
   else if (value && typeof value === 'object') for (const [agent, families] of Object.entries(value)) add(agent, families);
   return out;
+}
+
+/** Own search services as stored; one that no longer passes the checks is dropped, not fatal. */
+function readSearch(value: unknown): StoredSettings['search'] {
+  const raw = (value && typeof value === 'object' ? value : {}) as { services?: unknown; keys?: unknown };
+  const services: SearchServiceDef[] = [];
+  for (const item of Array.isArray(raw.services) ? raw.services : []) {
+    try {
+      const id = String((item as { id?: unknown } | null)?.id ?? '');
+      if (/^own-[a-z0-9-]{1,40}$/.test(id) && !services.some((service) => service.id === id)) services.push(cleanSearchService(item, [id]));
+    } catch {
+      // edited by hand into something unusable
+    }
+  }
+  const stored = (raw.keys && typeof raw.keys === 'object' ? raw.keys : {}) as Record<string, unknown>;
+  const keys: Record<string, string> = {};
+  for (const { id } of services) if (typeof stored[id] === 'string' && stored[id]) keys[id] = stored[id];
+  return { services, keys };
 }
 
 export interface ModelFallback {
@@ -221,6 +254,7 @@ export class AppSettings {
       ui: stored.ui && typeof stored.ui === 'object' ? { ...stored.ui } : {},
       permissionGrants: readPermissionGrants(stored.permissionGrants),
       coding: readCoding(stored.coding),
+      search: readSearch(stored.search),
     });
     if (stored.token !== settings.data.token) settings.save();
     return settings;
@@ -254,6 +288,37 @@ export class AppSettings {
   /** Values as typed on the settings screen; a bad one goes back to the mimi.json default. */
   get coding(): CodingSettings {
     return this.data.coding;
+  }
+
+  /** The search services the user added, with their keys: for the core only. */
+  get searchServices(): OwnSearchService[] {
+    const { services, keys } = this.data.search;
+    return services.map((def) => ({ def, ...(keys[def.id] ? { key: keys[def.id]! } : {}) }));
+  }
+
+  /** Stores a checked service; without a key it keeps none. */
+  saveSearchService({ def, key }: OwnSearchService): void {
+    const { services, keys } = this.data.search;
+    const index = services.findIndex((service) => service.id === def.id);
+    if (index < 0) services.push(def);
+    else services[index] = def;
+    if (key) keys[def.id] = key;
+    else delete keys[def.id];
+    this.save();
+  }
+
+  /** Removes an own service with its key; the choice of the first one falls back to automatic. */
+  removeSearchService(id: string, env: NodeJS.ProcessEnv): void {
+    const { search } = this.data;
+    search.services = search.services.filter((service) => service.id !== id);
+    delete search.keys[id];
+    if ((env.MIMI_SEARCH_BACKEND ?? '') === id) this.setKeys({ MIMI_SEARCH_BACKEND: '' }, env);
+    else this.save();
+  }
+
+  /** Every stored key of a tool, so a log or a shown text never holds one. */
+  toolKeyValues(): string[] {
+    return [...SETTABLE_KEYS.filter((name) => /_(KEY|SECRET|LOGIN|PASSWORD)$/.test(name)).map((name) => this.data.keys[name] ?? ''), ...Object.values(this.data.search.keys)].filter(Boolean);
   }
 
   setCoding(change: Partial<CodingSettings>): void {

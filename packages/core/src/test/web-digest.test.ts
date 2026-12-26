@@ -54,6 +54,19 @@ function countingGenerateModel(answer: (prompt: string) => string | Promise<stri
   });
 }
 
+/** A web model that answers nothing until it is told to stop. */
+function stuckModel(): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: (options) => new Promise<GenerateResult>((_, reject) => {
+      const waiting = setTimeout(() => reject(new Error('nobody stopped it')), 20_000);
+      options.abortSignal?.addEventListener('abort', () => {
+        clearTimeout(waiting);
+        reject(options.abortSignal!.reason);
+      });
+    }),
+  });
+}
+
 function pageFetch(pages: Map<string, string>, counter: { http: number }): typeof fetch {
   return (async (url: URL | Request) => {
     counter.http++;
@@ -77,6 +90,8 @@ interface DigestHarness {
 
 /** Tool-level harness: a stub model service where `web` resolves to the counting web mock. */
 function digestHarness(options: {
+  /** The web model never answers; the digest may wait this long for it. */
+  stuckMs?: number;
   pages: Map<string, string>;
   contextLimit?: number;
   webFail?: boolean;
@@ -98,7 +113,7 @@ function digestHarness(options: {
       };
     },
   });
-  const webMock = countingGenerateModel(
+  const webMock = options.stuckMs ? stuckModel() : countingGenerateModel(
     () => 'The launch date is 12 December 2026. "The launch date is 12 December 2026."',
     options.webFail ?? false,
   );
@@ -127,7 +142,7 @@ function digestHarness(options: {
     ...(options.budgetCheck ? { budgetCheck: options.budgetCheck } : {}),
     chargeTrace: (_traceId, tokens) => budget.charge(tokens),
   };
-  const tools = createWebTools({ key: () => undefined, fetchFn: pageFetch(options.pages, counter), lookup, webModel: deps });
+  const tools = createWebTools({ key: () => undefined, fetchFn: pageFetch(options.pages, counter), lookup, webModel: deps, ...(options.stuckMs ? { digestTimeoutMs: options.stuckMs } : {}) });
   return {
     fetchTool: tools.find((tool) => tool.name === 'web_fetch')!,
     webCalls: () => webMock.doGenerateCalls.length,
@@ -170,6 +185,15 @@ test('web_fetch markdown: headings, lists, tables and links keep their structure
   const raw = await harness.fetchTool.execute({ url: 'https://example.com/festival' }, CTX);
   assert.match(raw, /^## Harbour festival/m, 'the tool returns the markdown, not stripped text');
   assert.match(raw, /^\| Day \| Event \|$/m);
+});
+
+test('web digest: a web model that never answers is left after the time limit and the page itself is returned', async () => {
+  const harness = digestHarness({ pages: new Map([['/festival', RICH_PAGE]]), stuckMs: 1_000 });
+  const started = Date.now();
+  const out = await harness.fetchTool.execute({ url: 'https://example.com/festival', question: 'When is the launch?' }, CTX);
+  assert.ok(Date.now() - started < 10_000, 'it did not wait for the model');
+  assert.match(out, /took longer than 1 s\); showing the raw page/);
+  assert.match(out, /12 December 2026/);
 });
 
 test('web digest: with a question the web model answers and the main model is never called', async () => {

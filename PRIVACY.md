@@ -12,6 +12,12 @@ Mimi เป็นซอฟต์แวร์ที่คุณรันเอง
 ความจำ, ประวัติแชตและบันทึกการใช้ (ฐานข้อมูล SQLite), ไฟล์แนบ, คีย์ลับและ token (ไม่ได้เข้ารหัส ดู
 [`SECURITY.md`](SECURITY.md)) · โปรไฟล์เบราว์เซอร์ของ agent อยู่บนเครื่องที่เปิดเบราว์เซอร์ และไม่รวมในไฟล์สำรอง
 
+**สำเนาไฟล์สำหรับย้อนกลับ (แอป Windows):** เมื่อ Code session แก้ไฟล์ แอปเก็บเนื้อหาไฟล์ก่อนและหลังแก้ไว้ใน
+`%APPDATA%\Mimi\undo` บนเครื่องนั้น (ไม่เข้ารหัส ไม่ส่งออกจากเครื่อง) ไฟล์ที่ git ไม่ได้ ignore ถูกเก็บด้วย รวมถึง
+ไฟล์ที่มีรหัสลับถ้ามี เก็บไม่เกิน 30 รอบล่าสุด (ราว 300 MB) กับสำรองก่อนย้อนกลับอีกราว 300 MB
+When a coding session changes files, the Windows app keeps their contents before and after, unencrypted, in
+`%APPDATA%\Mimi\undo` on that computer, secrets in files git does not ignore included.
+
 **จากการค้นในโค้ดไม่พบการส่งข้อมูลการใช้งาน (telemetry / analytics) กลับไปหาผู้พัฒนา Mimi**
 (connector ชื่อ Google Analytics / Search Console เป็นเครื่องมือที่คุณเชื่อมเอง) · ผู้ให้บริการภายนอกด้านล่างยังเห็นคำขอที่ส่งถึงเขา
 
@@ -23,7 +29,8 @@ No usage telemetry to Mimi's developer was found in the code. The services below
 |---|---|---|
 | ผู้ให้บริการโมเดลที่คุณเชื่อม (API, แพ็กเกจสมาชิก, CLI) | บทสนทนา คำสั่งของ agent ความจำที่ใส่ในคำสั่ง ผลของเครื่องมือ และไฟล์ที่โมเดลต้องอ่าน | ทุกครั้งที่ agent ตอบ รวมงานเบื้องหลัง (สรุป ความจำ) |
 | `models.dev` | คำขอรายการโมเดล (ไม่มีบทสนทนา) | เมื่ออ่านรายการโมเดล |
-| บริการค้นหา: DuckDuckGo, Nominatim (OpenStreetMap), Serper | คำค้น | เมื่อ agent ใช้เครื่องมือค้น |
+| บริการค้นหา: DuckDuckGo, Nominatim (OpenStreetMap) และตัวที่คุณใส่คีย์หรือเพิ่มเองใน Hub → บริการค้นเว็บ (Serper, Brave, Exa, Tavily, SerpApi, SearchApi, Bright Data, DataForSEO) | คำค้น กับประเทศและภาษา | เมื่อ agent ใช้เครื่องมือค้น |
+| `tile.openstreetmap.org` (OpenStreetMap) | ตำแหน่งของแผนที่ที่จะวาด (เลขแผ่นแผนที่) จากเซิร์ฟเวอร์ของคุณ ไม่ใช่จากเครื่องที่เปิดแชต | เมื่อการ์ดแสดงแผนที่ เซิร์ฟเวอร์เปลี่ยนไปใช้บริการอื่นหรือปิดได้ (`MIMI_MAP_TILE_URL`, `MIMI_MAP_SEARCH_URL`) |
 | OpenWeather | ตำแหน่งหรือชื่อเมือง | เมื่อใช้เครื่องมืออากาศ |
 | บริการที่คุณเชื่อม: Google, Microsoft, เมล, connector, MCP server, custom tool | ตามคำสั่งที่เรียก | เมื่อ agent หรือ workflow เรียก |
 | เว็บไซต์ | คำขอจากเบราว์เซอร์ของ agent และ `web_fetch` | เมื่อ agent เปิดหน้า |
@@ -48,4 +55,6 @@ The list may not be complete: tools, workflows and connectors you add send data 
   Whether every past message and file leaves the database and disk has not been verified.
 - ลบ skill: ลบประวัติรุ่นด้วย
 - ลบทั้งหมด: ลบโฟลเดอร์ผู้ใช้ โฟลเดอร์สำรอง และโปรไฟล์เบราว์เซอร์ (`~/.mimi/`)
+- สำเนาสำหรับย้อนกลับ: กด "ลบสำเนาที่เก็บไว้" ในกล่องไฟล์ที่แก้ (ลบสำรองก่อนย้อนกลับด้วย) หรือลบโฟลเดอร์
+  `%APPDATA%\Mimi\undo`
 - ข้อมูลที่ส่งไปผู้ให้บริการภายนอกแล้ว ต้องลบที่ผู้ให้บริการนั้น

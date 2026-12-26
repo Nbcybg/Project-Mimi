@@ -84,7 +84,7 @@ public sealed partial class SignInChatMusicTests
     private Window OpenWorkspace(Window window)
     {
         ById(window, "MoreButton").AsButton().Invoke();
-        MenuItem(window, "ไฟล์และเบราว์เซอร์");
+        MenuItem(window, "Workspace");
         var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
         workspace.SetForeground();
         Thread.Sleep(600);

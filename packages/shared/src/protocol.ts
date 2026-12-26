@@ -49,6 +49,8 @@ export const CLOSE_CLIENT_TOO_OLD = 4426;
  *   model's thinking text, merged like `text-delta` when it also declared `chat-delta`) and
  *   `tool-input-start` (a tool call began; only its name, never its arguments) as chat events.
  *   A client without it gets neither, exactly as before.
+ * - `send-first`: `chat-send` may carry `first` and `stops`. The core does this for every
+ *   client; seeing it in `welcome.caps` is how a client knows it need not send its own stop.
  *
  * Not a capability, but API 3 as well: `/ws?deflate=0` withdraws a client's
  * permessage-deflate offer for that connection (for a proxy that breaks compression).
@@ -61,6 +63,7 @@ export const CLIENT_CAPABILITIES = [
   'image-width',
   'notify-only',
   'thinking',
+  'send-first',
 ] as const;
 export type ClientCapability = (typeof CLIENT_CAPABILITIES)[number];
 
@@ -172,6 +175,8 @@ export interface UploadSessionView {
 /** One entry of a chat as a client shows it. */
 export interface ChatMessageView {
   id: number;
+  /** Code sessions only: the turn this message belongs to. */
+  traceId?: string;
   role: MessageRole;
   agent: string;
   text: string;
@@ -452,6 +457,27 @@ export interface SessionContextDetail {
   /** Connected accounts and installed plugins an agent can be given. */
   connectors: string[];
   plugins: string[];
+}
+
+/** One piece of what a model was given, in the order it was given. */
+export interface RawContextBlock {
+  kind: 'system' | 'tool' | 'user' | 'assistant' | 'thinking' | 'tool-call' | 'tool-result' | 'file';
+  /** The tool or the file. */
+  name?: string;
+  /** Secrets are replaced by `[redacted]`. */
+  text: string;
+  /** An estimate. */
+  tokens: number;
+  /** Characters left out because the block is very long. */
+  cutChars?: number;
+}
+
+/** The text of a session's context: `sent` = the newest model call as it went out; `rebuilt` = put together from what is stored (no call since the core started). */
+export interface RawContextView {
+  source: 'sent' | 'rebuilt';
+  at: string | null;
+  model: string;
+  blocks: RawContextBlock[];
 }
 
 /** A conversation: one agent, or a group of them. */
@@ -1128,9 +1154,11 @@ export interface SettingsView {
   storage: StorageView;
   /**
    * Which API keys of the web tools are set (never the keys themselves), plus the configured
-   * `web_search` backend (`searchBackend`: auto|serper|brave|duckduckgo, 'auto' when unset).
+   * `web_search` backend (`searchBackend`: auto|serper|brave|exa|duckduckgo, 'auto' when unset).
    */
-  toolKeys: { serper: boolean; brave: boolean; openweather: boolean; searchBackend?: string };
+  toolKeys: { serper: boolean; brave: boolean; exa: boolean; openweather: boolean; searchBackend?: string };
+  /** The search services and their order; absent on a core from before the Search services page. */
+  search?: SearchView;
   /** The IANA zone agents use for the current time, reminders and quiet hours. */
   timezone: string;
   /** A chat that stays silent this long starts a new session with its next message. */
@@ -1301,6 +1329,61 @@ export interface ProviderConnect {
   awsRegion?: string;
 }
 
+/** How a search service the user added is asked and read (Hub → Search services). GET, JSON answer. */
+export interface SearchServiceDef {
+  /** `own-…`; the core makes it from the name. */
+  id: string;
+  name: string;
+  /** Address with `{query}` (and `{count}` if the service takes it). */
+  url: string;
+  /** How the key goes along: `none`, `bearer` (Authorization), or in a `header` / `query` part called `keyName`. */
+  keyIn: 'none' | 'bearer' | 'header' | 'query';
+  keyName?: string;
+  /** Where the list of results and its parts are in the answer (`web.results`, `title`); left out = the usual names. */
+  resultsPath?: string;
+  titleField?: string;
+  linkField?: string;
+  snippetField?: string;
+}
+
+export type SearchEngine = 'google' | 'bing';
+
+/** A value a built-in search service needs. Values are never sent back; a `zone` is a name, the others are secrets. */
+export interface SearchFieldView {
+  env: string;
+  kind: 'key' | 'login' | 'password' | 'zone';
+  set: boolean;
+}
+
+/** One search service on the page. A key itself is never sent, only whether one is set. */
+export interface SearchServiceView extends Partial<Omit<SearchServiceDef, 'id' | 'name'>> {
+  id: string;
+  name: string;
+  /** Added by the user: can be edited and removed. */
+  own: boolean;
+  keySet: boolean;
+  /** Built-in services: what the person fills in, each a setting stored with `settings-save` keys, and where to get them. `keySet` = all are there. */
+  fields?: SearchFieldView[];
+  keyUrl?: string;
+  /** Whose results the service hands on, the one asked now, and the setting that chooses (left out = no choice). */
+  engines?: SearchEngine[];
+  engine?: SearchEngine;
+  engineEnv?: string;
+  /** Its turn in a search, from 1; left out = not used (no key, or DuckDuckGo alone was chosen). */
+  place?: number;
+}
+
+export interface SearchView {
+  /** The service tried first, or `auto`. Changed with `settings-save` keys `MIMI_SEARCH_BACKEND`. */
+  first: string;
+  services: SearchServiceView[];
+}
+
+/** Why a search failed: `key` refused or missing, `quota` used up, `refused` (403 of an own service),
+ *  `blocked` by a robot check, `timeout`, `network`, `redirect`, `shape` of the answer not understood,
+ *  `empty` (nothing found), `service` (anything else). */
+export type SearchFailure = 'key' | 'quota' | 'refused' | 'blocked' | 'timeout' | 'network' | 'redirect' | 'shape' | 'empty' | 'service';
+
 export interface SettingsChange {
   /** Left-out parts stay as they are; `models` replaces the whole list. */
   coding?: Partial<CodingSettings>;
@@ -1442,6 +1525,17 @@ export type ClientMessage =
   | { type: 'provider-update'; id: string; name?: string; catalogId?: string; baseURL?: string; models?: string[]; azureResourceName?: string; awsProfile?: string; awsRegion?: string }
   /** Forgets the credential and, for a provider added in the app, the provider itself. */
   | { type: 'provider-remove'; id: string }
+  /**
+   * Runs one real search. A saved service by `id`, or (`service`) one being filled in; `key` is one typed
+   * for it but not saved yet, `keys` the same for a built-in service (setting name -> value). Answered with `search-service-tested`.
+   */
+  | { type: 'search-service-test'; id?: string; service?: Partial<SearchServiceDef>; key?: string; keys?: Record<string, string>; query?: string }
+  /**
+   * Adds or changes an own service. It is tested first and not stored when the test fails (the `error` then has
+   * `reason`), unless `untested`. `key` left out keeps the stored one while the server stays the same.
+   */
+  | { type: 'search-service-save'; service: Partial<SearchServiceDef>; key?: string; untested?: boolean }
+  | { type: 'search-service-remove'; id: string }
   /** Starts the ChatGPT plan sign-in; the core answers with `provider-auth-url`. */
   | { type: 'chatgpt-plan-connect' }
   /** Starts the GitHub Copilot sign-in (device flow); the core answers with `provider-auth-url` carrying the device code. */
@@ -1546,7 +1640,7 @@ export type ClientMessage =
    */
   | { type: 'chat-open'; chatId: number; sessionId?: number; beforeId?: number; afterId?: number }
   /** Sends a message to a chat. `attachments` are ids returned by `POST /api/upload`. */
-  | { type: 'chat-send'; chatId: number; text: string; attachments?: string[]; replyTo?: number; clientId?: string; forward?: { from: string; chat: string }; /** This client can show `ask_user` questions: only then is the agent offered the tool. */ canAsk?: boolean; /** Send into this exact session (a side or older one) instead of the chat's current main session. Sent only when the core advertised `chat-history.defaultSessionId`; an older core would ignore it and the message would land in the wrong room. */ sessionId?: number; /** This client can open side sessions (and show their cards): only then is the agent offered the side-session tools. */ canSide?: boolean }
+  | { type: 'chat-send'; chatId: number; text: string; attachments?: string[]; replyTo?: number; clientId?: string; forward?: { from: string; chat: string }; /** This client can show `ask_user` questions: only then is the agent offered the tool. */ canAsk?: boolean; /** Send into this exact session (a side or older one) instead of the chat's current main session. Sent only when the core advertised `chat-history.defaultSessionId`; an older core would ignore it and the message would land in the wrong room. */ sessionId?: number; /** This client can open side sessions (and show their cards): only then is the agent offered the side-session tools. */ canSide?: boolean; /** Goes ahead of the messages already waiting in this chat's queue (also of a queue the user paused). */ first?: boolean; /** The clientId of the running message this one replaces: its turn is stopped once this message is in the queue, so nothing else starts between. Answered with `chat-cancelled` for that id, as `cancel-send` is. */ stops?: string }
   /** Starts a new session by hand; the next message goes there. */
   | { type: 'session-new'; chatId: number }
   /** Finishes a side session now: summarise what happened in it since the last finish and report back to the main room. Answered by the report message/card plus `chat-sessions`/`chats`; when there is nothing new to report the core answers with an `error`. */
@@ -1615,6 +1709,8 @@ export type ClientMessage =
   | { type: 'code-plan-delete'; id: number; file: string }
   /** Asks for what the session's agent did with tools (newest first); answered with `code-activity`. */
   | { type: 'code-activity'; id: number }
+  /** Asks for the text the session's model was given (`RawContextView`); answered with `code-context`. */
+  | { type: 'code-context'; id: number }
   /** The background commands that run in the session's folder; answered with `code-tasks`. */
   | { type: 'code-tasks'; id: number }
   /** Asks for the unattended coding jobs; answered with `code-jobs`, which every client also gets whenever one changes. */
@@ -1933,6 +2029,16 @@ export type ServerMessage =
   /** Sign-in link for one account; `accountId` tells the hub where to show it. */
   | { type: 'oauth-auth-url'; accountId: string; service: 'google' | 'microsoft'; url: string }
   /** Sign-in link for a model provider that signs in with an account (the ChatGPT plan). */
+  | {
+      type: 'search-service-tested';
+      id: string;
+      ok: boolean;
+      /** The first results, as text written by strangers. */
+      results?: Array<{ title: string; link: string; snippet: string }>;
+      reason?: SearchFailure;
+      /** What the service said, for somebody who wants to look into it. */
+      detail?: string;
+    }
   | { type: 'provider-auth-url'; id: string; url: string; /** Device-flow code to type at `url` (GitHub Copilot). */ deviceCode?: string }
   /** Connector connections plus the specs they belong to. */
   | { type: 'connector-connections'; connections: ConnectorConnectionView[]; connectors: ConnectorView[]; saved?: boolean }
@@ -2031,6 +2137,8 @@ export type ServerMessage =
   | { type: 'code-plan'; id: number; file: string; markdown: string }
   /** The tool calls of a coding session's agent, newest first (sent on request and when a turn ends). */
   | { type: 'code-activity'; id: number; items: CodeActivityView[]; events: CodeEventView[]; usage: CodeUsageView }
+  /** The reply to `code-context`. */
+  | { type: 'code-context'; id: number; context: RawContextView }
   | { type: 'code-tasks'; id: number; items: CodeTaskView[] }
   | { type: 'code-task-output'; id: number; pid: number; text: string }
   | { type: 'code-jobs'; jobs: CodeJobView[] }
@@ -2126,6 +2234,8 @@ export type ServerMessage =
       clientId?: string;
       /** The `type` of the client message that failed, when the error answers one. */
       requestType?: string;
+      /** Why a search service was not saved, for a client that says it in its own words. */
+      reason?: SearchFailure;
     }
   /** The push-mail watcher: watched accounts and when they were last checked. */
   | {

@@ -46,3 +46,38 @@ test('agent presets: the web pair rides together, and never next to a shell (WP5
     );
   }
 });
+
+test('agent presets: the secretary shows places and comparisons as cards', () => {
+  const secretary = AGENT_PRESETS.find((entry) => entry.id === 'secretary')!;
+  assert.ok(secretary.tools.includes('map_search') && secretary.tools.includes('show_comparison'));
+});
+
+test('an agent file from before the card tools gets them at run time; a choice made in the file stands', async (t) => {
+  const harness = await makeTestCore();
+  t.after(() => harness.cleanup());
+  const { core } = harness;
+  const base = { ...core.agents.get(core.agents.names()[0]!), name: 'someone', overseerPowers: false };
+  const added = (change: object) => {
+    const agent = { ...base, ...change } as typeof base;
+    return core.deps.extraTools!(agent, { agent, userText: '' }).map((tool) => tool.name).filter((name) => name === 'map_search' || name === 'show_comparison');
+  };
+  assert.deepEqual(added({ tools: ['web_search'] }), ['map_search', 'show_comparison']);
+  assert.deepEqual(added({ tools: ['read_memory'] }), [], 'only for an agent that already searches the web');
+  assert.deepEqual(added({ tools: ['web_search', 'show_comparison'] }), [], 'one of them listed: the other was left out on purpose');
+  assert.deepEqual(added({ tools: ['web_search'], permissions: { map_search: 'deny' } }), ['show_comparison']);
+  assert.deepEqual(added({ tools: ['web_search'], toolsOff: ['map_search', 'show_comparison'] }), [], 'unticked by the person');
+  assert.deepEqual(added({ tools: ['web_search', 'run_shell'] }), [], 'never next to a shell');
+  assert.deepEqual(added({ tools: ['ask_web', 'run_shell'] }), []);
+
+  // Handing over a file: only the assistant everybody starts with, and only when it has no way to do it.
+  const files = (change: object) => {
+    const agent = { ...base, name: core.agents.names()[0]!, ...change } as typeof base;
+    return core.deps.extraTools!(agent, { agent, userText: '' }).filter((tool) => tool.name === 'export_document').length;
+  };
+  assert.equal(files({ tools: ['web_search'] }), 1);
+  assert.equal(files({ tools: ['web_search', 'map_search', 'show_comparison'] }), 1, 'having the cards does not stop it');
+  assert.equal(files({ tools: ['web_search'], name: 'someone' }), 0);
+  assert.equal(files({ tools: ['web_search', 'write_file'] }), 0);
+  assert.equal(files({ tools: ['web_search'], toolsOff: ['export_document'] }), 0);
+  assert.equal(files({ tools: ['web_search', 'run_shell'] }), 0);
+});

@@ -411,6 +411,21 @@ public class SideSessionTests
 
         chat.FinishSide();
         Assert.Equal("""{"type":"session-finish","sessionId":9}""", socket.Sent.Last());
+        // The summary is a model call: the button says so and is not pressed twice; a refusal frees it.
+        Assert.False(chat.CanFinishSide);
+        Assert.Equal("กำลังสรุป…", chat.FinishSideLabel);
+        chat.FinishSide();
+        Assert.Equal(1, Count(socket, "session-finish"));
+        socket.Push("""{"type":"error","message":"ยังไม่มีอะไรใหม่ให้สรุป","requestType":"session-finish"}""");
+        await Until(() => chat.CanFinishSide);
+        Assert.Equal("ยังไม่มีอะไรใหม่ให้สรุป", chat.Error);
+        // The round goes up when the report is in the main room.
+        chat.FinishSide();
+        Assert.False(chat.CanFinishSide);
+        socket.Push("""{"type":"chat-sessions","chatId":1,"defaultSessionId":5,"sessions":[{"id":5,"chatId":1,"title":"หลัก"},{"id":9,"chatId":1,"title":"เกมยาก","side":true,"parentId":5,"finishRound":1},{"id":4,"chatId":1,"title":"เก่า"}]}""");
+        await Until(() => chat.CanFinishSide);
+        Assert.Equal("สรุปแล้ว ผลสรุปอยู่ในห้องหลัก", chat.Info);
+        Assert.Equal("จบและสรุป", chat.FinishSideLabel);
 
         chat.BackToMain();
         Assert.False(Last(socket, "chat-open").TryGetProperty("sessionId", out _));

@@ -86,7 +86,10 @@ public class ThinkingPhaseTests
     [Fact]
     public void Words_streaming_with_no_thinking_need_no_line()
     {
-        var phase = Of(Chat("direct", "eva") with { Busy = true, Live = new LiveBubble("eva", [new LiveSegment.Text("สวัสดี")]) });
+        var answering = Chat("direct", "eva") with { Busy = true, Live = new LiveBubble("eva", [new LiveSegment.Text("สวัสดี")]) };
+        // A message waiting in the queue does not make the answer say "sending".
+        Assert.Equal(ThinkingStage.None, Of(answering.AddPending(new PendingMessage("c1", "ข้อต่อไป", [], Queued: true))).Stage);
+        var phase = Of(answering);
         Assert.True(phase.IsNone);
         Assert.False(phase.Waiting);
     }

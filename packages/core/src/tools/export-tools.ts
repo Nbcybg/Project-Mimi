@@ -115,38 +115,72 @@ export async function buildPdf(markdown: string): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+/** Plain files an answer may be handed over as. Nothing that Windows runs on a double click (.js, .bat, .ps1, .vbs, .hta). */
+const TEXT_TYPES: Record<string, string> = {
+  txt: 'text/plain',
+  md: 'text/markdown',
+  csv: 'text/csv',
+  json: 'application/json',
+  html: 'text/html',
+  css: 'text/css',
+  svg: 'image/svg+xml',
+  xml: 'application/xml',
+  yaml: 'application/yaml',
+  yml: 'application/yaml',
+  ics: 'text/calendar',
+  srt: 'application/x-subrip',
+  sql: 'application/sql',
+};
+const FILE_TYPES = ['docx', 'pdf', ...Object.keys(TEXT_TYPES)];
+
+/** A name nothing has yet: "list.csv", "list (2).csv"... An export never replaces a file that is there. */
+function writeNew(name: string, folders: string[], bytes: Buffer): string {
+  const { name: stem, ext } = path.parse(name);
+  for (let count = 1; count < 1_000; count++) {
+    const candidate = count === 1 ? name : `${stem} (${count})${ext}`;
+    try {
+      fs.writeFileSync(resolveAllowedPath(candidate, folders), bytes, { flag: 'wx' });
+      return candidate;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+  throw new Error(`There are too many files named "${name}".`);
+}
+
 export interface ExportToolDeps {
   /** The folder exports are written into; the tool writes only here. */
   workDir: string;
 }
 
 /**
- * `export_document`: the answer as a real file the user can hand over — Word (.docx) or
- * PDF — saved into the working folder and attached to the chat for download.
+ * `export_document`: the answer as a real file the user can hand over — Word (.docx), PDF or a
+ * plain text file (a page, a table, a list) — saved into the working folder and attached to the chat for download.
  */
 export function createExportTools(deps: ExportToolDeps): ToolDefinition<any>[] {
   const exportTool = defineTool({
     name: 'export_document',
     description:
-      'Export text the agent wrote as a real file: a Word document (.docx) or a PDF, in Thai and English. Supports simple formatting: lines starting with # or ## become headings, lines starting with - become bullets, **bold**, *italic* and `code`. The file is saved in the working folder and attached to the chat.',
+      'Create a real file from text you wrote and give it to the user in the chat: a Word document (.docx), a PDF, or a plain file such as .txt, .md, .csv, .json or a whole web page in one .html. Use it when the user asks for a file, instead of only showing the text. Word and PDF support simple formatting: lines starting with # or ## become headings, lines starting with - become bullets, **bold**, *italic* and `code`. The file is saved in the working folder and attached to the chat.',
     risk: 'write',
     target: 'core',
     inputSchema: z.object({
-      filename: z.string().min(1).describe('File name ending in .docx or .pdf, e.g. report.docx'),
-      content: z.string().min(1).describe('The full document text (markdown)'),
+      filename: z.string().min(1).describe(`File name with its ending, e.g. report.docx or page.html (${FILE_TYPES.map((type) => `.${type}`).join(', ')})`),
+      content: z.string().min(1).max(2_000_000).describe('The full text: markdown for .docx and .pdf, the exact file content for the others'),
     }),
     summarize: (input) => `Export ${input.filename}`,
     async execute(input, context) {
       const name = path.basename(input.filename.trim());
-      if (!/\.(docx|pdf)$/i.test(name)) throw new Error('The file name must end in .docx or .pdf.');
-      const kind = name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'docx';
-      const bytes = kind === 'pdf' ? await buildPdf(input.content) : buildDocx(input.content);
+      const type = path.extname(name).slice(1).toLowerCase();
+      if (!FILE_TYPES.includes(type)) throw new Error(`The file name must end in one of: ${FILE_TYPES.map((one) => `.${one}`).join(', ')}.`);
+      const text = TEXT_TYPES[type];
+      // Excel reads a Thai .csv only with the mark in front.
+      const mark = type === 'csv' && !input.content.startsWith('\uFEFF') ? '\uFEFF' : '';
+      const bytes = text ? Buffer.from(mark + input.content, 'utf8') : type === 'pdf' ? await buildPdf(input.content) : buildDocx(input.content);
+      const mime = text ?? (type === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       // The caller's working folder (a private agent's own), checked like any other write.
-      const folders = context.allowedDirs.length > 0 ? context.allowedDirs : [deps.workDir];
-      const target = resolveAllowedPath(name, folders);
-      fs.writeFileSync(target, bytes);
-      const mime = kind === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-      return toolFileOutput({ name, mime, data: bytes.toString('base64') });
+      const written = writeNew(name, context.allowedDirs.length > 0 ? context.allowedDirs : [deps.workDir], bytes);
+      return toolFileOutput({ name: written, mime, data: bytes.toString('base64') });
     },
   });
   return [exportTool as ToolDefinition];

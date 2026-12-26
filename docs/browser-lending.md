@@ -7,11 +7,11 @@
 
 | ส่วน | engine | คุมยังไง | โค้ด |
 |---|---|---|---|
-| แผงเบราว์เซอร์ใน Workspace | เลือกได้: **ในแผง (WebView2/Chromium)** หรือ **หน้าต่างจริงของ Firefox / Edge / Chrome** ด้วยโปรไฟล์ของ Mimi (`-profile`/`--user-data-dir`, Firefox ใช้ `-no-remote`) | ไม่คุม — คนใช้เลื่อน/ล็อกอินเองในหน้าต่างนั้น; โหมดในแผงมีปุ่มวาดทับภาพเว็บ | `Mimi.Core/Desktop/HumanBrowser.cs`, `Views/Workspace.cs` |
+| แท็บเบราว์เซอร์ใน Workspace | **Chromium ในแผง (WebView2)** โปรไฟล์แยกต่อบัญชี เริ่มเมื่อเปิดหน้าเว็บแรก และปิดเมื่อปิดแท็บ | ไม่คุม — คนใช้เอง; มีปุ่มวาดทับภาพเว็บ และเมนูเปิดในเบราว์เซอร์ของเครื่อง | `Views/Workspace.Browser.cs` |
 | เบราว์เซอร์ของ agent ("เปิดเบราว์เซอร์ของ Mimi") | Edge/Chrome (CDP) หรือ Firefox เมื่อ `MIMI_BROWSER_ENGINE=firefox` (W3C/geckodriver) | Edge/Chrome: `--remote-debugging-port=0` + อ่าน `DevToolsActivePort` · Firefox: geckodriver สร้าง session กับโปรไฟล์เดียวกัน | `Mimi.Core/Desktop/AgentBrowser.cs`, `packages/pc-agent/src/browser/{launcher,cdp,session,geckodriver,firefox-session}.ts` |
 
 ทำไมแผง Workspace ไม่ "ฝัง" Firefox: WebView2 เป็น Chromium เท่านั้น และ Mozilla **ไม่มีตัวฝังเอนจิ้น Gecko
-แบบ official สำหรับ WinUI/.NET** (GeckoFX ตายแล้ว ไม่รองรับ Firefox รุ่นใหม่) จึงเป็นโหมดเปิดหน้าต่างจริงแทน
+แบบ official สำหรับ WinUI/.NET** (GeckoFX ตายแล้ว ไม่รองรับ Firefox รุ่นใหม่) เคยลองวางหน้าต่าง Firefox ทับแผง (2026-12-22) แต่ไม่เป็นส่วนหนึ่งของแอป จึงใช้ WebView2
 
 ## งานที่เหลือ 1 — agent ขับ Firefox ได้ (ทำแล้ว 2026-12-03: เลือก **geckodriver**)
 

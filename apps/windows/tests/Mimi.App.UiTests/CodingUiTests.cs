@@ -25,9 +25,17 @@ public sealed partial class SignInChatMusicTests
         // The agent's chat (a new one when it has none).
         var newChat = ById(window, "NewChatButton");
         Retry(() => newChat.IsEnabled ? newChat : null, "agents loaded").AsButton().Patterns.Invoke.PatternOrDefault?.Invoke();
-        if (window.Popup is null) newChat.Click();
-        var agent = Retry(() => window.Popup?.FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem))
-            ?? app!.GetAllTopLevelWindows(automation).SelectMany(top => top.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))).LastOrDefault(), "agent in the new-chat list");
+        // The list takes a moment to open: a second press at once would only close it again.
+        // (window.Popup does not know WinUI's popup windows, so the agent is known by its own row in the list of agents:
+        // a row of the chat list, whoever's chat it is, never counts.)
+        AutomationElement? Agent() => app!.GetAllTopLevelWindows(automation).Append(window)
+            .Select(top => top.FindFirstDescendant(cf => cf.ByAutomationId("AgentList")))
+            .FirstOrDefault(list => list is not null)?
+            .FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+            .FirstOrDefault(row => (row.Properties.Name.ValueOrDefault ?? "").Split(' ')[0] == "test");
+        for (var wait = 0; wait < 15 && Agent() is null; wait++) Thread.Sleep(150);
+        if (Agent() is null) newChat.Click();
+        var agent = Retry(Agent, "agent in the new-chat list");
         Thread.Sleep(700);
         ClickUntilOpen(agent);
         ById(window, "Composer", 30);

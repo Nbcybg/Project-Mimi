@@ -62,6 +62,9 @@ internal sealed partial class SetupWizard : UserControl
     // ทางหลักตามแผน 2026-12-01: เปิดช่องใส่ API key ตั้งแต่เข้าขั้นผู้ให้บริการ
     private bool apiKeyOpen = true;
     private bool advancedOpen;
+    private bool plansOpen;
+    /// <summary>Prepares the assistant of the chosen job; null when there is one already. False when something is missing (it says what).</summary>
+    private Func<bool>? prepare;
 
     public SetupWizard(App app, MimiSession session, Lookups lookups)
     {
@@ -70,7 +73,7 @@ internal sealed partial class SetupWizard : UserControl
         this.lookups = lookups;
         AutomationProperties.SetAutomationId(this, "SetupWizard");
         back = Ui.Button(Loc.T("common.back"), () => Go(step - 1), "ghost", "SetupBack");
-        next = Ui.Button(Loc.T("common.next"), () => Go(step + 1), "pri", "SetupNext");
+        next = Ui.Button(Loc.T("common.next"), () => Next(), "pri", "SetupNext");
         var close = Ui.Button(Loc.T("setup.skip_close"), Finish, "ghost", "SetupClose", Loc.T("setup.close_the_assistant_reopen_from_setup"));
         var head = new StackPanel { Spacing = 8, Padding = new Thickness(16, 14, 16, 8) };
         head.Children.Add(Ui.Title(Loc.T("setup.set_up_mimi"), 18));
@@ -199,6 +202,13 @@ internal sealed partial class SetupWizard : UserControl
         note.Foreground = Theme.Brush(brush);
     }
 
+    /// <summary>"Next" does what the page says: on the job page it prepares the assistant first.</summary>
+    private void Next()
+    {
+        if (step == 1 && created.Length == 0 && prepare is not null && !prepare()) return;
+        Go(step + 1);
+    }
+
     private void Go(int to)
     {
         if (to < 0 || to >= Steps.Length) return;
@@ -316,8 +326,36 @@ internal sealed partial class SetupWizard : UserControl
         AutomationProperties.SetName(key, "API key");
         AutomationProperties.SetAutomationId(key, "SetupApiKeyBox");
         var keyForm = new StackPanel { Spacing = 10, Padding = new Thickness(2, 6, 2, 2) };
-        keyForm.Children.Add(Ui.Hint(Loc.T("setup.anthropic_openai_deepseek_google_or_any")));
-        keyForm.Children.Add(Ui.Field(Loc.T("setup.provider"), provider));
+        // Somebody who has never seen a key: what it is, one place to get one, and what it costs.
+        keyForm.Children.Add(Ui.Hint(Loc.T("setup.what_a_key_is")));
+        var getKey = new HyperlinkButton { Padding = new Thickness(0, 2, 0, 2), Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(getKey, "SetupKeyPage");
+        void ShowKeyPage()
+        {
+            var id = (provider.SelectedItem as ComboBoxItem)?.Tag as string ?? provider.Text;
+            var page = ProviderKeyPages.Of(id);
+            getKey.Visibility = page is null ? Visibility.Collapsed : Visibility.Visible;
+            if (page is null) return;
+            getKey.NavigateUri = page;
+            getKey.Content = Loc.T("setup.get_a_key_at", ("host", page.Host));
+        }
+        provider.SelectionChanged += (_, _) => ShowKeyPage();
+        provider.TextSubmitted += (_, _) => ShowKeyPage();
+        if (connected.Count == 0)
+        {
+            keyForm.Children.Add(ChoiceCard(Loc.T("setup.first_key_title"), Loc.T("setup.first_key_text"),
+                Ui.Button(Loc.T("setup.first_key_open"), () =>
+                {
+                    provider.SelectedItem = provider.Items.OfType<ComboBoxItem>().FirstOrDefault(item => item.Tag as string == ProviderKeyPages.First);
+                    if (provider.SelectedItem is null) provider.Text = ProviderKeyPages.First;
+                    ShowKeyPage();
+                    if (ProviderKeyPages.Of(ProviderKeyPages.First) is { } page) Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
+                    Note(Loc.T("setup.paste_the_key"), "Muted");
+                    key.Focus(FocusState.Programmatic);
+                }, "pri", "SetupFirstKey")));
+        }
+        keyForm.Children.Add(Ui.Field(Loc.T("setup.provider"), provider, Loc.T("setup.anthropic_openai_deepseek_google_or_any")));
+        keyForm.Children.Add(getKey);
         keyForm.Children.Add(Ui.Field("API key", key));
         keyForm.Children.Add(Ui.Button(Loc.T("setup.connect_and_fetch_models"), () =>
         {
@@ -354,9 +392,10 @@ internal sealed partial class SetupWizard : UserControl
                 }, "pri", $"SetupLocal_{id}")));
         }
 
-        // แพ็กเกจรายเดือน: ใช้โควตาของผู้ใช้เอง มีความเสี่ยงด้านเงื่อนไขจึงอยู่หลังทางหลัก
-        panel.Children.Add(Ui.Hint(Loc.T("manage.monthly_plan_risk"), "Warn"));
-        panel.Children.Add(ChoiceCard(Loc.T("setup.use_your_chatgpt_subscription"), Loc.T("setup.opens_openais_sign_in_page_in"),
+        // แพ็กเกจรายเดือน: ใช้โควตาของผู้ใช้เอง มีความเสี่ยงด้านเงื่อนไขจึงพับไว้หลังทางหลัก
+        var plans = new StackPanel { Spacing = 10, Padding = new Thickness(2, 6, 2, 2) };
+        plans.Children.Add(Ui.Hint(Loc.T("manage.monthly_plan_risk"), "Warn"));
+        plans.Children.Add(ChoiceCard(Loc.T("setup.use_your_chatgpt_subscription"), Loc.T("setup.opens_openais_sign_in_page_in"),
             Ui.Button(Loc.T("setup.connect_chatgpt"), () =>
             {
                 connecting = true;
@@ -366,7 +405,7 @@ internal sealed partial class SetupWizard : UserControl
                 Later();
             }, "", "SetupChatgptPlan")));
         // The disclosure stands on the card: pressing the button is the yes to the download.
-        panel.Children.Add(ChoiceCard(Loc.T("setup.use_your_claude_subscription"),
+        plans.Children.Add(ChoiceCard(Loc.T("setup.use_your_claude_subscription"),
             Loc.T("setup.uses_anthropics_component_not_open"),
             Ui.Row(6,
                 Ui.Button(Loc.T("common.install_and_connect_claude"), () =>
@@ -378,6 +417,12 @@ internal sealed partial class SetupWizard : UserControl
                     Later();
                 }, "", "SetupClaudePlan"),
                 new HyperlinkButton { Content = Loc.T("setup.how_to"), FontSize = 12, Padding = new Thickness(4, 0, 0, 0), NavigateUri = new Uri(GuideUrl) })));
+        var planFold = new Expander { Header = Loc.T("setup.monthly_plans"), IsExpanded = plansOpen, Content = plans, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        planFold.Expanding += (_, _) => plansOpen = true;
+        planFold.Collapsed += (_, _) => plansOpen = false;
+        AutomationProperties.SetAutomationId(planFold, "SetupPlans");
+        Motion.Accordion(planFold);
+        panel.Children.Add(planFold);
     }
 
     /// <summary>การเชื่อมต่อใช้เวลาแป๊บ: ถาม settings ใหม่อีกรอบ</summary>
@@ -391,6 +436,7 @@ internal sealed partial class SetupWizard : UserControl
 
     private void JobStep(StackPanel panel)
     {
+        prepare = null;
         if (created.Length > 0) panel.Children.Add(Ui.Pill(Loc.T("setup.created", ("createdShown", createdShown)), "Ok"));
         else if (WaitsForFolder(jobKey)) panel.Children.Add(Ui.Pill(Loc.T("setup.the_chosen_job_needs_an_assistant"), "Todo"));
         else if (agents.Count > 0) panel.Children.Add(Ui.Pill(Loc.T("setup.you_already_have_assistants_you_can", ("list", string.Join(", ", agents.Select(agent => agent.S("displayName") is { Length: > 0 } shown ? shown : agent.S("name"))))), "Ok"));
@@ -419,6 +465,7 @@ internal sealed partial class SetupWizard : UserControl
         if (prepared || presets.Count == 0)
         {
             if (presets.Count == 0 && agents.Count == 0 && created.Length == 0) panel.Children.Add(Ui.Hint(Loc.T("setup.loading_starter_assistants"), "Faint"));
+            panel.Children.Add(SearchLink());
             panel.Children.Add(Advanced());
             return;
         }
@@ -439,21 +486,21 @@ internal sealed partial class SetupWizard : UserControl
             panel.Children.Add(Ui.Button(needs == "repo" ? Loc.T("setup.choose_a_git_repo") : Loc.T("setup.choose_the_folder_to_organize"), PickJobFolder, "", "SetupJobFolder"));
             panel.Children.Add(Ui.Hint(Loc.T("setup.this_assistant_starts_in_the_chosen")));
         }
-        panel.Children.Add(Ui.Button(Loc.T("setup.prepare_an_assistant_for", ("title", job.Title)), () =>
+        prepare = () =>
         {
             if (needs.Length > 0)
             {
                 if (jobFolder.Length == 0)
                 {
                     Note(Loc.T("setup.choose_the_folder_to_organize_first"), "Warn");
-                    return;
+                    return false;
                 }
                 var allowed = settings.Strings("allowedDirs").ToList();
                 var (problem, dirs) = WorkspaceText.FolderForAgent(jobFolder, allowed);
                 if (problem is not null)
                 {
                     Note(problem, "Warn");
-                    return;
+                    return false;
                 }
                 // ส่งก่อน agent-save: เซิร์ฟเวอร์ตรวจว่าโฟลเดอร์ของ agent อยู่ในรายการที่อนุญาตแล้ว
                 if (dirs.Count != allowed.Count) SaveDirs(dirs);
@@ -466,8 +513,20 @@ internal sealed partial class SetupWizard : UserControl
                 ["agent"] = PresetAgents.View(chosen, created, createdShown, workingFolder: needs.Length > 0 ? jobFolder : ""),
             }));
             Note(Loc.T("setup.creating_you_can_go_to_the", ("createdShown", createdShown)), "Muted");
-        }, "pri", "SetupCreateAgent"));
+            return true;
+        };
+        panel.Children.Add(Ui.Button(Loc.T("setup.prepare_an_assistant_for", ("title", job.Title)), () => prepare?.Invoke(), "", "SetupCreateAgent"));
+        panel.Children.Add(SearchLink());
         panel.Children.Add(Advanced());
+    }
+
+    /// <summary>Without a service of its own web search has only DuckDuckGo, which often refuses. Optional, so only a card that opens the page.</summary>
+    private Button SearchLink()
+    {
+        var card = ChoiceCard(Loc.T("search.setup_title"), Loc.T("search.setup_text"));
+        AutomationProperties.SetAutomationId(card, "SetupSearch");
+        card.Click += (_, _) => app.ShowHub("search");
+        return card;
     }
 
     private JsonElement? PresetOfJob(string key)
@@ -593,6 +652,12 @@ internal sealed partial class SetupWizard : UserControl
         var job = FirstJobs.Of(jobKey) ?? FirstJobs.All[0];
         if (agents.Count == 0 || (WaitsForFolder(job.Key) && !(created.Length > 0 && createdJob == job.Key)))
         {
+            if (created.Length > 0 && agents.All(agent => agent.S("name") != created))
+            {
+                // "Next" just asked for it: the page fills in when the core answers.
+                panel.Children.Add(Ui.Hint(Loc.T("setup.creating_wait", ("createdShown", createdShown))));
+                return;
+            }
             panel.Children.Add(Ui.Hint(Loc.T("setup.no_assistant_to_talk_to_yet"), "Warn"));
             panel.Children.Add(Ui.Button(Loc.T("setup.back_to_first_job"), () => Go(1), "", "SetupBackToJobs"));
             panel.Children.Add(Ui.Hint(Loc.T("setup.chosen_job", ("title", job.Title), ("description", job.Description)), "Faint"));
@@ -606,6 +671,7 @@ internal sealed partial class SetupWizard : UserControl
         pick.SelectedItem = pick.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == suited) ?? pick.Items[0];
         var text = new TextBox { Text = job.DraftText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80 };
         AutomationProperties.SetName(text, Loc.T("setup.text_that_will_be_in_the"));
+        if (app.Config.PcAgent.Enabled) panel.Children.Add(Ui.Hint(Loc.T("setup.files_are_open_to_mimi", ("folders", string.Join(", ", app.Config.PcAgent.Folders)))));
         panel.Children.Add(Ui.Hint(Loc.T("setup.the_text_goes_into_the_message")));
         panel.Children.Add(Ui.Field(Loc.T("setup.talk_to"), pick));
         panel.Children.Add(Ui.Field(Loc.T("setup.the_jobs_opening_message"), text));

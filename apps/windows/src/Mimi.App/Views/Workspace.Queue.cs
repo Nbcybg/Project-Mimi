@@ -52,7 +52,7 @@ internal sealed partial class Workspace
             SendCurrent();
             return;
         }
-        var text = composer.Text.Trim();
+        var text = ComposerWords();
         if (text.Length == 0 || forkText is not null) return;
         codeProblem.Visibility = Visibility.Collapsed;
         if (!code.ForkSend(text)) return;

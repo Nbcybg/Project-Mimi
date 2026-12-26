@@ -339,6 +339,33 @@ public class CodeChatTests
     }
 
     [Fact]
+    public async Task The_text_the_model_was_given_comes_when_asked_for_and_an_older_core_is_told_apart()
+    {
+        var (chat, socket) = await Connect();
+        chat.Open(4);
+        Assert.DoesNotContain("code-context", socket.SentTypes());
+        chat.AskRawContext();
+        Assert.Equal(4L, Last(socket, "code-context").GetProperty("id").GetInt64());
+
+        // A core that does not know the question answers with an error: the page says so instead of waiting.
+        socket.Push("""{"type":"error","message":"Unknown message type","code":"E-PROTOCOL","requestType":"code-context"}""");
+        await Until(() => chat.RawContextMissing);
+
+        chat.AskRawContext();
+        Assert.False(chat.RawContextMissing);
+        socket.Push("""{"type":"code-context","id":9,"context":{"source":"sent","at":null,"model":"other","blocks":[]}}""");
+        socket.Push("""{"type":"code-context","id":4,"context":{"source":"sent","at":"2026-12-23T10:00:00Z","model":"free","blocks":[{"kind":"system","text":"You are","tokens":2},{"kind":"tool-result","name":"read_file","text":"abc","tokens":1,"cutChars":70}]}}""");
+        await Until(() => chat.RawContext is not null);
+        Assert.Equal(("sent", "free", 2), (chat.RawContext!.Source, chat.RawContext.Model, chat.RawContext.BlockList.Count));
+        Assert.Equal(("read_file", 70L), (chat.RawContext.BlockList[1].Name, chat.RawContext.BlockList[1].CutChars));
+        Assert.Equal("===== system =====\nYou are\n\n===== tool-result read_file =====\nabc", chat.RawContext.AsText());
+
+        // Another session starts without it.
+        chat.Open(5);
+        Assert.Null(chat.RawContext);
+    }
+
+    [Fact]
     public async Task The_tasks_tab_lists_the_background_commands_shows_one_output_and_asks_to_stop()
     {
         var (chat, socket) = await Connect();

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Mimi.Core.Chat;
 using Mimi.Core.Hub;
 
 namespace Mimi.Core.Tests;
@@ -20,6 +21,7 @@ public sealed partial class CatalogTests
         ("Mimi.App/Views/ConnectView.xaml", "https://mimi.example.com", "an example address"),
         ("Mimi.App/App.xaml.cs", "Mimi", "the product's name"),
         ("Mimi.App/App.xaml", "ms-appx:///Assets/Fonts/Kanit.ttc#Kanit", "the font's file and family name"),
+        ("Mimi.App/App.xaml", "Segoe UI Variable Text, Segoe UI, Leelawadee UI", "the names of Windows' fonts for long text"),
         ("Mimi.App/MainWindow.xaml.cs", "Mimi", "the product's name"),
         ("Mimi.App/Views/Workspace.cs", "Mimi Workspace", "the product's name"),
         ("Mimi.App/Views/Workspace.cs", "PowerShell", "the program's name"),
@@ -29,6 +31,7 @@ public sealed partial class CatalogTests
         ("Mimi.App/Views/ChatView.Background.cs", "HH:mm", "a time format"),
         ("Mimi.App/Views/SettingsSections.cs", "Aa", "a sample of the text size"),
         ("Mimi.App/Views/SettingsSections.cs", "github.com/Nbcybg/Project-Mimi", "an address"),
+        ("Mimi.App/Views/SettingsSections.cs", "© OpenStreetMap contributors (ODbL)", "a credit in the words its owner asks for"),
         ("Mimi.App/Views/SettingsSections.cs", "DeepSeek · Claude · MiMo", "product names"),
         ("Mimi.App/Views/SettingsSections.cs", "ElevenLabs", "a product's name"),
         ("Mimi.App/Views/SettingsSections.cs", "Anima · Krea 2", "product names"),
@@ -358,4 +361,27 @@ public sealed partial class CatalogTests
 
     [GeneratedRegex(@"\{\{")]
     private static partial Regex DoubleBrace();
+
+    [Theory]
+    [InlineData("convenience", "ร้านสะดวกซื้อ", "Convenience store")]
+    [InlineData("Fast_Food", "อาหารจานด่วน", "Fast food")]
+    [InlineData("Coffee shop", "คาเฟ่", "Café")]
+    [InlineData("water_park", "water park", "water park")]
+    [InlineData("yes", null, null)]
+    [InlineData(null, null, null)]
+    public void The_kind_of_a_place_is_in_the_language_of_the_app(string? kind, string? thai, string? english)
+    {
+        var before = Loc.Language;
+        try
+        {
+            Loc.Set("th");
+            Assert.Equal(thai, PlaceCategories.Name(kind));
+            Loc.Set("en");
+            Assert.Equal(english, PlaceCategories.Name(kind));
+        }
+        finally
+        {
+            Loc.Set(before);
+        }
+    }
 }

@@ -70,7 +70,8 @@ public sealed partial record ThemePalette(string Id, string Name, string Base, I
         ["Glass"] = (0xE6121833, 0xF2FFFFFF),
         ["GlassUser"] = (0xF51F3270, 0xF5DDE7FF),
         // The character-chat screen (app.css .solo / html[data-mode="mobile"] .solo).
-        ["GlassButton"] = (0x29FFFFFF, 0xE6FFFFFF),
+        // Dark enough by itself: the buttons float over any picture, also a white one.
+        ["GlassButton"] = (0xC01E2648, 0xE6FFFFFF),
         ["GlassButtonLine"] = (0x33FFFFFF, 0x14202A55),
         ["GlassInk"] = (0xFFFFFFFF, 0xFF11131C),
         ["GlassPanel"] = (0xA6121833, 0xE0FFFFFF),

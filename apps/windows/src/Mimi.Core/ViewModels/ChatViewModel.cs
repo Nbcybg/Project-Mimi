@@ -44,14 +44,24 @@ public sealed record MessageItem(
     /// <summary>"ตอบ X" when an agent answers the agent before it.</summary>
     string? Answers = null,
     /// <summary>The newest answer of the newest session: it can be asked for again.</summary>
-    bool CanRegenerate = false) : ChatItem(Key)
+    bool CanRegenerate = false,
+    /// <summary>Stored tool calls with what they were given and returned; empty for an old core.</summary>
+    IReadOnlyList<ToolRow>? ToolRows = null,
+    /// <summary>Not an answer: the turn failed, and the text says why.</summary>
+    bool Failed = false) : ChatItem(Key)
 {
+    public bool CanTryAgain => Failed && CanRegenerate;
     public bool HasDay => Day is not null;
     public bool HasFace => FaceLetter is not null;
     public bool HasAnswers => Answers is not null;
     public string FaceText => FaceLetter ?? "";
-    public bool HasText => Text.Length > 0;
+    /// <summary>Models often send only a line break before they call a tool: that is no text, and drew an empty bubble.</summary>
+    public bool HasText => !string.IsNullOrWhiteSpace(Text);
     public bool HasTools => Tools.Length > 0;
+    public IReadOnlyList<ToolRow> ToolRowList => ToolRows ?? [];
+    public bool HasToolRows => ToolRowList.Count > 0;
+    /// <summary>The one caption line is for an old core, which sends no input or output to open.</summary>
+    public bool HasToolsCaption => HasTools && !HasToolRows;
     public bool HasFiles => Files.Count > 0;
     public IReadOnlyList<CardView> CardList => Cards ?? [];
     public bool HasCards => CardList.Count > 0;
@@ -69,6 +79,7 @@ public sealed record MessageItem(
         other is not null && Key == other.Key && Text == other.Text && Who == other.Who && Mood == other.Mood && Tools == other.Tools && Time == other.Time
         && Approval == other.Approval && Files.SequenceEqual(other.Files) && Quote == other.Quote && Forwarded == other.Forwarded
         && Pinned == other.Pinned && ReactionList.SequenceEqual(other.ReactionList) && CardList.SequenceEqual(other.CardList)
+        && ToolRowList.SequenceEqual(other.ToolRowList)
         && Day == other.Day && QuoteId == other.QuoteId && Face == other.Face && FaceLetter == other.FaceLetter && Answers == other.Answers && CanRegenerate == other.CanRegenerate;
     public override int GetHashCode() => HashCode.Combine(Key, Text);
 }
@@ -98,11 +109,36 @@ public sealed record PendingItem(string Key, string Text, string Files, string S
 }
 
 /// <summary>A tool row in a streaming answer: name, what it was given, and ✓ / ✗ when done.</summary>
-public sealed record ToolRow(string Name, string Arg, string? Risk, bool? Ok, string Output, string Id = "")
+/// <param name="Arg">The one-line preview the timeline keeps.</param>
+/// <param name="Input">The whole input, when this window saw the tool call; empty for a row rebuilt from the core's live view.</param>
+public sealed record ToolRow(string Name, string Arg, string? Risk, bool? Ok, string Output, string Id = "", string Input = "")
 {
     /// <summary>A plan or to-do list is there to be read while the work runs, also with "show prompt" off.</summary>
     public bool IsChecklist => Name is "todo_write" or "todo_read" or "plan_set" or "plan_read";
     public string Mark => Ok switch { true => "✓", false => "✗", null => "…" };
+    /// <summary>What opening the row shows as its input: the whole input when there is one, else the preview.</summary>
+    public string WholeInput => Input.Length > 0 ? Input : Arg;
+    public bool HasInput => WholeInput.Length > 0;
+    /// <summary>No result yet: the output half says the tool is still running.</summary>
+    public bool Running => Ok is null;
+    /// <summary>
+    /// The rows a stored message draws from its tools: an old core sends only a summary, so nothing to
+    /// open and the message keeps its caption line instead.
+    /// </summary>
+    public static IReadOnlyList<ToolRow> RowsOf(IReadOnlyList<ToolSummary> tools)
+    {
+        var rows = tools
+            .Select(tool => new ToolRow(
+                tool.Name,
+                tool.Summary,
+                null,
+                tool.Ok,
+                tool.Output,
+                tool.Id,
+                tool.Input.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? "" : tool.Input.ToString()))
+            .ToList();
+        return rows.Any(row => row.Id.Length > 0 || row.Input.Length > 0 || row.Output.Length > 0 || row.Ok is not null) ? rows : [];
+    }
 }
 
 /// <summary>The words of a streaming answer: they change in place, so the bubble's text control is kept, not built again.</summary>
@@ -291,8 +327,15 @@ public sealed record PermissionItem(string Key, PermissionRequest Request, strin
     public bool CanGrant => !Request.NoGrant && !IsEmail;
     /// <summary>Sending mail is confirmed from the draft, not from the tool's summary line.</summary>
     public bool IsEmail => MailConfirmation.IsEmail(Request.Tool);
-    public string Title => IsEmail ? Loc.T("chat.confirm_send_mail") : Request.Summary.Length > 0 ? Request.Summary : Loc.T("chat.wants_to_use", ("tool", Request.Tool));
-    public string Detail => IsEmail ? $"{Loc.T("chat.mail_subject")}: {MailSubject}" : DetailText;
+    /// <summary>The coding questions are sentences already; every other tool is said in a person's words.</summary>
+    private bool SaysItAll => Request.Tool.StartsWith("code_", StringComparison.Ordinal) && Request.Summary.Length > 0;
+    public string Title => IsEmail ? Loc.T("chat.confirm_send_mail") : SaysItAll ? Request.Summary : PermissionWords.Asks(Request.Tool);
+    /// <summary>What exactly: the file, the command, the page. Never folded away.</summary>
+    public string Detail => IsEmail ? $"{Loc.T("chat.mail_subject")}: {MailSubject}" : SaysItAll ? "" : Request.Summary;
+    public bool HasDetail => Detail.Length > 0;
+    /// <summary>The tool's name and its raw input, for somebody who wants to look closer.</summary>
+    public string Raw => IsEmail ? "" : DetailText;
+    public bool HasRaw => Raw.Length > 0;
     public string MailTo => IsEmail ? $"{Loc.T("chat.mail_to")}: {MailConfirmation.Text(Request.Input, "to", "toRecipients", "recipient")}" : "";
     public string MailSubject => IsEmail ? MailConfirmation.Text(Request.Input, "subject") : "";
     public string MailBody => IsEmail ? $"{Loc.T("chat.mail_body")}: {MailConfirmation.Text(Request.Input, "body", "message", "text")}" : "";
@@ -369,6 +412,8 @@ public sealed partial class ChatViewModel : ObservableObject
     private bool? coreCancels;
     /// <summary>A stop sent as <c>cancel-send</c> of the running turn: the turn it meant, for the <c>abort</c> fallback of an old core.</summary>
     private (int Turn, string ClientId)? stopMeant;
+    /// <summary>The insert whose own frame carries the stop of <see cref="stopMeant"/>: no frame out, no stop.</summary>
+    private string? stopCarrier;
     /// <summary>The words the last cancel put back in the box: Esc still stops while they sit there untouched.</summary>
     private string takenBack = "";
 
@@ -439,6 +484,9 @@ public sealed partial class ChatViewModel : ObservableObject
             case OutboxState.Cancelled:
                 abortAfterSend.Remove(entry.ClientId);
                 deferredAbort.Remove(entry.ClientId);
+                break;
+            case OutboxState.Failed when stopCarrier == entry.ClientId:
+                DropCarriedStop(entry.ClientId);
                 break;
         }
         switch (entry.State)
@@ -902,6 +950,7 @@ public sealed partial class ChatViewModel : ObservableObject
             session.Send(ClientFrames.ChatSend(waits.ChatId, waits.Text, waits.Files.Select(file => file.Id).ToList(), NewClientId(), waits.ReplyTo));
         }
         if (ChatId == 0) return;
+        KeepToolInput(frame);
         // Anything of the turn arriving again resets the silence watch (it counts only real quiet).
         if (frame is ServerFrame.ChatEvent or ServerFrame.ChatMessage or ServerFrame.ChatTurnMessages or ServerFrame.ChatHistory or ServerFrame.Busy)
         {
@@ -979,6 +1028,8 @@ public sealed partial class ChatViewModel : ObservableObject
                 drafts.Reconnected();
                 // The core may have been updated (or rolled back) while the socket was gone.
                 coreCancels = null;
+                // Its answer may have been lost with the old socket: the button must not wait for ever.
+                SetFinishing(null);
                 break;
             case ServerFrame.ChatEvent { Event: AgentEvent.Question } when timeline.QuestionList.Count > before.QuestionList.Count:
             case ServerFrame.ChatEvent { Event: AgentEvent.Permission } when timeline.PermissionList.Count > before.PermissionList.Count:
@@ -989,7 +1040,8 @@ public sealed partial class ChatViewModel : ObservableObject
                 break;
             case ServerFrame.Error error when error.RequestType is "chat-send" or "rewind" or "message-pin" or "message-react" or "session-finish" && error.ClientId is null:
                 // The code says why (E-TIMEOUT, E-BUDGET…); the note in the chat log has it too.
-                Error = error.Code is null ? error.Message : $"[{error.Code}] {error.Message}";
+                Error = error.Code is null ? error.Message : Failures.Said(error.Code, error.Message);
+                if (error.RequestType == "session-finish") SetFinishing(null);
                 break;
             case ServerFrame.Error { RequestType: "cancel-send" }:
                 // A core from before WP2 does not know the frame: the local cancel already did its part,
@@ -1167,7 +1219,8 @@ public sealed partial class ChatViewModel : ObservableObject
         }
         quietSeconds++;
         // A finished answer is not "stuck": the watch is for a turn that is still meant to say something.
-        var waiting = timeline.Live is not { Finished: true };
+        // Nor is one that waits for the person: the card on screen says so.
+        var waiting = timeline.Live is not { Finished: true } && timeline.PermissionList.Count + timeline.QuestionList.Count == 0;
         hint.Quiet = !waiting || quietSeconds < QuietAfterSeconds ? ""
             : timeline.Live?.Thinking is { Running: true } ? Loc.T("chat.no_reply_yet")
             : Loc.T("chat.no_sound_for_seconds", ("seconds", quietSeconds));
@@ -1209,7 +1262,7 @@ public sealed partial class ChatViewModel : ObservableObject
         parts.AddRange(bubble.Segments.Select(segment => segment switch
         {
             LiveSegment.Text text => (object)text.Shown,
-            LiveSegment.Tool tool => new ToolRow(tool.Name, tool.Arg, tool.Risk, tool.Ok, tool.Output, tool.Id),
+            LiveSegment.Tool tool => new ToolRow(tool.Name, tool.Arg, tool.Risk, tool.Ok, tool.Output, tool.Id, toolInputs.GetValueOrDefault(tool.Id, "")),
             LiveSegment.File file => File(file.Attachment),
             LiveSegment.Card card => card.View,
             _ => "",
@@ -1232,6 +1285,9 @@ public sealed partial class ChatViewModel : ObservableObject
         OlderSession = timeline.Loaded && !timeline.Latest;
         SideSession = timeline.Loaded && timeline.ShowingSide;
         OlderRoom = timeline.Loaded && !timeline.Latest && !timeline.ShowingSide;
+        CheckFinished();
+        OnPropertyChanged(nameof(CanFinishSide));
+        OnPropertyChanged(nameof(FinishSideLabel));
         if (!ReferenceEquals(timeline.PinList, before.PinList))
         {
             pinIndex = Math.Min(pinIndex, Math.Max(0, timeline.PinList.Count - 1));
@@ -1258,12 +1314,13 @@ public sealed partial class ChatViewModel : ObservableObject
                 rows.Add(NoteRow(i));
             }
             var parsed = user ? new ParsedSpeech(message.Text, null) : Speech.Parse(message.Text);
+            var failure = user ? null : Failures.Stored(message.Text);
             var item = new MessageItem(
                 $"m:{message.Id}",
                 message.Id,
                 user,
                 Who(message),
-                parsed.Text.Trim(),
+                failure ?? parsed.Text.Trim(),
                 (message.Speech ?? parsed.Speech)?.Emotion,
                 message.Files.Select(File).ToList(),
                 string.Join(" · ", message.ToolList.Select(tool => tool.Summary.Length > 0 ? $"{tool.Name}: {tool.Summary}" : tool.Name)),
@@ -1277,7 +1334,9 @@ public sealed partial class ChatViewModel : ObservableObject
                 message.Pinned,
                 message.CardList,
                 QuoteId: message.ReplyTo?.Id,
-                CanRegenerate: message.Id == regenerate && !user);
+                CanRegenerate: message.Id == regenerate && !user,
+                ToolRows: ToolRow.RowsOf(message.ToolList),
+                Failed: failure is not null);
             // A message that draws nothing carries neither the day nor a face.
             if (CountsAsNewest(item))
             {
@@ -1305,10 +1364,12 @@ public sealed partial class ChatViewModel : ObservableObject
             }
             rows.Add(item);
         }
-        foreach (var pending in timeline.RoomPending)
-        {
-            rows.Add(new PendingItem($"p:{pending.ClientId}", pending.Text, string.Join(", ", pending.AttachmentNames), PendingStatus(pending), pending.Failed is not null));
-        }
+        PendingItem PendingRow(PendingMessage pending) =>
+            new($"p:{pending.ClientId}", pending.Text, string.Join(", ", pending.AttachmentNames), PendingStatus(pending), pending.Failed is not null);
+        // What waits behind the running answer is drawn after it, at the very end: above it, it pushed the
+        // answer off the screen. (With only the two newest blocks shown, it stays above: the answer must show.)
+        bool AfterAnswer(PendingMessage pending) => bubbleLevel == 2 && timeline.Busy && pending.Queued;
+        foreach (var pending in timeline.RoomPending.Where(pending => !AfterAnswer(pending))) rows.Add(PendingRow(pending));
         var bubbles = timeline.EarlierList.Concat(timeline.Live is null ? [] : [timeline.Live]).ToList();
         // Only the answer running now carries the thinking line (a finished one keeps its words).
         UpdateHint();
@@ -1341,6 +1402,7 @@ public sealed partial class ChatViewModel : ObservableObject
             rows.Add(new QuestionItem($"ask:{request.Id}", drafts.For(request), session.AgentName(request.Agent)));
         }
         foreach (var task in timeline.TaskList) rows.Add(TaskRow(task));
+        foreach (var pending in timeline.RoomPending.Where(AfterAnswer)) rows.Add(PendingRow(pending));
         if (!ReferenceEquals(timeline.Context, before.Context) || !ReferenceEquals(timeline.Session, before.Session) || !ReferenceEquals(timeline.SessionList, before.SessionList))
         {
             OnPropertyChanged(nameof(SessionLabel));
@@ -1552,17 +1614,42 @@ public sealed partial class ChatViewModel : ObservableObject
     /// <summary>The core has side sessions: it sent <c>defaultSessionId</c> with a history or session list.</summary>
     public bool CoreSupportsSide => timeline.DefaultSessionId is not null;
 
+    /// <summary>The side room being summarised now, and how often it was finished before; null = none.</summary>
+    private (long SessionId, long Round)? finishing;
+
+    /// <summary>The room on screen can be finished: not while its summary is being written.</summary>
+    public bool CanFinishSide => finishing is not { } now || now.SessionId != timeline.Session?.Id;
+    /// <summary>The words of the finish button: the summary takes a model call, so it says that it works.</summary>
+    public string FinishSideLabel => Loc.T(CanFinishSide ? "chat.side_finish" : "chat.side_finishing");
+
+    private void SetFinishing((long SessionId, long Round)? next)
+    {
+        finishing = next;
+        OnPropertyChanged(nameof(CanFinishSide));
+        OnPropertyChanged(nameof(FinishSideLabel));
+    }
+
+    /// <summary>The core counts a finish once the report is in the main room: then the button is free and says so.</summary>
+    private void CheckFinished()
+    {
+        if (finishing is not { } now || timeline.SessionList.FirstOrDefault(room => room.Id == now.SessionId) is not { } room || room.FinishRound <= now.Round) return;
+        SetFinishing(null);
+        if (timeline.Session?.Id == room.Id) Info = Loc.T("chat.side_finished");
+    }
+
     /// <summary>Finishes the side room on screen and reports back to the main room (the core answers with the report, or an error).</summary>
     [RelayCommand]
     public void FinishSide()
     {
-        if (timeline.Session is not { Side: true } shown) return;
+        if (timeline.Session is not { Side: true } shown || !CanFinishSide) return;
         if (!CoreSupportsSide)
         {
             Error = Loc.T("chat.side_finish_needs_newer_core");
             return;
         }
         Error = "";
+        Info = "";
+        SetFinishing((shown.Id, timeline.SessionList.FirstOrDefault(room => room.Id == shown.Id)?.FinishRound ?? shown.FinishRound));
         session.Send(ClientFrames.SessionFinish(shown.Id));
     }
 
@@ -1649,6 +1736,20 @@ public sealed partial class ChatViewModel : ObservableObject
     public IReadOnlyList<ToolCallSeen> ToolCallsSeen => toolCalls.TryGetValue((ChatId, timeline.Session?.Id ?? 0), out var seen) ? seen.Values.ToList() : [];
 
     private readonly Dictionary<(long Chat, long Session), Dictionary<string, ToolCallSeen>> toolCalls = [];
+
+    /// <summary>The whole input of the tool calls seen here, by call id: the timeline and the core's live view keep only a preview.</summary>
+    private readonly Dictionary<string, string> toolInputs = [];
+    private readonly Queue<string> toolInputOrder = [];
+
+    /// <summary>Keeps a tool call's whole input for its row, forgetting the oldest past a hundred calls.</summary>
+    private void KeepToolInput(ServerFrame frame)
+    {
+        if (frame is not ServerFrame.ChatEvent { Event: AgentEvent.ToolCall call } tool || call.Id.Length == 0) return;
+        if (!timeline.Shows(tool.ChatId, tool.SessionId)) return;
+        if (!toolInputs.ContainsKey(call.Id)) toolInputOrder.Enqueue(call.Id);
+        toolInputs[call.Id] = call.Input.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? "" : call.Input.ToString();
+        while (toolInputOrder.Count > 100) toolInputs.Remove(toolInputOrder.Dequeue());
+    }
 
     private void NoteToolCalls()
     {
@@ -1747,18 +1848,21 @@ public sealed partial class ChatViewModel : ObservableObject
     }
 
     /// <summary>
-    /// When on (the default), Enter interrupts a running answer and Ctrl+Enter queues behind it; when off, the
-    /// other way round. Shared by the account (<c>mimi.ctrlEnterQueue</c>).
+    /// When off (the default, as in the Workspace and on the web), Enter queues behind a running answer and Ctrl+Enter
+    /// interrupts it; when on, the other way round. Shared by the account (<c>mimi.ctrlEnterQueue</c>).
     /// </summary>
     public bool CtrlEnterQueues
     {
-        get => session.UiValue("mimi.ctrlEnterQueue") != "0";
+        get => SwapsKeys(session.UiValue("mimi.ctrlEnterQueue"));
         set
         {
             session.SetUi("mimi.ctrlEnterQueue", value ? "1" : "0");
             OnPropertyChanged();
         }
     }
+
+    /// <summary>The stored value of <see cref="CtrlEnterQueues"/>; only somebody who chose it has "1".</summary>
+    public static bool SwapsKeys(string? stored) => stored == "1";
 
     /// <summary>Scrolls to a message once it is on the page, loading older pages for it (up to <see cref="JumpPages"/>).</summary>
     private void Jump(long messageId)
@@ -1823,8 +1927,9 @@ public sealed partial class ChatViewModel : ObservableObject
         if (grew || timeline.Live is not null) Grew?.Invoke();
     }
 
+    /// <summary>The send button: the same as Enter.</summary>
     [RelayCommand]
-    public void Send() => Send(queued: false);
+    public void Send() => Send(queued: !CtrlEnterQueues);
 
     /// <summary>
     /// ส่งข้อความ ระหว่าง AI กำลังตอบ: <paramref name="queued"/> เป็น false คือ "แทรก" — หยุดคำตอบที่กำลังมา
@@ -1832,7 +1937,8 @@ public sealed partial class ChatViewModel : ObservableObject
     /// </summary>
     public void Send(bool queued)
     {
-        var text = Draft.Trim();
+        // The Windows text box parts its lines with a bare CR; everyone who reads a message expects LF.
+        var text = Draft.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
         if ((text.Length == 0 && Staged.Count == 0) || ChatId == 0 || Uploading) return;
         var files = Staged.ToList();
         var replyTo = Replying?.Id;
@@ -1875,7 +1981,17 @@ public sealed partial class ChatViewModel : ObservableObject
         // The abort fallback is registered BEFORE the send (B1): on the real app the dispatcher's
         // post runs inline on the UI thread, so the outbox's "sent" is delivered inside Send itself —
         // registering after it would miss that first chance and only a much later ack could stop the turn.
-        var abortFallback = interrupt && (coreCancels == false || RunningClientId() is null);
+        // A core that knows send-first does both in one step: the message goes ahead of the queue and the
+        // running turn it names is stopped after that, so no waiting message can start in between.
+        var stops = interrupt && session.Api.ServerCaps?.Contains(ClientHello.SendFirst) == true ? RunningClientId() : null;
+        if (stops is not null)
+        {
+            stopMeant = (turnSeq, stops);
+            stopCarrier = clientId;
+            stoppingChat = ChatId;
+            Stopping = true;
+        }
+        var abortFallback = interrupt && stops is null && (coreCancels == false || RunningClientId() is null);
         if (abortFallback)
         {
             abortAfterSend[clientId] = turnSeq;
@@ -1886,13 +2002,13 @@ public sealed partial class ChatViewModel : ObservableObject
         delivering = true;
         try
         {
-            session.Send(ClientFrames.ChatSend(ChatId, text, files.Select(file => file.Id).ToList(), clientId, replyTo, sessionId: sessionId));
+            session.Send(ClientFrames.ChatSend(ChatId, text, files.Select(file => file.Id).ToList(), clientId, replyTo, sessionId: sessionId, first: interrupt, stops: stops));
         }
         finally
         {
             delivering = false;
         }
-        if (interrupt && !abortFallback && !StopRunningByClientId(turnSeq))
+        if (interrupt && stops is null && !abortFallback && !StopRunningByClientId(turnSeq))
         {
             // Naming the running turn turned out impossible after all: fall back to the armed abort,
             // which the outbox's next word (a later "sent" while bytes arrive, or the ack) will fire.
@@ -1961,6 +2077,7 @@ public sealed partial class ChatViewModel : ObservableObject
         if (!refused && (!known || sent)) CancelSent(pending);
         // An insert taken back before it left: the turn it was typed over is not stopped after all.
         else if (hadAbort) NoStopLeft();
+        else DropCarriedStop(clientId);
         TakeBackPending(clientId);
     }
 
@@ -2045,6 +2162,7 @@ public sealed partial class ChatViewModel : ObservableObject
     {
         if (coreCancels == false || RunningClientId() is not { } running) return false;
         stopMeant = (intended, running);
+        stopCarrier = null;
         stoppingChat = ChatId;
         Stopping = true;
         session.Send(CancelFrames.CancelSend(ChatId, running), priority: true);
@@ -2124,6 +2242,15 @@ public sealed partial class ChatViewModel : ObservableObject
         if (stopMeant is not null || abortAfterSend.Count > 0) return;
         Stopping = false;
         stoppingChat = 0;
+    }
+
+    /// <summary>The insert that carried the stop will not go out: the turn it named keeps going.</summary>
+    private void DropCarriedStop(string clientId)
+    {
+        if (stopCarrier != clientId) return;
+        stopCarrier = null;
+        stopMeant = null;
+        NoStopLeft();
     }
 
     /// <summary>The rule without the timeline, so a test can hold it: stop only the turn that was meant.</summary>

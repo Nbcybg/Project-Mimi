@@ -197,7 +197,7 @@ public sealed partial class SignInChatMusicTests
 
             // The Workspace window: the folder tree and a live terminal.
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             LeaveHome(workspace);
             // The dock opens on the files tab; the terminal is a tab of it now.

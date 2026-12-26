@@ -29,7 +29,7 @@ public sealed partial class SignInChatMusicTests
         {
             SignIn(window);
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             workspace.SetForeground();
             LeaveHome(workspace);

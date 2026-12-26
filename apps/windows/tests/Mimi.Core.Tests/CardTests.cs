@@ -13,6 +13,9 @@ public class CardTests
     private static string Comparison(string items, string rows) =>
         $$$"""{"type":"comparison_products","fallback":"| | A | B |","data":{"items":{{{items}}},"rows":{{{rows}}}}}""";
 
+    private static string Places(string data) =>
+        $$$"""{"type":"places","fallback":"- ร้าน A","data":{{{data}}}}""";
+
     private static CardView Card(string json) => MimiJson.Decode<CardView>(JsonDocument.Parse(json).RootElement)!;
 
     private const string TwoItems = $$"""[{"name":"Kit A","image":"{{Picture}}","price":"฿1,520","rating":5,"reviews":1500},{"name":"Kit B","price":"฿990"}]""";
@@ -59,8 +62,110 @@ public class CardTests
         Assert.Null(Cards.Comparison(Card(Comparison(TwoItems, """{"label":"x"}"""))));
         Assert.Null(Cards.Comparison(Card("""{"type":"places","fallback":"- ร้าน A","data":{"items":[]}}""")));
         Assert.Null(Cards.Comparison(Card("""{"type":"comparison_products","fallback":"x"}""")));
-        Assert.False(Cards.Knows("places"));
+        Assert.True(Cards.Knows(Cards.PlacesType));
         Assert.True(Cards.Knows(Cards.ComparisonProducts));
+    }
+
+    [Fact]
+    public void A_places_card_is_read_into_places_and_a_map()
+    {
+        var data = Cards.Places(Card(Places("""
+            {"query":"กาแฟ","items":[
+              {"n":1,"name":"ร้าน A","address":"ถนน 1","lat":13.75,"lon":100.5,"category":"คาเฟ่","hours":"8-18","phone":"02","rating":4.5,"reviews":10,"distance":250},
+              {"n":2,"name":"ร้าน B","lat":-13.5,"lon":-100.25}],
+             "map":{"width":512,"height":384,"tileSize":256,
+               "tiles":[{"image":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","x":0,"y":0},{"image":"https://tracker.example/t.png","x":256,"y":0}],
+               "pins":[{"n":1,"x":100,"y":120}],"attribution":"© OpenStreetMap contributors"}}
+            """)))!;
+        Assert.Equal("กาแฟ", data.Query);
+        Assert.Equal(2, data.Items.Count);
+        Assert.Equal((1L, "ร้าน A", 13.75, 100.5), (data.Items[0].N, data.Items[0].Name, data.Items[0].Lat, data.Items[0].Lon));
+        Assert.Equal(250, data.Items[0].Distance!.Value);
+        Assert.Equal("★ 4.5 (10)", data.Items[0].Stars);
+        Assert.Equal(("คาเฟ่", "8-18", "02"), (data.Items[0].Category, data.Items[0].Hours, data.Items[0].Phone));
+        Assert.Null(data.Items[1].Address);
+        Assert.Null(data.Items[1].Distance);
+        var map = data.Map!;
+        Assert.Equal((512d, 384d, 256d), (map.Width, map.Height, map.TileSize));
+        // A tile that is a link, not a stored file, is not drawn.
+        Assert.Equal(Picture, Assert.Single(map.Tiles).Image);
+        Assert.Equal("© OpenStreetMap contributors", map.Attribution);
+        var pin = Assert.Single(map.Pins);
+        Assert.Equal((1L, 100d, 120d), (pin.N, pin.X, pin.Y));
+    }
+
+    [Fact]
+    public void A_places_card_without_a_map_keeps_its_list()
+    {
+        var data = Cards.Places(Card(Places("""{"query":"x","items":[{"n":1,"name":"A","lat":0,"lon":0}],"map":null}""")))!;
+        Assert.Null(data.Map);
+        Assert.Single(data.Items);
+    }
+
+    [Theory]
+    [InlineData("""{"query":"x","items":"not a list"}""")]
+    [InlineData("""{"query":"x"}""")]
+    [InlineData("""{"items":[]}""")]
+    [InlineData("""{"query":"x","items":[{"name":"no number","lat":1,"lon":2}]}""")]
+    [InlineData("""{"query":"x","items":[{"n":0,"name":"A","lat":1,"lon":2}]}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"lat":1,"lon":2}]}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":"1","lon":2}]}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":91,"lon":2}]}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":-91,"lon":2}]}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":1,"lon":181}]}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":1,"lon":-181}]}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":1,"lon":2}],"map":{"width":0,"height":10,"tileSize":10,"tiles":[],"pins":[],"attribution":"x"}}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":1,"lon":2}],"map":{"width":5000,"height":10,"tileSize":10,"tiles":[],"pins":[],"attribution":"x"}}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":1,"lon":2}],"map":{"width":10,"height":10,"tileSize":0,"tiles":[],"pins":[],"attribution":"x"}}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":1,"lon":2}],"map":{"width":10,"height":10,"tileSize":10,"tiles":"no","pins":[],"attribution":"x"}}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":1,"lon":2}],"map":{"width":10,"height":10,"tileSize":10,"tiles":[],"pins":[{"n":1,"x":"a","y":0}],"attribution":"x"}}""")]
+    [InlineData("""{"query":"x","items":[{"n":1,"name":"A","lat":1,"lon":2}],"map":{"width":10,"height":10,"tileSize":10,"tiles":[],"pins":[]}}""")]
+    public void Places_of_the_wrong_shape_are_refused(string data) =>
+        Assert.Null(Cards.Places(Card(Places(data))));
+
+    [Fact]
+    public void More_than_twenty_places_or_twenty_four_tiles_are_refused()
+    {
+        var twenty = string.Join(",", Enumerable.Range(1, 20).Select(n => $$"""{"n":{{n}},"name":"P{{n}}","lat":0,"lon":0}"""));
+        var twentyOne = string.Join(",", Enumerable.Range(1, 21).Select(n => $$"""{"n":{{n}},"name":"P{{n}}","lat":0,"lon":0}"""));
+        Assert.NotNull(Cards.Places(Card(Places($$"""{"query":"x","items":[{{twenty}}]}"""))));
+        Assert.Null(Cards.Places(Card(Places($$"""{"query":"x","items":[{{twentyOne}}]}"""))));
+        var tiles = string.Join(",", Enumerable.Range(0, 25).Select(n => $$"""{"image":"{{Picture}}","x":{{n}},"y":0}"""));
+        Assert.Null(Cards.Places(Card(Places($$$"""
+            {"query":"x","items":[],"map":{"width":100,"height":100,"tileSize":50,"tiles":[{{{tiles}}}],"pins":[],"attribution":"x"}}
+            """))));
+    }
+
+    [Fact]
+    public void The_new_comparison_fields_are_read_and_unsafe_links_dropped()
+    {
+        var data = Cards.Comparison(Card("""
+            {"type":"comparison_products","fallback":"x","data":{"items":[
+              {"name":"A","url":"https://shop.example/a","shop":"Shop A","imageSource":"en.wikipedia.org","budget":"over","overBy":"฿50"},
+              {"name":"B","url":"javascript:alert(1)","rating":null,"reviews":12,"budget":"maybe"},
+              {"name":"C","url":"ftp://shop.example/c","budget":"within"}],
+             "rows":[],"checkedAt":"2026-01-02T03:04:05Z"}}
+            """))!;
+        Assert.Equal("https://shop.example/a", data.Items[0].Url);
+        Assert.Equal("Shop A", data.Items[0].Shop);
+        Assert.Equal("en.wikipedia.org", data.Items[0].ImageSource);
+        Assert.Equal(("over", "฿50"), (data.Items[0].Budget, data.Items[0].OverBy));
+        // A javascript: or ftp: address would open something other than a web page.
+        Assert.Null(data.Items[1].Url);
+        Assert.Null(data.Items[1].Stars);
+        Assert.Null(data.Items[1].Budget);
+        Assert.Null(data.Items[2].Url);
+        Assert.Equal(("within", null), (data.Items[2].Budget, data.Items[2].OverBy));
+        Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), data.CheckedAt);
+    }
+
+    [Fact]
+    public void A_missing_or_bad_checked_time_is_absent()
+    {
+        Assert.Null(Cards.Comparison(Card(Comparison(TwoItems, "[]")))!.CheckedAt);
+        Assert.Null(Cards.Comparison(Card("""
+            {"type":"comparison_products","fallback":"x","data":{"items":[{"name":"A"},{"name":"B"}],"rows":[],"checkedAt":"yesterday"}}
+            """))!.CheckedAt);
     }
 
     [Fact]

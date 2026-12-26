@@ -153,6 +153,16 @@ test('the app starts with no agents; they are created, edited, renamed and delet
   assert.equal((await client.ask({ type: 'agent-save', renameFrom: 'mimi', agent: draft({ name: 'Mimi', models, tools: ['read_memory', 'create_trigger'] }) }, 'agents')).agents[0]?.permissionMode, 'allow');
   assert.equal((await client.ask({ type: 'agent-save', renameFrom: 'mimi', agent: draft({ name: 'Mimi', models, tools: ['read_memory', 'create_trigger'], permissionMode: 'ask' }) }, 'agents')).agents[0]?.permissionMode, 'ask');
 
+  // The card tools come with web_search: the editor shows them ticked, and unticking them stays.
+  const web = (tools: string[]) => client.ask({ type: 'agent-save', renameFrom: 'mimi', agent: draft({ name: 'Mimi', models, tools }) }, 'agents');
+  fs.writeFileSync(agentFile('mimi'), fs.readFileSync(agentFile('mimi'), 'utf8').replace(/^tools:\n(?:  - .*\n)+/m, 'tools:\n  - web_search\n'));
+  assert.deepEqual((await client.ask({ type: 'agents-list' }, 'agents')).agents[0]?.tools, ['web_search', 'map_search', 'show_comparison', 'export_document'], 'an older file');
+  assert.deepEqual((await web(['web_search'])).agents[0]?.tools, ['web_search'], 'all unticked');
+  assert.deepEqual(server.core.agents.get('mimi').toolsOff, ['map_search', 'show_comparison', 'export_document']);
+  assert.deepEqual((await web(['web_search', 'map_search', 'show_comparison', 'export_document'])).agents[0]?.tools.length, 4);
+  assert.equal(server.core.agents.get('mimi').toolsOff, undefined, 'ticked again');
+  await web(['read_memory', 'create_trigger']);
+
   // A second agent that leaves capabilities empty inherits the defaults set in the app.
   await client.ask({ type: 'settings-save', defaults: { vision_model: 'lab/eyes', transcript_model: '' } }, 'settings');
   // The model for reading the web is saved like the others, and comes back when the settings are asked for.

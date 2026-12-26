@@ -430,6 +430,11 @@ test('the plan tab: a saved plan is announced, can be listed, read and deleted b
     app.send({ type: 'code-plan-delete', id: other.id, file });
     assert.ok(fs.existsSync(path.join(app.planDir, file)));
 
+    // The text the model was given in its newest call.
+    const raw = (await app.ask({ type: 'code-context', id: session.id }, 'code-context')).context;
+    assert.equal(raw.source, 'sent');
+    assert.ok(raw.blocks.some((block) => block.kind === 'tool-call' && block.name === 'plan_write' && block.text.includes('1. fix')));
+
     // The activity is sent when the turn ends, and on request.
     const activity = await app.ask({ type: 'code-activity', id: session.id }, 'code-activity');
     assert.deepEqual(activity.items.map((item) => [item.tool, item.ok]), [['plan_write', true]]);

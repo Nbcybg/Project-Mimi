@@ -57,7 +57,7 @@ public sealed partial class SignInChatMusicTests
         {
             SignIn(window);
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             workspace.SetForeground();
             LeaveHome(workspace);
@@ -204,7 +204,7 @@ public sealed partial class SignInChatMusicTests
             var config = File.ReadAllText(Path.Combine(home, "Roaming", "Mimi", "config.json"));
             Assert.Contains("workspaceLayout", config, StringComparison.Ordinal);
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var again = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window again", 30);
             LeaveHome(again);
             ById(again, "WorkspaceDockBar");
@@ -239,7 +239,7 @@ public sealed partial class SignInChatMusicTests
         var window = Launch();
         SignIn(window);
         ById(window, "MoreButton").AsButton().Invoke();
-        MenuItem(window, "ไฟล์และเบราว์เซอร์");
+        MenuItem(window, "Workspace");
         var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
         workspace.SetForeground();
         LeaveHome(workspace);
@@ -270,7 +270,7 @@ public sealed partial class SignInChatMusicTests
         var window = Launch();
         SignIn(window);
         ById(window, "MoreButton").AsButton().Invoke();
-        MenuItem(window, "ไฟล์และเบราว์เซอร์");
+        MenuItem(window, "Workspace");
         var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
         workspace.SetForeground();
         LeaveHome(workspace);
@@ -331,7 +331,7 @@ public sealed partial class SignInChatMusicTests
         {
             SignIn(window);
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             workspace.SetForeground();
             LeaveHome(workspace);
@@ -386,7 +386,7 @@ public sealed partial class SignInChatMusicTests
         {
             SignIn(window);
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             workspace.SetForeground();
             LeaveHome(workspace);
@@ -413,6 +413,13 @@ public sealed partial class SignInChatMusicTests
             Retry(() => TextContaining(workspace, "เสร็จแล้วค่ะ"), "the answer after the write", 40);
             Retry(() => TextContaining(workspace, "$ write_file"), "the write as a command line");
             Assert.Equal("hello", File.ReadAllText(Path.Combine(project, "note.txt")));
+            // The Files tab follows the disk: the new file is in the tree without Reload.
+            // (The tree's own id is not in the automation tree; its rows are, and only it has tree items.)
+            for (var wait = 0; wait < 50 && !InTree(); wait++) Thread.Sleep(200);
+            if (!InTree()) ScreenShot(workspace, "ws-code-tree");
+            Assert.True(InTree(), "the written file in the tree; rows: " + string.Join(" | ", TreeRows()));
+            List<string> TreeRows() => workspace.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.TreeItem)).Select(row => string.Join(" ", row.FindAllDescendants().Prepend(row).Select(part => part.Properties.Name.ValueOrDefault ?? ""))).ToList();
+            bool InTree() => TreeRows().Any(row => row.Contains("note.txt", StringComparison.Ordinal));
             Retry(() => workspace.FindAllDescendants().Any(element => (element.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("WorkspacePermAllow-", StringComparison.Ordinal)) ? null : workspace, "the card gone once answered");
             // The turn is over and its stored messages have taken the live lines' place: the change and the output are still there.
             Retry(() => workspace.FindFirstDescendant(cf => cf.ByAutomationId("WorkspaceWorking")) is null && workspace.FindFirstDescendant(cf => cf.ByAutomationId("WorkspaceSend"))?.Name == "ส่ง" ? workspace : null, "the turn over", 30);
@@ -467,7 +474,7 @@ public sealed partial class SignInChatMusicTests
         {
             SignIn(window);
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             workspace.SetForeground();
             LeaveHome(workspace);
@@ -582,7 +589,7 @@ public sealed partial class SignInChatMusicTests
         {
             SignIn(window);
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             workspace.SetForeground();
             LeaveHome(workspace);
@@ -648,17 +655,6 @@ public sealed partial class SignInChatMusicTests
         }
     }
 
-    /// <summary>The Firefox that runs with a Mimi profile (the main process of each, not its helpers), by process id.</summary>
-    private static HashSet<int> MimiFirefoxes()
-    {
-        var start = new ProcessStartInfo("powershell", "-NoProfile -Command \"Get-CimInstance Win32_Process -Filter \\\"Name='firefox.exe'\\\" | Where-Object { $_.CommandLine -like '*-profile*workspace-browser*' -and $_.CommandLine -notlike '*-contentproc*' } | ForEach-Object { $_.ProcessId }\"")
-        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit(20000);
-        return output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => int.TryParse(line.Trim(), out var id) ? id : 0).Where(id => id > 0).ToHashSet();
-    }
-
     /// <summary>A drag by hand: press, move in a few steps, release (a stroke needs the moves in between).</summary>
     private static void DragMouse(int fromX, int fromY, int toX, int toY)
     {
@@ -673,70 +669,6 @@ public sealed partial class SignInChatMusicTests
         Mouse.Up(MouseButton.Left);
     }
 
-    [FirefoxFact]
-    public void The_browser_opens_firefox_and_draws_on_a_picture_of_its_window()
-    {
-        var before = MimiFirefoxes();
-        var window = Launch();
-        try
-        {
-            SignIn(window);
-            ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
-            var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
-            workspace.SetForeground();
-            LeaveHome(workspace);
-            PressTab(workspace, "browser");
-
-            // No engine to choose: Firefox is the browser, and the card says it is not open yet
-            Assert.Null(Find(workspace, "WorkspaceEngine"));
-            Retry(() => TextContaining(workspace, "Firefox ยังไม่เปิด"), "the card saying Firefox is not open", 30);
-            ScreenShot(workspace, "ws-firefox-card");
-
-            // Opening it starts a real Firefox window with Mimi's profile
-            ById(workspace, "WorkspaceUrl").AsTextBox().Text = "https://example.com";
-            Press(ById(workspace, "WorkspaceGo"));
-            Retry(() => TextContaining(workspace, "หน้าต่าง Firefox เปิดอยู่"), "the card saying the Firefox window is open", 60);
-            Thread.Sleep(4000);
-            workspace.SetForeground();
-            LeaveHome(workspace);
-
-            // Draw: a picture of the Firefox window comes up with the tools of the design
-            Press(ById(workspace, "WorkspaceAnnotate"));
-            var tools = Retry(() => app_find(workspace, "AnnotateSelect"), "the select tool", 30);
-            Assert.NotNull(app_find(workspace, "AnnotatePen"));
-            Assert.NotNull(app_find(workspace, "AnnotateRectangle"));
-            Assert.NotNull(app_find(workspace, "AnnotateText"));
-            Assert.NotNull(app_find(workspace, "AnnotateClose"));
-            // The picture fills the pane under the address bar: start a little below and inside it.
-            var bar = ById(workspace, "WorkspaceUrl").BoundingRectangle;
-            int x = bar.X + 20, y = bar.Y + 140;
-            Press(app_find(workspace, "AnnotatePen")!);
-            DragMouse(x, y, x + 120, y + 40);
-            Press(app_find(workspace, "AnnotateRectangle")!);
-            DragMouse(x, y + 90, x + 140, y + 150);
-            Press(app_find(workspace, "AnnotateText")!);
-            Mouse.Click(new System.Drawing.Point(x + 20, y + 200));
-            Retry(() => app_find(workspace, "AnnotateTextBox"), "the text box", 10);
-            Keyboard.Type("ตรงนี้");
-            Keyboard.Press(VirtualKeyShort.ENTER);
-            Thread.Sleep(500);
-            Assert.Null(app_find(workspace, "AnnotateTextBox"));
-            ScreenShot(workspace, "ws-annotate");
-            Press(app_find(workspace, "AnnotateClose")!);
-            Retry(() => app_find(workspace, "AnnotateSelect") is { IsOffscreen: true } or null ? workspace : null, "the drawing closed");
-            workspace.Close();
-        }
-        finally
-        {
-            // Only the Firefox this test started: the person's own windows are not touched.
-            foreach (var id in MimiFirefoxes().Except(before))
-            {
-                try { Process.GetProcessById(id).Kill(true); } catch (Exception) { }
-            }
-        }
-    }
-
     [CoreFact]
     public void The_extensions_menu_lists_mcp_servers_and_skills_with_a_switch_each_that_is_remembered()
     {
@@ -745,7 +677,7 @@ public sealed partial class SignInChatMusicTests
         {
             SignIn(window);
             ById(window, "MoreButton").AsButton().Invoke();
-            MenuItem(window, "ไฟล์และเบราว์เซอร์");
+            MenuItem(window, "Workspace");
             var workspace = Retry(() => app!.GetAllTopLevelWindows(automation).FirstOrDefault(top => top.Title == "Mimi Workspace"), "the Workspace window", 30);
             workspace.SetForeground();
             LeaveHome(workspace);

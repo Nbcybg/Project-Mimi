@@ -156,8 +156,10 @@ public sealed record EntityAction(
     string? PostPath = null,
     /// <summary>Instead of a frame: GET this path and show what comes back.</summary>
     string? GetPath = null,
-    /// <summary>Instead of a frame: a native view of the item ("graph" = the workflow diagram).</summary>
+    /// <summary>Instead of a frame: a native view of the item ("graph" = the workflow diagram, "web" = the item's keyUrl in the browser, the form stays open).</summary>
     string? View = null,
+    /// <summary>Instead of a frame: opens this other row's form, with these values filled in.</summary>
+    Func<JsonElement, (string Id, JsonObject Preset)>? OpenRow = null,
     /// <summary>Before building the frame: pick one file of this filter (".json"), read it as text into the answer "source".</summary>
     string? PickFile = null,
     /// <summary>The answer the picked file's text goes into (default "source"; workflow import uses "json").</summary>
@@ -259,7 +261,7 @@ public sealed partial class EntityList : ObservableObject
         }
         else if (type == "error" && json.TryGetProperty("requestType", out var about) && about.GetString() is { } request && (Def.Requests?.Contains(request) == true))
         {
-            Error = json.TryGetProperty("message", out var message) ? message.GetString() ?? "" : Loc.T("common.failed");
+            Error = Catalog.ErrorText(json);
         }
     }
 

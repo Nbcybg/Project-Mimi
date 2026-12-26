@@ -79,6 +79,8 @@ const FrontmatterSchema = z.strictObject({
    * `normal`. A folder never holds a command in, so this is a choice of its own.
    */
   shell_policy: z.enum(['off', 'ask', 'normal']).optional(),
+  /** Tools Mimi would add by itself (the place and comparison cards) that the person unticked. */
+  tools_off: z.array(z.string()).default([]),
   /** Skills from the skill hub this agent may use. */
   skills: z.array(z.string()).default([]),
   can_message: z.array(agentName).default([]),
@@ -112,6 +114,8 @@ export interface AgentDefinition {
   intro?: string;
   models: ModelSelection;
   tools: string[];
+  /** Tools that would be added at run time (`CARD_TOOL_NAMES`) and were unticked by the person: never added. */
+  toolsOff?: string[];
   /** Only tool_search is sent up front; matching tools are added to the run on demand. */
   lazyTools?: boolean;
   /** A coding session's MCP servers (`mcp_<server>`), custom tools and plugins (`plugin_<name>`); no agent file has it. */
@@ -173,7 +177,7 @@ export function parseAgentFile(source: string, origin = 'agent file'): AgentDefi
 
   // `effort` stays accepted so old agent files keep loading; it is ignored now that effort
   // belongs to the model preset (one per model choice, independent for each capability).
-  const { name, display_name, description, intro, effort: _legacyEffort, tools, lazy_tools, permissions, permission_mode, overseer_powers, workspace, browser_profile, shell_policy, working_folder, requires_folder, shared_folder, folders, skills, can_message, budgets, character, idle_motion, ...models } = parsed.data;
+  const { name, display_name, description, intro, effort: _legacyEffort, tools, tools_off, lazy_tools, permissions, permission_mode, overseer_powers, workspace, browser_profile, shell_policy, working_folder, requires_folder, shared_folder, folders, skills, can_message, budgets, character, idle_motion, ...models } = parsed.data;
   return {
     name,
     displayName: display_name,
@@ -181,6 +185,7 @@ export function parseAgentFile(source: string, origin = 'agent file'): AgentDefi
     ...(intro ? { intro } : {}),
     models,
     tools: withoutRetiredTools(tools),
+    ...(tools_off.length > 0 ? { toolsOff: tools_off } : {}),
     ...(lazy_tools ? { lazyTools: true } : {}),
     ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
     ...(permission_mode !== 'ask' ? { permissionMode: permission_mode } : {}),
@@ -329,6 +334,7 @@ export function serializeAgent(agent: AgentDefinition): string {
     if (agent.models[key]) frontmatter[key] = agent.models[key];
   }
   frontmatter.tools = agent.tools;
+  if (agent.toolsOff && agent.toolsOff.length > 0) frontmatter.tools_off = agent.toolsOff;
   if (agent.lazyTools) frontmatter.lazy_tools = true;
   if (agent.permissions && Object.keys(agent.permissions).length > 0) frontmatter.permissions = agent.permissions;
   if (agent.permissionMode && agent.permissionMode !== 'ask') frontmatter.permission_mode = agent.permissionMode;

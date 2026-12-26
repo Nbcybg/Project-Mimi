@@ -3,6 +3,7 @@ import { REASONING_EFFORTS, type AgentEvent, type ReasoningEffort } from '@mimi/
 import type { AgentDefinition } from '../agents/loader.ts';
 import type { MessagesRepo } from '../db/messages-repo.ts';
 import type { RunInput } from '../loop/agent-loop.ts';
+import { classifyError } from '../errors.ts';
 import { TraceBudget } from '../mesh/budget.ts';
 import { buildCodeSessionAgent, type CodeOutputStyle, withoutExtensions } from './code-session-agent.ts';
 import { slashCommand, slashInstructions } from './engine.ts';
@@ -63,9 +64,14 @@ export async function* runCodeTurn(
   // "/name args" naming a skill the session has: the run is told to use it first, as in a chat.
   const slash = slashCommand(text, (agent.skills ?? []).map((name) => ({ name })));
   const traceId = randomUUID();
+  // Keep a failure in the log, as a chat does: after a restart the person still sees why no answer came.
+  const keepFailure = (code: string | undefined, why: string) => {
+    const failure = `ผิดพลาด [${code ?? 'E-INTERNAL'}]: ${why}`;
+    deps.messages.append({ thread: session.thread, traceId, agent: agent.name, role: 'assistant', content: failure, text: failure });
+  };
+  let pending = true;
   try {
     const run = deps.run({ agent, ...(slash ? { instructions: slashInstructions(slash) } : {}), userText: text, thread: session.thread, traceId, budget: input.tokenCap === undefined ? deps.budgetFor(traceId) : new TraceBudget({ maxTokens: Math.max(1, input.tokenCap), maxRounds: 500, maxMs: 6 * 3600_000 }), ...(isReasoningEffort(session.effort) ? { reasoning: session.effort } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.userWords === undefined ? {} : { userWords: input.userWords }), ...(input.canAsk ? { canAsk: true } : {}) });
-    let pending = true;
     let step = await run.next();
     while (!step.done) {
       const event = step.value;
@@ -78,10 +84,16 @@ export async function* runCodeTurn(
     }
     const finish = step.value;
     if (finish && (finish.reason === 'error' || finish.reason === 'trace_budget')) {
-      // The turn died before anything of the agent's own was stored: keep the failure in the log, as a chat does.
-      const failure = `ผิดพลาด [${finish.errorCode ?? 'E-INTERNAL'}]: ${finish.error ?? finish.reason}`;
-      deps.messages.append({ thread: session.thread, traceId, agent: agent.name, role: 'assistant', content: failure, text: failure });
+      // The turn died before anything of the agent's own was stored.
+      keepFailure(finish.errorCode, finish.error ?? finish.reason);
     }
+  } catch (error) {
+    // Words that never reached the log stay with the sender; a question that did gets its answer: what went wrong.
+    if (!pending && !input.signal?.aborted) {
+      const classified = classifyError(error);
+      keepFailure(classified.code, classified.message);
+    }
+    throw error;
   } finally {
     deps.endTrace(traceId);
     deps.sessions.touch(session.id);

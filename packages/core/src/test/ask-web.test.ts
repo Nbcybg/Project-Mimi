@@ -27,7 +27,10 @@ interface InnerCall {
 /** Fake inner web tools (the sub-turn's whole world), recording every call. */
 function fakeInnerTools(
   executed: InnerCall[],
-  handlers: { search?: string | (() => string); fetch?: (input: { url: string; question?: string }) => string } = {},
+  handlers: {
+    search?: string | ((input: { query: string; max_results?: number }) => string);
+    fetch?: (input: { url: string; question?: string }) => string;
+  } = {},
 ): ToolDefinition<any>[] {
   return [
     defineTool({
@@ -40,7 +43,7 @@ function fakeInnerTools(
       summarize: (input) => `Search ${input.query}`,
       async execute(input) {
         executed.push({ tool: 'web_search', input });
-        if (typeof handlers.search === 'function') return handlers.search();
+        if (typeof handlers.search === 'function') return handlers.search(input);
         return (
           handlers.search ??
           '1. Harbour festival opens Friday — https://example.com/festival\n   The festival opens on Friday.\n2. Parking guide — https://example.com/parking\n   Parking opens at dawn.'
@@ -159,6 +162,68 @@ test('ask_web without urls: searches first and answers from the short result lin
   assert.doesNotMatch(out, /FULL_PAGE_ONLY_SECRET/, 'no full page was fetched or returned');
 });
 
+test('ask_web with queries: searches each query (6 results each), hands every list to the sub-agent, prices kept verbatim', async () => {
+  const executed: InnerCall[] = [];
+  const inner = fakeInnerTools(executed, {
+    search: ({ query }) =>
+      query.includes('ราคา')
+        ? '1. Widget shop — https://example.com/shop-a\n   Widget Pro 499 THB at Shop A.'
+        : '1. Widget market — https://example.com/shop-b\n   Widget Pro 520 THB at Shop B.',
+  });
+  const subModel = scriptedModel([textStep('Widget Pro is 499 THB at Shop A (https://example.com/shop-a) and 520 THB at Shop B (https://example.com/shop-b).')]);
+  const { askTool } = askSetup({ subModel, innerTools: inner });
+
+  assert.equal(ASK_WEB_MAX_CHARS, 6_000);
+  assert.equal(askTool.inputSchema.safeParse({ question: 'q', queries: ['a', 'b'] }).success, true);
+  assert.equal(askTool.inputSchema.safeParse({ question: 'q', queries: ['a', 'b', 'c', 'd', 'e'] }).success, false, 'at most 4 queries');
+  assert.equal(askTool.inputSchema.safeParse({ question: 'q', queries: ['x'.repeat(201)] }).success, false, 'each query at most 200 chars');
+
+  const out = await askTool.execute({ question: 'What does a Widget Pro cost in Thailand?', queries: ['ราคา Widget Pro บาท', 'Widget Pro price shop Thailand'] }, CTX);
+
+  assert.deepEqual(executed, [
+    { tool: 'web_search', input: { query: 'ราคา Widget Pro บาท', max_results: 6 } },
+    { tool: 'web_search', input: { query: 'Widget Pro price shop Thailand', max_results: 6 } },
+  ]);
+  const prompt = JSON.stringify(subModel.doStreamCalls[0]!.prompt);
+  assert.match(prompt, /Search results for \\"ราคา Widget Pro บาท\\"/);
+  assert.match(prompt, /499 THB at Shop A/);
+  assert.match(prompt, /520 THB at Shop B/);
+  assert.match(prompt, /never round, convert or invent a price/);
+  assert.match(prompt, /when no price was found/);
+  assert.match(out, /499 THB at Shop A/);
+  assert.match(out, /520 THB at Shop B/);
+  assert.match(askTool.description, /"ราคา บาท"/, 'the caller is told to search prices in the user\'s language and country');
+});
+
+test('ask_web with queries: every list gets its share of the 16000 chars of evidence', async () => {
+  const executed: InnerCall[] = [];
+  const lists = ['A', 'B'].map((letter) => letter.repeat(20_000));
+  const inner = fakeInnerTools(executed, { search: () => lists.shift()! });
+  const subModel = scriptedModel([textStep('No usable finding. https://example.com/x')]);
+  const { askTool } = askSetup({ subModel, innerTools: inner });
+
+  await askTool.execute({ question: 'q?', queries: ['one', 'two'] }, CTX);
+
+  const prompt = JSON.stringify(subModel.doStreamCalls[0]!.prompt);
+  const [first, second] = ['A', 'B'].map((letter) => prompt.match(new RegExp(`${letter}{100,}`))?.[0].length ?? 0);
+  assert.ok(first! > 7_000, 'the first list reaches the sub-agent');
+  assert.ok(second! > 7_000, 'a long first list does not push out the second');
+  assert.ok(first! + second! <= 16_000, 'the two lists together stay within the evidence cap');
+});
+
+test('ask_web with queries: every search blocked by a robot check says so without asking the web model', async () => {
+  const inner = fakeInnerTools([], {
+    search: () => {
+      throw new Error('DuckDuckGo blocked this search with a robot check. Add a key.');
+    },
+  });
+  const subModel = scriptedModel([textStep('a guess')]);
+  const { askTool } = askSetup({ subModel, innerTools: inner });
+  const out = await askTool.execute({ question: 'q?', queries: ['one', 'two'] }, CTX);
+  assert.match(out, /ask_web unavailable.*robot check.*Hub → Search services/s);
+  assert.equal(subModel.doStreamCalls.length, 0);
+});
+
 test('ask_web: a blocked search says why and what to do, without asking the web model to guess', async () => {
   const inner = fakeInnerTools([], {
     search: () => {
@@ -168,7 +233,7 @@ test('ask_web: a blocked search says why and what to do, without asking the web 
   const subModel = scriptedModel([textStep('a guess')]);
   const { askTool } = askSetup({ subModel, innerTools: inner });
   const out = await askTool.execute({ question: 'When does the festival open?' }, CTX);
-  assert.match(out, /ask_web unavailable.*robot check.*Serper or Brave.*"Tool keys"/s);
+  assert.match(out, /ask_web unavailable.*robot check.*Hub → Search services/s);
   assert.equal(subModel.doStreamCalls.length, 0);
 });
 
@@ -278,6 +343,23 @@ test('ask_web registry: beside run_shell and beside web_search it passes; web_se
   assert.doesNotThrow(() => registry.select(['ask_web', 'run_shell']), 'ask_web may sit next to a shell');
   assert.doesNotThrow(() => registry.select(['ask_web', 'web_search']), 'ask_web may sit next to web_search');
   assert.throws(() => registry.select(['ask_web', 'web_search', 'run_shell']), /cannot have both/, 'the untrusted/shell rule itself is unchanged');
+});
+
+test('prompt note: ask_web counts as web access; a code session without it is not sent to an agent page', async () => {
+  // A coding session whose list carries ask_web gets no apology note at all.
+  const withAsk = scriptedModel([textStep('ok')]);
+  const { harness: codeHarness } = askSetup({ subModel: scriptedModel([textStep('unused')]), innerTools: fakeInnerTools([]), callerModel: withAsk });
+  await collect(runAgent(codeHarness.deps, { agent: makeAgent({ name: 'code-3', tools: ['echo', 'ask_web'] }), userText: 'hi' }));
+  assert.doesNotMatch(JSON.stringify(withAsk.doStreamCalls[0]!.prompt), /## Web tools/, 'ask_web on the list means no missing-web-tools note');
+
+  // The same session handed no lookup tool: still told plainly, but never sent to an agent page.
+  const withoutModel = scriptedModel([textStep('ok')]);
+  const plainHarness = makeHarness(withoutModel);
+  await collect(runAgent(plainHarness.deps, { agent: makeAgent({ name: 'code-3', tools: ['echo'] }), userText: 'hi' }));
+  const prompt = JSON.stringify(withoutModel.doStreamCalls[0]!.prompt);
+  assert.match(prompt, /## Web tools/);
+  assert.match(prompt, /cannot look it up live/);
+  assert.doesNotMatch(prompt, /agent page/);
 });
 
 test('ask_web with a broken web model returns the failure only — collected evidence never leaks', async () => {

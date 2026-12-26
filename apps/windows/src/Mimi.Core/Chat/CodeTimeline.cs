@@ -16,6 +16,22 @@ public abstract record CodeLine
     public sealed record Command(string Id, string Name, string Line, bool? Ok = null, string Output = "", IReadOnlyList<DiffLine>? Diff = null, IReadOnlyList<TodoItem>? Todos = null) : CodeLine;
 
     public sealed record Notice(string Text, bool Bad) : CodeLine;
+
+    /// <summary>Where a turn that changed files ends: the box with what it changed is drawn here.</summary>
+    public sealed record TurnEnd(string Turn, int Version = 0) : CodeLine;
+
+    /// <summary>
+    /// True when both would be drawn the same. A record compares its lists by reference, and a stored command makes
+    /// its diff anew each time it is read, so those are compared by what is in them.
+    /// </summary>
+    public static bool Same(CodeLine a, CodeLine b) => (a, b) switch
+    {
+        (Command x, Command y) => x with { Diff = null, Todos = null } == y with { Diff = null, Todos = null } && SameList(x.Diff, y.Diff) && SameList(x.Todos, y.Todos),
+        _ => a == b,
+    };
+
+    private static bool SameList<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b) =>
+        ReferenceEquals(a, b) || (a ?? []).SequenceEqual(b ?? []);
 }
 
 /// <summary>
@@ -56,10 +72,20 @@ public sealed record CodeTimeline(
     public CodeTimeline AddPending(PendingMessage message) => this with { Pending = [.. PendingList, message] };
 
     /// <summary>Everything to draw, top to bottom.</summary>
-    public IReadOnlyList<CodeLine> Lines()
+    /// <param name="ends">Which turns get a <see cref="CodeLine.TurnEnd"/> after their last stored message.</param>
+    public IReadOnlyList<CodeLine> Lines(Func<string, bool>? ends = null)
     {
         var lines = new List<CodeLine>();
-        foreach (var message in MessageList) lines.AddRange(LinesOf(message));
+        var all = MessageList;
+        for (var i = 0; i < all.Count; i++)
+        {
+            var start = lines.Count;
+            lines.AddRange(LinesOf(all[i]));
+            if (ends is null || all[i].TraceId is not { } turn || (i + 1 < all.Count && all[i + 1].TraceId == turn) || !ends(turn)) continue;
+            // Before a failure, so that it stays the last line ("try again" looks there).
+            var at = start < lines.Count && lines[start] is CodeLine.Notice { Bad: true } ? start : lines.Count;
+            lines.Insert(at, new CodeLine.TurnEnd(turn));
+        }
         lines.AddRange(LiveList);
         foreach (var sent in PendingList) lines.Add(new CodeLine.User(sent.Text, sent.ClientId, sent.Failed, Mine: true));
         lines.AddRange(NoticeList);
@@ -74,7 +100,8 @@ public sealed record CodeTimeline(
             yield return new CodeLine.User(message.Text, message.ClientId);
             yield break;
         }
-        if (message.Text.Length > 0) yield return new CodeLine.Reply(message.Text);
+        if (Failures.Stored(message.Text) is { } failure) yield return new CodeLine.Notice(failure, true);
+        else if (message.Text.Length > 0) yield return new CodeLine.Reply(message.Text);
         foreach (var tool in message.ToolList) yield return StoredCommand(tool);
     }
 
@@ -164,12 +191,12 @@ public sealed record CodeTimeline(
     private CodeTimeline OnTurnMessages(ServerFrame.CodeTurnMessages turn)
     {
         // A failed turn is stored as a message too, so the same words must not stay on as a notice.
-        var texts = turn.Messages.Select(message => message.Text).Where(text => text.Length > 0).ToHashSet(StringComparer.Ordinal);
+        var said = turn.Messages.Select(message => Failures.Stored(message.Text) ?? message.Text).Where(text => text.Length > 0).ToHashSet(StringComparer.Ordinal);
         return this with
         {
             Messages = Merge(MessageList, turn.Messages),
             Live = [],
-            Notices = NoticeList.Where(notice => !notice.Bad || !texts.Contains(notice.Text)).ToList(),
+            Notices = NoticeList.Where(notice => !notice.Bad || !said.Contains(notice.Text)).ToList(),
         };
     }
 
@@ -191,7 +218,7 @@ public sealed record CodeTimeline(
         return this;
     }
 
-    private static string Describe(ServerFrame.Error error) => error.Code is null ? error.Message : $"[{error.Code}] {error.Message}";
+    private static string Describe(ServerFrame.Error error) => error.Code is null ? error.Message : Failures.Said(error.Code, error.Message);
 
     private CodeTimeline Apply(AgentEvent agentEvent)
     {
@@ -237,7 +264,7 @@ public sealed record CodeTimeline(
                 }
                 var notice = finish.Reason switch
                 {
-                    "error" => new CodeLine.Notice($"{Loc.T("common.failed")} [{finish.ErrorCode ?? "E-INTERNAL"}]: {finish.Error ?? ""}", true),
+                    "error" => new CodeLine.Notice(Failures.Said(finish.ErrorCode, finish.Error), true),
                     "aborted" => new CodeLine.Notice(Loc.T("chat.stopped_on_request"), false),
                     "max_rounds" => new CodeLine.Notice(Loc.T("chat.reached_the_round_limit"), false),
                     "max_tokens" => new CodeLine.Notice(Loc.T("chat.reached_the_token_budget"), false),

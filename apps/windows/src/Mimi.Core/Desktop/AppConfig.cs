@@ -110,8 +110,6 @@ public sealed class AppConfig
     public bool LocalServer { get; set; }
     /// <summary>The Workspace window's folder.</summary>
     public string WorkspaceRoot { get; set; } = "";
-    /// <summary>The Workspace browser pane's engine. Always "firefox" now; an older config that says "webview2", "edge" or "chrome" reads as Firefox.</summary>
-    public string WorkspaceBrowser { get; set; } = HumanBrowser.Engine;
     /// <summary>The Workspace window's three zones: which side zones are open, their widths and the dock's tab.</summary>
     public WorkspaceLayoutState WorkspaceLayout { get; set; } = new();
     /// <summary>Keep the computer awake while Mimi is open (Win32 SetThreadExecutionState).</summary>
@@ -188,8 +186,8 @@ public sealed class AppConfig
             if (Text(mine["language"]) is { Length: > 0 } language) config.Language = language;
             config.TextSize = mine["textSize"] is null ? 1 : Math.Clamp(Int(mine["textSize"]), 0, 2);
             config.Character = mine["character"] is null || Bool(mine["character"]);
+            config.ShowPrompt = Bool(mine["showPrompt"]);
             config.WorkspaceRoot = Text(mine["workspaceRoot"]);
-            config.WorkspaceBrowser = HumanBrowser.Engine;
             config.WorkspaceLayout = WorkspaceLayoutState.FromJson(mine["workspaceLayout"]);
             config.Graphics = GraphicsSettings.FromJson(mine["graphics"]);
             if (mine["looks"] is JsonObject looks)
@@ -226,8 +224,8 @@ public sealed class AppConfig
             ["language"] = Language,
             ["textSize"] = TextSize,
             ["character"] = Character,
+            ["showPrompt"] = ShowPrompt,
             ["workspaceRoot"] = WorkspaceRoot,
-            ["workspaceBrowser"] = WorkspaceBrowser,
             ["workspaceLayout"] = WorkspaceLayout.ToJson(),
             ["graphics"] = Graphics.ToJson(),
             ["looks"] = JsonSerializer.SerializeToNode(Looks.Where(entry => !entry.Value.IsEmpty).ToDictionary(), Options),

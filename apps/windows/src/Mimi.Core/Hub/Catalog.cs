@@ -12,7 +12,7 @@ public sealed record PageTab(string Key, string Label, string Lead, IReadOnlyLis
 /// definitions the generic screens run. Labels and hints follow the web page (app.js and feature-*.js);
 /// the frames are protocol.ts ClientMessage, the replies its ServerMessage.
 /// </summary>
-public static class Catalog
+public static partial class Catalog
 {
     private static string F(string type, params (string Key, JsonNode? Value)[] fields) => ClientFrames.Json(type, J.O(fields));
 
@@ -680,33 +680,21 @@ public static class Catalog
     public static EntityDef Calendar => wordsCalendar.Value;
 
     private static readonly PerLanguage<EntityDef> wordsToolKeys = new(() => new(
-        "tool-keys", Loc.T("manage.search_tool_keys"), Loc.T("manage.tool_keys_serper_brave_openweather"),
+        "tool-keys", Loc.T("manage.tool_keys"), Loc.T("manage.tool_keys_lead"),
         F("settings-get"), "settings",
         reply => reply.At("settings.toolKeys") is { ValueKind: JsonValueKind.Object } keys ? [keys] : [],
         _ => "keys",
         _ => Loc.T("manage.tool_keys"),
-        keys => $"Serper {(keys.B("serper") ? "✓" : "—")} · Brave {(keys.B("brave") ? "✓" : "—")} · OpenWeather {(keys.B("openweather") ? "✓" : "—")}",
+        keys => $"OpenWeather {(keys.B("openweather") ? "✓" : "—")}",
         Save: (keys, _) =>
         {
             var values = new JsonObject();
-            if (keys.Str("SERPER_API_KEY") is { Length: > 0 } serper) values["SERPER_API_KEY"] = serper == "-" ? "" : serper;
-            if (keys.Str("BRAVE_API_KEY") is { Length: > 0 } brave) values["BRAVE_API_KEY"] = brave == "-" ? "" : brave;
             if (keys.Str("OPENWEATHER_API_KEY") is { Length: > 0 } weather) values["OPENWEATHER_API_KEY"] = weather == "-" ? "" : weather;
-            if (keys.Str("searchBackend") is { Length: > 0 } backend) values["MIMI_SEARCH_BACKEND"] = backend == "auto" ? "" : backend;
             return F("settings-save", ("keys", values));
         },
         Fields:
         [
-            new("SERPER_API_KEY", "Serper API key", FieldKind.Secret, Loc.T("manage.empty_unchanged_enter_to_remove")),
-            new("BRAVE_API_KEY", "Brave Search API key", FieldKind.Secret, Loc.T("manage.empty_unchanged_enter_to_remove")),
             new("OPENWEATHER_API_KEY", "OpenWeather API key", FieldKind.Secret, Loc.T("manage.empty_unchanged_enter_to_remove")),
-            new("searchBackend", Loc.T("manage.web_search_backend"), FieldKind.Choice, Options:
-            [
-                ("auto", "Auto (Serper → Brave → DuckDuckGo)"),
-                ("serper", "Serper"),
-                ("brave", "Brave"),
-                ("duckduckgo", "DuckDuckGo"),
-            ]),
         ],
         Requests: ["settings-save"],
         Single: true));
@@ -1594,6 +1582,7 @@ public static class Catalog
         new("team", Loc.T("manage.team_work_board"), Team.Lead, [Team]),
         new("nodes", Loc.T("manage.nodes_tools"), Loc.T("manage.everything_you_can_place_in_a"), [ToolPresets, CustomTools, McpServers, ImportedConnectors, Tools]),
         new("triggers", "Trigger", Triggers.Lead, [Triggers, TriggerPool]),
+        new("search", Loc.T("search.title"), SearchServices.Lead, [SearchServices]),
         new("accounts", Loc.T("common.accounts"), Loc.T("manage.accounts_mimi_uses_on_your_behalf"), [OAuthAccounts, MailAccounts, Connections, Calendar, ToolKeys]),
         new("secrets", Loc.T("manage.secrets"), Secrets.Lead, [Secrets]),
         new("knowledge", Loc.T("manage.knowledge"), Knowledge.Lead, [Knowledge]),

@@ -39,22 +39,6 @@ public sealed class SeededModelDataFactAttribute : FactAttribute
     }
 }
 
-/// <summary>Skips a test that needs a local core and Firefox when either is missing.</summary>
-public sealed class FirefoxFactAttribute : FactAttribute
-{
-    public FirefoxFactAttribute()
-    {
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MIMI_UI_TEST_CORE")) || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MIMI_UI_TEST_TOKEN")))
-        {
-            Skip = "set MIMI_UI_TEST_CORE and MIMI_UI_TEST_TOKEN (a core on this computer with a test agent; apps/windows/README.md)";
-        }
-        else if (!File.Exists(Path.Combine(Environment.GetEnvironmentVariable("ProgramFiles") ?? "", "Mozilla Firefox", "firefox.exe")))
-        {
-            Skip = "Firefox is not installed on this computer";
-        }
-    }
-}
-
 /// <summary>
 /// Sign in → chat (streamed answer) → pins, search, inbox → sign out, on the real app with its own empty data folder
 /// (MIMI_WINDOWS_HOME), so nothing of a real install on this computer is touched.
@@ -83,13 +67,28 @@ public sealed partial class SignInChatMusicTests : IDisposable
     /// <summary>The folder the Workspace opens on, when a test wants one (else the default folder of the test home).</summary>
     private string? workspaceFolder;
 
+    /// <summary>MIMI_UI_TEST_THEME=dark and MIMI_UI_TEST_WIDE=1: the same test in the other look, for its pictures.</summary>
+    private static System.Text.Json.Nodes.JsonObject Looks(System.Text.Json.Nodes.JsonObject config)
+    {
+        if (Environment.GetEnvironmentVariable("MIMI_UI_TEST_THEME") == "dark")
+        {
+            if (config["windows"] is not System.Text.Json.Nodes.JsonObject own) config["windows"] = own = [];
+            own["theme"] = "dark";
+        }
+        if (Environment.GetEnvironmentVariable("MIMI_UI_TEST_WIDE") == "1")
+        {
+            config["window"] = new System.Text.Json.Nodes.JsonObject { ["bounds"] = new System.Text.Json.Nodes.JsonObject { ["x"] = 60, ["y"] = 60, ["width"] = 1400, ["height"] = 860 } };
+        }
+        return config;
+    }
+
     private Window Launch()
     {
         // No PC agent in this test: it would act on this computer's home folder.
         Directory.CreateDirectory(Path.Combine(home, "Roaming", "Mimi"));
-        File.WriteAllText(Path.Combine(home, "Roaming", "Mimi", "config.json"), workspaceFolder is null
-            ? """{"server":"","pcAgent":{"enabled":false,"autoOn":1}}"""
-            : new System.Text.Json.Nodes.JsonObject { ["server"] = "", ["pcAgent"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = false, ["autoOn"] = 1 }, ["windows"] = new System.Text.Json.Nodes.JsonObject { ["workspaceRoot"] = workspaceFolder } }.ToJsonString());
+        var config = new System.Text.Json.Nodes.JsonObject { ["server"] = "", ["pcAgent"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = false, ["autoOn"] = 1 } };
+        if (workspaceFolder is not null) config["windows"] = new System.Text.Json.Nodes.JsonObject { ["workspaceRoot"] = workspaceFolder };
+        File.WriteAllText(Path.Combine(home, "Roaming", "Mimi", "config.json"), Looks(config).ToJsonString());
         var start = new ProcessStartInfo(AppExe()) { UseShellExecute = false };
         start.Environment["MIMI_WINDOWS_HOME"] = home;
         if (Environment.GetEnvironmentVariable("MIMI_DEBUG_LOG") is { Length: > 0 } log) start.Environment["MIMI_DEBUG_LOG"] = log;
@@ -258,7 +257,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
             // Back from the skills to the cards first.
             ById(window, "BackButton").AsButton().Invoke();
             Press(ById(window, "hubcard-packs"));
-            Retry(() => window.FindFirstDescendant(cf => cf.ByName("สรุปเช้า (อากาศ)").And(cf.ByControlType(ControlType.Button))), "the pack", 30).AsButton().Invoke();
+            PressRow(window, "สรุปเช้า (อากาศ)", "the pack");
             Shot(window, "pack-form");
             DialogButton(window, "ติดตั้ง");
             Thread.Sleep(800);
@@ -282,7 +281,7 @@ public sealed partial class SignInChatMusicTests : IDisposable
             ById(window, "MoreButton").AsButton().Invoke();
             MenuItem(window, "ของกลาง");
             Press(ById(window, "hubcard-packs"));
-            Retry(() => window.FindFirstDescendant(cf => cf.ByName("สรุปเช้า (อากาศ)").And(cf.ByControlType(ControlType.Button))), "the pack", 30).AsButton().Invoke();
+            PressRow(window, "สรุปเช้า (อากาศ)", "the pack");
             DialogButton(window, "ถอนการติดตั้ง");
             DialogButton(window, "ตกลง");
             Report(window, "ถอนการติดตั้ง", "morning-brief");
@@ -317,6 +316,24 @@ public sealed partial class SignInChatMusicTests : IDisposable
             .FirstOrDefault(text => text.Contains(part, StringComparison.Ordinal)), $"{part} in the {title} report", 20);
         Assert.Contains(part, texts);
     }
+
+    /// <summary>
+    /// Presses a row of a list by its name. The page shows its saved rows first and draws them again when the core
+    /// answers, so a row found just before that is gone when it is pressed: then the new one is looked up.
+    /// </summary>
+    private void PressRow(Window window, string name, string what) => Retry(() =>
+    {
+        try
+        {
+            if (window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.Button))) is not { } row) return null;
+            row.AsButton().Invoke();
+            return window;
+        }
+        catch (FlaUI.Core.Exceptions.PatternNotSupportedException)
+        {
+            return null;
+        }
+    }, what, 30);
 
     /// <summary>A button or toggle button, pressed through UI Automation.</summary>
     private static void Press(AutomationElement element)

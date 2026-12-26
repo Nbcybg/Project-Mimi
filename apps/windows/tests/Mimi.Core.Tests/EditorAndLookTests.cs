@@ -102,6 +102,7 @@ public sealed class LookTests
             var config = AppConfig.Defaults(dir.FullName);
             config.Theme = "light";
             config.TextSize = 2;
+            config.ShowPrompt = true; // the chat setting "show prompt and tools" outlives a restart
             var look = config.Look(42, create: true);
             look.Theme = "dark";
             look.Background = new JsonObject { ["type"] = "preset", ["preset"] = "floral" };
@@ -119,6 +120,8 @@ public sealed class LookTests
             var read = AppConfig.Read(file, dir.FullName);
             Assert.Equal("light", read.Theme);
             Assert.Equal(2, read.TextSize);
+            Assert.True(read.ShowPrompt);
+            Assert.False(AppConfig.Defaults(dir.FullName).ShowPrompt);
             Assert.Equal("dark", read.Look(42).Theme);
             Assert.Equal("floral", read.Look(42).Background!["preset"]!.GetValue<string>());
             Assert.Equal(1.4, read.Look(42).Zoom);

@@ -198,6 +198,7 @@ internal static class Motion
         var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
         slide.InsertExpressionKeyFrame(1, "this.FinalValue");
         slide.Duration = MotionTokens.ChipSlide;
+        slide.Target = "Offset"; // an implicit animation without a target throws when the property changes
         var collection = visual.Compositor.CreateImplicitAnimationCollection();
         collection["Offset"] = slide;
         visual.ImplicitAnimations = collection;
@@ -248,7 +249,7 @@ internal static class Motion
 
     /// <summary>
     /// The first rows of a pop-up list: each slides in by 8 px from the panel's facing side and fades in,
-    /// one after another 33 ms apart. Rows past the twelfth just appear (the list is longer than anyone reads).
+    /// one after another, all within about 200 ms. Rows past the eighth just appear (the list is longer than anyone reads).
     /// </summary>
     public static void PopupRows(IReadOnlyList<FrameworkElement> rows, PopupSide side)
     {
@@ -273,12 +274,15 @@ internal static class Motion
             slide.InsertKeyFrame(1, Vector3.Zero, PopupEase(compositor));
             slide.Duration = MotionTokens.PopupRowIn;
             slide.DelayTime = delay;
+            // Waiting for its turn, a row already is where it starts: else it shows, vanishes, then fades in.
+            slide.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
             visual.StartAnimation("Translation", slide);
             var fade = compositor.CreateScalarKeyFrameAnimation();
             fade.InsertKeyFrame(0, 0);
             fade.InsertKeyFrame(1, 1);
             fade.Duration = MotionTokens.PopupRowIn;
             fade.DelayTime = delay;
+            fade.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
             visual.StartAnimation("Opacity", fade);
         }
     }
@@ -370,7 +374,7 @@ internal static class Motion
     }
 
     /// <summary>
-    /// An expanding section: its content fades in from 0 and slides 6 px down into place over 350 ms
+    /// An expanding section: its content fades in from 0 and slides 6 px down into place over 200 ms
     /// when it opens, and fades out over 150 ms when it closes. The fade runs implicitly, from wherever
     /// the opacity is, so opening a section again while it is still moving carries on instead of jumping.
     /// </summary>
@@ -424,6 +428,8 @@ internal static class Motion
         if (ease is null) fade.InsertExpressionKeyFrame(1, "this.FinalValue");
         else fade.InsertExpressionKeyFrame(1, "this.FinalValue", ease);
         fade.Duration = time;
+        // Without a target the compositor refuses the next Opacity change, and an opened section stays blank.
+        fade.Target = "Opacity";
         return fade;
     }
 
@@ -626,22 +632,22 @@ internal static class MotionTokens
     public const float PopupFrom = 0.9f;
 
     /// <summary>How long a pop-up list's panel takes to scale and fade in.</summary>
-    public static readonly TimeSpan PopupIn = TimeSpan.FromMilliseconds(220);
+    public static readonly TimeSpan PopupIn = TimeSpan.FromMilliseconds(150);
 
     /// <summary>How long a pop-up list takes to fade away when it closes.</summary>
     public static readonly TimeSpan PopupOut = TimeSpan.FromMilliseconds(120);
 
     /// <summary>How many rows of a pop-up list arrive one after another (the rest just appear).</summary>
-    public const int PopupRows = 12;
+    public const int PopupRows = 8;
 
     /// <summary>The gap between one arriving row and the next.</summary>
-    public static readonly TimeSpan PopupRowStep = TimeSpan.FromMilliseconds(33);
+    public static readonly TimeSpan PopupRowStep = TimeSpan.FromMilliseconds(12);
 
     /// <summary>How far an arriving row slides, in pixels.</summary>
     public const float PopupRowSlide = 8f;
 
     /// <summary>How long one arriving row takes to slide and fade in.</summary>
-    public static readonly TimeSpan PopupRowIn = TimeSpan.FromMilliseconds(300);
+    public static readonly TimeSpan PopupRowIn = TimeSpan.FromMilliseconds(120);
 
     /// <summary>The size a tooltip grows from (and shrinks back to when it closes).</summary>
     public const float TipFrom = 0.7f;
@@ -662,7 +668,7 @@ internal static class MotionTokens
     public static readonly TimeSpan TipEcho = TimeSpan.FromMilliseconds(300);
 
     /// <summary>How long an opened section takes to fade and slide its content in.</summary>
-    public static readonly TimeSpan AccordionIn = TimeSpan.FromMilliseconds(350);
+    public static readonly TimeSpan AccordionIn = TimeSpan.FromMilliseconds(200);
 
     /// <summary>How long a closed section takes to fade its content out.</summary>
     public static readonly TimeSpan AccordionOut = TimeSpan.FromMilliseconds(150);

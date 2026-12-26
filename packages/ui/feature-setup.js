@@ -1,4 +1,4 @@
-// First-run wizard: provider → starter agent → allowed folders → PC agent → test chat.
+// First-run wizard: provider → starter agent → web search → allowed folders → PC agent → test chat.
 // Every step uses the ordinary messages (provider-connect, settings-save, agent-save,
 // chat-create), so what it sets up is exactly what the Settings and Agent screens show.
 (() => {
@@ -8,7 +8,7 @@
   const button = (cls, text, onClick, title) => M().button(cls, text, onClick, title);
 
   const DONE_KEY = 'mimi.setupDone';
-  const STEPS = ['ผู้ให้บริการ', 'Agent', 'โฟลเดอร์', 'PC agent', 'ทดสอบแชต'];
+  const STEPS = ['ผู้ให้บริการ', 'Agent', window.t('search.setup'), 'โฟลเดอร์', 'PC agent', 'ทดสอบแชต'];
   const TEST_TEXT = 'สวัสดี ช่วยแนะนำตัวสั้น ๆ ว่าช่วยอะไรฉันได้บ้าง';
 
   /** { step, presets, presetId, agentName, created, dirsDraft, workingFolder } while the wizard is open. */
@@ -137,6 +137,11 @@
     body.append(row);
   }
 
+  /** Without a service of its own only DuckDuckGo is left, which often refuses. Can be skipped. */
+  function searchStep(body) {
+    body.append(el('p', 'hint', window.t('search.setup_hint')), window.MimiHooks.search.render());
+  }
+
   function folderStep(body) {
     const view = settings();
     body.append(
@@ -235,7 +240,7 @@
     });
     dialog.append(steps);
     const body = el('div', 'setup-body');
-    [providerStep, agentStep, folderStep, pcStep, testStep][wizard.step](body);
+    [providerStep, agentStep, searchStep, folderStep, pcStep, testStep][wizard.step](body);
     dialog.append(body);
     const foot = el('div', 'foot');
     foot.append(

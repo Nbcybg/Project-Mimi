@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Mimi.Core;
+using Mimi.Core.Chat;
+using Mimi.Core.Protocol;
 using Windows.ApplicationModel.DataTransfer;
 using MessageFormat = Mimi.Core.Protocol.MessageFormat;
 using MBlock = Mimi.Core.Protocol.Block;
@@ -26,6 +28,16 @@ public sealed class MessageText : ContentControl
 
     public static readonly DependencyProperty TextSizeProperty =
         DependencyProperty.Register(nameof(TextSize), typeof(double), typeof(MessageText), new PropertyMetadata(14.0, (control, _) => ((MessageText)control).Build()));
+
+    /// <summary>The words are still arriving: a code fence not closed yet draws as code, not as raw backticks.</summary>
+    public static readonly DependencyProperty StreamingProperty =
+        DependencyProperty.Register(nameof(Streaming), typeof(bool), typeof(MessageText), new PropertyMetadata(false, (control, _) => ((MessageText)control).Build()));
+
+    public bool Streaming
+    {
+        get => (bool)GetValue(StreamingProperty);
+        set => SetValue(StreamingProperty, value);
+    }
 
     public string Text
     {
@@ -61,6 +73,7 @@ public sealed class MessageText : ContentControl
                 case TextBlock block when block.SelectedText.Length > 0: return block.SelectedText;
                 case Border { Child: ScrollViewer { Content: TextBlock code } } when code.SelectedText.Length > 0: return code.SelectedText;
                 case Border { Child: RichTextBlock cell } when cell.SelectedText.Length > 0: return cell.SelectedText;
+                case ScrollViewer { Content: Panel table } when SelectionIn(table) is { Length: > 0 } picked: return picked;
                 case Panel inner:
                     var found = SelectionIn(inner);
                     if (found.Length > 0) return found;
@@ -105,6 +118,7 @@ public sealed class MessageText : ContentControl
             case RichTextBlock rich: rich.ContextFlyout = MessageMenu(); break;
             case Border { Child: ScrollViewer { Content: TextBlock code } }: code.ContextFlyout = MessageMenu(); break;
             case Border { Child: RichTextBlock cell }: cell.ContextFlyout = MessageMenu(); break;
+            case ScrollViewer { Content: Panel table }: ApplyMenu(table); break;
             case Panel inner: ApplyMenu(inner); break;
         }
     }
@@ -147,9 +161,22 @@ public sealed class MessageText : ContentControl
             builtSize = TextSize;
             builtBrush = TextBrush;
         }
-        var blocks = MessageFormat.Blocks(Text ?? "");
+        var blocks = MessageFormat.Blocks(Text ?? "", Streaming);
         // While an answer streams only the last (open) block changes: everything before it is reused.
         var keep = MessageFormat.CommonPrefix(built.Select(entry => entry.Block).ToList(), blocks);
+        // The same words under another language are another element.
+        while (keep > 0 && built[keep - 1].Block is MBlock.Code was && blocks[keep - 1] is MBlock.Code now && was.Language != now.Language) keep--;
+        // A code block that only grew is coloured again from its changed line, not made anew on every delta.
+        if (keep < built.Count && keep < blocks.Count
+            && built[keep] is (MBlock.Code before, Grid framed) && framed.Tag is CodeElement drawn
+            && blocks[keep] is MBlock.Code after
+            && before.Language == after.Language
+            && after.Text.StartsWith(before.Text, StringComparison.Ordinal))
+        {
+            UpdateCode(drawn, after);
+            built[keep] = (after, framed);
+            keep++;
+        }
         for (var i = panel.Children.Count - 1; i >= keep; i--) panel.Children.RemoveAt(i);
         built.RemoveRange(keep, built.Count - keep);
         for (var i = keep; i < blocks.Count; i++)
@@ -167,27 +194,30 @@ public sealed class MessageText : ContentControl
         if (block is MBlock.Code code)
         {
             var framed = new Grid(); // a panel, so the selection and the right-click menu are still found inside
-            framed.Children.Add(new Border
+            framed.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            framed.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var ground = new Border { Background = Brush("MimiCodeBrush"), CornerRadius = new CornerRadius(6) };
+            Grid.SetRowSpan(ground, 2);
+            framed.Children.Add(ground);
+            var words = new TextBlock
             {
-                Background = Brush("MimiCodeBrush"),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 8, 36, 8),
-                Child = new ScrollViewer
-                {
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                    Content = new TextBlock
-                    {
-                        Text = code.Text,
-                        FlowDirection = FlowDirection.LeftToRight,
-                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                        FontSize = Math.Max(9, TextSize - 1.5),
-                        IsTextSelectionEnabled = true,
-                        Foreground = Ink,
-                    },
-                },
-            });
-            framed.Children.Add(CopyButton(code.Text));
+                FlowDirection = FlowDirection.LeftToRight,
+                FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                FontSize = Math.Max(9, TextSize - 1.5),
+                IsTextSelectionEnabled = true,
+                Foreground = Ink,
+            };
+            var element = new CodeElement(code, words, CodeColourer.For(code.Language));
+            framed.Tag = element;
+            UpdateCode(element, code);
+            framed.Children.Add(CodeHead(element));
+            var body = new Border
+            {
+                Padding = new Thickness(10, 2, 10, 8),
+                Child = SidewaysScroll.Of(words),
+            };
+            Grid.SetRow(body, 1);
+            framed.Children.Add(body);
             return framed;
         }
         return block switch
@@ -199,42 +229,109 @@ public sealed class MessageText : ContentControl
         };
     }
 
-    /// <summary>The corner of a code block: the whole block to the clipboard, with a tick to say it went.</summary>
-    private static Button CopyButton(string code)
+    /// <summary>Colours a code block, or only what changed when it streams: the runs from the changed line on are replaced.</summary>
+    private void UpdateCode(CodeElement element, MBlock.Code code)
     {
-        var icon = new FontIcon { Glyph = "\uE8C8", FontSize = 12 };
+        element.Code = code;
+        if (element.Colourer is null)
+        {
+            element.Words.Text = code.Text;
+            return;
+        }
+        var (from, pieces) = element.Colourer.Update(code.Text);
+        for (var index = element.Starts.Count - 1; index >= 0 && element.Starts[index] >= from; index--)
+        {
+            element.Words.Inlines.RemoveAt(index);
+            element.Starts.RemoveAt(index);
+        }
+        foreach (var piece in pieces)
+        {
+            element.Words.Inlines.Add(Inked(piece));
+            element.Starts.Add(piece.Start);
+        }
+    }
+
+    /// <summary>One run per piece; plain words keep the block's own colour.</summary>
+    private static Run Inked(CodePiece piece) => piece.Ink switch
+    {
+        CodeInk.Comment => new Run { Text = piece.Text, Foreground = Brush("MimiMutedBrush") },
+        CodeInk.String => new Run { Text = piece.Text, Foreground = Brush("MimiOkBrush") },
+        CodeInk.Number => new Run { Text = piece.Text, Foreground = Brush("MimiWarnBrush") },
+        CodeInk.Keyword => new Run { Text = piece.Text, Foreground = Brush("MimiInfoBrush") },
+        _ => new Run { Text = piece.Text },
+    };
+
+    /// <summary>A drawn code block: its latest block (copy and save read it), its words, and where each run starts.</summary>
+    private sealed class CodeElement(MBlock.Code code, TextBlock words, CodeColourer? colourer)
+    {
+        public MBlock.Code Code { get; set; } = code;
+        public TextBlock Words { get; } = words;
+        public CodeColourer? Colourer { get; } = colourer;
+        public List<int> Starts { get; } = [];
+    }
+
+    /// <summary>The top of a code block: what language it is, and the block to the clipboard or to a file.</summary>
+    private Grid CodeHead(CodeElement element)
+    {
+        var head = new Grid { ColumnSpacing = 2, Padding = new Thickness(10, 3, 4, 0) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(new TextBlock { Text = element.Code.Language, FontSize = 11, Foreground = Brush("MimiFaintBrush"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+        var copy = CodeButton(Loc.T("common.copy"), Loc.T("chat.copy_code"));
+        copy.Click += async (_, _) =>
+        {
+            // The block's words now, not the ones it had when this button was made: code blocks update in place.
+            if (!App.PutOnClipboard(element.Code.Text)) return;
+            copy.Content = Loc.T("chat.copied");
+            await Task.Delay(1500);
+            copy.Content = Loc.T("common.copy");
+        };
+        Grid.SetColumn(copy, 1);
+        head.Children.Add(copy);
+        var save = CodeButton(Loc.T("chat.save_code"), Loc.T("chat.save_code_tip"));
+        save.Click += (_, _) => _ = SaveCode(element);
+        Grid.SetColumn(save, 2);
+        head.Children.Add(save);
+        return head;
+    }
+
+    private static Button CodeButton(string words, string name)
+    {
         var button = new Button
         {
-            Content = icon,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 3, 3, 0),
-            Padding = new Thickness(6, 4, 6, 4),
+            Content = words,
+            FontSize = 11,
+            Padding = new Thickness(6, 3, 6, 3),
             MinWidth = 0,
             MinHeight = 0,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
             Foreground = Brush("MimiMutedBrush"),
         };
-        ToolTipService.SetToolTip(button, Loc.T("chat.copy_code"));
-        AutomationProperties.SetName(button, Loc.T("chat.copy_code"));
-        button.Click += async (_, _) =>
-        {
-            var package = new DataPackage();
-            package.SetText(code);
-            try
-            {
-                Clipboard.SetContent(package);
-            }
-            catch (System.Runtime.InteropServices.COMException)
-            {
-                return; // another program holds the clipboard
-            }
-            icon.Glyph = "\uE73E";
-            await Task.Delay(1500);
-            icon.Glyph = "\uE8C8";
-        };
+        ToolTipService.SetToolTip(button, name);
+        AutomationProperties.SetName(button, name);
         return button;
+    }
+
+    private async Task SaveCode(CodeElement element)
+    {
+        try
+        {
+            var code = element.Code;
+            var extension = CodeFileNames.Extension(code.Language);
+            var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = "mimi" };
+            picker.FileTypeChoices.Add(extension, [extension]);
+            // The window this text is in: the chat's or the Workspace's.
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, Microsoft.UI.Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId));
+            if (await picker.PickSaveFileAsync() is not { } target) return;
+            await File.WriteAllTextAsync(target.Path, code.Text);
+            App.Instance?.Toast(Loc.T("chat.saved_to", ("path", target.Path)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        {
+            App.Instance?.Toast(Loc.T("common.could_not_save", ("refused", error.Message)));
+        }
     }
 
     /// <summary>One paragraph of spans as selectable text; ==highlighted== words get a tinted background.</summary>
@@ -266,8 +363,10 @@ public sealed class MessageText : ContentControl
                     break;
                 case MSpan.Link link when Uri.TryCreate(link.Url, UriKind.Absolute, out var url):
                     var hyperlink = new Hyperlink { NavigateUri = url, Foreground = Brush("MimiInfoBrush") };
-                    hyperlink.Inlines.Add(new Run { Text = link.Url });
-                    Put(hyperlink, link.Url);
+                    hyperlink.Inlines.Add(new Run { Text = link.Text });
+                    // Words of its own can say anything: where it goes shows under the pointer.
+                    if (link.Label is not null) ToolTipService.SetToolTip(hyperlink, link.Url);
+                    Put(hyperlink, link.Text);
                     break;
                 case MSpan.Mention mention:
                     Put(new Run { Text = mention.Text, Foreground = Brush("MimiAccentTextBrush"), FontWeight = FontWeights.SemiBold }, mention.Text);
@@ -308,6 +407,7 @@ public sealed class MessageText : ContentControl
         return panel;
     }
 
+    /// <summary>A table keeps its columns readable: in a narrow chat it scrolls sideways instead of breaking words.</summary>
     private Grid BuildTable(MBlock.Table table)
     {
         var grid = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -334,6 +434,9 @@ public sealed class MessageText : ContentControl
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             for (var column = 0; column < table.Header.Count; column++) Cell(row + 1, column, table.Rows[row][column], head: false);
         }
-        return grid;
+        const double Readable = 110; // a Thai word or two
+        var scroll = SidewaysScroll.Of(grid);
+        scroll.SizeChanged += (_, args) => grid.Width = Math.Max(args.NewSize.Width, table.Header.Count * Readable);
+        return new Grid { Children = { scroll } };
     }
 }

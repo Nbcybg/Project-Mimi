@@ -185,6 +185,17 @@ test('lazy tools: tool_search loads a declared tool into the run', async () => {
   assert.equal(eventsOf(events, 'run-finish')[0]!.reason, 'stop');
 });
 
+test('max_rounds: the last call may use no tool, and its answer ends the turn', async () => {
+  const model = scriptedModel([toolStep('echo', { text: 'one' }), toolStep('echo', { text: 'two' }), textStep('what I found so far')]);
+  const harness = makeHarness(model);
+  const events = await collect(runAgent(harness.deps, { agent: makeAgent({ budgets: { maxRounds: 2, maxTokens: 200_000 } }), userText: 'look' }));
+
+  const finish = eventsOf(events, 'run-finish')[0]!;
+  assert.deepEqual([finish.reason, finish.text], ['max_rounds', 'what I found so far']);
+  assert.equal(harness.executed.length, 2);
+  assert.deepEqual(model.doStreamCalls.map((call) => call.toolChoice?.type), ['auto', 'auto', 'none']);
+});
+
 test('max_rounds budget stops a model that never stops calling tools', async () => {
   const model = scriptedModel([toolStep('echo', { text: 'again' })]);
   const harness = makeHarness(model);
@@ -194,8 +205,9 @@ test('max_rounds budget stops a model that never stops calling tools', async () 
 
   const finish = eventsOf(events, 'run-finish')[0]!;
   assert.equal(finish.reason, 'max_rounds');
-  assert.equal(finish.rounds, 3);
-  assert.equal(model.doStreamCalls.length, 3);
+  // One more call than the budget: the closing one, whose tool call is answered but not run.
+  assert.equal(finish.rounds, 4);
+  assert.equal(model.doStreamCalls.length, 4);
   assert.equal(harness.executed.length, 3);
   assert.equal(runRow(harness.db).status, 'max_rounds');
 });

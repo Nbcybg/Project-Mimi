@@ -253,6 +253,16 @@ test('a job cannot work in the top folder of the PC, and that is said before any
     assert.deepEqual([state.exists, /choose a project folder/.test(state.noJob)], [true, true]);
     assert.equal(JSON.parse(await pc.hub.execute(folderCheckTool.name, { folder: pc.project }, pc.context())).noJob, undefined);
     assert.equal(pc.asked.length, 0);
+
+    // The user's own session works there; an agent with a folder of its own may not, nor anyone inside those folders.
+    const own = path.join(pc.allowed, 'mimi-workspaces', 'Agents', 'dev');
+    fs.mkdirSync(own, { recursive: true });
+    const write = (extra: Partial<ToolContext>, name: string) => pc.hub.execute(writeFileTool.name, { path: name, content: 'hi' }, { ...pc.context(), ...extra });
+    await write({ workingFolder: pc.allowed }, 'top.txt');
+    assert.equal(fs.readFileSync(path.join(pc.allowed, 'top.txt'), 'utf8'), 'hi');
+    await assert.rejects(write({ workingFolder: pc.allowed, workspace: 'dev' }, 'no.txt'), /choose a project folder/);
+    await assert.rejects(write({ workingFolder: own }, 'no.txt'), /choose a project folder/);
+    assert.ok(!fs.existsSync(path.join(own, 'no.txt')) && !fs.existsSync(path.join(pc.allowed, 'no.txt')));
   } finally {
     await pc.stop();
   }

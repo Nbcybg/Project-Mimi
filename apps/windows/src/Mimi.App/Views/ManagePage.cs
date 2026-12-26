@@ -603,6 +603,9 @@ public sealed partial class ManagePage : UserControl
                 var key = row.Item.S("key");
                 var linked = (lookups?.Items("connections") ?? []).Any(connection => connection.S("connector") == key && connection.B("connected"));
                 return linked ? Ui.Pill(Loc.T("tools.connected"), "Ok") : null;
+            case "search":
+                var (standing, tone) = Catalog.SearchStanding(row.Item);
+                return standing.Length == 0 ? null : tone.Length > 0 ? Ui.Pill(standing, tone) : Ui.Pill(standing);
             default:
                 return null;
         }
@@ -741,13 +744,14 @@ public sealed partial class ManagePage : UserControl
     }
 
     /// <summary>An item in a form: save, delete, and its actions (the form closes first; one dialog at a time).</summary>
-    private async Task Edit(EntityList list, EntityRow? row, JsonObject? draft = null)
+    private async Task Edit(EntityList list, EntityRow? row, JsonObject? draft = null, JsonObject? preset = null)
     {
         var def = list.Def;
         if (Opener?.Invoke(def, row) == true) return;
         lookups.Refresh();
         var item = row is null ? draft ?? def.New!() : row.Item.Obj();
         if (row is not null && row.Item.ValueKind == JsonValueKind.String) item = J.O(("name", JsonValue.Create(row.Item.GetString())));
+        foreach (var (key, value) in preset ?? []) item[key] = value?.DeepClone();
         var form = new JsonForm(item, def.Fields, lookups);
         var content = new StackPanel { Spacing = 12 };
         // ชื่อที่แสดงกับชื่อภายใน (slug) ขึ้นก่อนฟอร์มอื่น (งาน 4) — ไม่อยู่ใน AgentFields จะได้ไม่มีสองช่องแก้ค่าเดียวกัน
@@ -772,7 +776,9 @@ public sealed partial class ManagePage : UserControl
             CloseButtonText = Loc.T("common.close"),
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (def.Save is not null) dialog.PrimaryButtonText = Loc.T("common.save");
+        // A form with nothing to fill in (a service without a key) has nothing to save either.
+        var fillable = def.Fields is not { Count: > 0 } fields || fields.Any(field => field.Kind != FieldKind.ReadOnly && (field.ShowWhen?.Invoke(item) ?? true));
+        if (def.Save is not null && fillable) dialog.PrimaryButtonText = Loc.T("common.save");
         // Delete sits at the end of the form, away from the buttons at its foot where it was next to "save".
         var deleting = false;
         Button? delete = null;
@@ -803,6 +809,12 @@ public sealed partial class ManagePage : UserControl
                 var button = new Button { Content = action.Label, Margin = new Thickness(0, 0, 6, 6) };
                 button.Click += (_, _) =>
                 {
+                    if (action.View == "web")
+                    {
+                        // Where to get a key: the form stays open for the key that comes back.
+                        if (Mimi.Core.Desktop.WebLinks.Safe(row!.Item.S("keyUrl")) is { } page) Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
+                        return;
+                    }
                     if (ReferenceEquals(action, markdownAction)) exportMarkdown = true;
                     else chosen = action;
                     dialog.Hide();
@@ -886,7 +898,7 @@ public sealed partial class ManagePage : UserControl
             void Listen(string type, JsonElement json)
             {
                 if (type == def.Reply) heard.TrySetResult(null);
-                else if (type == "error" && def.Requests?.Contains(json.S("requestType")) == true) heard.TrySetResult(json.S("message", Loc.T("common.failed")));
+                else if (type == "error" && def.Requests?.Contains(json.S("requestType")) == true) heard.TrySetResult(Catalog.ErrorText(json));
             }
             session.Raw += Listen;
             try
@@ -960,6 +972,11 @@ public sealed partial class ManagePage : UserControl
         if (chosen is not null && row is not null)
         {
             await Task.Delay(150); // the form closes first
+            if (chosen.OpenRow?.Invoke(row.Item) is { } other)
+            {
+                if (list.Rows.FirstOrDefault(entry => entry.Id == other.Id) is { } target) await Edit(list, target, preset: other.Preset);
+                return;
+            }
             await Run(list, chosen, row.Item);
         }
     }

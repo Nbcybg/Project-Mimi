@@ -110,7 +110,8 @@ public sealed record ChatMessageView(
     bool Pinned = false,
     ForwardedFrom? ForwardedFrom = null,
     IReadOnlyList<string>? Reactions = null,
-    IReadOnlyList<CardView>? Cards = null)
+    IReadOnlyList<CardView>? Cards = null,
+    string? TraceId = null)
 {
     public IReadOnlyList<CardView> CardList => Cards ?? [];
     public IReadOnlyList<AttachmentView> Files => Attachments ?? [];
@@ -336,6 +337,22 @@ public sealed record CodeUsageStepView(string At = "", long ContextTokens = 0, l
 
 /// <summary>A command the agent of a coding session started in the background (protocol.ts CodeTaskView).</summary>
 public sealed record CodeTaskView(long Pid, bool Running = false, long? ExitCode = null, string StartedAt = "", string Cwd = "", string Command = "");
+
+/// <summary>One piece of the text a model was given (protocol.ts RawContextBlock); secrets were taken out by the core.</summary>
+public sealed record RawContextBlock(string Kind = "", string? Name = null, string Text = "", long Tokens = 0, long? CutChars = null);
+
+/// <summary>
+/// The text of a session's context (protocol.ts RawContextView): "sent" is the newest model call as it went out,
+/// "rebuilt" is put together from what is stored.
+/// </summary>
+public sealed record RawContextView(string Source = "", string? At = null, string Model = "", IReadOnlyList<RawContextBlock>? Blocks = null)
+{
+    public IReadOnlyList<RawContextBlock> BlockList => Blocks ?? [];
+
+    /// <summary>All of it as one text, for the clipboard; every block starts with a line that says what it is.</summary>
+    public string AsText() => string.Join("\n\n", BlockList.Select(block =>
+        $"===== {block.Kind}{(block.Name is null ? "" : $" {block.Name}")} =====\n{block.Text}"));
+}
 
 /// <summary>One tool call of a coding session's agent (protocol.ts CodeActivityView).</summary>
 public sealed record CodeActivityView(string At, string Tool, string Risk = "", bool Ok = true, long DurationMs = 0, string? Error = null, string? Input = null);

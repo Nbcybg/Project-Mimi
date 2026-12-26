@@ -212,6 +212,9 @@ $env:MIMI_WINDOWS_HOME = "$env:TEMP\mimi-win-test"; .\apps\windows\src\Mimi.App\
 $env:MIMI_UI_TEST_CORE = "http://localhost:8787"; $env:MIMI_UI_TEST_TOKEN = "<MIMI_TOKEN>"; dotnet test apps/windows/tests/Mimi.App.UiTests
 ```
 
+เทสต์เสียงอ่านใช้เสียงปลอมของ mock: ใน `mimi.json` ใส่ `"speech_model": "typecast/ssfm-v30"` กับ `provider.typecast.options.baseURL` = `http://127.0.0.1:9911`
+ตั้ง `TYPECAST_API_KEY=x` ให้ core และ `MIMI_UI_TEST_SPEECH=http://127.0.0.1:9911` ให้เทสต์ (ไม่ตั้ง = ข้าม)
+
 (`MIMI_UI_TEST_SHOTS=<โฟลเดอร์>` = เก็บภาพหน้าแชต และภาพ + โครง UIA ตอนเทสต์ล้ม)
 
 ## แจกจ่าย

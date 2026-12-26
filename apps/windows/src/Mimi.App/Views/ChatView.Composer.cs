@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Mimi.Core.Chat;
+using Mimi.Core.Desktop;
 using Mimi.Core.Protocol;
 using Mimi.Core.ViewModels;
 using Mimi.Core.Hub;
@@ -378,6 +379,8 @@ public sealed partial class ChatView
         QueueToggle.IsChecked = ViewModel.CtrlEnterQueues;
         var hint = ViewModel.EnterHint;
         ComposerHint.Text = $"{hint} · {Loc.T("slash.hint")}";
+        // The switch says what the keys do now and that a press turns them round.
+        ToolTipService.SetToolTip(QueueToggle, $"{hint}\n{Loc.T("chat.ctrl_enter_toggle")}");
     }
 
     /// <summary>Keys the composer handles before the text box: Tab/Enter pick the first name of the list, Esc closes it or stops the reply.</summary>
@@ -394,6 +397,8 @@ public sealed partial class ChatView
                 return true;
             }
         }
+        // ↑ in an empty box brings the last message sent back, to edit it (nothing is deleted or sent).
+        if (e.Key == VirtualKey.Up && Composer.Text.Length == 0 && !MentionShown && slashList?.Shown != true && RecallLastSent()) return true;
         if (e.Key != VirtualKey.Escape) return false;
         if (MentionShown)
         {
@@ -410,19 +415,65 @@ public sealed partial class ChatView
         return false;
     }
 
-    /// <summary>Ctrl+V of files or a picture (a screenshot, a copied image) attaches them instead of pasting text.</summary>
+    /// <summary>↑ in an empty box: the last message the person sent goes back into it for editing.</summary>
+    private bool RecallLastSent()
+    {
+        if (ViewModel.Items.OfType<MessageItem>().LastOrDefault(message => message.IsUser && message.Text.Trim().Length > 0) is not { } last) return false;
+        Composer.Text = last.Text;
+        Composer.Select(Composer.Text.Length, 0);
+        return true;
+    }
+
+    /// <summary>Puts text in the box at the caret (a paste taken over to tell a picture from the text beside it).</summary>
+    private void InsertAtCaret(string text)
+    {
+        if (text.Length == 0) return;
+        var at = Composer.SelectionStart;
+        var end = at + Composer.SelectionLength;
+        Composer.Text = Composer.Text[..at] + text + Composer.Text[end..];
+        Composer.Select(at + text.Length, 0);
+    }
+
+    /// <summary>
+    /// Ctrl+V: text goes to the box itself; files and a picture from the clipboard go in as attachments.
+    /// A picture copied from a browser or Word comes with HTML beside it, so <see cref="ClipboardPaste"/>
+    /// decides which of the two the clipboard really holds. Nothing here writes over the draft, so a paste
+    /// while an answer streams loses no words.
+    /// </summary>
     private async void OnComposerPaste(object sender, TextControlPasteEventArgs e)
     {
-        var to = ViewModel.Target;
-        var content = Clipboard.GetContent();
-        if (content.Contains(StandardDataFormats.StorageItems))
+        try
         {
+            var content = Clipboard.GetContent();
+            var hasFiles = content.Contains(StandardDataFormats.StorageItems);
+            var hasPicture = content.Contains(StandardDataFormats.Bitmap);
+            if (!hasFiles && !hasPicture) return; // plain text: the box pastes it
+            // Taken over now: after the first wait the box would already have pasted the text.
             e.Handled = true;
-            await UploadAll((await content.GetStorageItemsAsync()).OfType<StorageFile>().ToList(), to);
-            return;
+            var hasText = content.Contains(StandardDataFormats.Text);
+            var text = hasText && hasPicture && !hasFiles ? await content.GetTextAsync() : null;
+            if (ClipboardPaste.Choose(hasFiles, hasPicture, hasText, text) == PasteKind.Text)
+            {
+                if (text is not null) InsertAtCaret(text);
+                return;
+            }
+            var to = ViewModel.Target;
+            if (hasFiles)
+            {
+                await UploadAll((await content.GetStorageItemsAsync()).OfType<StorageFile>().ToList(), to);
+                return;
+            }
+            await PastePicture(content, to);
         }
-        if (!content.Contains(StandardDataFormats.Bitmap) || content.Contains(StandardDataFormats.Text)) return;
-        e.Handled = true;
+        catch (Exception error)
+        {
+            ViewModel.Error = Loc.T("chat.could_not_paste", ("message", error.Message));
+        }
+    }
+
+    /// <summary>A picture on the clipboard becomes a PNG and goes through the same review as other pictures (keep, caption).</summary>
+    private async Task PastePicture(DataPackageView content, AttachTarget to)
+    {
         try
         {
             var reference = await content.GetBitmapAsync();
@@ -436,7 +487,13 @@ public sealed partial class ChatView
             var bytes = new byte[png.Size];
             png.Seek(0);
             await png.ReadAsync(bytes.AsBuffer(), (uint)bytes.Length, InputStreamOptions.None);
-            await SendPictures([new Picture($"pasted-{DateTime.Now:yyyyMMdd-HHmmss}.png", "image/png", bytes)], to);
+            var name = $"pasted-{DateTime.Now:yyyyMMdd-HHmmss}.png";
+            if (bytes.Length > MaxAttachmentBytes)
+            {
+                ViewModel.Error = Loc.T("chat.is_larger_than_25_mb", ("name", name));
+                return;
+            }
+            await SendPictures([new Picture(name, "image/png", bytes)], to);
         }
         catch (Exception error)
         {

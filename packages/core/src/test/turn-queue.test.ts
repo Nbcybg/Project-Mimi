@@ -39,6 +39,25 @@ test('turn queue: first in, first out; pause keeps the order; leftovers wait for
   assert.equal(store.removeChat(1), 4);
 });
 
+test('turn queue: a message sent to go first runs before those waiting, even in a paused queue', () => {
+  const store = new TurnQueueStore(openDb(':memory:'));
+  const add = (text: string, first = false) => store.add(1, { text, attachments: [], ...(first ? { first } : {}) });
+  add('a');
+  assert.equal(store.claimNext(1)!.payload.text, 'a');
+  add('b');
+  add('c');
+  add('now', true);
+  add('and now', true);
+  assert.deepEqual(['1', '2', '3', '4'].map(() => store.claimNext(1)!.payload.text), ['now', 'and now', 'b', 'c']);
+
+  add('d');
+  store.pause(1);
+  assert.equal(add('e').status, 'paused');
+  assert.equal(add('first', true).status, 'waiting');
+  assert.equal(store.claimNext(1)!.payload.text, 'first');
+  assert.equal(store.claimNext(1), undefined, 'what the user paused stays paused');
+});
+
 /** A test project that is removed once every server started on it is closed. */
 function project(t: TestContext) {
   const parts = Object.assign(testCoreParts(), { stops: [] as Array<() => Promise<void>> });

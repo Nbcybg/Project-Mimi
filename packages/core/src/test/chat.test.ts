@@ -300,6 +300,25 @@ test('group chat: agents that keep addressing each other are stopped at the turn
   await target.cleanup();
 });
 
+test('a slow summary of the session before does not hold the first message up', async () => {
+  const mimi = scriptedModel([textStep('ได้ค่ะ')]);
+  const small = replyingModel([() => ({ text: 'TITLE: ร้าน\nSUMMARY: จองร้าน' })]);
+  const target = await makeTestCore({ models: { mimi }, small, settings: { session: { idle_minutes: 0.00002 } } });
+  setAgent(target, 'mimi', 'model: test/mimi\ntools: [read_session]');
+  const chat = target.core.chats.directChat('mimi');
+  await turn(target, { chatId: chat.id, text: 'จองร้านซูชิวันศุกร์ให้หน่อย' });
+  await target.core.jobs.idle();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  // The summary never comes back.
+  target.core.engine.summarize = () => new Promise(() => {});
+  (target.core.engine as unknown as { deps: { carryOverWaitMs: number } }).deps.carryOverWaitMs = 20;
+  await turn(target, { chatId: chat.id, text: 'เรื่องเมื่อกี้ถึงไหนแล้ว' });
+  const prompt = promptOf(mimi, 1);
+  assert.match(prompt, /The previous one \(session 1,[^)]*\) ended with the lines below/);
+  assert.match(prompt, /user: จองร้านซูชิวันศุกร์ให้หน่อย/);
+  await target.cleanup();
+});
+
 test('a new session is told what the previous one was about, and old sessions stay readable', async () => {
   const mimi = scriptedModel([textStep('ได้ค่ะ')]);
   const small = replyingModel([

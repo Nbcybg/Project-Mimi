@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 // Needs @resvg/resvg-js, deliberately not a shipped dependency — install it once
 // without saving, render, and commit the PNGs:
 //   npm install --no-save @resvg/resvg-js
-//   node scripts/render-provider-pngs.mjs
+//   node scripts/render-provider-pngs.mjs [id …]
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'packages', 'ui', 'assets', 'providers');
@@ -38,7 +38,10 @@ fs.mkdirSync(OUT, { recursive: true });
 const BRAND = path.join(OUT, 'Brand');
 fs.mkdirSync(BRAND, { recursive: true });
 let written = 0;
+/** Ids to render; none = all of them. */
+const only = process.argv.slice(2);
 for (const file of fs.readdirSync(SRC).filter((name) => name.endsWith('.svg')).sort()) {
+  if (only.length > 0 && !only.includes(file.replace(/\.svg$/, ''))) continue;
   const svg = fs.readFileSync(path.join(SRC, file));
   const png = new Resvg(svg, { fitTo: { mode: 'width', value: 64 } }).render().asPng();
   fs.writeFileSync(path.join(OUT, file.replace(/\.svg$/, '.png')), png);

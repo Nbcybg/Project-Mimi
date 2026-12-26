@@ -63,6 +63,16 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
     /// <summary>What this computer allows without asking, as the agent last said.</summary>
     public IReadOnlyList<PcRemembered> Remembered { get; private set; } = [];
     public event Action? RememberedChanged;
+    /// <summary>A reply to <see cref="TurnSend"/>, or word that a turn's record changed.</summary>
+    public event Action<TurnReply>? TurnReplied;
+
+    /// <summary>A request from <see cref="TurnUndo.Request"/>; false when the agent is not running.</summary>
+    public bool TurnSend(object request)
+    {
+        if (!Running) return false;
+        Send(request);
+        return true;
+    }
 
     /// <summary>The variables the agent runs with: only what a shell needs, plus where to connect (remote.cjs).</summary>
     public static Dictionary<string, string> AgentEnvironment(
@@ -74,7 +84,8 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         IReadOnlyDictionary<string, string?> current,
         string? geckodriverPath = null,
         string? browserEngine = null,
-        string? allowedFile = null)
+        string? allowedFile = null,
+        string? undoDir = null)
     {
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in new[] { "PATH", "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "HOMEDRIVE", "HOMEPATH", "USERNAME", "COMPUTERNAME", "PATHEXT", "ComSpec", "ProgramFiles", "ProgramFiles(x86)", "ProgramData" })
@@ -93,6 +104,8 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
         if (browserEngine is not null) env["MIMI_BROWSER_ENGINE"] = browserEngine;
         // Where "do not ask again" is kept; without it the box has no such tick.
         if (allowedFile is not null) env["MIMI_PC_ALLOWED_FILE"] = allowedFile;
+        // Where the agent keeps what a turn changed, for undo; without it nothing is kept.
+        if (undoDir is not null) env["MIMI_PC_UNDO_DIR"] = undoDir;
         // No MIMI_BROWSER_PATH: without the Electron shell the agent drives the Edge or Chrome it finds.
         env["MIMI_PC_NAME"] = $"{Environment.UserName}@{Environment.MachineName}";
         return env;
@@ -279,6 +292,7 @@ public sealed class PcAgentHost(Func<PcAgentHost.Launch?> launch) : IDisposable
             else if (ParseCancel(line.Data) is { } cancelled) ConsentCancelled?.Invoke(cancelled);
             else if (ParseJobs(line.Data) is { } jobs) SetJobs(jobs);
             else if (ParseRemembered(line.Data) is { } remembered) SetRemembered(remembered);
+            else if (TurnUndo.Parse(line.Data) is { } turn) TurnReplied?.Invoke(turn);
             else if (StatusOf(line.Data) is { } status)
             {
                 // From the line itself: the status is words in the app's language.

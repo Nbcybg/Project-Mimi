@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Mimi.App.Audio;
 using Mimi.Core;
 using Mimi.Core.Chat;
+using Mimi.Core.Desktop;
 using Mimi.Core.Hub;
 using Mimi.Core.Protocol;
 using Mimi.Core.ViewModels;
@@ -156,7 +157,7 @@ public sealed partial class ChatView : UserControl
     public static double ChatTextSize() => textSize;
     /// <summary>The send button exists only when there is something to send (web .box.empty #send).</summary>
     /// <summary>Send stays on the box (disabled while empty); only the busy Stop button takes its place.</summary>
-    public static Visibility SendVisibility(bool canSend, bool busy) => busy ? Visibility.Collapsed : Visibility.Visible;
+    public static Visibility SendVisibility(bool canSend, bool busy) => busy && !canSend ? Visibility.Collapsed : Visibility.Visible;
     /// <summary>On the character screen the microphone gives way to send once there is text.</summary>
     public static Visibility MicVisibility(bool canSend, bool busy) => !solo || (!canSend && !busy) ? Visibility.Visible : Visibility.Collapsed;
     public static Visibility PromptVisibility() => showPrompt ? Visibility.Visible : Visibility.Collapsed;
@@ -249,6 +250,8 @@ public sealed partial class ChatView : UserControl
     /// <summary>Something arrived: the list goes to the end only while the person is there (<see cref="ScrollFollow"/>).</summary>
     private void ScrollDown()
     {
+        // A new chat's list has no scroller yet when the page loads: without another look here the chat would never follow its answers.
+        HookMessagesScroll();
         follow.Saw(ViewModel.Items.OfType<MessageItem>().Where(message => !message.IsUser).Select(message => message.Id));
         // One scroll per update, once the list has measured the new words: no forced layout here. It goes to
         // the end of the list, never to the top of the last row: a tall streaming answer would scroll up.
@@ -768,6 +771,14 @@ public sealed partial class ChatView : UserControl
         ViewModel.GoToMessage(original);
     }
 
+    /// <summary>Unfolds the tool's name and raw input under a permission question.</summary>
+    private void OnRawDetails(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Parent: StackPanel { Children: [_, TextBlock raw] } }) raw.Visibility = raw.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnTryAgain(object sender, RoutedEventArgs e) => _ = AskAnswerAgain();
+
     private void OnSendAgain(object sender, RoutedEventArgs e) => ViewModel.RetryPending(Tagged<PendingItem>(sender).ClientId);
 
     private void OnBackToBox(object sender, RoutedEventArgs e)
@@ -861,7 +872,10 @@ public sealed partial class ChatView : UserControl
         foreach (var (id, title) in ViewModel.ForwardTargets) forward.Items.Add(Item(title, () => ViewModel.Forward(message.Id, id)));
         if (forward.Items.Count == 0) forward.Items.Add(new MenuFlyoutItem { Text = Loc.T("chat.no_other_chat_to_forward_to"), IsEnabled = false });
         menu.Items.Add(forward);
-        if (message.HasText) menu.Items.Add(Item(Loc.T("chat.copy_text"), () => Copy(ViewModel.TextOf(message.Id)), "\uE8C8"));
+        if (message.HasText) menu.Items.Add(Item(Loc.T("chat.copy_text"), () => Copy(MessageClipboard.PlainText(ViewModel.TextOf(message.Id))), "\uE8C8"));
+        // An answer written in markdown can also go as it was written (the plain copy above loses the markup).
+        if (!message.IsUser && message.HasText && MessageClipboard.HasMarkdown(message.Text))
+            menu.Items.Add(Item(Loc.T("chat.copy_markdown"), () => Copy(ViewModel.TextOf(message.Id)), "\uE8C8"));
         if (!message.IsUser && message.HasText) menu.Items.Add(reading
             ? Item(Loc.T("chat.stop_reading"), () => StopReading?.Invoke(), "\uE71A")
             : Item(Loc.T("chat.read_aloud"), () => ViewModel.Speak(message.Id), "\uE767"));
@@ -879,14 +893,22 @@ public sealed partial class ChatView : UserControl
     {
         var package = new DataPackage();
         package.SetText(text);
-        Clipboard.SetContent(package);
+        try
+        {
+            Clipboard.SetContent(package);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            ViewModel.Error = Loc.T("chat.could_not_copy");
+            return; // another program holds the clipboard
+        }
         ViewModel.Info = Loc.T("chat.copied");
     }
 
     /// <summary>Puts the highlighted words in the composer as a quote, without losing what was typed.</summary>
     private void Quote(string text)
     {
-        var quoted = string.Join("\n", text.Replace("\r\n", "\n").Split('\n').Select(line => $"> {line}"));
+        var quoted = string.Join("\n", text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(line => $"> {line}"));
         var at = Composer.SelectionStart;
         var before = at > 0 && Composer.Text[at - 1] != '\n' ? "\n" : "";
         var insert = $"{before}{quoted}\n";

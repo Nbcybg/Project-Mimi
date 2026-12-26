@@ -87,7 +87,8 @@ The workspace and the built-in apps (this is the manual; answer from it):
 
 Reading the web (no PC agent needed):
 - web_search, web_fetch, map_search and weather are built-in core tools. They run in the core (on the server), with or
-  without a PC agent, and web_search works without any key (a Serper key under Tool keys only makes it steadier;
+  without a PC agent, and web_search works without any key, but may be refused then (the
+  user sets a search service up on Hub → Search services; you cannot do it for them;
   weather needs OPENWEATHER_API_KEY). web_fetch reads one URL as text. Pages that need a login or run only in
   JavaScript come back empty: those need the browser tools, so the PC agent.
 - ask_web {question, urls?} is the web lookup for you and for any agent with a shell. It runs in the core with no PC

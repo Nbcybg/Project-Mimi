@@ -61,6 +61,12 @@ public sealed class CodeChat
     /// <summary>What this session's model calls have used (tokens, estimated cost).</summary>
     public CodeUsageView Usage { get; private set; } = new();
 
+    /// <summary>The text the model was given, once it was asked for (<see cref="AskRawContext"/>).</summary>
+    public RawContextView? RawContext { get; private set; }
+
+    /// <summary>The core could not say (one older than this app does not know the question).</summary>
+    public bool RawContextMissing { get; private set; }
+
     /// <summary>The agent saved a plan since the Plan tab was last looked at.</summary>
     public bool NewPlan { get; private set; }
 
@@ -100,6 +106,8 @@ public sealed class CodeChat
         Activity = [];
         Events = [];
         Usage = new CodeUsageView();
+        RawContext = null;
+        RawContextMissing = false;
         Tasks = [];
         TaskPid = null;
         TaskOutput = "";
@@ -135,6 +143,14 @@ public sealed class CodeChat
     public void RefreshActivity()
     {
         if (Timeline is { } open) session.Send(ClientFrames.CodeActivity(open.SessionId));
+    }
+
+    /// <summary>Asks for the text the model was given; it can be long, so it only comes when somebody looks.</summary>
+    public void AskRawContext()
+    {
+        if (Timeline is not { } open) return;
+        RawContextMissing = false;
+        session.Send(ClientFrames.CodeContext(open.SessionId));
     }
 
     public void RefreshTasks()
@@ -215,6 +231,15 @@ public sealed class CodeChat
             case ServerFrame.CodeTurnMessages turn when turn.Id == id:
                 // A turn that just ended may have started (or stopped) a server.
                 RefreshTasks();
+                break;
+            case ServerFrame.CodeContext context when context.Id == id:
+                RawContext = context.Context;
+                RawContextMissing = false;
+                SideChanged?.Invoke();
+                break;
+            case ServerFrame.Error { RequestType: "code-context" }:
+                RawContextMissing = RawContext is null;
+                SideChanged?.Invoke();
                 break;
             case ServerFrame.CodeActivity activity when activity.Id == id:
                 Activity = activity.Items;

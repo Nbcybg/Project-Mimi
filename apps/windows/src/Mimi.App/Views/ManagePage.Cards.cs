@@ -34,6 +34,7 @@ public sealed partial class ManagePage
         ["team"] = ("\uE716", 0xE86A92),
         ["nodes"] = ("\uE90F", 0x6C7A92),
         ["triggers"] = ("\uE945", 0xF2C037),
+        ["search"] = ("\uE721", 0x3E8EDE),
         ["accounts"] = ("\uE77B", 0x4FAE6A),
         ["secrets"] = ("\uE8D7", 0xD9825B),
         ["knowledge"] = ("\uE8F1", 0x5C9EDB),
@@ -46,7 +47,7 @@ public sealed partial class ManagePage
     private static (string Heading, string[] Keys)[] CardGroups =>
     [
         (Loc.T("manage.group_abilities"), ["models", "skills", "nodes", "triggers", "hooks"]),
-        (Loc.T("manage.group_connections"), ["accounts", "channels", "secrets"]),
+        (Loc.T("manage.group_connections"), ["search", "accounts", "channels", "secrets"]),
         (Loc.T("manage.group_knowledge"), ["knowledge", "team"]),
         (Loc.T("manage.group_look"), ["wardrobe", "backgrounds", "packs"]),
     ];
@@ -70,7 +71,7 @@ public sealed partial class ManagePage
         tabBar.Visibility = Visibility.Collapsed;
         lookups.Refresh();
 
-        // Under headings, so thirteen parts read as four groups instead of one wall of cards.
+        // Under headings, so the parts read as four groups instead of one wall of cards.
         var stack = new StackPanel { Spacing = 8, Padding = new Thickness(12, 4, 16, 24) };
         var left = tabs.ToList();
         var index = 0;

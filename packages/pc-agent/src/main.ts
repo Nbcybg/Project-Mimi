@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PcAgent } from './client.ts';
+import { PcAgent, type TurnRequest } from './client.ts';
 import { LineReader, LocalConsent, StdioConsentPrompt } from './local-consent.ts';
 import { stopAllBackground } from './tools/background.ts';
 import { closeBrowserSession } from './tools/browser.ts';
@@ -17,6 +17,7 @@ import { startBorrowRelay, stopBorrowRelay } from './browser-lending/relay.ts';
 //   MIMI_LOCAL_CONSENT=0  do not ask on this machine before non-read tools (not recommended)
 //   MIMI_CONSENT_STDIO=1  ask through the desktop app over stdin/stdout instead of an OS dialog
 //   MIMI_PC_ALLOWED_FILE  where the desktop app keeps "do not ask again" ticks (only with MIMI_CONSENT_STDIO)
+//   MIMI_PC_UNDO_DIR  where the desktop app keeps what undo needs (only with MIMI_CONSENT_STDIO)
 //   MIMI_CONSENT_TIMEOUT_MS  how long a question waits at this screen before it counts as "no" (default 5 minutes)
 const url = process.env.MIMI_CORE_URL ?? `ws://127.0.0.1:${process.env.MIMI_PORT ?? 8787}/ws`;
 const allowedDirs = (process.env.ALLOWED_DIRS ?? '')
@@ -76,6 +77,10 @@ const agent = new PcAgent({
           process.stdout.write(`@@mimi-jobs@@${JSON.stringify(jobs.map((job) => ({ jobId: job.jobId, title: job.title, folder: job.folder, expiresAt: new Date(job.expiresAt).toISOString() })))}\n`),
       }
     : {}),
+  // Undo of coding sessions: only with the app, where a person presses it.
+  ...(withApp && process.env.MIMI_PC_UNDO_DIR
+    ? { undoDir: process.env.MIMI_PC_UNDO_DIR, onTurnChanged: (changed: string) => process.stdout.write(`@@mimi-turns@@${JSON.stringify({ ok: true, changed })}\n`) }
+    : {}),
   url,
   token,
   allowedDirs,
@@ -85,10 +90,12 @@ const agent = new PcAgent({
   log: (line) => console.log(`[pc-agent] ${line}`),
 });
 stdinLines?.intercept((line) => {
-  if (!line.includes('"job-stop"') && !line.includes('"forget-remembered"')) return false;
+  if (!line.includes('"job-stop"') && !line.includes('"forget-remembered"') && !line.includes('"turn-undo"')) return false;
   try {
     const message = JSON.parse(line) as { type?: string; jobId?: string; id?: string; all?: boolean };
-    if (message.type === 'job-stop' && typeof message.jobId === 'string') agent.stopJob(message.jobId);
+    if (message.type === 'turn-undo' && typeof message.id === 'string') {
+      void agent.turnRequest(message as unknown as TurnRequest).then((reply) => process.stdout.write(`@@mimi-turns@@${JSON.stringify(reply)}\n`));
+    } else if (message.type === 'job-stop' && typeof message.jobId === 'string') agent.stopJob(message.jobId);
     else if (message.type === 'forget-remembered' && (typeof message.id === 'string' || message.all === true)) agent.forgetRemembered(message.all ? undefined : message.id);
     else return false;
     return true;

@@ -46,6 +46,7 @@
 | 30 | ตัวช่วยตั้งค่าครั้งแรก (provider → agent → โฟลเดอร์ → PC agent → แชตทดสอบ) | setup (`feature-setup.js`) | `agent-presets`, `provider-connect`, `settings-save`, `agent-save`, `chat-create` | M | – | B |
 | 31 | AI Overseer (เลือกโมเดล + แชตกับผู้ช่วยตั้งค่า) | overseer (`feature-overseer.js`) | `overseer-get`, `overseer-save`, แชตปกติ | S | – | A (เพราะผู้ใช้ใหม่ถูกพามาที่นี่: `app.js:5136-5144`) |
 | 32 | ผู้ให้บริการโมเดล (เพิ่ม/แก้/ลบ, ChatGPT plan) | settings (`feature-providers.js`) | `provider-connect`, `provider-update`, `provider-remove`, `chatgpt-plan-connect` | M | เบราว์เซอร์ระบบ (OAuth) | B |
+| 32b | บริการค้นเว็บ (เลือกตัวแรก, คีย์, ลองค้น, เพิ่มเอง) | hub (`feature-search.js`) | `settings-save`, `search-service-test`, `search-service-save`, `search-service-remove` | S | – | B |
 | 33 | ตั้งค่าทั่วไป (โมเดลเริ่มต้น, timezone, session rollover, โควตา, งบรายวัน, ช่วงเงียบ, push kinds, ปิดเสียง agent) | settings | `settings-get`, `settings-save`, `preferences-save` | M | – | B |
 | 34 | โปรไฟล์ของฉัน (ข้อมูล key/value + ใครเห็น) | settings (`feature-profile.js`) | `profile-get`, `profile-save` | S | – | B |
 | 35 | Backup (สร้าง, ดาวน์โหลด) | settings | `backups-list`, `backup-create`, `GET /api/backups/:name` | S | บันทึกไฟล์ | B |

@@ -52,8 +52,11 @@ export function sameState(a: FileState, b: FileState): boolean {
   return false;
 }
 
-/** Windows names one file whatever the case. */
-export const fileKey = (file: string): string => (process.platform === 'win32' ? file.toLowerCase() : file);
+/**
+ * Windows names one file whatever the case, and so does a Mac disk as it is set up from the factory. Taken as two files there,
+ * an undo of case.txt -> CASE.txt removed the one and then did not write the other back.
+ */
+export const fileKey = (file: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? file.toLowerCase() : file);
 
 export function isInside(file: string, dir: string): boolean {
   const relative = path.relative(fileKey(dir), fileKey(file));

@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **"A server on this computer" starts again (Windows app).** In the zip and the installer the core stopped at once with a Node error, because links between its own packages became copied folders. The build folder still had the links, so tests there passed. The release now starts the core from the unpacked zip and from the installed app before anything goes out.
+
 ## 0.12.0 - 2026-12-26
 
 - **"Do it in the Workspace" under an answer with code (Windows app).** An answer holding a whole page, a long JSON file

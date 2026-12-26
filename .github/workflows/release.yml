@@ -46,6 +46,19 @@ jobs:
         env:
           WIN_CSC_BASE64: ${{ secrets.WIN_CSC_BASE64 }}
           WIN_CSC_PASSWORD: ${{ secrets.WIN_CSC_PASSWORD }}
+      # What people get, not the build folder: the zip unpacked, then the installer run. Both must have a
+      # core that starts ("a server on this computer").
+      - name: The zip and the installer work
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem dist/win-native/Mimi-*-win-*.zip)[0].FullName
+          $setup = (Get-ChildItem dist/win-native/Mimi-*-setup.exe)[0].FullName
+          Expand-Archive $zip "$env:RUNNER_TEMP/zip"
+          node scripts/smoke-win-app.mjs "$env:RUNNER_TEMP/zip/Mimi"
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Process $setup -ArgumentList '/S', "/D=$env:RUNNER_TEMP\installed" -Wait
+          node scripts/smoke-win-app.mjs "$env:RUNNER_TEMP/installed"
+          if ($LASTEXITCODE) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: windows

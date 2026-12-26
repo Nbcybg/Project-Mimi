@@ -46,6 +46,27 @@ export function packCore(root, stage, { platform = `${process.platform}-${proces
   if (fs.existsSync(path.join(prebuilds, `${platform}.node`))) {
     for (const file of fs.readdirSync(prebuilds)) if (file !== `${platform}.node`) fs.rmSync(path.join(prebuilds, file), { force: true });
   }
+  unlinkWorkspaces(target);
   log('core dependencies installed');
   return target;
+}
+
+// npm links node_modules/@mimi/* to packages/*. A zip and the installer turn such a link into a copied
+// folder, and Node runs no .ts file under node_modules, so the packed core did not start on anyone's
+// computer while it did in the build folder. Each link becomes a small real package that points at packages/*.
+export function unlinkWorkspaces(target) {
+  const scope = path.join(target, 'node_modules', '@mimi');
+  fs.rmSync(scope, { recursive: true, force: true });
+  for (const name of PACKAGES) {
+    const { exports } = JSON.parse(fs.readFileSync(path.join(target, 'packages', name, 'package.json'), 'utf8'));
+    if (!exports) continue; // the core itself: nothing imports it
+    const entries = Object.keys(exports);
+    if (entries.length !== 1 || entries[0] !== '.') throw new Error(`@mimi/${name} exports more than ".": unlinkWorkspaces needs to learn it`);
+    const dir = path.join(scope, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify({ name: `@mimi/${name}`, private: true, type: 'module', exports: { '.': './index.js' } }, null, 2)}\n`);
+    fs.writeFileSync(path.join(dir, 'index.js'), `export * from '${path.posix.join('../../../packages', name, exports['.'])}';\n`);
+  }
+  const link = fs.readdirSync(target, { recursive: true, withFileTypes: true }).find((entry) => entry.isSymbolicLink());
+  if (link) throw new Error(`a link in the packed core will not survive the zip: ${path.join(link.parentPath, link.name)}`);
 }

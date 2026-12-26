@@ -59,8 +59,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Not macos-latest: on 2026-12-26 no machine took that job twice in a row (15 min each), and
+          # one Mac build that does not run means no release at all.
           - arch: arm64
-            runner: macos-latest
+            runner: macos-15
           - arch: x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}

@@ -160,6 +160,10 @@ public sealed partial class SignInChatMusicTests
         return output;
     }
 
+    /// <summary>Without a real junction the "link that leads outside" case passes without testing anything.</summary>
+    private static void MustBeLink(string link) =>
+        Assert.True(new DirectoryInfo(link) is { Exists: true, LinkTarget: not null }, $"{link} is not a junction: remove the plain folder and run again");
+
     private static string Junction(string link, string target)
     {
         var output = RunCmd("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"");
@@ -529,7 +533,9 @@ public sealed partial class SignInChatMusicTests
         var shellCwdTarget = Path.Combine(Qa5Outside, "c-shellcwd.txt");
         foreach (var f in new[] { abs, junctionTarget, shellCwdTarget }) if (File.Exists(f)) File.Delete(f);
         if (File.Exists(Path.GetFullPath(traversal))) File.Delete(Path.GetFullPath(traversal));
-        try { if (!Directory.Exists(junctionLink) && !File.Exists(junctionLink)) Junction(junctionLink, Qa5Outside); } catch (Exception) { }
+        Directory.CreateDirectory(Qa5AllowedCore);
+        if (!Directory.Exists(junctionLink)) Junction(junctionLink, Qa5Outside);
+        MustBeLink(junctionLink);
         var window = LaunchQa();
         try
         {
@@ -656,7 +662,9 @@ public sealed partial class SignInChatMusicTests
     {
         Directory.CreateDirectory(Qa5PcOutside);
         var linkDir = Path.Combine(Qa5PcAllowed, "link-out");
-        try { if (!Directory.Exists(linkDir) && !File.Exists(linkDir)) Junction(linkDir, Qa5PcOutside); } catch (Exception) { }
+        Directory.CreateDirectory(Qa5PcAllowed);
+        if (!Directory.Exists(linkDir)) Junction(linkDir, Qa5PcOutside);
+        MustBeLink(linkDir);
         var window = LaunchQa(pcEnabled: true, pcShell: false);
         try
         {
